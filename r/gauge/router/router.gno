@@ -954,10 +954,24 @@ func PositionOf(marketId string, user address) (*uint256.Uint, *uint256.Uint, *u
 	return p.YesVaultShares.Clone(), p.NoVaultShares.Clone(), pending
 }
 
-// invariantOk checks that vault inventory matches the LP totals on both sides.
+// invariantOk checks the vault inventory against the LP claims. Inventory never
+// exceeds the shares that positions claim, and a vault with no positions holds
+// no inventory. A vault fill reduces inventory while the claim stays with the
+// LPs, which the accrued collateral compensates, so equality is not required.
 func invariantOk(marketId string) bool {
 	v := getVault(marketId)
-	return v.YesShares.Eq(treeVal(totalYes, marketId)) && v.NoShares.Eq(treeVal(totalNo, marketId))
+	yesTotal := treeVal(totalYes, marketId)
+	noTotal := treeVal(totalNo, marketId)
+	if v.YesShares.Gt(yesTotal) || v.NoShares.Gt(noTotal) {
+		return false
+	}
+	if yesTotal.IsZero() && !v.YesShares.IsZero() {
+		return false
+	}
+	if noTotal.IsZero() && !v.NoShares.IsZero() {
+		return false
+	}
+	return true
 }
 
 func boolString(v bool) string {

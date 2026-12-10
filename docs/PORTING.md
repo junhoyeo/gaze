@@ -17,11 +17,12 @@ records where each area landed.
 | `PM.t.sol` parimutuel, refund mode, early close | `r/gauge/pm/pm_test.gno` |
 | `PMFeeHook.t.sol`, `PMFeeHookReentrancy.t.sol` | `p/gauge/feehook/feehook_test.gno`, `p/gauge/amm/pool_test.gno` |
 | `CalcSwapAmountFuzz.t.sol` nineteen property and guard tests | `p/gauge/router/mergemath_test.gno` |
-| `PMHookRouterSellPath.t.sol`, `VaultShareAccountingInvariants.t.sol` | `r/gauge/router/router_test.gno` |
+| `PMHookRouterSellPath.t.sol` | `r/gauge/router/router_test.gno` |
+| `VaultShareAccountingInvariants.t.sol`, `PMHookRouterInvariants.t.sol` | `r/gauge/router/invariants_test.gno` |
 | `PMHookRouterSpotTWAPConsistency.t.sol`, `PMHookRouterMulticallETH.t.sol` | `r/gauge/router/router_test.gno` |
 | `Resolver.t.sol` | `r/gauge/resolver/resolver_test.gno` |
 | `GasPM.t.sol` | `r/gauge/gaspm/gaspm_test.gno` |
-| `BugFixVerification.t.sol` | Covered by the fee cap, close window, refund, and overflow guard cases |
+| `BugFixVerification.t.sol`, `TestMergeFix.t.sol`, `TestVaultMaskBug.t.sol`, `VerifyGetNoId.t.sol` | `r/gauge/pamm/regression_test.gno` |
 | ERC6909 behavior of `PAMM.sol` and `PM.sol` | `p/gauge/ledger/ledger_test.gno` |
 
 ## Arithmetic

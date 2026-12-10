@@ -51,9 +51,11 @@ where a single call can observe them.
    the payout per share is computed.
 5. Pool constant product. A swap never decreases the product of the reserves,
    because the fee is retained in the pool.
-6. Vault inventory. The vault inventory of each side equals the sum of the
-   position shares of that side, which is what `invariantOk` checks after every
-   deposit, withdrawal, fill, and mint.
+6. Vault inventory. The vault inventory of each side never exceeds the sum of
+   the position shares of that side, and a vault with no positions holds no
+   inventory. A fill reduces inventory while the claim stays with the liquidity
+   providers, and the accrued collateral compensates them. `invariantOk` checks
+   this after every deposit, withdrawal, fill, and mint.
 7. Envelope accounting. A multicast can never spend more collateral than the
    message carried, and the unused remainder returns to the caller.
 
