@@ -7,6 +7,10 @@
 // filled by the vault when selling the scarce side, otherwise by the AMM, and
 // whatever remains is merged into collateral with the quadratic solver of
 // package p/gauge/router.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). The economic design is theirs; the Gno
+// adaptation is described in docs/PORTING.md. See README.md for the credit.
 package router
 
 import (

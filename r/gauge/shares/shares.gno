@@ -5,6 +5,10 @@
 // so that token contract becomes its own realm. Markets mint and burn through
 // this realm, the AMM holds pool inventory here, and users transfer positions
 // between themselves here.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). The economic design is theirs; the Gno
+// adaptation is described in docs/PORTING.md. See README.md for the credit.
 package shares
 
 import (

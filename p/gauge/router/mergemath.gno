@@ -7,6 +7,10 @@
 // the remaining shares can be merged with the AMM output into collateral. Every
 // overflow guard of the Solidity assembly is preserved and returns zero instead
 // of reverting, so the router degrades to the mint or the vault path.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). The economic design is theirs; the Gno
+// adaptation is described in docs/PORTING.md. See README.md for the credit.
 package router
 
 import (

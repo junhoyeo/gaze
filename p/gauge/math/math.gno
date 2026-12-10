@@ -5,6 +5,10 @@
 // arithmetic for every operation that Solidity 0.8 compiles with overflow
 // checks. This package mirrors that behavior on top of the pure Gno uint256
 // type so that a port never silently wraps where the source would revert.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). The economic design is theirs; the Gno
+// adaptation is described in docs/PORTING.md. See README.md for the credit.
 package math
 
 import (

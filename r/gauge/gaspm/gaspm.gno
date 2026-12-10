@@ -6,6 +6,10 @@
 // maximum, minimum, spread, and windowed averages since a market was created.
 // The factory keeps the ownership, reward, cooldown, and public creation rules
 // of the original.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). The economic design is theirs; the Gno
+// adaptation is described in docs/PORTING.md. See README.md for the credit.
 package gaspm
 
 import (

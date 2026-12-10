@@ -10,6 +10,10 @@
 // keccak256 hash, and a pool id is the hex encoding of the pool key hash. The
 // numeric identity of a share is therefore preserved while the key type suits
 // Gno storage.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). The economic design is theirs; the Gno
+// adaptation is described in docs/PORTING.md. See README.md for the credit.
 package ledger
 
 import (

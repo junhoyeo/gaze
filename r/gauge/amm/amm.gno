@@ -5,6 +5,10 @@
 // p/gauge/amm. Every pool that belongs to a prediction market also carries the
 // fee policy that the market realm registers here, which replaces the EVM hook
 // callback with a pool local policy record.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). The economic design is theirs; the Gno
+// adaptation is described in docs/PORTING.md. See README.md for the credit.
 package amm
 
 import (

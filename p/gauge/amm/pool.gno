@@ -5,6 +5,10 @@
 // time weighted prices exactly like the Uniswap V2 derivative that ZAMM uses.
 // The dynamic fee policy of package feehook is evaluated inside the pool, which
 // replaces the EVM hook callback with a deterministic function call.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). The economic design is theirs; the Gno
+// adaptation is described in docs/PORTING.md. See README.md for the credit.
 package amm
 
 import (

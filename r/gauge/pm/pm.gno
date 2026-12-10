@@ -4,6 +4,10 @@
 // bought at par and the holders of the winning side split the whole pot pro
 // rata. When one side has no supply at resolution the market refunds at par, and
 // a resolver may take a fee of at most ten percent of the pot.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). The economic design is theirs; the Gno
+// adaptation is described in docs/PORTING.md. See README.md for the credit.
 package pm
 
 import (
