@@ -17,8 +17,9 @@ Gauge keeps two economic primitives and one market making layer.
 holds stateless logic that a realm stores and calls. `r/gauge/shares` owns the
 share ledger. `r/gauge/amm` owns pools and pool inventory. `r/gauge/pamm` owns
 collateral and market lifecycle. `r/gauge/pm` owns parimutuel pots.
-`r/gauge/router` owns vaults, positions, and the budget. `r/gauge/resolver` and
-`r/gauge/gaspm` own oracle and metric state.
+`r/gauge/router` owns vaults, positions, and the budget. `r/gauge/orderbook`
+owns the price level orderbook, its inventory, and the collateral behind its bid
+pools. `r/gauge/resolver` and `r/gauge/gaspm` own oracle and metric state.
 
 The dependency direction is acyclic:
 
@@ -58,6 +59,11 @@ where a single call can observe them.
    this after every deposit, withdrawal, fill, and mint.
 7. Envelope accounting. A multicast can never spend more collateral than the
    message carried, and the unused remainder returns to the caller.
+8. Orderbook backing. The collateral a market owes to its bid pools and its
+   unclaimed ask proceeds never exceeds the balance of the orderbook realm, and
+   the shares it holds equal the ask inventory it offers plus the shares its bid
+   pools acquired and did not hand out. A message must deliver the collateral it
+   spends: a user call carries it, and a deployment realm transfers it in first.
 
 ## Pricing
 

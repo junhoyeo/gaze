@@ -26,6 +26,21 @@ func TestMulDiv(t *testing.T) {
 	}
 }
 
+func TestMulDivUp(t *testing.T) {
+	if got := MulDivUp(I64(10), I64(3), I64(4)).String(); got != "8" {
+		t.Fatalf("muldivup rounding: %s", got)
+	}
+	if got := MulDivUp(I64(8), I64(3), I64(4)).String(); got != "6" {
+		t.Fatalf("muldivup exact: %s", got)
+	}
+	if got := MulDivUp(I64(0), I64(3), I64(4)).String(); got != "0" {
+		t.Fatalf("muldivup zero numerator: %s", got)
+	}
+	if got := MulDivUp(I64(1), I64(1), I64(4)).String(); got != "1" {
+		t.Fatalf("muldivup smallest unit: %s", got)
+	}
+}
+
 func TestMulDivOrZero(t *testing.T) {
 	max := new(uint256.Uint).SetAllOne()
 	if !MulDivOrZero(max, max, I64(1)).IsZero() {

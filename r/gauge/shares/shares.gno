@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"chain/runtime/unsafe"
+
 	"gno.land/p/gauge/ledger"
 	"gno.land/p/onbloc/uint256/v0"
 )
@@ -22,11 +23,12 @@ import (
 // Realm paths that may mint and burn shares. Every path in this list is part of
 // the deployment, and no user supplied value can extend it.
 const (
-	PammPath   = "gno.land/r/gauge/pamm"
-	AmmPath    = "gno.land/r/gauge/amm"
-	PmPath     = "gno.land/r/gauge/pm"
-	RouterPath = "gno.land/r/gauge/router"
-	GaspPath   = "gno.land/r/gauge/gaspm"
+	PammPath      = "gno.land/r/gauge/pamm"
+	AmmPath       = "gno.land/r/gauge/amm"
+	PmPath        = "gno.land/r/gauge/pm"
+	RouterPath    = "gno.land/r/gauge/router"
+	GaspPath      = "gno.land/r/gauge/gaspm"
+	OrderbookPath = "gno.land/r/gauge/orderbook"
 )
 
 var led *ledger.Ledger
@@ -37,7 +39,7 @@ func init() {
 
 func isMinter(path string) bool {
 	switch path {
-	case PammPath, AmmPath, PmPath, RouterPath, GaspPath:
+	case PammPath, AmmPath, PmPath, RouterPath, GaspPath, OrderbookPath:
 		return true
 	}
 	return false

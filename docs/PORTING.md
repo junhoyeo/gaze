@@ -24,6 +24,7 @@ records where each area landed.
 | `GasPM.t.sol` | `r/gauge/gaspm/gaspm_test.gno` |
 | `BugFixVerification.t.sol`, `TestMergeFix.t.sol`, `TestVaultMaskBug.t.sol`, `VerifyGetNoId.t.sol` | `r/gauge/pamm/regression_test.gno` |
 | ERC6909 behavior of `PAMM.sol` and `PM.sol` | `p/gauge/ledger/ledger_test.gno` |
+| `MasterRouterBidPools.t.sol`, `MasterRouterComprehensive.t.sol`, `MasterRouterLifecycle.t.sol`, `MasterRouterSecurityFixes.t.sol`, `MasterRouterWithdrawalFix.t.sol`, `MasterRouterPMHookIntegration.t.sol` | `r/gauge/orderbook/ask_test.gno`, `bid_test.gno`, `book_test.gno`, `sweep_test.gno`, `security_test.gno`, `r/gauge/router/sweep_test.gno` |
 
 ## Arithmetic
 
@@ -145,6 +146,72 @@ from the vault inventory of the opposite side at the spread price, paid from the
 rebalance budget. Without both, the sale aborts, because a market with no
 counterparty cannot pay a seller.
 
+## The orderbook
+
+`MasterRouter.sol` carries two layers. The typed multicast lives in
+`r/gauge/router` and is described above. The price level orderbook is a realm of
+its own, `r/gauge/orderbook`, because a Gno realm that holds inventory and
+collateral should own the accounting of both, and because the router can then
+treat the book as one venue beside the vault and the AMM.
+
+The economic model is the one in the source contract.
+
+1. An ask pool sells one side of a market at a fixed price level. It holds the
+   shares and pays what it earns to its liquidity providers.
+2. A bid pool buys one side at a fixed price level. It holds the collateral and
+   hands the acquired shares to its liquidity providers.
+3. Both pools issue liquidity units for a deposit. A deposit after a fill is
+   priced at the current ratio of units to inventory, which is
+   `mulDiv(amount, totalScaled, totalInventory)` rounded down, so a late provider
+   pays the full value of the rewards that are already booked. A reward debt per
+   position, together with an accumulator (`accCollPerScaled` for an ask pool and
+   `accSharesPerScaled` for a bid pool), keeps the pending amount of each position
+   correct across partial fills, cancellations, and claims.
+4. An ask fill pays `ceil(shares * price / 10000)`, a bid fill pays
+   `ceil(shares * price / 10000)` from the bidder to the seller, and both round
+   up so that the provider is never shortchanged by a unit of collateral.
+5. Cancelling a position claims its pending rewards first and then returns the
+   unfilled inventory. A pool that is fully filled has no inventory to price a
+   withdrawal against, so `ExitDepletedAskPool` and `ExitDepletedBidPool` burn
+   the units directly; without them the level would stay locked forever.
+6. `MigrateAskPosition` and `MigrateBidPosition` move a position between levels
+   without sending the inventory out of the realm.
+
+Three pieces are adapted to Gno.
+
+1. The price bitmap of the source contract becomes an ordered index per market
+   and side, keyed by the zero padded price. Both structures answer the same
+   question, which levels are active, and the tree also gives the level order
+   that a sweep needs. A level leaves the index when its inventory reaches zero,
+   so the views never report an empty level.
+2. The source contract holds the collateral of a message with `msg.value` and
+   accounts for it with transient storage. A Gno realm holds coins on its own
+   account, so the book verifies that a message delivered what it spends: a user
+   call must carry the collateral in the origin send, and a deployment realm must
+   have transferred it in before the call. The running obligation of each market
+   is kept beside the pools and must never exceed the balance of the realm.
+3. The router reaches the book through `SweepAsks` and `SweepBids`, which walk the
+   levels in price order and report the shares, the collateral, and the number of
+   levels that were touched. A buy sends the envelope to the book and receives
+   the unspent part back, then routes the remainder through the vault, the AMM,
+   and the mint path. A sell moves the position into the router, the book takes
+   only the shares it consumes, and the remainder stays for the other venues.
+
+The views of the source contract map as follows.
+
+| Solidity | Gno |
+| --- | --- |
+| `getPoolDepths` | `orderbook.AskDepths` |
+| `getBidPoolDepths` | `orderbook.BidDepths` |
+| `getOrderbook` | `orderbook.DepthsAt`, `orderbook.GetOrderbook` |
+| `getPoolInfo` | `orderbook.AskInfo` |
+| `getBidPoolInfo` | `orderbook.BidInfo` |
+| `getBestAsk` | `orderbook.BestAsk` |
+| `getBestBid` | `orderbook.BestBid` |
+| `getSpread` | `orderbook.GetSpread` |
+| `getUserPosition` | `orderbook.AskPositionOf` |
+| `getBidPosition` | `orderbook.BidPositionOf` |
+
 ## Oracle
 
 `Resolver.sol` reads arbitrary state with `staticcall` and supports scalar,
@@ -192,12 +259,12 @@ replaces the `multicall` of the Solidity factory.
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 143 test functions
-   across twelve packages. The suite exercises crossing realm calls, the banker,
+1. `gno test ./...` compiles every package and realm and runs 212 test functions
+   across thirteen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
 2. A local `gnodev` node loaded the workspace and served `vm/qeval` for
-   `Render("")` on all seven realms. Each call returned the rendered state of the
+   `Render("")` on all eight realms. Each call returned the rendered state of the
    realm, which proves that the packages deploy and execute in a node, not only
    in the test harness.
 

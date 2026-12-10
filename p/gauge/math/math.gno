@@ -178,6 +178,27 @@ func MulDivOrZero(a, b, denominator *uint256.Uint) *uint256.Uint {
 	return new(uint256.Uint).Div(product, denominator)
 }
 
+// MulDivUp returns ceil(a * b / denominator). The source contracts use this for
+// every quantity that must not be rounded in the caller's favor, such as the
+// collateral a buyer owes or the liquidity units a withdrawal burns. Like the
+// Solidity helper, the call aborts when the intermediate product does not fit.
+func MulDivUp(a, b, denominator *uint256.Uint) *uint256.Uint {
+	if denominator.IsZero() {
+		panic("gauge: division by zero")
+	}
+	product, overflow := new(uint256.Uint).MulOverflow(a, b)
+	if overflow {
+		panic("gauge: mulDivUp overflow")
+	}
+	q := new(uint256.Uint)
+	r := new(uint256.Uint)
+	q, r = q.DivMod(product, denominator, r)
+	if r.IsZero() {
+		return q
+	}
+	return Add(q, uint256.One())
+}
+
 // MulBps returns amount * bps / 10_000 truncated toward zero.
 func MulBps(amount *uint256.Uint, bps *uint256.Uint) *uint256.Uint {
 	return MulDiv(amount, bps, I64(BPS))

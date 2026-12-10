@@ -1,0 +1,2 @@
+module = "gno.land/r/gauge/orderbook"
+gno = "0.9"

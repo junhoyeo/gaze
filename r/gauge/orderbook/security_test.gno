@@ -1,0 +1,328 @@
+package orderbook
+
+import (
+	"chain"
+	"testing"
+
+	"gno.land/p/gauge/math"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/pamm"
+)
+
+// TestDeadlineEnforced covers the deadline guard of the order entry points. The
+// guard runs before any state change, so one market can carry every case.
+func TestDeadlineEnforced(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook deadline")
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundBook(10)
+	MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+
+	expired := nowUnix() - 1
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundBook(5)
+	mustAbort(t, "expired ask fill", func() {
+		FillAsk(cross(cur), marketId, false, 5000, math.I64(2), uint256.Zero(), bob(), expired)
+	})
+	mustAbort(t, "expired ask sweep", func() {
+		SweepAsks(cross(cur), marketId, false, math.I64(5), 5000, uint256.Zero(), bob(),
+			bob(), expired)
+	})
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundBook(10)
+	CreateBidPool(cross(cur), marketId, math.I64(10), true, 4000, alice())
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	splitTo(cross(cur), t, marketId, 10, bob())
+	mustAbort(t, "expired bid fill", func() {
+		SellToBid(cross(cur), marketId, true, 4000, math.I64(2), uint256.Zero(), bob(), expired)
+	})
+	mustAbort(t, "expired bid sweep", func() {
+		SweepBids(cross(cur), marketId, true, math.I64(2), 4000, uint256.Zero(), bob(), expired)
+	})
+
+	// A zero deadline means no deadline, and a future one is accepted.
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundBook(5)
+	FillAsk(cross(cur), marketId, false, 5000, math.I64(2), uint256.Zero(), bob(), nowUnix()+60)
+	checkInvariants(t, marketId)
+}
+
+// TestPriceBounds covers the price guard of the entry points.
+func TestPriceBounds(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook price bounds")
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	splitTo(cross(cur), t, marketId, 10, bob())
+	mustAbort(t, "zero price deposit", func() {
+		DepositShares(cross(cur), marketId, false, math.I64(1), 0, bob())
+	})
+	mustAbort(t, "full price deposit", func() {
+		DepositShares(cross(cur), marketId, false, math.I64(1), 10000, bob())
+	})
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundBook(10)
+	mustAbort(t, "zero price bid", func() {
+		CreateBidPool(cross(cur), marketId, math.I64(10), true, 0, alice())
+	})
+	mustAbort(t, "full price bid", func() {
+		CreateBidPool(cross(cur), marketId, math.I64(10), true, 10000, alice())
+	})
+	checkInvariants(t, marketId)
+}
+
+// TestZeroAmounts covers the amount guards of the entry points.
+func TestZeroAmounts(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook zero amounts")
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	splitTo(cross(cur), t, marketId, 10, bob())
+	mustAbort(t, "zero share deposit", func() {
+		DepositShares(cross(cur), marketId, false, uint256.Zero(), 5000, bob())
+	})
+	mustAbort(t, "zero ask fill", func() {
+		FillAsk(cross(cur), marketId, false, 5000, uint256.Zero(), uint256.Zero(), bob(), 0)
+	})
+	mustAbort(t, "zero bid fill", func() {
+		SellToBid(cross(cur), marketId, true, 5000, uint256.Zero(), uint256.Zero(), bob(), 0)
+	})
+	mustAbort(t, "zero bid sweep", func() {
+		SweepBids(cross(cur), marketId, true, uint256.Zero(), 5000, uint256.Zero(), bob(), 0)
+	})
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbort(t, "zero collateral bid", func() {
+		CreateBidPool(cross(cur), marketId, uint256.Zero(), true, 5000, alice())
+	})
+	mustAbort(t, "zero collateral mint and pool", func() {
+		MintAndPool(cross(cur), marketId, uint256.Zero(), true, 5000, alice())
+	})
+	mustAbort(t, "zero collateral sweep", func() {
+		SweepAsks(cross(cur), marketId, false, uint256.Zero(), 5000, uint256.Zero(),
+			alice(), alice(), 0)
+	})
+	checkInvariants(t, marketId)
+}
+
+// TestCollateralMustBeSent proves that an order that promises collateral without
+// delivering it is rejected. No funds are issued in this test, which is why the
+// realm balance stays empty.
+func TestCollateralMustBeSent(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook missing collateral")
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbort(t, "bid without collateral", func() {
+		CreateBidPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+	})
+	mustAbort(t, "mint and pool without collateral", func() {
+		MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+	})
+
+	// A level exists because a provider placed it, but a buyer that sends
+	// nothing cannot fill it.
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundBook(10)
+	MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+	bookSpend := bookBalance()
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	testing.SetOriginSend(chain.NewCoins())
+	mustAbort(t, "fill without collateral", func() {
+		FillAsk(cross(cur), marketId, false, 5000, math.I64(10), uint256.Zero(), bob(), 0)
+	})
+	mustAbort(t, "sweep without collateral", func() {
+		SweepAsks(cross(cur), marketId, false, math.I64(1), 5000, uint256.Zero(), bob(),
+			bob(), 0)
+	})
+	if bookBalance() != bookSpend {
+		t.Fatalf("a rejected order moved collateral: %d to %d", bookSpend, bookBalance())
+	}
+	checkInvariants(t, marketId)
+}
+
+// TestCollateralMustComeFromTheCaller proves that collateral already held for
+// another market cannot fund a new order. Without this guard a caller could mint
+// against the inventory of somebody else.
+func TestCollateralMustComeFromTheCaller(cur realm, t *testing.T) {
+	resetRealm()
+	marketA := newMarket(cur, t, "Orderbook free float source")
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundBook(100)
+	CreateBidPool(cross(cur), marketA, math.I64(100), true, 5000, alice())
+
+	// The book holds a hundred units, but a new order on another market must
+	// still deliver its own collateral.
+	marketB := newMarket(cur, t, "Orderbook free float target")
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	testing.SetOriginSend(chain.NewCoins())
+	mustAbort(t, "mint against the free float", func() {
+		MintAndPool(cross(cur), marketB, math.I64(10), true, 5000, bob())
+	})
+	mustAbort(t, "bid against the free float", func() {
+		CreateBidPool(cross(cur), marketB, math.I64(10), true, 5000, bob())
+	})
+	if bookBalance() != 100 {
+		t.Fatalf("the free float moved: %d", bookBalance())
+	}
+	checkInvariants(t, marketA)
+}
+
+// TestCollateralCreditIsRestricted proves that only deployment realms may credit
+// the market realm reserve. The orderbook path is one of them, which the mint
+// path of the previous test already exercised.
+func TestCollateralCreditIsRestricted(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbort(t, "user credit of the market reserve", func() {
+		pamm.Credit(cross(cur), math.I64(1_000_000))
+	})
+}
+
+// TestMissingLiquidity covers the depth guards of the order entry points.
+func TestMissingLiquidity(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook missing liquidity")
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundBook(10)
+	mustAbort(t, "fill a level that has no pool", func() {
+		FillAsk(cross(cur), marketId, false, 5000, math.I64(1), uint256.Zero(), bob(), 0)
+	})
+	mustAbort(t, "sell to a level that has no pool", func() {
+		SellToBid(cross(cur), marketId, true, 5000, math.I64(1), uint256.Zero(), bob(), 0)
+	})
+	mustAbort(t, "withdraw from a level that has no pool", func() {
+		WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), bob())
+	})
+	mustAbort(t, "exit a level that has no pool", func() {
+		ExitDepletedAskPool(cross(cur), marketId, false, 5000, bob())
+	})
+}
+
+// TestFillSlippageLimit covers the collateral ceiling of an ask fill.
+func TestFillSlippageLimit(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook fill slippage")
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundBook(10)
+	MintAndPool(cross(cur), marketId, math.I64(10), true, 4000, alice())
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundBook(4)
+	mustAbort(t, "fill above the collateral ceiling", func() {
+		FillAsk(cross(cur), marketId, false, 4000, math.I64(10), math.I64(3), bob(), 0)
+	})
+	// The same fill passes with the ceiling at the exact cost.
+	bought, paid := FillAsk(cross(cur), marketId, false, 4000, math.I64(10), math.I64(4),
+		bob(), 0)
+	eqUint(t, "shares bought", bought, 10)
+	eqUint(t, "collateral paid", paid, 4)
+	checkInvariants(t, marketId)
+}
+
+// TestInterleavedBookKeepsInvariants runs a long sequence that mixes both sides
+// of the book and checks the accounting after every step.
+func TestInterleavedBookKeepsInvariants(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook interleaved")
+
+	// Two ask levels on the NO side.
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundBook(100)
+	MintAndPool(cross(cur), marketId, math.I64(100), true, 4000, alice())
+	checkInvariants(t, marketId)
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundBook(50)
+	MintAndPool(cross(cur), marketId, math.I64(50), true, 4500, bob())
+	checkInvariants(t, marketId)
+
+	// Two bid levels on the YES side.
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	fundBook(100)
+	CreateBidPool(cross(cur), marketId, math.I64(100), true, 3500, carol())
+	checkInvariants(t, marketId)
+
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	fundBook(100)
+	CreateBidPool(cross(cur), marketId, math.I64(100), true, 3000, dave())
+	checkInvariants(t, marketId)
+
+	// Bob sells YES into both bid levels.
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	splitTo(cross(cur), t, marketId, 180, bob())
+	checkInvariants(t, marketId)
+
+	sold, received := SellToBid(cross(cur), marketId, true, 3500, math.I64(100),
+		uint256.Zero(), bob(), 0)
+	eqUint(t, "shares sold at 3500", sold, 100)
+	eqUint(t, "collateral at 3500", received, 35)
+	checkInvariants(t, marketId)
+
+	_, received = SellToBid(cross(cur), marketId, true, 3000, math.I64(80), uint256.Zero(),
+		bob(), 0)
+	eqUint(t, "collateral at 3000", received, 24)
+	checkInvariants(t, marketId)
+
+	// A buyer fills both ask levels.
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	fundBook(33)
+	_, paid := FillAsk(cross(cur), marketId, false, 4000, math.I64(60), uint256.Zero(), dave(), 0)
+	eqUint(t, "collateral at 4000", paid, 24)
+	checkInvariants(t, marketId)
+
+	_, paid = FillAsk(cross(cur), marketId, false, 4500, math.I64(20), uint256.Zero(), dave(), 0)
+	eqUint(t, "collateral at 4500", paid, 9)
+	checkInvariants(t, marketId)
+
+	// Both sides settle what they earned.
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	eqUint(t, "alice proceeds", ClaimProceeds(cross(cur), marketId, false, 4000, alice()), 24)
+	checkInvariants(t, marketId)
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	eqUint(t, "bob proceeds", ClaimProceeds(cross(cur), marketId, false, 4500, bob()), 9)
+	checkInvariants(t, marketId)
+
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	eqUint(t, "carol shares", ClaimBidShares(cross(cur), marketId, true, 3500, carol()), 100)
+	checkInvariants(t, marketId)
+
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	eqUint(t, "dave shares", ClaimBidShares(cross(cur), marketId, true, 3000, dave()), 80)
+	checkInvariants(t, marketId)
+
+	// Alice cancels the rest of her level and Bob moves his to a new price.
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	withdrawn, _ := WithdrawFromPool(cross(cur), marketId, false, 4000, uint256.Zero(), alice())
+	eqUint(t, "alice withdrawn", withdrawn, 40)
+	checkInvariants(t, marketId)
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	migrated, _ := MigrateAskPosition(cross(cur), marketId, false, 4500, 5000,
+		math.I64(20), bob())
+	eqUint(t, "bob migrated", migrated, 20)
+	checkInvariants(t, marketId)
+
+	// The book still reports what is left.
+	book := GetOrderbook(marketId, false)
+	if len(book.Asks) != 2 || book.Asks[0].PriceBps != 4500 || book.Asks[1].PriceBps != 5000 {
+		t.Fatalf("ask levels at the end: %d", len(book.Asks))
+	}
+	yes := GetOrderbook(marketId, true)
+	if len(yes.Bids) != 2 || yes.Bids[0].PriceBps != 3500 || yes.Bids[1].PriceBps != 3000 {
+		t.Fatalf("bid levels at the end: %d", len(yes.Bids))
+	}
+	if !OwedOf(marketId).Eq(RecomputeOwed(marketId)) {
+		t.Fatalf("owed at the end: %s vs %s", OwedOf(marketId).String(),
+			RecomputeOwed(marketId).String())
+	}
+	eqUint(t, "remaining collateral", OwedOf(marketId), 141)
+}

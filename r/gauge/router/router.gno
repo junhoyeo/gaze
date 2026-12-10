@@ -23,9 +23,9 @@ import (
 	"time"
 
 	"gno.land/p/gauge/math"
+	rmath "gno.land/p/gauge/router"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
-	rmath "gno.land/p/gauge/router"
 	"gno.land/r/gauge/amm"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
@@ -36,8 +36,8 @@ const Denom = "ugnot"
 
 // Router spread constants, in basis points.
 const (
-	MinSpreadBps int64 = 100
-	MaxSpreadBps int64 = 500
+	MinSpreadBps    int64 = 100
+	MaxSpreadBps    int64 = 500
 	MinTwapInterval int64 = 1800
 )
 
@@ -51,12 +51,12 @@ type Vault struct {
 
 // TwapObs holds the two checkpoints used for time weighted pricing.
 type TwapObs struct {
-	T0          int64
-	T1          int64
-	C0          *uint256.Uint
-	C1          *uint256.Uint
-	CachedBps   int64
-	CacheBlock  int64
+	T0         int64
+	T1         int64
+	C0         *uint256.Uint
+	C1         *uint256.Uint
+	CachedBps  int64
+	CacheBlock int64
 }
 
 // Position is one liquidity provider position.
@@ -248,11 +248,11 @@ func BootstrapMarket(
 		Budget:       zero(),
 	})
 	obs := &TwapObs{
-		T0:        0,
-		T1:        0,
-		C0:        zero(),
-		C1:        zero(),
-		CachedBps: 0,
+		T0:         0,
+		T1:         0,
+		C0:         zero(),
+		C1:         zero(),
+		CachedBps:  0,
 		CacheBlock: 0,
 	}
 	observations.Set(marketId, obs)
@@ -587,6 +587,13 @@ func Buy(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *ui
 	if to == (address("")) {
 		to = callerAddr()
 	}
+	return buyWithCollateral(cur, marketId, buyYes, collateralIn, minSharesOut, to)
+}
+
+// buyWithCollateral routes collateral that the router already holds through the
+// vault, the AMM, and the mint path. The orderbook sweep calls it for the part
+// of an order that the price levels did not fill.
+func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint, to address) (*uint256.Uint, string) {
 	total := zero()
 	source := ""
 
@@ -738,7 +745,14 @@ func Sell(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Ui
 	}
 	// Pull the position into the router.
 	shares.Move(cross(cur), caller, thisAddr(), sellId, sharesIn)
+	return sellHeld(cur, marketId, sellYes, sharesIn, minOut, to)
+}
 
+// sellHeld routes a position that the router already holds through the AMM, the
+// merge solver, and the vault inventory. The orderbook sweep calls it for the
+// part of an order that the price levels did not take.
+func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint, to address) (*uint256.Uint, string) {
+	caller := callerAddr()
 	poolId, yesIsId0 := poolFor(marketId)
 	// The pool reserves of the two sides in token order.
 	r0, r1 := amm.Reserves(poolId)

@@ -1,0 +1,153 @@
+// Orderbook routing for the market making router.
+//
+// MasterRouter.sol serves buy and sell orders from a pooled orderbook before it
+// hands the remainder to the vault, the AMM, and the mint path. In this port the
+// book is its own realm, r/gauge/orderbook, so the router treats it as one more
+// venue: a sweep takes the best price levels, the unspent collateral comes back
+// to the router, and the rest of the order runs through the vault and the AMM.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). See docs/PORTING.md for the adaptation.
+package router
+
+import (
+	"chain"
+	"chain/banker"
+
+	"gno.land/p/gauge/math"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/orderbook"
+	"gno.land/r/gauge/pamm"
+	"gno.land/r/gauge/shares"
+)
+
+// orderbookAddr returns the address of the orderbook realm.
+func orderbookAddr() address {
+	return chain.PackageAddress("gno.land/r/gauge/orderbook")
+}
+
+// BuyWithSweep buys through the orderbook levels first and routes the remainder
+// through the vault, the AMM, and the mint path.
+//
+// It returns the total shares bought, the shares that came from the book, the
+// number of price levels touched, and the venues that filled the order.
+func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint,
+	maxPriceBps int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint, int, string) {
+	requireBootstrapped(marketId)
+	requireOpen(marketId)
+	if collateralIn.IsZero() {
+		panic("gauge: zero collateral")
+	}
+	if to == (address("")) {
+		to = callerAddr()
+	}
+	if deadline != 0 && nowUnix() > deadline {
+		panic("gauge: deadline passed")
+	}
+
+	poolShares := zero()
+	levels := 0
+	remaining := collateralIn.Clone()
+	bookRouted := false
+
+	if maxPriceBps > 0 && maxPriceBps < math.BPS {
+		// The book takes the collateral envelope and returns what the levels did
+		// not use. A ceiling of zero or of the full price scale skips the book,
+		// which is the same convention as buyWithSweep in the source contract.
+		n := math.ToInt64(collateralIn)
+		if selfCoin() < n {
+			panic("gauge: router balance below the sweep size")
+		}
+		banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), orderbookAddr(),
+			chain.NewCoins(chain.NewCoin(Denom, n)))
+		filled, used, touched := orderbook.SweepAsks(cross(cur), marketId, buyYes, collateralIn,
+			maxPriceBps, uint256.Zero(), to, thisAddr(), deadline)
+		poolShares = filled
+		levels = touched
+		remaining = math.Sub(collateralIn, used)
+		bookRouted = true
+	}
+
+	restShares := zero()
+	source := "orderbook"
+	if !remaining.IsZero() {
+		restShares, source = buyWithCollateral(cur, marketId, buyYes, remaining, uint256.Zero(), to)
+	} else if !bookRouted {
+		panic("gauge: order has no venue")
+	}
+
+	total := math.Add(poolShares, restShares)
+	if total.Lt(minSharesOut) {
+		panic("gauge: insufficient output")
+	}
+	if !poolShares.IsZero() {
+		if !restShares.IsZero() {
+			return total, poolShares, levels, "mult"
+		}
+		return total, poolShares, levels, "orderbook"
+	}
+	return total, poolShares, levels, source
+}
+
+// SellWithSweep sells into the orderbook bid levels first and routes the
+// remainder through the AMM, the merge solver, and the vault inventory.
+//
+// It returns the total collateral received, the collateral that came from the
+// book, the number of price levels touched, and the venues that filled the order.
+func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint,
+	minPriceBps int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint, int, string) {
+	requireBootstrapped(marketId)
+	requireOpen(marketId)
+	if sharesIn.IsZero() {
+		panic("gauge: zero shares")
+	}
+	if to == (address("")) {
+		to = callerAddr()
+	}
+	if deadline != 0 && nowUnix() > deadline {
+		panic("gauge: deadline passed")
+	}
+
+	// Move the position into the router first. The book takes only the shares it
+	// consumes, so the rest stays here for the other venues.
+	caller := callerAddr()
+	sellId := marketId
+	if !sellYes {
+		sellId = pamm.GetMarket(marketId).NoId
+	}
+	shares.Move(cross(cur), caller, thisAddr(), sellId, sharesIn)
+
+	poolCollateral := zero()
+	levels := 0
+	remaining := sharesIn.Clone()
+	bookRouted := false
+
+	if minPriceBps > 0 && minPriceBps < math.BPS {
+		got, used, touched := orderbook.SweepBids(cross(cur), marketId, sellYes, sharesIn,
+			minPriceBps, uint256.Zero(), to, deadline)
+		poolCollateral = got
+		levels = touched
+		remaining = math.Sub(sharesIn, used)
+		bookRouted = true
+	}
+
+	rest := zero()
+	source := "orderbook"
+	if !remaining.IsZero() {
+		rest, source = sellHeld(cur, marketId, sellYes, remaining, uint256.Zero(), to)
+	} else if !bookRouted {
+		panic("gauge: order has no venue")
+	}
+
+	total := math.Add(poolCollateral, rest)
+	if total.Lt(minOut) {
+		panic("gauge: insufficient output")
+	}
+	if !poolCollateral.IsZero() {
+		if !rest.IsZero() {
+			return total, poolCollateral, levels, "mult"
+		}
+		return total, poolCollateral, levels, "orderbook"
+	}
+	return total, poolCollateral, levels, source
+}

@@ -34,6 +34,7 @@ The Solidity sources map onto Gno realms and packages as follows.
 | `PMRouter.sol` | `r/gauge/router` | Vault positions, reward debt accounting, rebalance budget |
 | `PMHookQuoter.sol` | `p/gauge/router` | Pure quote and split math |
 | `MasterRouter.sol` | `r/gauge/router` | Typed multicast with cumulative collateral accounting and refund |
+| `MasterRouter.sol` pooled orderbook | `r/gauge/orderbook` | Ask and bid pools at fixed price levels, accumulator accounting, and the orderbook views |
 | `Resolver.sol` | `r/gauge/resolver` | Conditional markets with signed reports and a dispute window |
 | `GasPM.sol` | `r/gauge/gaspm` | Metric markets with window statistics, rewards, and ownership |
 | `GasPM` metrics | `r/gauge/gaspm` | Reporter fed series that replaces the EVM base fee |
@@ -86,6 +87,7 @@ p/gauge/amm         constant product pool engine
 p/gauge/feehook     dynamic fee policy
 p/gauge/router      merge solver and quote math
 r/gauge/shares      share ledger realm
+r/gauge/orderbook   price level orderbook realm
 r/gauge/amm         pool registry realm
 r/gauge/pamm        collateralized market realm
 r/gauge/pm          parimutuel market realm
@@ -120,10 +122,10 @@ cd /path/to/gauge && gnodev local .
 ```
 
 The realms render their state at `/r/gauge/shares`, `/r/gauge/amm`,
-`/r/gauge/pamm`, `/r/gauge/pm`, `/r/gauge/router`, `/r/gauge/resolver`, and
-`/r/gauge/gaspm`. All seven realms were deployed into a local `gnodev` node and
-rendered through the RPC endpoint as part of the verification of this
-repository.
+`/r/gauge/pamm`, `/r/gauge/pm`, `/r/gauge/router`, `/r/gauge/orderbook`,
+`/r/gauge/resolver`, and `/r/gauge/gaspm`. All eight realms were deployed into a
+local `gnodev` node and rendered through the RPC endpoint as part of the
+verification of this repository.
 
 ## Test coverage
 
@@ -137,6 +139,10 @@ The test suite is organized by the seven areas of the Foundry suite.
 5. Time weighted prices and multicast refund accounting
 6. Resolver and metric factory behavior
 7. Regression cases for the Solidity bug fixes
+8. The price level orderbook: ask and bid placement, partial and full fills,
+   cancel and claim accounting, proportional rewards, depleted levels, position
+   migration, the orderbook views, and the multi level sweeps that the router
+   runs before it reaches the vault and the AMM
 
 See `docs/PORTING.md` for the mapping from each Foundry file to the Gno test
 that covers it, and for the list of behaviors that the port deliberately does

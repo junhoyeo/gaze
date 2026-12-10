@@ -355,7 +355,8 @@ func Deposit(cur realm, amount *uint256.Uint) {
 // Credit credits collateral that a deployment realm transferred into custody.
 func Credit(cur realm, amount *uint256.Uint) {
 	prev := unsafe.PreviousRealm().PkgPath()
-	if prev != shares.RouterPath && prev != shares.GaspPath && prev != shares.PammPath {
+	if prev != shares.RouterPath && prev != shares.GaspPath && prev != shares.PammPath &&
+		prev != shares.OrderbookPath {
 		panic("gauge: unauthorized credit")
 	}
 	if amount.IsZero() {
