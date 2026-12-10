@@ -1,0 +1,3 @@
+# Gno build and cache output
+build/
+*.cbor

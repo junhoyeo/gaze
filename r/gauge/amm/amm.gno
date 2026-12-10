@@ -1,0 +1,381 @@
+// Package amm is the ZAMM singleton of Gauge.
+//
+// It owns the pool registry, holds pool inventory of market shares, mints and
+// burns LP positions, and runs the constant product swaps of package
+// p/gauge/amm. Every pool that belongs to a prediction market also carries the
+// fee policy that the market realm registers here, which replaces the EVM hook
+// callback with a pool local policy record.
+package amm
+
+import (
+	"encoding/hex"
+	"strings"
+
+	"chain/runtime/unsafe"
+	"crypto/keccak256"
+	"gno.land/p/gauge/amm"
+	"gno.land/p/gauge/feehook"
+	"gno.land/p/gauge/math"
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/shares"
+)
+
+var pools *avl.Tree // poolId -> *amm.Pool
+
+func init() {
+	pools = avl.NewTree()
+}
+
+// thisAddr returns the address of this realm, which holds pool inventory.
+func thisAddr() address {
+	return unsafe.CurrentRealm().Address()
+}
+
+func toHex(b [32]byte) string {
+	return hex.EncodeToString(b[:])
+}
+
+// Canonical orders the pair so that id0 sorts before id1.
+func Canonical(a, b, feeId string) (string, string, string) {
+	if a < b {
+		return a, b, feeId
+	}
+	return b, a, feeId
+}
+
+// PoolIdOf returns the keccak256 based identity of a pool, encoded as hex.
+func PoolIdOf(id0, id1, feeId string) string {
+	h := keccak256.Sum256([]byte(id0 + "|" + id1 + "|" + feeId))
+	return toHex(h)
+}
+
+// PoolKey returns the canonical ids and the pool id for an unordered pair.
+func PoolKey(a, b, feeId string) (string, string, string, string) {
+	id0, id1, fee := Canonical(a, b, feeId)
+	return id0, id1, fee, PoolIdOf(id0, id1, fee)
+}
+
+// LpId returns the ledger id of a pool LP token.
+func LpId(poolId string) string {
+	return "lp:" + poolId
+}
+
+// Exists reports whether a pool has been created.
+func Exists(poolId string) bool {
+	return pools.Has(poolId)
+}
+
+// GetPool returns the stored pool or panics.
+func GetPool(poolId string) *amm.Pool {
+	v := pools.Get(poolId)
+	if v == nil {
+		panic("gauge: pool not found")
+	}
+	return v.(*amm.Pool)
+}
+
+func getOrCreatePool(id0, id1, feeId string) *amm.Pool {
+	poolId := PoolIdOf(id0, id1, feeId)
+	if v := pools.Get(poolId); v != nil {
+		return v.(*amm.Pool)
+	}
+	p := amm.NewPool(id0, id1, feeId)
+	p.Id = poolId
+	pools.Set(poolId, p)
+	return p
+}
+
+// OpenMarket registers a prediction market pool with its fee policy. It is
+// called by the market realm when a market is created or when liquidity is
+// first added for a market.
+func OpenMarket(
+	cur realm, a, b, feeId string, marketId string, close int64, yesIsToken0 bool, cfg feehook.Config, now int64,
+) string {
+	id0, id1, fee, poolId := PoolKey(a, b, feeId)
+	p := getOrCreatePool(id0, id1, fee)
+	p.Hook.Active = true
+	p.Hook.MarketId = marketId
+	p.Hook.YesIsToken0 = yesIsToken0
+	p.Hook.Start = now
+	p.Hook.Config = cfg
+	p.Hook.State = feehook.MarketState{Close: close, Resolved: false}
+	return poolId
+}
+
+// SyncMarket updates the lifecycle data a fee policy depends on.
+func SyncMarket(cur realm, poolId string, close int64, resolved bool) {
+	if !pools.Has(poolId) {
+		return
+	}
+	p := GetPool(poolId)
+	p.Hook.State.Close = close
+	p.Hook.State.Resolved = resolved
+}
+
+// SetPolicy replaces the fee policy of a pool.
+func SetPolicy(cur realm, poolId string, cfg feehook.Config) {
+	p := GetPool(poolId)
+	p.Hook.Config = cfg
+}
+
+// HasHook reports whether the pool carries a prediction market policy.
+func HasHook(poolId string) bool {
+	if !pools.Has(poolId) {
+		return false
+	}
+	return GetPool(poolId).Hook.Active
+}
+
+// CurrentFeeBps returns the live fee of a pool, or feehook.Halted.
+func CurrentFeeBps(poolId string, now int64) int64 {
+	if !pools.Has(poolId) {
+		return feehook.Halted
+	}
+	p := GetPool(poolId)
+	if !p.Hook.Active {
+		panic("gauge: pool has no fee policy")
+	}
+	return p.CurrentFeeBps(now)
+}
+
+// SpotPriceBps returns the pool probability of token0 in basis points.
+func SpotPriceBps(poolId string) int64 {
+	return GetPool(poolId).SpotPriceBps()
+}
+
+// Reserves returns the current reserves of a pool.
+func Reserves(poolId string) (*uint256.Uint, *uint256.Uint) {
+	p := GetPool(poolId)
+	return p.Reserve0.Clone(), p.Reserve1.Clone()
+}
+
+// LpSupply returns the LP supply of a pool.
+func LpSupply(poolId string) *uint256.Uint {
+	return GetPool(poolId).Supply.Clone()
+}
+
+// QuoteExactIn returns the output of a swap without executing it. The fee comes
+// from the pool policy when one is registered.
+func QuoteExactIn(poolId string, amountIn *uint256.Uint, zeroForOne bool, now int64) *uint256.Uint {
+	p := GetPool(poolId)
+	fee := int64(0)
+	if p.Hook.Active {
+		fee = p.CurrentFeeBps(now)
+		if fee > math.BPS {
+			return uint256.Zero()
+		}
+	}
+	return p.AmountOut(amountIn, zeroForOne, fee)
+}
+
+// authorizePayer checks that the caller may act for the supplied account. A
+// user realm may only act for itself. The deployment realms may act for a
+// position they are servicing, because they pass the verified holder.
+func authorizePayer(payer address) {
+	prev := unsafe.PreviousRealm()
+	if prev.IsUser() {
+		if prev.Address() != payer {
+			panic("gauge: caller may not act for this account")
+		}
+		return
+	}
+	path := prev.PkgPath()
+	if path != shares.PammPath && path != shares.RouterPath && path != shares.AmmPath &&
+		path != shares.GaspPath {
+		panic("gauge: unauthorized payer realm")
+	}
+}
+
+// AddLiquidity pulls the payer shares into the pool and mints LP tokens.
+func AddLiquidity(
+	cur realm, payer address, a, b, feeId string, amount0Desired, amount1Desired, amount0Min, amount1Min *uint256.Uint, to address, now int64,
+) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
+	authorizePayer(payer)
+	id0, id1, fee, poolId := PoolKey(a, b, feeId)
+	p := getOrCreatePool(id0, id1, fee)
+	caller := payer
+	self := thisAddr()
+
+	// Pull a conservative upper bound, then return the unused remainder.
+	shares.Move(cross(cur), caller, self, id0, amount0Desired)
+	shares.Move(cross(cur), caller, self, id1, amount1Desired)
+
+	used0, used1, liquidity := p.AddLiquidity(amount0Desired, amount1Desired, amount0Min, amount1Min, now)
+
+	// Return the difference between the offered and the used amounts.
+	excess0 := math.Sub(amount0Desired, used0)
+	excess1 := math.Sub(amount1Desired, used1)
+	if !excess0.IsZero() {
+		shares.Move(cross(cur), self, caller, id0, excess0)
+	}
+	if !excess1.IsZero() {
+		shares.Move(cross(cur), self, caller, id1, excess1)
+	}
+
+	shares.Mint(cross(cur), to, LpId(poolId), liquidity)
+	return used0, used1, liquidity
+}
+
+// RemoveLiquidity burns LP tokens and returns the underlying shares.
+func RemoveLiquidity(
+	cur realm, payer address, poolId string, liquidity, amount0Min, amount1Min *uint256.Uint, to address,
+) (*uint256.Uint, *uint256.Uint) {
+	authorizePayer(payer)
+	p := GetPool(poolId)
+	caller := payer
+	self := thisAddr()
+
+	shares.Move(cross(cur), caller, self, LpId(poolId), liquidity)
+	shares.Burn(cross(cur), self, LpId(poolId), liquidity)
+
+	a0, a1 := p.RemoveLiquidity(liquidity, amount0Min, amount1Min)
+	if !a0.IsZero() {
+		shares.Move(cross(cur), self, to, p.Id0, a0)
+	}
+	if !a1.IsZero() {
+		shares.Move(cross(cur), self, to, p.Id1, a1)
+	}
+	return a0, a1
+}
+
+// SwapExactIn executes a swap against the pool.
+func SwapExactIn(
+	cur realm, payer address, poolId string, amountIn, amountOutMin *uint256.Uint, zeroForOne bool, to address, now, block int64,
+) *uint256.Uint {
+	authorizePayer(payer)
+	p := GetPool(poolId)
+	caller := payer
+	self := thisAddr()
+
+	fee := int64(0)
+	if p.Hook.Active {
+		fee = p.CurrentFeeBps(now)
+		if fee > math.BPS {
+			panic("gauge: market is halted")
+		}
+	}
+	inId := p.Id1
+	outId := p.Id0
+	if zeroForOne {
+		inId = p.Id0
+		outId = p.Id1
+	}
+	shares.Move(cross(cur), caller, self, inId, amountIn)
+	amountOut := p.SwapExactIn(amountIn, amountOutMin, zeroForOne, fee, now)
+	if !amountOut.IsZero() {
+		if shares.BalanceOf(self, outId).Lt(amountOut) {
+			panic("gauge: pool inventory below output")
+		}
+		shares.Move(cross(cur), self, to, outId, amountOut)
+	}
+	if p.Hook.Active {
+		p.RecordSnapshot(now, block)
+	}
+	return amountOut
+}
+
+// SwapExactOut executes a swap for an exact output.
+func SwapExactOut(
+	cur realm, payer address, poolId string, amountOut, amountInMax *uint256.Uint, zeroForOne bool, to address, now, block int64,
+) *uint256.Uint {
+	authorizePayer(payer)
+	p := GetPool(poolId)
+	caller := payer
+	self := thisAddr()
+
+	fee := int64(0)
+	if p.Hook.Active {
+		fee = p.CurrentFeeBps(now)
+		if fee > math.BPS {
+			panic("gauge: market is halted")
+		}
+	}
+	inId := p.Id1
+	outId := p.Id0
+	if zeroForOne {
+		inId = p.Id0
+		outId = p.Id1
+	}
+	// The input is only known after the pool computes it, so the pool runs first
+	// and the caller is charged afterwards.
+	amountIn := p.SwapExactOut(amountOut, amountInMax, zeroForOne, fee, now)
+	shares.Move(cross(cur), caller, self, inId, amountIn)
+	if shares.BalanceOf(self, outId).Lt(amountOut) {
+		panic("gauge: pool inventory below output")
+	}
+	shares.Move(cross(cur), self, to, outId, amountOut)
+	if p.Hook.Active {
+		p.RecordSnapshot(now, block)
+	}
+	return amountIn
+}
+
+// TwapBps returns the time weighted probability of token0.
+func TwapBps(poolId string, fromCumulative *uint256.Uint, fromTimestamp, now int64) int64 {
+	return GetPool(poolId).TwapBps(fromCumulative, fromTimestamp, now)
+}
+
+// Cumulative0 exposes the price accumulator for TWAP observers.
+func Cumulative0(poolId string) *uint256.Uint {
+	return GetPool(poolId).Price0Cumulative.Clone()
+}
+
+// TimestampLast exposes the last pool update time.
+func TimestampLast(poolId string) int64 {
+	return GetPool(poolId).BlockTimestampLast
+}
+
+// PoolCount returns the number of pools.
+func PoolCount() int {
+	return pools.Size()
+}
+
+// Render shows pool state.
+func Render(path string) string {
+	var b strings.Builder
+	b.WriteString("# Gauge AMM\n\n")
+	b.WriteString("pools: " + itoa(pools.Size()) + "\n")
+	if path == "" {
+		pools.Iterate("", "", func(key string, value any) bool {
+			p := value.(*amm.Pool)
+			b.WriteString("\n## " + key + "\n")
+			b.WriteString("- reserve0: " + p.Reserve0.String() + "\n")
+			b.WriteString("- reserve1: " + p.Reserve1.String() + "\n")
+			b.WriteString("- lp supply: " + p.Supply.String() + "\n")
+			if p.Hook.Active {
+				b.WriteString("- market: " + p.Hook.MarketId + "\n")
+			}
+			return false
+		})
+		return b.String()
+	}
+	p := GetPool(path)
+	b.WriteString("\npool " + path + "\n")
+	b.WriteString("- id0: " + p.Id0 + "\n")
+	b.WriteString("- id1: " + p.Id1 + "\n")
+	b.WriteString("- reserve0: " + p.Reserve0.String() + "\n")
+	b.WriteString("- reserve1: " + p.Reserve1.String() + "\n")
+	b.WriteString("- lp supply: " + p.Supply.String() + "\n")
+	b.WriteString("- probability bps: " + itoa(int(p.SpotPriceBps())) + "\n")
+	return b.String()
+}
+
+func itoa(v int) string {
+	if v == 0 {
+		return "0"
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	out := ""
+	for v > 0 {
+		out = string(rune('0'+v%10)) + out
+		v /= 10
+	}
+	if neg {
+		return "-" + out
+	}
+	return out
+}

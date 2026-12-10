@@ -1,0 +1,245 @@
+package pamm
+
+import (
+	"chain"
+	"chain/banker"
+	"testing"
+
+	"gno.land/p/gauge/math"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/p/nt/avl/v0"
+	"gno.land/r/gauge/amm"
+	"gno.land/r/gauge/shares"
+)
+
+// resetRealm clears the market registry so that each test starts from an empty
+// market set. The test VM keeps realm storage between test functions but resets
+// bank balances, so market state is cleared and every test funds its own coins.
+func resetRealm() {
+	reserves = avl.NewTree()
+	markets = avl.NewTree()
+	marketIndex = avl.NewTree()
+	marketCount = 0
+	resolverFees = avl.NewTree()
+	userMarkets = avl.NewTree()
+	marketFees = avl.NewTree()
+}
+
+// testAddrOf returns the realm address used by the test VM for a package path.
+func pammAddr() address {
+	return testing.NewCodeRealm("gno.land/r/gauge/pamm").Address()
+}
+
+func alice() address {
+	return address("g1alice0000000000000000000000000000000000")
+}
+
+func bob() address {
+	return address("g1bob000000000000000000000000000000000000")
+}
+
+// fund sends coins from the test origin into the realm and records them as the
+// message send, which is how a user funds a realm call.
+func fund(cur realm, t *testing.T, amount int64) {
+	t.Helper()
+	coins := chain.NewCoins(chain.NewCoin("ugnot", amount))
+	testing.IssueCoins(pammAddr(), coins)
+	testing.SetOriginSend(coins)
+	Deposit(cross(cur), math.I64(amount))
+}
+
+func noFunds() {
+	testing.SetOriginSend(chain.NewCoins())
+}
+
+// mustFatal asserts that a call aborts. Panics that cross a realm boundary are
+// transaction fatal and cannot be caught by defer/recover, so the test builtin
+// revive is used to observe the abort.
+func mustFatal(t *testing.T, label string, fn func()) {
+	t.Helper()
+	if exc := revive(fn); exc == nil {
+		t.Fatalf("%s: expected abort", label)
+	}
+}
+
+func TestCreateAndSplit(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	closeAt := nowUnix() + 3600
+	marketId, noId := CreateMarket(cross(cur), "Will it rain", alice(), "ugnot", closeAt, true)
+	if marketId == "" || noId == "" {
+		t.Fatal("empty ids")
+	}
+	if MarketCount() != 1 {
+		t.Fatalf("market count: %d", MarketCount())
+	}
+	if GetNoId(marketId) != noId {
+		t.Fatal("no id derivation mismatch")
+	}
+
+	fund(cur, t, 1_000_000)
+	Split(cross(cur), marketId, math.I64(500_000), alice())
+	if shares.BalanceOf(alice(), marketId).String() != "500000" {
+		t.Fatalf("yes balance: %s", shares.BalanceOf(alice(), marketId).String())
+	}
+	if shares.BalanceOf(alice(), noId).String() != "500000" {
+		t.Fatalf("no balance: %s", shares.BalanceOf(alice(), noId).String())
+	}
+	m := GetMarket(marketId)
+	if m.CollateralLocked.String() != "500000" {
+		t.Fatalf("locked: %s", m.CollateralLocked.String())
+	}
+}
+
+func TestSplitRequiresCollateral(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	closeAt := nowUnix() + 3600
+	marketId, _ := CreateMarket(cross(cur), "Backed market", alice(), "ugnot", closeAt, false)
+	noFunds()
+	mustFatal(t, "split without coins", func() {
+		Split(cross(cur), marketId, math.I64(1000), alice())
+	})
+}
+
+func TestMergeReturnsCollateral(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	closeAt := nowUnix() + 3600
+	marketId, noId := CreateMarket(cross(cur), "Merge market", alice(), "ugnot", closeAt, false)
+	fund(cur, t, 1_000_000)
+	Split(cross(cur), marketId, math.I64(400_000), alice())
+
+	before := realmBalance()
+	Merge(cross(cur), marketId, math.I64(400_000), alice())
+	after := realmBalance()
+	if before-after != 400_000 {
+		t.Fatalf("collateral out: %d", before-after)
+	}
+	if !shares.BalanceOf(alice(), marketId).IsZero() {
+		t.Fatal("yes balance not burned")
+	}
+	if !shares.BalanceOf(alice(), noId).IsZero() {
+		t.Fatal("no balance not burned")
+	}
+	if !GetMarket(marketId).CollateralLocked.IsZero() {
+		t.Fatal("locked not released")
+	}
+}
+
+func TestResolveAndClaimWithFee(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	closeAt := nowUnix() + 5
+	marketId, noId := CreateMarket(cross(cur), "Claim market", alice(), "ugnot", closeAt, false)
+	SetResolverFeeBps(cross(cur), 250)
+
+	fund(cur, t, 1_000_000)
+	Split(cross(cur), marketId, math.I64(300_000), alice())
+
+	// Move past the close time: five seconds per block.
+	testing.SkipHeights(2)
+	Resolve(cross(cur), marketId, true)
+
+	before := realmBalance()
+	claimed, payout := Claim(cross(cur), marketId, alice())
+	if claimed.String() != "300000" {
+		t.Fatalf("claimed shares: %s", claimed.String())
+	}
+	// 2.5 percent resolver fee.
+	if payout.String() != "292500" {
+		t.Fatalf("payout: %s", payout.String())
+	}
+	after := realmBalance()
+	// The realm pays the winning shares in full: 292500 to the claimer and the
+	// 250 bps resolver fee to the resolver, who is also alice here.
+	if before-after != 300_000 {
+		t.Fatalf("realm paid %d", before-after)
+	}
+	// Losing shares stay with the holder, as in PAMM.sol, and are worth nothing.
+	if shares.BalanceOf(alice(), noId).String() != "300000" {
+		t.Fatalf("losing shares: %s", shares.BalanceOf(alice(), noId).String())
+	}
+}
+
+func TestClaimRejectsLoser(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	closeAt := nowUnix() + 5
+	marketId, _ := CreateMarket(cross(cur), "Loser market", alice(), "ugnot", closeAt, false)
+	fund(cur, t, 1_000_000)
+	Split(cross(cur), marketId, math.I64(100_000), bob())
+	testing.SkipHeights(2)
+	Resolve(cross(cur), marketId, true)
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	// Alice holds nothing at all.
+	mustFatal(t, "claim without shares", func() {
+		Claim(cross(cur), marketId, alice())
+	})
+}
+
+func TestTradingStopsAfterClose(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	closeAt := nowUnix() + 5
+	marketId, _ := CreateMarket(cross(cur), "Closing market", alice(), "ugnot", closeAt, true)
+	fund(cur, t, 1_000_000)
+	Split(cross(cur), marketId, math.I64(100_000), alice())
+	testing.SkipHeights(2)
+	if TradingOpen(marketId) {
+		t.Fatal("trading should be closed")
+	}
+	mustFatal(t, "split after close", func() {
+		Split(cross(cur), marketId, math.I64(100_000), alice())
+	})
+}
+
+func TestResolverFeeCeiling(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustFatal(t, "fee above ceiling", func() {
+		SetResolverFeeBps(cross(cur), 1001)
+	})
+	SetResolverFeeBps(cross(cur), 1000)
+	if ResolverFeeBps(alice()) != 1000 {
+		t.Fatalf("fee: %d", ResolverFeeBps(alice()))
+	}
+}
+
+func TestSplitAndAddLiquidity(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	closeAt := nowUnix() + 3600
+	marketId, _ := CreateMarket(cross(cur), "Liquidity market", alice(), "ugnot", closeAt, false)
+	fund(cur, t, 2_000_000)
+	sharesOut, liquidity := SplitAndAddLiquidity(cross(cur), marketId, math.I64(1_000_000), "30",
+		uint256.Zero(), uint256.Zero(), uint256.Zero(), alice(), 0)
+	if sharesOut.String() != "1000000" {
+		t.Fatalf("shares: %s", sharesOut.String())
+	}
+	if liquidity.IsZero() {
+		t.Fatal("no liquidity minted")
+	}
+	id0, _, _, poolId := PoolKey(marketId, "30")
+	_ = id0
+	if ammPoolSupply(poolId).IsZero() {
+		t.Fatal("pool supply is zero")
+	}
+	if shares.BalanceOf(ammAddrForTest(), id0).IsZero() {
+		t.Fatal("pool holds no inventory")
+	}
+}
+
+// realmBalance reads the collateral the realm holds.
+func realmBalance() int64 {
+	return banker.NewReadonlyBanker().GetCoin(pammAddr(), "ugnot")
+}
+
+func ammPoolSupply(poolId string) *uint256.Uint {
+	return amm.LpSupply(poolId)
+}
+
+func ammAddrForTest() address {
+	return testing.NewCodeRealm("gno.land/r/gauge/amm").Address()
+}

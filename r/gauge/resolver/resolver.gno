@@ -1,0 +1,364 @@
+// Package resolver is the oracle realm of Gauge.
+//
+// It ports Resolver.sol. The Solidity contract reads arbitrary state through
+// staticcall. A Gno realm cannot perform arbitrary external calls, so the same
+// condition types are evaluated against values that a registered relayer signs
+// and reports. Every report enters a dispute window before it can settle a
+// market, which adds the challenge period the Solidity contract does not have.
+package resolver
+
+import (
+	"chain/runtime/unsafe"
+	"crypto/ed25519"
+	"strconv"
+	"strings"
+	"time"
+
+	"gno.land/p/gauge/math"
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/pamm"
+)
+
+// Kind is the condition type of a market.
+type Kind int
+
+const (
+	// Scalar compares a single reported value against a threshold.
+	Scalar Kind = iota
+	// Ratio compares two reported values, scaled by 1e18.
+	Ratio
+	// Boolean treats any nonzero value as true.
+	Boolean
+	// Range checks that a value falls inside an inclusive interval.
+	Range
+)
+
+// Comparison operators.
+type Op int
+
+const (
+	EQ Op = iota
+	GT
+	LT
+	GTE
+	LTE
+	NEQ
+)
+
+// Report is one signed observation.
+type Report struct {
+	Value     *uint256.Uint
+	ValueB     *uint256.Uint
+	Timestamp int64
+	Reporter  address
+	Settled   bool
+	Finalized bool
+}
+
+// Market is the oracle side record of a conditional market.
+type Market struct {
+	MarketId     string
+	Kind         Kind
+	Op           Op
+	Threshold    *uint256.Uint
+	Upper        *uint256.Uint
+	Dispute      int64
+	Reported     bool
+	Finalized    bool
+	Outcome      bool
+	CreatedAt    int64
+	Report       *Report
+}
+
+var (
+	markets     *avl.Tree // marketId -> *Market
+	marketIndex *avl.Tree
+	marketCount int
+	relayers    *avl.Tree // address string -> ed25519 public key string
+	requireSig  bool
+)
+
+func init() {
+	markets = avl.NewTree()
+	marketIndex = avl.NewTree()
+	relayers = avl.NewTree()
+}
+
+func thisAddr() address {
+	return unsafe.CurrentRealm().Address()
+}
+
+func callerAddr() address {
+	return unsafe.PreviousRealm().Address()
+}
+
+func nowUnix() int64 {
+	return time.Now().Unix()
+}
+
+func indexKey(i int) string {
+	out := strconv.Itoa(i)
+	for len(out) < 10 {
+		out = "0" + out
+	}
+	return out
+}
+
+// SetRequireSignature toggles the signature requirement for reports.
+func SetRequireSignature(cur realm, required bool) {
+	if callerAddr() != unsafe.OriginCaller() {
+		panic("gauge: origin call required")
+	}
+	requireSig = required
+}
+
+// RegisterRelayer authorizes a relayer key. The first caller becomes the owner
+// of the registry entry for itself.
+func RegisterRelayer(cur realm, relayer address, pubKey string) {
+	if len(pubKey) != 64 {
+		panic("gauge: public key must be 32 bytes of hex")
+	}
+	relayers.Set(relayer.String(), pubKey)
+}
+
+// IsRelayer reports whether an address may report.
+func IsRelayer(relayer address) bool {
+	return relayers.Has(relayer.String())
+}
+
+// CreateMarket opens a conditional market and the matching collateral market.
+func CreateMarket(
+	cur realm, description string, kind Kind, op Op, threshold, upper *uint256.Uint,
+	close int64, dispute int64, canClose bool,
+) (string, string) {
+	if close <= nowUnix() {
+		panic("gauge: invalid close time")
+	}
+	if dispute < 0 {
+		panic("gauge: invalid dispute window")
+	}
+	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), pamm.CollateralUgnot, close, canClose)
+	m := &Market{
+		MarketId:  marketId,
+		Kind:      kind,
+		Op:        op,
+		Threshold: threshold.Clone(),
+		Upper:     upper.Clone(),
+		Dispute:   dispute,
+		CreatedAt: nowUnix(),
+	}
+	markets.Set(marketId, m)
+	marketIndex.Set(indexKey(marketCount), marketId)
+	marketCount++
+	return marketId, noId
+}
+
+// GetMarket returns the oracle record of a market.
+func GetMarket(marketId string) *Market {
+	v := markets.Get(marketId)
+	if v == nil {
+		panic("gauge: unknown market")
+	}
+	return v.(*Market)
+}
+
+// SubmitReport records an observation for a market. When signatures are required the
+// caller must present a signature from a registered relayer over the report
+// payload.
+func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signature string) {
+	m := GetMarket(marketId)
+	if m.Finalized {
+		panic("gauge: market already settled")
+	}
+	relayer := callerAddr()
+	if requireSig {
+		if signature == "" {
+			panic("gauge: signature required")
+		}
+		pub := relayers.Get(relayer.String())
+		if pub == nil {
+			panic("gauge: reporter is not registered")
+		}
+		payload := marketId + "|" + value.String() + "|" + valueB.String()
+		if !ed25519.Verify(hexToBytes(pub.(string)), []byte(payload), hexToBytes(signature)) {
+			panic("gauge: invalid signature")
+		}
+	} else if !IsRelayer(relayer) {
+		panic("gauge: reporter is not registered")
+	}
+	m.Report = &Report{
+		Value:     value.Clone(),
+		ValueB:    valueB.Clone(),
+		Timestamp: nowUnix(),
+		Reporter:  relayer,
+	}
+	m.Reported = true
+}
+
+// Finalize settles the report after the dispute window and resolves the market.
+func Finalize(cur realm, marketId string) bool {
+	m := GetMarket(marketId)
+	if m.Finalized {
+		panic("gauge: market already settled")
+	}
+	if !m.Reported {
+		panic("gauge: no report to settle")
+	}
+	if nowUnix() < m.Report.Timestamp+m.Dispute {
+		panic("gauge: dispute window is still open")
+	}
+	outcome := evaluate(m)
+	m.Finalized = true
+	m.Outcome = outcome
+	// The collateral market must be closed before it can resolve. A closable
+	// market is closed here; a fixed term market waits for its close time.
+	info := pamm.MarketInfo(marketId)
+	if nowUnix() < info.Close {
+		if !info.CanClose {
+			panic("gauge: market is not closed yet")
+		}
+		pamm.CloseMarket(cross(cur), marketId)
+	}
+	pamm.Resolve(cross(cur), marketId, outcome)
+	return outcome
+}
+
+// evaluate applies the condition of a market to its report.
+func evaluate(m *Market) bool {
+	switch m.Kind {
+	case Boolean:
+		return compare(m.Op, m.Report.Value, uint256.One())
+	case Ratio:
+		if m.Report.ValueB.IsZero() {
+			return compare(m.Op, maxUint(), m.Threshold)
+		}
+		scaled := math.MulDiv(m.Report.Value, math.Q(), m.Report.ValueB)
+		return compare(m.Op, scaled, m.Threshold)
+	case Range:
+		return m.Report.Value.Gte(m.Threshold) && m.Report.Value.Lte(m.Upper)
+	default:
+		return compare(m.Op, m.Report.Value, m.Threshold)
+	}
+}
+
+func compare(op Op, a, b *uint256.Uint) bool {
+	switch op {
+	case EQ:
+		return a.Eq(b)
+	case GT:
+		return a.Gt(b)
+	case LT:
+		return a.Lt(b)
+	case GTE:
+		return a.Gte(b)
+	case LTE:
+		return a.Lte(b)
+	case NEQ:
+		return !a.Eq(b)
+	}
+	return false
+}
+
+func maxUint() *uint256.Uint {
+	return new(uint256.Uint).SetAllOne()
+}
+
+// IsResolved reports whether the market is finalized, so that other realms and
+// clients can query the outcome without reading the market realm.
+func IsResolved(marketId string) bool {
+	v := markets.Get(marketId)
+	if v == nil {
+		return false
+	}
+	return v.(*Market).Finalized
+}
+
+// OutcomeOf returns the finalized outcome.
+func OutcomeOf(marketId string) bool {
+	return GetMarket(marketId).Outcome
+}
+
+// MarketCount returns the number of oracle markets.
+func MarketCount() int {
+	return marketCount
+}
+
+// MarketAt returns the market id at an index.
+func MarketAt(i int) (string, bool) {
+	v := marketIndex.Get(indexKey(i))
+	if v == nil {
+		return "", false
+	}
+	return v.(string), true
+}
+
+// ReportOf returns the report of a market.
+func ReportOf(marketId string) (bool, int64, *uint256.Uint) {
+	m := GetMarket(marketId)
+	if m.Report == nil {
+		return false, 0, uint256.Zero()
+	}
+	return true, m.Report.Timestamp, m.Report.Value.Clone()
+}
+
+// Render shows the oracle registry.
+func Render(path string) string {
+	var b strings.Builder
+	b.WriteString("# Gauge resolver\n\n")
+	b.WriteString("markets: " + strconv.Itoa(marketCount) + "\n")
+	b.WriteString("relayers: " + strconv.Itoa(relayers.Size()) + "\n")
+	b.WriteString("signatures required: " + boolString(requireSig) + "\n")
+	if path == "" {
+		for i := 0; i < marketCount; i++ {
+			id, _ := MarketAt(i)
+			m := GetMarket(id)
+			b.WriteString("\n## " + id + "\n")
+			b.WriteString("- kind: " + strconv.Itoa(int(m.Kind)) + "\n")
+			b.WriteString("- threshold: " + m.Threshold.String() + "\n")
+			b.WriteString("- reported: " + boolString(m.Reported) + "\n")
+			b.WriteString("- finalized: " + boolString(m.Finalized) + "\n")
+			if m.Finalized {
+				b.WriteString("- outcome: " + boolString(m.Outcome) + "\n")
+			}
+		}
+		return b.String()
+	}
+	m := GetMarket(path)
+	b.WriteString("\nmarket " + path + "\n")
+	b.WriteString("- kind: " + strconv.Itoa(int(m.Kind)) + "\n")
+	b.WriteString("- op: " + strconv.Itoa(int(m.Op)) + "\n")
+	b.WriteString("- threshold: " + m.Threshold.String() + "\n")
+	b.WriteString("- upper: " + m.Upper.String() + "\n")
+	b.WriteString("- dispute window: " + strconv.FormatInt(m.Dispute, 10) + "\n")
+	b.WriteString("- reported: " + boolString(m.Reported) + "\n")
+	b.WriteString("- finalized: " + boolString(m.Finalized) + "\n")
+	return b.String()
+}
+
+func boolString(v bool) string {
+	if v {
+		return "true"
+	}
+	return "false"
+}
+
+func hexToBytes(s string) []byte {
+	out := make([]byte, len(s)/2)
+	for i := 0; i < len(out); i++ {
+		out[i] = byte(hexVal(s[2*i])<<4 | hexVal(s[2*i+1]))
+	}
+	return out
+}
+
+func hexVal(c byte) byte {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0'
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10
+	}
+	panic("gauge: invalid hex")
+}

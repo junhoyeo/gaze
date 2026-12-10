@@ -1,0 +1,133 @@
+package shares
+
+import (
+	"testing"
+
+	"gno.land/p/gauge/math"
+	"gno.land/p/onbloc/uint256/v0"
+)
+
+func alice() address {
+	return address("g1alice0000000000000000000000000000000000")
+}
+
+func bob() address {
+	return address("g1bob000000000000000000000000000000000000")
+}
+
+func mintAsPamm(cur realm, to address, id string, amount int64) {
+	// The test package is the ledger realm, so the realm path check can only be
+	// satisfied by impersonating a minter realm.
+	testing.SetRealm(testing.NewCodeRealm(PammPath))
+	Mint(cross(cur), to, id, math.I64(amount))
+}
+
+func TestMintRequiresMinterRealm(cur realm, t *testing.T) {
+	id := "mint-guard"
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginCaller(alice())
+	if exc := revive(func() { Mint(cross(cur), alice(), id, math.I64(1)) }); exc == nil {
+		t.Fatal("a user realm must not mint")
+	}
+	testing.SetRealm(testing.NewCodeRealm(PammPath))
+	Mint(cross(cur), alice(), id, math.I64(10))
+	if BalanceOf(alice(), id).String() != "10" {
+		t.Fatalf("balance: %s", BalanceOf(alice(), id).String())
+	}
+	if TotalSupply(id).String() != "10" {
+		t.Fatalf("supply: %s", TotalSupply(id).String())
+	}
+}
+
+func TestBurnRequiresMinterRealm(cur realm, t *testing.T) {
+	id := "burn-guard"
+	testing.SetRealm(testing.NewCodeRealm(PammPath))
+	Mint(cross(cur), alice(), id, math.I64(10))
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	if exc := revive(func() { Burn(cross(cur), alice(), id, math.I64(10)) }); exc == nil {
+		t.Fatal("a user realm must not burn")
+	}
+	testing.SetRealm(testing.NewCodeRealm(PammPath))
+	Burn(cross(cur), alice(), id, math.I64(4))
+	if BalanceOf(alice(), id).String() != "6" {
+		t.Fatalf("balance after burn: %s", BalanceOf(alice(), id).String())
+	}
+}
+
+func TestUserTransfersOwnShares(cur realm, t *testing.T) {
+	id := "user-transfer"
+	testing.SetRealm(testing.NewCodeRealm(PammPath))
+	Mint(cross(cur), alice(), id, math.I64(100))
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	Transfer(cross(cur), bob(), id, math.I64(40))
+	if BalanceOf(bob(), id).String() != "40" {
+		t.Fatalf("bob: %s", BalanceOf(bob(), id).String())
+	}
+	if BalanceOf(alice(), id).String() != "60" {
+		t.Fatalf("alice: %s", BalanceOf(alice(), id).String())
+	}
+}
+
+func TestOperatorAndAllowance(cur realm, t *testing.T) {
+	id := "operator"
+	testing.SetRealm(testing.NewCodeRealm(PammPath))
+	Mint(cross(cur), alice(), id, math.I64(100))
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	SetOperator(cross(cur), bob(), true)
+	if !IsOperator(alice(), bob()) {
+		t.Fatal("operator not recorded")
+	}
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	TransferFrom(cross(cur), alice(), bob(), id, math.I64(25))
+	if BalanceOf(bob(), id).String() != "25" {
+		t.Fatalf("bob: %s", BalanceOf(bob(), id).String())
+	}
+
+	// An allowance without an operator must be spent down.
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	SetOperator(cross(cur), bob(), false)
+	Approve(cross(cur), bob(), id, math.I64(10))
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	TransferFrom(cross(cur), alice(), bob(), id, math.I64(10))
+	if Allowance(alice(), bob(), id).String() != "0" {
+		t.Fatalf("allowance: %s", Allowance(alice(), bob(), id).String())
+	}
+	if exc := revive(func() {
+		TransferFrom(cross(cur), alice(), bob(), id, math.I64(1))
+	}); exc == nil {
+		t.Fatal("spending beyond allowance must abort")
+	}
+}
+
+func TestMoveRequiresMinter(cur realm, t *testing.T) {
+	id := "move-guard"
+	testing.SetRealm(testing.NewCodeRealm(PammPath))
+	Mint(cross(cur), alice(), id, math.I64(10))
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	if exc := revive(func() { Move(cross(cur), alice(), bob(), id, math.I64(10)) }); exc == nil {
+		t.Fatal("a user realm must not move custody")
+	}
+	testing.SetRealm(testing.NewCodeRealm(RouterPath))
+	Move(cross(cur), alice(), bob(), id, math.I64(10))
+	if BalanceOf(bob(), id).String() != "10" {
+		t.Fatalf("bob: %s", BalanceOf(bob(), id).String())
+	}
+}
+
+func TestRenderShowsSupply(cur realm, t *testing.T) {
+	id := "render-id"
+	testing.SetRealm(testing.NewCodeRealm(PammPath))
+	Mint(cross(cur), alice(), id, math.I64(7))
+	out := Render("")
+	if out == "" {
+		t.Fatal("empty render")
+	}
+	if Render("total/"+id) != "7\n" {
+		t.Fatalf("total render: %s", Render("total/"+id))
+	}
+	if !uint256.Zero().IsZero() {
+		t.Fatal("unreachable")
+	}
+}

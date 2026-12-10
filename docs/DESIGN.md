@@ -1,0 +1,99 @@
+# Design
+
+Gauge keeps two economic primitives and one market making layer.
+
+1. A collateralized market emits one YES share and one NO share per unit of
+   collateral. The pair is always redeemable for the collateral, so share supply
+   is fully backed at every moment.
+2. A parimutuel market pools collateral and pays the winning side pro rata. When
+   one side is empty at resolution the pool refunds at par.
+3. A vault and an AMM make those shares tradable before resolution, and a solver
+   divides a sell order between the two venues so that the seller keeps the
+   better execution.
+
+## Realms and packages
+
+`p/gauge/math` and `p/gauge/ledger` are pure libraries. Every other `p/` package
+holds stateless logic that a realm stores and calls. `r/gauge/shares` owns the
+share ledger. `r/gauge/amm` owns pools and pool inventory. `r/gauge/pamm` owns
+collateral and market lifecycle. `r/gauge/pm` owns parimutuel pots.
+`r/gauge/router` owns vaults, positions, and the budget. `r/gauge/resolver` and
+`r/gauge/gaspm` own oracle and metric state.
+
+The dependency direction is acyclic:
+
+```
+shares <- amm <- pamm <- router
+                 pamm <- resolver
+                 pamm <- gaspm
+pm -> shares
+```
+
+`pamm` calls `amm` to swap and add liquidity. `amm` never calls `pamm`, and it
+learns about market state through `SyncMarket` calls that `pamm` makes when a
+market closes or resolves. This is the substitute for the EVM hook callback and
+it keeps the realm graph acyclic, which Gno requires.
+
+## Invariants
+
+The protocol maintains the following invariants. The tests assert them directly
+where a single call can observe them.
+
+1. Collateral backing. For every unresolved market, the sum of locked collateral
+   never exceeds the collateral the market realm accounts for. A mint is rejected
+   before any share is created if the reserve cannot cover it.
+2. Share conservation. A transferred balance moves between two accounts without
+   changing total supply. Only the four market realms may mint or burn.
+3. Pair redemption. A merge burns equal amounts of YES and NO and returns exactly
+   that amount of collateral, so a holder can always exit at par.
+4. Pot conservation. In a parimutuel market the pot equals the sum of open
+   positions until resolution, and the resolver fee is taken from the pot before
+   the payout per share is computed.
+5. Pool constant product. A swap never decreases the product of the reserves,
+   because the fee is retained in the pool.
+6. Vault inventory. The vault inventory of each side equals the sum of the
+   position shares of that side, which is what `invariantOk` checks after every
+   deposit, withdrawal, fill, and mint.
+7. Envelope accounting. A multicast can never spend more collateral than the
+   message carried, and the unused remainder returns to the caller.
+
+## Pricing
+
+The AMM holds a pool of YES and NO shares. Because one of each redeems for one
+unit of collateral, the probability of YES is the NO reserve share of the pool:
+`P(YES) = r_no / (r_yes + r_no)`. Every price in the system is derived from that
+quantity, including the vault spread, the time weighted price, and the price
+impact limit.
+
+The vault quotes the same probability with a spread of 100 to 500 basis points
+that widens as the pool moves away from even odds. Time weighted prices come from
+the cumulative price accumulator of the pool, sampled at two checkpoints that are
+at least thirty minutes apart.
+
+## Fee policy
+
+The fee is the sum of a base fee and up to four components, capped by a ceiling.
+
+1. Bootstrap: a launch fee that decays from the maximum to the minimum over a
+   configured window along a linear, cubic, square root, or ease in curve.
+2. Skew: a penalty that grows as the pool probability moves away from even odds,
+   along a linear, quadratic, cubic, or quartic curve.
+3. Asymmetric: a linear imbalance component that scales with the same deviation.
+4. Volatility: a penalty that applies when recent probability samples disagree.
+
+Inside the close window the policy switches to one of four modes: halt, a fixed
+fee, the minimum fee, or the normal dynamic fee.
+
+## Trust boundaries
+
+The realms that may mint shares are a compile time list. A user realm may only
+act on its own position, while a deployment realm may act for a position it
+services, and the pool realm checks which case applies before it moves shares.
+The resolver accepts reports only from registered keys, and a report cannot settle
+a market until its dispute window has passed.
+
+## Reading the code
+
+Start with `r/gauge/pamm` for the market lifecycle, then read `r/gauge/amm` for
+the pool, then `r/gauge/router` for the market making layer. `docs/PORTING.md`
+records how each piece maps to the Solidity original and which behaviors changed.

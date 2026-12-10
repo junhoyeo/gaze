@@ -1,0 +1,172 @@
+package pamm
+
+import (
+	"chain"
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/gauge/math"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/shares"
+)
+
+// Split locks collateral and mints a YES and a NO share per unit.
+func Split(cur realm, marketId string, collateralIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	if to == (address("")) {
+		panic("gauge: invalid receiver")
+	}
+	m := GetMarket(marketId)
+	if m.Resolved || nowUnix() >= m.Close {
+		panic("gauge: market closed")
+	}
+	if collateralIn.IsZero() {
+		panic("gauge: amount is zero")
+	}
+	requireBacked(cur, m.Collateral, collateralIn)
+
+	m.CollateralLocked = math.Add(m.CollateralLocked, collateralIn)
+	shares.Mint(cross(cur), to, m.Id, collateralIn)
+	shares.Mint(cross(cur), to, m.NoId, collateralIn)
+	recordUser(to, m.Id)
+	chain.Emit("Split", "to", to.String(), "marketId", marketId,
+		"shares", collateralIn.String(), "used", collateralIn.String())
+	return collateralIn.Clone(), collateralIn.Clone()
+}
+
+// splitToSelf is the internal variant that mints to the realm, used by the buy
+// helpers so that the swap leg can immediately spend the NO shares.
+func splitToSelf(cur realm, m *Market, collateralIn *uint256.Uint) *uint256.Uint {
+	if m.Resolved || nowUnix() >= m.Close {
+		panic("gauge: market closed")
+	}
+	if collateralIn.IsZero() {
+		panic("gauge: amount is zero")
+	}
+	requireBacked(cur, m.Collateral, collateralIn)
+	m.CollateralLocked = math.Add(m.CollateralLocked, collateralIn)
+	shares.Mint(cross(cur), thisAddr(), m.Id, collateralIn)
+	shares.Mint(cross(cur), thisAddr(), m.NoId, collateralIn)
+	return collateralIn.Clone()
+}
+
+// Merge burns a YES and a NO pair and returns the collateral.
+func Merge(cur realm, marketId string, sharesIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	if sharesIn.IsZero() {
+		panic("gauge: amount is zero")
+	}
+	if to == (address("")) {
+		panic("gauge: invalid receiver")
+	}
+	m := GetMarket(marketId)
+	if m.Resolved {
+		panic("gauge: market closed")
+	}
+	caller := callerAddr()
+	yesBal := shares.BalanceOf(caller, m.Id)
+	noBal := shares.BalanceOf(caller, m.NoId)
+
+	merged := sharesIn.Clone()
+	if yesBal.Lt(merged) {
+		merged = yesBal
+	}
+	if noBal.Lt(merged) {
+		merged = noBal
+	}
+	if merged.IsZero() {
+		panic("gauge: amount is zero")
+	}
+
+	shares.Burn(cross(cur), caller, m.Id, merged)
+	shares.Burn(cross(cur), caller, m.NoId, merged)
+	m.CollateralLocked = math.Sub(m.CollateralLocked, merged)
+	sendCoins(cur, to, m.Collateral, merged)
+	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
+		"merged", merged.String(), "collateralOut", merged.String())
+	return merged, merged.Clone()
+}
+
+// Claim burns winning shares and pays the collateral minus the resolver fee.
+func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint) {
+	if to == (address("")) {
+		panic("gauge: invalid receiver")
+	}
+	m := GetMarket(marketId)
+	if !m.Resolved {
+		panic("gauge: market not resolved")
+	}
+	sharesOut, payout := claimCore(cur, m, to)
+	if sharesOut.IsZero() {
+		panic("gauge: amount is zero")
+	}
+	return sharesOut, payout
+}
+
+// ClaimMany claims from several markets and skips those without winnings.
+func ClaimMany(cur realm, marketIds []string, to address) *uint256.Uint {
+	if to == (address("")) {
+		panic("gauge: invalid receiver")
+	}
+	total := uint256.Zero()
+	for _, marketId := range marketIds {
+		if !markets.Has(marketId) {
+			continue
+		}
+		m := GetMarket(marketId)
+		if !m.Resolved {
+			continue
+		}
+		_, payout := claimCore(cur, m, to)
+		total = math.Add(total, payout)
+	}
+	if total.IsZero() {
+		panic("gauge: amount is zero")
+	}
+	return total
+}
+
+// claimCore pays the caller winning shares. It returns zero amounts when the
+// caller holds none.
+func claimCore(cur realm, m *Market, to address) (*uint256.Uint, *uint256.Uint) {
+	caller := callerAddr()
+	winId := m.NoId
+	if m.Outcome {
+		winId = m.Id
+	}
+	userShares := shares.BalanceOf(caller, winId)
+	if userShares.IsZero() {
+		return uint256.Zero(), uint256.Zero()
+	}
+	gross := userShares.Clone()
+	payout, fee := ApplyFeeBps(gross, ResolverFeeBps(m.Resolver))
+
+	shares.Burn(cross(cur), caller, winId, userShares)
+	m.CollateralLocked = math.Sub(m.CollateralLocked, gross)
+	if !fee.IsZero() {
+		sendCoins(cur, m.Resolver, m.Collateral, fee)
+	}
+	sendCoins(cur, to, m.Collateral, payout)
+	chain.Emit("Claimed", "to", to.String(), "marketId", m.Id,
+		"shares", userShares.String(), "payout", payout.String())
+	return userShares, payout
+}
+
+// recordUser indexes markets by holder so that the render path can list them
+// without scanning every market.
+func recordUser(user address, marketId string) {
+	if userMarkets == nil {
+		userMarkets = avl.NewTree()
+	}
+	userMarkets.Set(user.String()+"/"+marketId, true)
+}
+
+// UserMarkets returns up to limit market ids in which the user has a position.
+func UserMarkets(user address, limit int) []string {
+	if userMarkets == nil {
+		return nil
+	}
+	prefix := user.String() + "/"
+	out := []string{}
+	userMarkets.Iterate(prefix, prefix+"\xff", func(key string, value any) bool {
+		out = append(out, key[len(prefix):])
+		return len(out) >= limit
+	})
+	return out
+}

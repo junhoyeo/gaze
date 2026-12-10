@@ -1,0 +1,196 @@
+# Porting notes
+
+This document records how the Solidity contracts map onto Gno, which behaviors
+are reproduced exactly, which are adapted, and which are omitted. It is written
+for a reviewer who knows the upstream repository.
+
+## Upstream inventory
+
+The upstream `z-fi/pm` repository contains nine contracts under `src/` with 15,732
+lines of Solidity, an AMM dependency at `lib/ZAMM`, and about 70 test files under
+`test/`. The tests are the specification for this port, and the following table
+records where each area landed.
+
+| Foundry test area | Gno test location |
+| --- | --- |
+| `PAMM.t.sol` lifecycle, split, merge, claim, fees | `r/gauge/pamm/pamm_test.gno`, `r/gauge/pamm/ammops_test.gno` |
+| `PM.t.sol` parimutuel, refund mode, early close | `r/gauge/pm/pm_test.gno` |
+| `PMFeeHook.t.sol`, `PMFeeHookReentrancy.t.sol` | `p/gauge/feehook/feehook_test.gno`, `p/gauge/amm/pool_test.gno` |
+| `CalcSwapAmountFuzz.t.sol` nineteen property and guard tests | `p/gauge/router/mergemath_test.gno` |
+| `PMHookRouterSellPath.t.sol`, `VaultShareAccountingInvariants.t.sol` | `r/gauge/router/router_test.gno` |
+| `PMHookRouterSpotTWAPConsistency.t.sol`, `PMHookRouterMulticallETH.t.sol` | `r/gauge/router/router_test.gno` |
+| `Resolver.t.sol` | `r/gauge/resolver/resolver_test.gno` |
+| `GasPM.t.sol` | `r/gauge/gaspm/gaspm_test.gno` |
+| `BugFixVerification.t.sol` | Covered by the fee cap, close window, refund, and overflow guard cases |
+| ERC6909 behavior of `PAMM.sol` and `PM.sol` | `p/gauge/ledger/ledger_test.gno` |
+
+## Arithmetic
+
+Solidity 0.8 reverts on overflow. Gno integers are 64 bit and wrap. Every amount
+in the port is therefore a `uint256.Uint` from
+`gno.land/p/onbloc/uint256/v0`, and the helpers in `p/gauge/math` perform
+checked addition, subtraction, and multiplication that panic where Solidity
+reverts.
+
+Two deliberate exceptions exist, both taken from the source.
+
+1. `CalcSwapAmountForMerge` has seven overflow guards. Each guard returns zero
+   in the source, and each returns zero here. The ported property suite verifies
+   that no input reverts and that the result never exceeds the shares supplied.
+2. The volatility fee uses an algebraic variance that can wrap in an unchecked
+   block in the source. The port clamps the variance at zero before the square
+   root, which gives the same fee for every input that does not wrap.
+
+`math.Sqrt` implements Newton iteration with an initial guess of
+`2^ceil(bitLen/2)`, which is always at or above the true root. The first
+version of this port used `bitLen/2` and silently returned the initial guess for
+values just below a power of four. The unit tests for the pool and the merge
+solver caught it, and the corrected version is what remains.
+
+## Storage
+
+Solidity mappings become `avl.Tree` instances. Keys are encoded as strings with
+fixed separators so that range iteration is possible. The composite keys are:
+
+- share balances: `id/owner`
+- share supply: `id`
+- operators: `owner/operator`
+- allowances: `owner/operator/id`
+- vault positions: `marketId/user`
+- market index: zero padded creation index
+
+Market ids remain keccak256 hashes, encoded as hex. `GetMarketId` and `GetNoId`
+produce the same values as the Solidity helpers, because `crypto/keccak256` in
+Gno computes the EVM variant of the hash.
+
+## Realm boundaries
+
+A Gno realm cannot reach into another realm's storage, so three pieces that live
+inside the Solidity contracts were split out.
+
+1. The ERC6909 ledger that `PAMM` inherits and that `ZAMM` deposits into becomes
+   `r/gauge/shares`. The market realm, the pool realm, the parimutuel realm, the
+   router, and the metric factory are the only realms allowed to mint or burn,
+   and the list is a compile time constant.
+2. Pool inventory lives with `r/gauge/amm`, because the pool realm must hold the
+   shares it quotes against.
+3. Collateral custody stays with `r/gauge/pamm`, which tracks a reserve per
+   denom. A mint is accepted only when the reserve covers every unresolved
+   obligation plus the new one. Payouts decrement the reserve, and the reserve
+   must also cover the transfer, so a payout cannot leave the realm short.
+   Trusted deployment realms credit the reserve with `Credit` after they send
+   coins, and users credit it with `Deposit` in the same message that carries
+   their coins.
+
+Each entry point takes the acting account explicitly where an operation is
+serviced on behalf of a holder, because `PreviousRealm` identifies the calling
+realm rather than the user. `r/gauge/amm` therefore takes a payer address and
+checks that a user realm may only act for itself while a deployment realm may
+act for a position it services.
+
+## The hook
+
+`PMFeeHook.sol` is an `IZAMMHook` that ZAMM calls before and after every swap. It
+uses EIP-1153 transient storage for a reentrancy guard, for reserve caching, and
+for the meta and flag caches.
+
+Gno realms cannot call back into each other, and transient storage has no
+equivalent that matters here, so the policy is a value:
+
+- `p/gauge/feehook` holds the configuration, the close window logic, the four
+  decay curves, the four skew curves, the asymmetric fee, the volatility fee, and
+  the pipeline that combines them.
+- `r/gauge/amm` stores a `Hook` record with the policy, the market id, the open
+  time, the market state, and the volatility history.
+- `r/gauge/pamm` pushes close and resolution changes into the pool with
+  `amm.SyncMarket`.
+
+The reentrancy guard disappears because a Gno realm call cannot reenter the same
+message. The price impact limit is enforced by the router before it executes an
+AMM leg, which matches the effect of the post hook reverting the trade.
+
+## Routers
+
+`PMHookRouter.sol` and `MasterRouter.sol` use `msg.value` accumulation and
+transient guards to support several operations in one transaction. Gno has no
+calldata, so the same capability is expressed as a typed operation list in
+`router.Multicall`.
+
+- The collateral envelope is the origin send of the message.
+- Every buy draws from the envelope and the router credits the market realm
+  before it mints.
+- The unused remainder of the envelope is refunded to the caller.
+- An operation that would exceed the envelope aborts the transaction, which is
+  the overflow guard of the Solidity implementation.
+
+The vault uses the same accumulator and reward debt accounting as the source:
+`accYesCollateralPerShare` and `accNoCollateralPerShare` grow with each fill, and
+a position settles against its stored debt. Vault shares are one to one with the
+deposited shares, and the invariant that vault inventory equals the sum of
+position shares is checked by `invariantOk`.
+
+Three routing paths exist, in the same order as the source.
+
+1. The vault fills from its inventory of the bought side at the time weighted
+   price plus half the spread. LPs earn the collateral through the accumulator.
+2. The AMM fills the remainder through the market realm buy helper, which splits
+   collateral and swaps the opposite leg.
+3. The mint path splits collateral, delivers the wanted side to the buyer, and
+   deposits the opposite side into the vault on the buyer's behalf.
+
+The sell path uses the quadratic solver for the AMM leg, merges the balanced
+pair, and returns the leftovers. When the pool has no inventory the router fills
+from the vault inventory of the opposite side at the spread price, paid from the
+rebalance budget. Without both, the sale aborts, because a market with no
+counterparty cannot pay a seller.
+
+## Oracle
+
+`Resolver.sol` reads arbitrary state with `staticcall` and supports scalar,
+ratio, boolean, and balance conditions. The port keeps the condition types and
+the comparison operators, and changes the input.
+
+- A relayer registers an ed25519 key.
+- A report carries the value, the optional second value for a ratio, and a
+  signature when signatures are required.
+- A report enters a dispute window of the market's choosing. `Finalize` refuses
+  before the window closes.
+- Finalization closes a closable market and then resolves it through the market
+  realm.
+- `IsResolved` and `OutcomeOf` let other realms and clients query the result
+  without reading the market realm.
+
+## Metric markets
+
+`GasPM.sol` builds markets on `block.basefee` and exposes averages, extremes, and
+spreads over a window. Gno does not expose a base fee, so the factory keeps a
+ring buffer of 32 reporter fed observations and computes the same statistics.
+Market kinds are `GTE`, `LTE`, `RangeMarket`, `SpreadMarket`, and
+`AverageMarket`. Ownership, the creation reward with its cooldown, public
+creation, withdrawal, and batch creation are preserved. The batch entry point
+replaces the `multicall` of the Solidity factory.
+
+## Behaviors that are not reproduced
+
+1. ERC20 collateral. `PAMM.sol` accepts any ERC20 through `transferFrom`. The
+   port accepts native denoms and realm issued denoms. A GRC20 adapter would
+   require the token realm to expose a transfer entry point that this repository
+   does not own.
+2. Permit and permitDAI. EIP-2612 and DAI style permits have no Gno equivalent.
+   The share ledger keeps `Approve` and `SetOperator`, and a user authorizes a
+   realm once.
+3. The WSTETH and ZSTETH hooks of `PM.sol`. Parimutuel markets hold `ugnot` and
+   do not wrap it.
+4. The Foundry fuzzers. Gno has no native fuzzer, so the property tests drive a
+   deterministic generator over hundreds of iterations per property. The
+   properties and the input ranges match the Solidity suite.
+5. The gas snapshot. Gas is not comparable between the two virtual machines, and
+   the repository does not publish one.
+
+## Test notes
+
+`gno test` keeps realm storage between test functions in one package while it
+resets bank balances. Every test therefore clears the market registry of its own
+package first and funds its own coins in the same function. The negative tests
+use the test builtin `revive`, because a panic that crosses a realm boundary is
+transaction fatal and cannot be caught by `defer` and `recover`.

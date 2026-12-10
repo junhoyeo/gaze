@@ -1,0 +1,2 @@
+module = "gno.land/r/gauge/router"
+gno = "0.9"

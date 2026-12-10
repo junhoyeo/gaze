@@ -1,0 +1,161 @@
+// Package shares is the ERC-6909 style multi token contract of Gauge.
+//
+// PAMM.sol, PM.sol, and ZAMM all keep their share balances inside the ERC6909
+// implementation that PAMM inherits. Gno realms cannot share internal storage,
+// so that token contract becomes its own realm. Markets mint and burn through
+// this realm, the AMM holds pool inventory here, and users transfer positions
+// between themselves here.
+package shares
+
+import (
+	"strings"
+
+	"chain/runtime/unsafe"
+	"gno.land/p/gauge/ledger"
+	"gno.land/p/onbloc/uint256/v0"
+)
+
+// Realm paths that may mint and burn shares. Every path in this list is part of
+// the deployment, and no user supplied value can extend it.
+const (
+	PammPath   = "gno.land/r/gauge/pamm"
+	AmmPath    = "gno.land/r/gauge/amm"
+	PmPath     = "gno.land/r/gauge/pm"
+	RouterPath = "gno.land/r/gauge/router"
+	GaspPath   = "gno.land/r/gauge/gaspm"
+)
+
+var led *ledger.Ledger
+
+func init() {
+	led = ledger.NewLedger()
+}
+
+func isMinter(path string) bool {
+	switch path {
+	case PammPath, AmmPath, PmPath, RouterPath, GaspPath:
+		return true
+	}
+	return false
+}
+
+func requireMinter() {
+	prev := unsafe.PreviousRealm().PkgPath()
+	if !isMinter(prev) {
+		panic("gauge: caller may not mint or burn shares")
+	}
+}
+
+// BalanceOf returns the balance of owner for id.
+func BalanceOf(owner address, id string) *uint256.Uint {
+	return led.BalanceOf(owner, id)
+}
+
+// TotalSupply returns the outstanding supply of id.
+func TotalSupply(id string) *uint256.Uint {
+	return led.TotalSupply(id)
+}
+
+// IsOperator reports whether operator may move owner shares.
+func IsOperator(owner, operator address) bool {
+	return led.IsOperator(owner, operator)
+}
+
+// Allowance returns the approved amount of spender for owner and id.
+func Allowance(owner, spender address, id string) *uint256.Uint {
+	return led.Allowance(owner, spender, id)
+}
+
+// Transfer moves shares from the caller to receiver.
+func Transfer(cur realm, receiver address, id string, amount *uint256.Uint) {
+	caller := unsafe.PreviousRealm().Address()
+	if caller == receiver {
+		return
+	}
+	led.Transfer(caller, receiver, id, amount)
+}
+
+// TransferFrom moves shares on behalf of sender after an operator or allowance
+// check.
+func TransferFrom(cur realm, sender, receiver address, id string, amount *uint256.Uint) {
+	caller := unsafe.PreviousRealm().Address()
+	led.TransferFrom(caller, sender, receiver, id, amount)
+}
+
+// Approve sets the spender allowance for id.
+func Approve(cur realm, spender address, id string, amount *uint256.Uint) {
+	owner := unsafe.PreviousRealm().Address()
+	led.Approve(owner, spender, id, amount)
+}
+
+// SetOperator authorizes or revokes an operator.
+func SetOperator(cur realm, operator address, approved bool) {
+	owner := unsafe.PreviousRealm().Address()
+	led.SetOperator(owner, operator, approved)
+}
+
+// Mint creates shares. Only market and pool realms may call it.
+func Mint(cur realm, to address, id string, amount *uint256.Uint) {
+	requireMinter()
+	led.Mint(to, id, amount)
+}
+
+// Burn destroys shares. Only market and pool realms may call it.
+func Burn(cur realm, from address, id string, amount *uint256.Uint) {
+	requireMinter()
+	led.Burn(from, id, amount)
+}
+
+// Move is the internal transfer used between realms that hold custody. It skips
+// the allowance check because both endpoints are realm accounts of the
+// deployment.
+func Move(cur realm, from, to address, id string, amount *uint256.Uint) {
+	requireMinter()
+	if from == to {
+		return
+	}
+	led.Transfer(from, to, id, amount)
+}
+
+// SupplyCount returns the number of token ids with supply.
+func SupplyCount() int {
+	return led.SupplyCount()
+}
+
+// Render shows the ledger summary or a single balance.
+func Render(path string) string {
+	if path == "" {
+		var b strings.Builder
+		b.WriteString("# Gauge share ledger\n\n")
+		b.WriteString("ids with supply: " + itoa(led.SupplyCount()) + "\n")
+		ids := led.Ids(25)
+		for _, id := range ids {
+			b.WriteString("- " + id + ": " + led.TotalSupply(id).String() + "\n")
+		}
+		return b.String()
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) == 2 && parts[0] == "total" {
+		return led.TotalSupply(parts[1]).String() + "\n"
+	}
+	return "unknown path\n"
+}
+
+func itoa(v int) string {
+	if v == 0 {
+		return "0"
+	}
+	digits := ""
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	for v > 0 {
+		digits = string(rune('0'+v%10)) + digits
+		v /= 10
+	}
+	if neg {
+		return "-" + digits
+	}
+	return digits
+}
