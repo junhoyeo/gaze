@@ -383,3 +383,27 @@ func itoa(v int) string {
 	}
 	return out
 }
+
+// MaxPriceImpactBps returns the price impact ceiling of a pool policy, or zero
+// when the pool has no limit.
+func MaxPriceImpactBps(poolId string) int64 {
+	p := GetPool(poolId)
+	if !p.Hook.Active {
+		return 0
+	}
+	return p.Hook.Config.MaxPriceImpactBps
+}
+
+// PriceImpactOf returns the probability change a swap would cause, in basis
+// points.
+func PriceImpactOf(poolId string, amountIn *uint256.Uint, zeroForOne bool, now int64) int64 {
+	p := GetPool(poolId)
+	fee := int64(0)
+	if p.Hook.Active {
+		fee = p.CurrentFeeBps(now)
+		if fee > math.BPS {
+			return math.BPS
+		}
+	}
+	return p.PriceImpactBps(amountIn, zeroForOne, fee)
+}

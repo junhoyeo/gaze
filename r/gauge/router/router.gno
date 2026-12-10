@@ -609,6 +609,16 @@ func Buy(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *ui
 			zeroForOne0 = !yesIsId0
 		}
 		ammQuote = quoteAmmBuy(marketId, poolId0, remaining, buyYes, zeroForOne0)
+		// The price impact ceiling of the pool policy protects the time weighted
+		// price that the vault quotes against, so an oversized AMM leg falls back
+		// to the mint path.
+		limit := amm.MaxPriceImpactBps(poolId0)
+		if limit != 0 {
+			impact := amm.PriceImpactOf(poolId0, remaining, zeroForOne0, nowUnix())
+			if impact > limit {
+				ammQuote = zero()
+			}
+		}
 	}
 	if ammQuote.IsZero() || ammQuote.Lte(remaining) {
 		// The pool cannot beat the mint, so the remainder is minted instead.

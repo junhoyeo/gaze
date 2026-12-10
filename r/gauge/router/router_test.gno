@@ -344,3 +344,28 @@ func TestMulticallUnknownOp(cur realm, t *testing.T) {
 		Multicall(cross(cur), []Op{{Kind: "teleport", Amount: math.I64(1)}}, bob())
 	})
 }
+
+func TestBuyRespectsPriceImpactLimit(cur realm, t *testing.T) {
+	resetRealm()
+	// A thin pool makes a large order exceed the 1200 bps impact ceiling of the
+	// default policy, so the order must take the mint path instead of the AMM.
+	marketId := bootstrap(cur, t, "Impact limit market", 200_000)
+	poolId, _ := poolFor(marketId)
+	limit := amm.MaxPriceImpactBps(poolId)
+	if limit == 0 {
+		t.Fatal("bootstrap should register a price impact limit")
+	}
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundRouter(400_000)
+	impact := amm.PriceImpactOf(poolId, math.I64(400_000), true, nowUnix())
+	if impact <= limit {
+		t.Fatalf("test needs an oversized order: impact %d limit %d", impact, limit)
+	}
+	out, source := Buy(cross(cur), marketId, true, math.I64(400_000), uint256.Zero(), bob())
+	if out.IsZero() {
+		t.Fatal("no shares delivered")
+	}
+	if source == "amm" {
+		t.Fatal("an oversized order was routed to the AMM")
+	}
+}
