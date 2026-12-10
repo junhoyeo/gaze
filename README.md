@@ -112,9 +112,18 @@ workspace, so `gno test ./...` resolves `gno.land/p/gauge/...` and
 the local `GNOROOT` checkout.
 
 To explore the realms locally, build `gnodev` from the same checkout and run it
-from the repository root. The realms render their state at `/r/gauge/pamm`,
-`/r/gauge/pm`, `/r/gauge/amm`, `/r/gauge/router`, `/r/gauge/resolver`, and
-`/r/gauge/gaspm`.
+from the repository root:
+
+```
+cd contribs/gnodev && go build -o gnodev .
+cd /path/to/gauge && gnodev local .
+```
+
+The realms render their state at `/r/gauge/shares`, `/r/gauge/amm`,
+`/r/gauge/pamm`, `/r/gauge/pm`, `/r/gauge/router`, `/r/gauge/resolver`, and
+`/r/gauge/gaspm`. All seven realms were deployed into a local `gnodev` node and
+rendered through the RPC endpoint as part of the verification of this
+repository.
 
 ## Test coverage
 

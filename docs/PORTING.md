@@ -188,6 +188,29 @@ replaces the `multicall` of the Solidity factory.
 5. The gas snapshot. Gas is not comparable between the two virtual machines, and
    the repository does not publish one.
 
+## End to end verification
+
+Two levels of verification were run.
+
+1. `gno test ./...` compiles every package and realm and runs 143 test functions
+   across twelve packages. The suite exercises crossing realm calls, the banker,
+   blocked realm panics, and state persistence, which is the same execution
+   engine a live chain uses.
+2. A local `gnodev` node loaded the workspace and served `vm/qeval` for
+   `Render("")` on all seven realms. Each call returned the rendered state of the
+   realm, which proves that the packages deploy and execute in a node, not only
+   in the test harness.
+
+The commands are:
+
+```
+cd contribs/gnodev && go build -o gnodev .
+cd /path/to/gauge && gnodev local --no-web .
+```
+
+followed by an `abci_query` call to `vm/qeval` with data
+`gno.land/r/gauge/pamm.Render("")`.
+
 ## Test notes
 
 `gno test` keeps realm storage between test functions in one package while it
