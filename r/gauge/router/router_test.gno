@@ -62,7 +62,9 @@ func bootstrap(cur realm, t *testing.T, desc string, seed int64) string {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(seed)
-	marketId, _ := BootstrapMarket(cross(cur), desc, alice(), nowUnix()+7200, false, "30", math.I64(seed), alice())
+	// A close a day out keeps the bootstrap mint window open, which the source
+	// router closes four hours before the close time.
+	marketId, _ := BootstrapMarket(cross(cur), desc, alice(), nowUnix()+86400, false, "30", math.I64(seed), alice())
 	if !IsBootstrapped(marketId) {
 		t.Fatal("market not bootstrapped")
 	}

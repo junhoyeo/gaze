@@ -65,6 +65,7 @@ func init() {
 	markets = avl.NewTree()
 	marketIndex = avl.NewTree()
 	resolverFees = avl.NewTree()
+	feeConfigs = avl.NewTree()
 	ownerMarketsInit()
 }
 
@@ -425,10 +426,10 @@ func ApplyFeeBps(gross *uint256.Uint, bps int64) (*uint256.Uint, *uint256.Uint) 
 	return math.Sub(gross, fee), fee
 }
 
-// feehookConfigOf builds the default policy used by markets that do not supply
-// a custom configuration.
-func feehookConfigOf() feehook.Config {
-	return feehook.DefaultConfig()
+// feehookConfigOf returns the policy of a market: its own configuration when the
+// fee administrator set one, otherwise the default policy.
+func feehookConfigOf(marketId string) feehook.Config {
+	return GetMarketFeeConfig(marketId)
 }
 
 // currentHeight returns the block height, which the AMM stores as the snapshot

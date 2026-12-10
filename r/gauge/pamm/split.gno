@@ -2,8 +2,9 @@ package pamm
 
 import (
 	"chain"
-	"gno.land/p/nt/avl/v0"
+
 	"gno.land/p/gauge/math"
+	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )

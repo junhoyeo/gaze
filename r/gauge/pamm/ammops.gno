@@ -2,6 +2,7 @@ package pamm
 
 import (
 	"chain"
+
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
@@ -13,7 +14,7 @@ import (
 func EnsurePool(cur realm, marketId, feeId string) string {
 	m := GetMarket(marketId)
 	id0, id1, fee, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
-	amm.OpenMarket(cross(cur), m.Id, m.NoId, feeId, marketId, m.Close, m.Id == id0, feehookConfigOf(), nowUnix())
+	amm.OpenMarket(cross(cur), m.Id, m.NoId, feeId, marketId, m.Close, m.Id == id0, feehookConfigOf(marketId), nowUnix())
 	_ = id1
 	_ = fee
 	RegisterFeeId(cur, marketId, feeId)

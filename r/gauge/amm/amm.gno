@@ -12,11 +12,13 @@
 package amm
 
 import (
+	"chain"
 	"encoding/hex"
 	"strings"
 
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
+
 	"gno.land/p/gauge/amm"
 	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
@@ -117,10 +119,28 @@ func SyncMarket(cur realm, poolId string, close int64, resolved bool) {
 	p.Hook.State.Resolved = resolved
 }
 
+// requireRegistrar restricts a policy change to the realms that own the market
+// lifecycle of a pool.
+func requireRegistrar() {
+	prev := unsafe.PreviousRealm().PkgPath()
+	if prev != shares.PammPath && prev != shares.AmmPath {
+		panic("gauge: caller may not change the pool policy")
+	}
+}
+
 // SetPolicy replaces the fee policy of a pool.
 func SetPolicy(cur realm, poolId string, cfg feehook.Config) {
+	requireRegistrar()
 	p := GetPool(poolId)
 	p.Hook.Config = cfg
+}
+
+// SetBootstrapStart rebases the launch fee window of a pool.
+func SetBootstrapStart(cur realm, poolId string, start int64) {
+	requireRegistrar()
+	p := GetPool(poolId)
+	p.Hook.Start = start
+	chain.Emit("BootstrapStartAdjusted", "poolId", poolId, "start", math.FormatI64(start))
 }
 
 // HasHook reports whether the pool carries a prediction market policy.
@@ -265,6 +285,9 @@ func SwapExactIn(
 		inId = p.Id0
 		outId = p.Id1
 	}
+	// The price impact ceiling applies to the leg before any inventory moves,
+	// which is where the source hook reverts an oversized swap.
+	p.EnforcePriceImpact(amountIn, zeroForOne, fee)
 	shares.Move(cross(cur), caller, self, inId, amountIn)
 	amountOut := p.SwapExactIn(amountIn, amountOutMin, zeroForOne, fee, now)
 	if !amountOut.IsZero() {
@@ -302,7 +325,12 @@ func SwapExactOut(
 		outId = p.Id1
 	}
 	// The input is only known after the pool computes it, so the pool runs first
-	// and the caller is charged afterwards.
+	// and the caller is charged afterwards. The impact ceiling is checked against
+	// that input before anything moves.
+	requiredIn := p.AmountIn(amountOut, zeroForOne, fee)
+	if !requiredIn.IsZero() {
+		p.EnforcePriceImpact(requiredIn, zeroForOne, fee)
+	}
 	amountIn := p.SwapExactOut(amountOut, amountInMax, zeroForOne, fee, now)
 	shares.Move(cross(cur), caller, self, inId, amountIn)
 	if shares.BalanceOf(self, outId).Lt(amountOut) {
@@ -333,6 +361,60 @@ func TimestampLast(poolId string) int64 {
 // PoolCount returns the number of pools.
 func PoolCount() int {
 	return pools.Size()
+}
+
+// PoolState returns the reserves, the probability, the live fee, and the LP
+// supply of a pool in one call. It is the getPoolState view of the source hook.
+func PoolState(poolId string, now int64) (
+	*uint256.Uint, *uint256.Uint, int64, int64, *uint256.Uint) {
+	p := GetPool(poolId)
+	fee := int64(0)
+	if p.Hook.Active {
+		fee = p.CurrentFeeBps(now)
+	}
+	return p.Reserve0.Clone(), p.Reserve1.Clone(), p.SpotPriceBps(), fee, p.Supply.Clone()
+}
+
+// MarketIdOf returns the market a pool serves, or an empty string.
+func MarketIdOf(poolId string) string {
+	return GetPool(poolId).Hook.MarketId
+}
+
+// PriceHistory returns the probability snapshots of a pool in the order they
+// were recorded, oldest first.
+func PriceHistory(poolId string) []feehook.Snapshot {
+	p := GetPool(poolId)
+	out := make([]feehook.Snapshot, 0, feehook.SnapshotCount)
+	for i := 0; i < feehook.SnapshotCount; i++ {
+		slot := (p.Hook.History.Index + i) % feehook.SnapshotCount
+		snap := p.Hook.History.Slots[slot]
+		if snap.Timestamp == 0 {
+			continue
+		}
+		out = append(out, snap)
+	}
+	return out
+}
+
+// Volatility returns the volatility fee a pool would charge right now.
+func Volatility(poolId string, now int64) int64 {
+	p := GetPool(poolId)
+	if !p.Hook.Active {
+		return 0
+	}
+	return feehook.VolatilityFee(&p.Hook.History, now, p.Hook.Config)
+}
+
+// CloseWindowOf returns the close window in seconds and the market close time of
+// a pool.
+func CloseWindowOf(poolId string) (int64, int64) {
+	p := GetPool(poolId)
+	return p.Hook.Config.CloseWindow, p.Hook.State.Close
+}
+
+// BootstrapStartOf returns the launch window origin of a pool.
+func BootstrapStartOf(poolId string) int64 {
+	return GetPool(poolId).Hook.Start
 }
 
 // Render shows pool state.

@@ -5,9 +5,10 @@ import (
 	"chain/banker"
 	"testing"
 
+	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/p/nt/avl/v0"
+	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
 	"gno.land/r/gauge/shares"
 )
@@ -23,6 +24,9 @@ func resetRealm() {
 	resolverFees = avl.NewTree()
 	userMarkets = avl.NewTree()
 	marketFees = avl.NewTree()
+	feeConfigs = avl.NewTree()
+	feeAdmin = address("")
+	defaultFeeCfg = feehook.Config{}
 }
 
 // testAddrOf returns the realm address used by the test VM for a package path.

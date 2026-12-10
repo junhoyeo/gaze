@@ -45,13 +45,13 @@ type Pool struct {
 	Id1   string
 	FeeId string
 
-	Reserve0         *uint256.Uint
-	Reserve1         *uint256.Uint
+	Reserve0           *uint256.Uint
+	Reserve1           *uint256.Uint
 	BlockTimestampLast int64
-	Price0Cumulative *uint256.Uint
-	Price1Cumulative *uint256.Uint
-	KLast            *uint256.Uint
-	Supply           *uint256.Uint
+	Price0Cumulative   *uint256.Uint
+	Price1Cumulative   *uint256.Uint
+	KLast              *uint256.Uint
+	Supply             *uint256.Uint
 
 	Hook Hook
 }
@@ -126,8 +126,11 @@ func (p *Pool) Update(balance0, balance1 *uint256.Uint, now int64) {
 	if elapsed > 0 && !p.Reserve0.IsZero() && !p.Reserve1.IsZero() {
 		price0 := math.Div(new(uint256.Uint).Lsh(p.Reserve1, TwapScale), p.Reserve0)
 		price1 := math.Div(new(uint256.Uint).Lsh(p.Reserve0, TwapScale), p.Reserve1)
-		p.Price0Cumulative = math.Mul(price0, math.I64(elapsed))
-		p.Price1Cumulative = math.Mul(price1, math.I64(elapsed))
+		// ZAMM accumulates the price multiplied by the elapsed time. Replacing
+		// the accumulator instead of adding to it would make every checkpoint
+		// after the first one meaningless and could underflow the TWAP.
+		p.Price0Cumulative = math.Add(p.Price0Cumulative, math.Mul(price0, math.I64(elapsed)))
+		p.Price1Cumulative = math.Add(p.Price1Cumulative, math.Mul(price1, math.I64(elapsed)))
 	}
 	p.BlockTimestampLast = stamp
 	p.Reserve0 = balance0.Clone()
@@ -143,11 +146,16 @@ func (p *Pool) TwapBps(cumulative0 *uint256.Uint, lastTimestamp int64, now int64
 	delta := math.Sub(p.Price0Cumulative, cumulative0)
 	elapsed := math.I64(now - lastTimestamp)
 	average := math.Div(delta, elapsed)
-	// average is (r1 << 128) / r0, so probability of token0 is
-	// a/(1+a) in basis points.
-	scaled := new(uint256.Uint).Rsh(average, TwapScale)
-	denominator := math.Add(scaled, uint256.One())
-	return math.ToInt64(math.MulDiv(scaled, math.I64(math.BPS), denominator))
+	// average is (r1 << 128) / r0, so the probability of token0 is
+	// average / (2^128 + average) in basis points. The ratio is kept at full
+	// precision: shifting it down first would truncate every price below even
+	// odds to zero.
+	unit := new(uint256.Uint).Lsh(uint256.One(), uint(TwapScale))
+	denominator := math.Add(unit, average)
+	if denominator.IsZero() {
+		return 0
+	}
+	return math.ToInt64(math.MulDiv(average, math.I64(math.BPS), denominator))
 }
 
 // AmountOut computes the exact input quote without mutating the pool.
@@ -310,6 +318,23 @@ func (p *Pool) RecordSnapshot(now, block int64) {
 		return
 	}
 	p.Hook.History.Record(now, block, p.SpotPriceBps())
+}
+
+// EnforcePriceImpact aborts a swap that would push the probability further than
+// the policy allows. The source contract installs this ceiling in its after hook,
+// where a swap that breaches the limit reverts the whole transaction, so every
+// swap path carries the limit and not only the router.
+func (p *Pool) EnforcePriceImpact(amountIn *uint256.Uint, zeroForOne bool, feeBps int64) {
+	if !p.Hook.Active {
+		return
+	}
+	c := p.Hook.Config
+	if !c.Enabled(feehook.FlagPriceImpact) || c.MaxPriceImpactBps <= 0 {
+		return
+	}
+	if p.PriceImpactBps(amountIn, zeroForOne, feeBps) > c.MaxPriceImpactBps {
+		panic("gauge: PRICE_IMPACT price impact above the ceiling")
+	}
 }
 
 // PriceImpactBps returns the probability change caused by a hypothetical swap.

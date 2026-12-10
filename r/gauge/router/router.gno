@@ -647,13 +647,23 @@ func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, mi
 		}
 	}
 
-	// Venue 3: mint, which splits collateral and deposits the opposite side.
-	if !remaining.IsZero() {
+	// Venue 3: mint, which splits collateral and deposits the opposite side. The
+	// mint is closed near the close time and while the vault runs a large
+	// imbalance, so the remainder returns to the payer instead.
+	if !remaining.IsZero() && shouldUseVaultMint(marketId, buyYes) {
 		minted := mintDirect(cur, marketId, buyYes, remaining, to)
 		total = math.Add(total, minted)
 		if source == "" {
 			source = "mint"
 		} else if source != "mint" {
+			source = "mult"
+		}
+		remaining = zero()
+	} else if !remaining.IsZero() {
+		sendCoins(cur, callerAddr(), remaining)
+		if source == "" {
+			source = "refund"
+		} else {
 			source = "mult"
 		}
 		remaining = zero()
@@ -1000,6 +1010,48 @@ func invariantOk(marketId string) bool {
 		return false
 	}
 	return true
+}
+
+// BootstrapWindow is the window before the close time in which the mint path is
+// closed. It is BOOTSTRAP_WINDOW of the source router, four hours.
+const BootstrapWindow int64 = 4 * 3600
+
+// shouldUseVaultMint decides whether the mint fallback may serve a buy. The
+// source router applies three rules: no mint inside the bootstrap window, no
+// mint that deepens an imbalance beyond twice the smaller side, and a mint that
+// replenishes an empty side only when the buy takes the scarce side.
+func shouldUseVaultMint(marketId string, buyYes bool) bool {
+	m := pamm.GetMarket(marketId)
+	if m.Close < nowUnix()+BootstrapWindow {
+		return false
+	}
+	v := getVault(marketId)
+	yesShares := v.YesShares
+	noShares := v.NoShares
+	if yesShares.IsZero() && noShares.IsZero() {
+		return true
+	}
+	if yesShares.IsZero() {
+		return !buyYes
+	}
+	if noShares.IsZero() {
+		return buyYes
+	}
+	larger := yesShares
+	smaller := noShares
+	if noShares.Gt(yesShares) {
+		larger = noShares
+		smaller = yesShares
+	}
+	if larger.Gt(math.Mul(smaller, math.I64(2))) {
+		return false
+	}
+	if yesShares.Eq(noShares) {
+		return true
+	}
+	// Only a buy of the abundant side may mint, because the deposit lands on the
+	// scarce side and narrows the imbalance.
+	return buyYes != yesShares.Lt(noShares)
 }
 
 func boolString(v bool) string {

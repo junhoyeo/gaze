@@ -1,8 +1,9 @@
 package amm
 
 import (
-	"gno.land/p/gauge/feehook"
 	"testing"
+
+	"gno.land/p/gauge/feehook"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
