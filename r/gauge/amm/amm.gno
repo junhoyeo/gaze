@@ -206,7 +206,7 @@ func authorizePayer(payer address) {
 	}
 	path := prev.PkgPath()
 	if path != shares.PammPath && path != shares.RouterPath && path != shares.AmmPath &&
-		path != shares.GaspPath {
+		path != shares.GaspPath && path != shares.PmRouterPath && path != shares.OrderbookPath {
 		panic("gauge: unauthorized payer realm")
 	}
 }

@@ -110,6 +110,7 @@ var (
 	bidLevels    *avl.Tree // marketId + "|" + side + "|" + price -> true
 	owed         *avl.Tree // marketId -> collateral the realm holds for the book
 	markets      *avl.Tree // marketId -> true, markets with orderbook activity
+	userBook     *avl.Tree // user + "/" + kind + poolId -> true
 )
 
 func init() {
@@ -121,6 +122,23 @@ func init() {
 	bidLevels = avl.NewTree()
 	owed = avl.NewTree()
 	markets = avl.NewTree()
+	userBook = avl.NewTree()
+}
+
+// trackAsk records that a user holds units of an ask pool.
+func trackAsk(user address, poolId string) {
+	if userBook == nil {
+		userBook = avl.NewTree()
+	}
+	userBook.Set(user.String()+"/A"+poolId, true)
+}
+
+// trackBid records that a user holds units of a bid pool.
+func trackBid(user address, poolId string) {
+	if userBook == nil {
+		userBook = avl.NewTree()
+	}
+	userBook.Set(user.String()+"/B"+poolId, true)
 }
 
 func thisAddr() address {
@@ -606,6 +624,7 @@ func MintAndPool(cur realm, marketId string, collateralIn *uint256.Uint, keepYes
 		p = newAskPool(marketId, poolIsYes, priceBps)
 	}
 	depositShares(p, askPositionFor(poolId, to), collateralIn)
+	trackAsk(to, poolId)
 	// The level is active as soon as it carries inventory, whether it is new or
 	// was emptied and refilled.
 	markLevel(marketId, poolIsYes, true, priceBps, true)
@@ -640,6 +659,7 @@ func DepositShares(cur realm, marketId string, isYes bool, sharesIn *uint256.Uin
 		p = newAskPool(marketId, isYes, priceBps)
 	}
 	depositShares(p, askPositionFor(poolId, to), sharesIn)
+	trackAsk(to, poolId)
 	markLevel(marketId, isYes, true, priceBps, true)
 	chain.Emit("SharesDeposited", "marketId", marketId, "user", caller.String(),
 		"poolId", poolId, "shares", sharesIn.String(), "priceBps", math.FormatI64(priceBps))
@@ -821,6 +841,7 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 		p = newAskPool(marketId, isYes, newPriceBps)
 	}
 	depositShares(p, askPositionFor(newId, to), migrated)
+	trackAsk(to, newId)
 	markLevel(marketId, isYes, true, newPriceBps, true)
 	if !claimed.IsZero() {
 		sendCoins(cur, to, claimed)
@@ -857,6 +878,7 @@ func CreateBidPool(cur realm, marketId string, collateralIn *uint256.Uint, buyYe
 		p = newBidPool(marketId, buyYes, priceBps)
 	}
 	depositCollateral(p, bidPositionFor(poolId, to), collateralIn)
+	trackBid(to, poolId)
 	adjustOwed(marketId, collateralIn, false)
 	markLevel(marketId, buyYes, false, priceBps, true)
 	requireBacked(marketId)
@@ -1041,6 +1063,7 @@ func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 		p = newBidPool(marketId, isYes, newPriceBps)
 	}
 	depositCollateral(p, bidPositionFor(newId, to), migrated)
+	trackBid(to, newId)
 	adjustOwed(marketId, migrated, false)
 	markLevel(marketId, isYes, false, newPriceBps, true)
 	if !claimed.IsZero() {
@@ -1249,6 +1272,58 @@ func BidPositionOf(marketId string, isYes bool, priceBps int64, user address) (
 		}
 	}
 	return pos.Scaled.Clone(), withdrawable, pending, pos.SharesDebt.Clone()
+}
+
+// UserAskView is one order book position of a user.
+type UserAskView struct {
+	MarketId     string
+	IsYes        bool
+	IsBid        bool
+	PriceBps     int64
+	PoolId       string
+	Scaled       *uint256.Uint
+	Withdrawable *uint256.Uint
+	Pending      *uint256.Uint
+}
+
+// PositionsOf returns every order book position of a user, up to the limit.
+func PositionsOf(user address, limit int) []UserAskView {
+	out := []UserAskView{}
+	if userBook == nil {
+		return out
+	}
+	prefix := user.String() + "/"
+	userBook.Iterate(prefix, prefix+"\xff", func(key string, value any) bool {
+		rest := key[len(prefix):]
+		if len(rest) < 2 {
+			return false
+		}
+		kind := rest[:1]
+		poolId := rest[1:]
+		if kind == "A" {
+			v := askPools.Get(poolId)
+			if v == nil {
+				return false
+			}
+			p := v.(*AskPool)
+			scaled, withdrawable, pending, _ := AskPositionOf(p.MarketId, p.IsYes, p.PriceBps, user)
+			out = append(out, UserAskView{MarketId: p.MarketId, IsYes: p.IsYes, IsBid: false,
+				PriceBps: p.PriceBps, PoolId: poolId, Scaled: scaled,
+				Withdrawable: withdrawable, Pending: pending})
+			return len(out) >= limit
+		}
+		v := bidPools.Get(poolId)
+		if v == nil {
+			return false
+		}
+		p := v.(*BidPool)
+		scaled, withdrawable, pending, _ := BidPositionOf(p.MarketId, p.BuyYes, p.PriceBps, user)
+		out = append(out, UserAskView{MarketId: p.MarketId, IsYes: p.BuyYes, IsBid: true,
+			PriceBps: p.PriceBps, PoolId: poolId, Scaled: scaled,
+			Withdrawable: withdrawable, Pending: pending})
+		return len(out) >= limit
+	})
+	return out
 }
 
 // OwedOf returns the collateral the realm holds for the book of one market.

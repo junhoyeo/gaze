@@ -357,7 +357,7 @@ func Deposit(cur realm, amount *uint256.Uint) {
 func Credit(cur realm, amount *uint256.Uint) {
 	prev := unsafe.PreviousRealm().PkgPath()
 	if prev != shares.RouterPath && prev != shares.GaspPath && prev != shares.PammPath &&
-		prev != shares.OrderbookPath {
+		prev != shares.OrderbookPath && prev != shares.PmRouterPath && prev != shares.ResolverPath {
 		panic("gauge: unauthorized credit")
 	}
 	if amount.IsZero() {

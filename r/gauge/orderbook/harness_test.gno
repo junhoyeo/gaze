@@ -24,6 +24,7 @@ func resetRealm() {
 	bidLevels = avl.NewTree()
 	owed = avl.NewTree()
 	markets = avl.NewTree()
+	userBook = avl.NewTree()
 }
 
 func bookAddr() address {

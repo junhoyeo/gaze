@@ -41,6 +41,50 @@ const (
 	MinTwapInterval int64 = 1800
 )
 
+// Withdrawal cooldown of the source router: six hours after a normal deposit and
+// twenty four hours when the deposit landed within twelve hours of the close.
+const (
+	WithdrawCooldown     int64 = 6 * 3600
+	LateWithdrawCooldown int64 = 24 * 3600
+	LateDepositWindow    int64 = 12 * 3600
+)
+
+// requireWithdrawCooldown rejects a withdrawal or a harvest that comes too soon
+// after the last deposit of the position.
+func requireWithdrawCooldown(marketId string, user address) {
+	p := getPositionIfAny(marketId, user)
+	if p == nil || p.LastDeposit == 0 {
+		return
+	}
+	closeAt := pamm.GetMarket(marketId).Close
+	required := WithdrawCooldown
+	if p.LastDeposit > closeAt || closeAt-p.LastDeposit < LateDepositWindow {
+		required = LateWithdrawCooldown
+	}
+	if nowUnix()-p.LastDeposit < required {
+		panic("gauge: WITHDRAWAL_TOO_SOON the withdrawal cooldown has not elapsed")
+	}
+}
+
+// WithdrawCooldownRemaining returns the seconds left before a position may be
+// withdrawn or harvested.
+func WithdrawCooldownRemaining(marketId string, user address) int64 {
+	p := getPositionIfAny(marketId, user)
+	if p == nil || p.LastDeposit == 0 {
+		return 0
+	}
+	closeAt := pamm.GetMarket(marketId).Close
+	required := WithdrawCooldown
+	if p.LastDeposit > closeAt || closeAt-p.LastDeposit < LateDepositWindow {
+		required = LateWithdrawCooldown
+	}
+	elapsed := nowUnix() - p.LastDeposit
+	if elapsed >= required {
+		return 0
+	}
+	return required - elapsed
+}
+
 // Vault is the share inventory of a market.
 type Vault struct {
 	YesShares    *uint256.Uint
@@ -156,6 +200,15 @@ func getPosition(marketId string, user address) *Position {
 		}
 		positions.Set(key, p)
 		return p
+	}
+	return v.(*Position)
+}
+
+// getPositionIfAny returns the vault position of a user, or nil.
+func getPositionIfAny(marketId string, user address) *Position {
+	v := positions.Get(marketId + "/" + user.String())
+	if v == nil {
+		return nil
 	}
 	return v.(*Position)
 }
@@ -391,6 +444,14 @@ func claimable(marketId string, p *Position, isYes bool) *uint256.Uint {
 
 // DepositToVault moves share inventory into the vault and mints vault shares.
 func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
+	return DepositToVaultWithDeadline(cur, marketId, isYes, shareAmount, receiver, 0)
+}
+
+// DepositToVaultWithDeadline is DepositToVault with a deadline.
+func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address, deadline int64) *uint256.Uint {
+	if deadline != 0 && nowUnix() > deadline {
+		panic("gauge: TIMING deadline passed")
+	}
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if shareAmount.IsZero() {
@@ -406,7 +467,13 @@ func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256
 	}
 	// Pull the deposited shares into the router.
 	shares.Move(cross(cur), caller, thisAddr(), id, shareAmount)
+	return depositHeld(cur, marketId, isYes, shareAmount, receiver)
+}
 
+// depositHeld credits a deposit whose shares the router already holds, which is
+// the case when the router splits collateral itself.
+func depositHeld(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint,
+	receiver address) *uint256.Uint {
 	// Settle pending collateral for the depositor before the accumulator moves.
 	p := getPosition(marketId, receiver)
 	pending := claimable(marketId, p, isYes)
@@ -453,7 +520,17 @@ func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256
 
 // WithdrawFromVault burns vault shares and returns the share inventory.
 func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	return WithdrawFromVaultWithDeadline(cur, marketId, isYes, vaultShares, to, 0)
+}
+
+// WithdrawFromVaultWithDeadline is WithdrawFromVault with a deadline and the
+// withdrawal cooldown of the source router.
+func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
+	if deadline != 0 && nowUnix() > deadline {
+		panic("gauge: TIMING deadline passed")
+	}
+	requireWithdrawCooldown(marketId, callerAddr())
 	if vaultShares.IsZero() {
 		panic("gauge: zero shares")
 	}
@@ -515,6 +592,7 @@ func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares *uint
 func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	requireBootstrapped(marketId)
 	caller := callerAddr()
+	requireWithdrawCooldown(marketId, caller)
 	if to == (address("")) {
 		to = caller
 	}
@@ -992,22 +1070,18 @@ func PositionOf(marketId string, user address) (*uint256.Uint, *uint256.Uint, *u
 	return p.YesVaultShares.Clone(), p.NoVaultShares.Clone(), pending
 }
 
-// invariantOk checks the vault inventory against the LP claims. Inventory never
-// exceeds the shares that positions claim, and a vault with no positions holds
-// no inventory. A vault fill reduces inventory while the claim stays with the
-// LPs, which the accrued collateral compensates, so equality is not required.
+// invariantOk checks the vault inventory against the LP claims. A vault that
+// holds inventory has providers, and a vault without providers holds no
+// inventory. Equality is not required in either direction: a vault fill reduces
+// inventory while the claim stays with the LPs, which the accrued collateral
+// compensates, and a rebalance converts inventory from one side to the other
+// while the units stay with the side that owns them.
 func invariantOk(marketId string) bool {
 	v := getVault(marketId)
 	yesTotal := treeVal(totalYes, marketId)
 	noTotal := treeVal(totalNo, marketId)
-	if v.YesShares.Gt(yesTotal) || v.NoShares.Gt(noTotal) {
-		return false
-	}
-	if yesTotal.IsZero() && !v.YesShares.IsZero() {
-		return false
-	}
-	if noTotal.IsZero() && !v.NoShares.IsZero() {
-		return false
+	if yesTotal.IsZero() && noTotal.IsZero() {
+		return v.YesShares.IsZero() && v.NoShares.IsZero()
 	}
 	return true
 }

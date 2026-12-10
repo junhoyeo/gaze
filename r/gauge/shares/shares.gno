@@ -29,6 +29,8 @@ const (
 	RouterPath    = "gno.land/r/gauge/router"
 	GaspPath      = "gno.land/r/gauge/gaspm"
 	OrderbookPath = "gno.land/r/gauge/orderbook"
+	PmRouterPath  = "gno.land/r/gauge/pmrouter"
+	ResolverPath  = "gno.land/r/gauge/resolver"
 )
 
 var led *ledger.Ledger
@@ -39,7 +41,7 @@ func init() {
 
 func isMinter(path string) bool {
 	switch path {
-	case PammPath, AmmPath, PmPath, RouterPath, GaspPath, OrderbookPath:
+	case PammPath, AmmPath, PmPath, RouterPath, GaspPath, OrderbookPath, PmRouterPath, ResolverPath:
 		return true
 	}
 	return false

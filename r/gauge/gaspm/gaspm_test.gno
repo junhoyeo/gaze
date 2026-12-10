@@ -220,7 +220,7 @@ func TestAverageSince(cur realm, t *testing.T) {
 		checkpoint = Observations(1)[0].Height
 	}
 	feed(cur, t, []int64{30, 30})
-	if AverageSince(checkpoint).String() != "30" {
-		t.Fatalf("average since: %s", AverageSince(checkpoint).String())
+	if AverageSinceHeight(checkpoint).String() != "30" {
+		t.Fatalf("average since: %s", AverageSinceHeight(checkpoint).String())
 	}
 }

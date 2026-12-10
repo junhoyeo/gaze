@@ -66,8 +66,14 @@ type Market struct {
 	Window     int
 	CreatedAt  int64
 	StartIndex int
-	Resolved   bool
-	Outcome    bool
+	// Windowed markets count only the samples recorded after creation.
+	Windowed bool
+	// StartValue is the metric value when the market opened, and StartHeight
+	// is the chain height at that moment.
+	StartValue  *uint256.Uint
+	StartHeight int64
+	Resolved    bool
+	Outcome     bool
 }
 
 var (
@@ -88,6 +94,7 @@ var (
 	publicCreation     bool
 	reporters          *avl.Tree
 	maxRewardSamples   int64
+	observationReward  *uint256.Uint
 )
 
 func init() {
@@ -95,6 +102,7 @@ func init() {
 	marketIndex = avl.NewTree()
 	reporters = avl.NewTree()
 	rewardAmount = uint256.Zero()
+	observationReward = uint256.Zero()
 	rewardCooldown = 3600
 	publicCreation = true
 }
@@ -171,6 +179,7 @@ func Update(cur realm, value *uint256.Uint) {
 	}
 	lastReported = height
 	lastReporter = callerAddr()
+	payObservationReward(cur, callerAddr())
 	chain.Emit("Updated", "value", value.String())
 }
 
@@ -265,29 +274,6 @@ func Spread(n int) *uint256.Uint {
 	return math.Sub(max, min)
 }
 
-// AverageSince returns the average of samples recorded after the supplied
-// height.
-func AverageSince(height int64) *uint256.Uint {
-	sum := zero()
-	count := int64(0)
-	for i := 0; i < seriesCount; i++ {
-		idx := seriesIndex - 1 - i
-		for idx < 0 {
-			idx += WindowSize
-		}
-		o := series[idx]
-		if o.Height <= height {
-			continue
-		}
-		sum = math.Add(sum, o.Value)
-		count++
-	}
-	if count == 0 {
-		return zero()
-	}
-	return math.Div(sum, math.I64(count))
-}
-
 // SetReward configures the creation reward and its cooldown.
 func SetReward(cur realm, amount *uint256.Uint, cooldown int64) {
 	requireOwner()
@@ -340,13 +326,15 @@ func CreateMarket(
 	}
 	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, true)
 	m := &Market{
-		MarketId:   marketId,
-		Kind:       kind,
-		Threshold:  threshold.Clone(),
-		Upper:      upper.Clone(),
-		Window:     window,
-		CreatedAt:  nowUnix(),
-		StartIndex: seriesIndex,
+		MarketId:    marketId,
+		Kind:        kind,
+		Threshold:   threshold.Clone(),
+		Upper:       upper.Clone(),
+		Window:      window,
+		CreatedAt:   nowUnix(),
+		StartIndex:  seriesIndex,
+		StartValue:  Current(),
+		StartHeight: runtime.ChainHeight(),
 	}
 	markets.Set(marketId, m)
 	marketIndex.Set(indexKey(marketCount), marketId)
@@ -409,9 +397,12 @@ func Resolve(cur realm, marketId string) bool {
 }
 
 func evaluate(m *Market) bool {
-	windowMax := Max(m.Window)
-	windowMin := Min(m.Window)
-	windowAvg := Average(m.Window)
+	count, windowAvg, windowMax, windowMin := windowMetrics(m)
+	if count == 0 && m.Windowed {
+		// A window market has no evidence until a sample arrives after it opened.
+		return false
+	}
+	spread := math.Sub(windowMax, windowMin)
 	switch m.Kind {
 	case GTE:
 		return windowMax.Gte(m.Threshold)
@@ -420,9 +411,23 @@ func evaluate(m *Market) bool {
 	case RangeMarket:
 		return windowMax.Lte(m.Upper) && windowMin.Gte(m.Threshold)
 	case SpreadMarket:
-		return math.Sub(windowMax, windowMin).Gte(m.Threshold)
+		return spread.Gte(m.Threshold)
 	case AverageMarket:
 		return windowAvg.Gte(m.Threshold)
+	case Peak:
+		return windowMax.Gte(m.Threshold)
+	case Trough:
+		return windowMin.Lte(m.Threshold)
+	case VolatilityMarket:
+		return spread.Gte(m.Threshold)
+	case StabilityMarket:
+		return count > 0 && spread.Lte(m.Threshold)
+	case SpotMarket:
+		return Current().Gte(m.Threshold)
+	case BreakoutMarket:
+		return Current().Gt(m.Upper)
+	case ComparisonMarket:
+		return Current().Gte(math.Add(m.StartValue, m.Threshold))
 	}
 	return false
 }

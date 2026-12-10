@@ -41,6 +41,7 @@ func TestInvariantNoOrphanedShares(cur realm, t *testing.T) {
 	// A partial withdrawal must leave the invariant intact.
 	half := math.Div(bought, math.I64(2))
 	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
 	WithdrawFromVault(cross(cur), marketId, true, half, bob())
 	if !invariantOk(marketId) {
 		t.Fatal("withdrawal broke the vault invariant")
@@ -73,6 +74,7 @@ func TestInvariantActivityIsMonotonic(cur realm, t *testing.T) {
 
 	testing.SkipHeights(3)
 	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
 	WithdrawFromVault(cross(cur), marketId, true, bought, bob())
 	third := getVault(marketId).LastActivity
 	if third < second {
@@ -139,6 +141,7 @@ func TestInvariantProceedsOnlyAfterFill(cur realm, t *testing.T) {
 
 	// No fill has happened, so there is nothing to claim.
 	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
 	if exc := revive(func() { ClaimProceeds(cross(cur), marketId, bob()) }); exc == nil {
 		t.Fatal("claim before any fill should abort")
 	}
@@ -148,6 +151,7 @@ func TestInvariantProceedsOnlyAfterFill(cur realm, t *testing.T) {
 	fundRouter(30_000)
 	Buy(cross(cur), marketId, true, math.I64(30_000), uint256.Zero(), alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
 	claimed := ClaimProceeds(cross(cur), marketId, bob())
 	if claimed.IsZero() {
 		t.Fatal("LP earned nothing after a vault fill")

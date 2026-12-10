@@ -79,6 +79,7 @@ func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 
 	// The providers collect the pot through the accumulator.
 	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
 	claimed := ClaimProceeds(cross(cur), marketId, bob())
 	if claimed.IsZero() {
 		t.Fatal("the provider earned nothing from the settlement")
@@ -179,6 +180,7 @@ func TestRedeemRequiresResolutionAndNoProviders(cur realm, t *testing.T) {
 	if noUnits.IsZero() {
 		t.Fatal("the buyer holds no vault units")
 	}
+	ageDeposit(marketId, bob())
 	WithdrawFromVault(cross(cur), marketId, false, noUnits, bob())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))

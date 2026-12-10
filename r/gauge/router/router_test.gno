@@ -51,6 +51,16 @@ func routerBalance() int64 {
 	return banker.NewReadonlyBanker().GetCoin(routerAddr(), "ugnot")
 }
 
+// ageDeposit back-dates the last deposit of a vault position so that the
+// withdrawal cooldown of the source router has elapsed. Gno tests cannot move the
+// clock, so the timestamp is the only thing to move.
+func ageDeposit(marketId string, user address) {
+	p := getPositionIfAny(marketId, user)
+	if p != nil {
+		p.LastDeposit = nowUnix() - LateWithdrawCooldown - 1
+	}
+}
+
 func mustAbort(t *testing.T, label string, fn func()) {
 	t.Helper()
 	if exc := revive(fn); exc == nil {
@@ -135,6 +145,7 @@ func TestVaultDepositAndWithdraw(cur realm, t *testing.T) {
 	}
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
 	before := shares.BalanceOf(bob(), marketId)
 	WithdrawFromVault(cross(cur), marketId, true, minted, bob())
 	after := shares.BalanceOf(bob(), marketId)
@@ -170,6 +181,7 @@ func TestBuyFillsFromVaultFirst(cur realm, t *testing.T) {
 		t.Fatal("vault inventory did not decrease")
 	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
 	claimed := ClaimProceeds(cross(cur), marketId, bob())
 	if claimed.IsZero() {
 		t.Fatal("LP earned nothing from the vault sale")
