@@ -1,6 +1,7 @@
 package orderbook
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 
 	"gno.land/p/gauge/math"
@@ -27,7 +28,7 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uin
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if collateralIn.IsZero() {
-		panic("gauge: collateral is zero")
+		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	requireCollateral(collateralIn)
 
@@ -89,7 +90,7 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uin
 		sendCoins(cur, refundTo, remaining)
 	}
 	if !minSharesOut.IsZero() && sharesOut.Lt(minSharesOut) {
-		panic("gauge: insufficient shares from the book")
+		errors.Fail(errors.State, "insufficient shares from the book")
 	}
 	requireBacked(marketId)
 	return sharesOut, math.Sub(collateralIn, remaining), levelsFilled
@@ -108,7 +109,7 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if sharesIn.IsZero() {
-		panic("gauge: shares are zero")
+		errors.Fail(errors.Validation, "shares are zero")
 	}
 
 	remaining := sharesIn.Clone()
@@ -167,7 +168,7 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
 		sendCoins(cur, to, collateralOut)
 	}
 	if !minCollateralOut.IsZero() && collateralOut.Lt(minCollateralOut) {
-		panic("gauge: insufficient collateral from the book")
+		errors.Fail(errors.State, "insufficient collateral from the book")
 	}
 	requireBacked(marketId)
 	return collateralOut, sharesUsed, levelsFilled

@@ -13,6 +13,7 @@
 package gaspm
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
@@ -146,7 +147,7 @@ func Owner() address {
 
 func requireOwner() {
 	if callerAddr() != owner {
-		panic("gauge: caller is not the owner")
+		errors.Fail(errors.Unauthorized, "caller is not the owner")
 	}
 }
 
@@ -166,11 +167,11 @@ func IsReporter(reporter address) bool {
 // Update records a metric observation. Only one observation per block is taken.
 func Update(cur realm, value *uint256.Uint) {
 	if !IsReporter(callerAddr()) {
-		panic("gauge: caller is not a reporter")
+		errors.Fail(errors.Unauthorized, "caller is not a reporter")
 	}
 	height := runtime.ChainHeight()
 	if lastReporter == callerAddr() && lastReported == height && seriesCount > 0 {
-		panic("gauge: already updated in this block")
+		errors.Fail(errors.State, "already updated in this block")
 	}
 	series[seriesIndex] = Observation{Value: value.Clone(), Timestamp: nowUnix(), Height: height}
 	seriesIndex = (seriesIndex + 1) % WindowSize
@@ -278,7 +279,7 @@ func Spread(n int) *uint256.Uint {
 func SetReward(cur realm, amount *uint256.Uint, cooldown int64) {
 	requireOwner()
 	if cooldown <= 0 {
-		panic("gauge: invalid cooldown")
+		errors.Fail(errors.Validation, "invalid cooldown")
 	}
 	rewardAmount = amount.Clone()
 	rewardCooldown = cooldown
@@ -305,7 +306,7 @@ func Withdraw(cur realm, to address, amount *uint256.Uint) {
 	n := math.ToInt64(amount)
 	have := banker.NewReadonlyBanker().GetCoin(thisAddr(), Denom)
 	if have < n {
-		panic("gauge: balance below withdrawal")
+		errors.Fail(errors.Transfer, "balance below withdrawal")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), to,
 		chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -316,13 +317,13 @@ func CreateMarket(
 	cur realm, description string, kind Kind, threshold, upper *uint256.Uint, window int, close int64,
 ) (string, string) {
 	if !publicCreation && callerAddr() != owner {
-		panic("gauge: creation is restricted")
+		errors.Fail(errors.State, "creation is restricted")
 	}
 	if close <= nowUnix() {
-		panic("gauge: invalid close time")
+		errors.Fail(errors.Validation, "invalid close time")
 	}
 	if window <= 0 || window > WindowSize {
-		panic("gauge: invalid window")
+		errors.Fail(errors.Validation, "invalid window")
 	}
 	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, true)
 	m := &Market{
@@ -365,7 +366,7 @@ func BatchCreate(cur realm, requests []Kind, descriptions []string, thresholds, 
 	if len(requests) != len(descriptions) || len(thresholds) != len(descriptions) ||
 		len(uppers) != len(descriptions) || len(windows) != len(descriptions) ||
 		len(closes) != len(descriptions) {
-		panic("gauge: batch length mismatch")
+		errors.Fail(errors.Validation, "batch length mismatch")
 	}
 	out := []string{}
 	for i := 0; i < len(descriptions); i++ {
@@ -379,12 +380,12 @@ func BatchCreate(cur realm, requests []Kind, descriptions []string, thresholds, 
 func Resolve(cur realm, marketId string) bool {
 	m := getMarket(marketId)
 	if m.Resolved {
-		panic("gauge: already resolved")
+		errors.Fail(errors.State, "already resolved")
 	}
 	info := pamm.MarketInfo(marketId)
 	if nowUnix() < info.Close {
 		if !info.CanClose {
-			panic("gauge: market is not closed")
+			errors.Fail(errors.State, "market is not closed")
 		}
 		pamm.CloseMarket(cross(cur), marketId)
 	}
@@ -435,7 +436,7 @@ func evaluate(m *Market) bool {
 func getMarket(marketId string) *Market {
 	v := markets.Get(marketId)
 	if v == nil {
-		panic("gauge: unknown market")
+		errors.Fail(errors.NotFound, "unknown market")
 	}
 	return v.(*Market)
 }

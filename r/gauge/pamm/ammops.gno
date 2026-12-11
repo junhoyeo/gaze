@@ -1,6 +1,7 @@
 package pamm
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 
 	"gno.land/p/gauge/math"
@@ -29,7 +30,7 @@ func PoolKey(marketId, feeId string) (string, string, string, string) {
 
 func checkDeadline(deadline int64) {
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: deadline expired")
+		errors.Fail(errors.Timing, "deadline expired")
 	}
 }
 
@@ -40,18 +41,18 @@ func SplitAndAddLiquidity(
 ) (*uint256.Uint, *uint256.Uint) {
 	checkDeadline(deadline)
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	m := GetMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 	split := splitToSelf(cur, m, collateralIn)
 	poolId := EnsurePool(cur, marketId, feeId)
 	_, _, liquidity := amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
 		split, split, amount0Min, amount1Min, to, nowUnix())
 	if liquidity.Lt(minLiquidity) {
-		panic("gauge: insufficient liquidity minted")
+		errors.Fail(errors.Liquidity, "insufficient liquidity minted")
 	}
 	_ = poolId
 	return split, liquidity
@@ -77,10 +78,10 @@ func RemoveLiquidityToCollateral(
 ) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	checkDeadline(deadline)
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	if liquidity.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	m := GetMarket(marketId)
 	EnsurePool(cur, marketId, feeId)
@@ -123,7 +124,7 @@ func RemoveLiquidityToCollateral(
 				"shares", winAmt.String(), "payout", collateralOut.String())
 		}
 		if collateralOut.Lt(minCollateralOut) {
-			panic("gauge: insufficient collateral out")
+			errors.Fail(errors.State, "insufficient collateral out")
 		}
 		if !loseAmt.IsZero() {
 			shares.Move(cross(cur), thisAddr(), caller, loseId, loseAmt)
@@ -145,7 +146,7 @@ func RemoveLiquidityToCollateral(
 	shares.Burn(cross(cur), thisAddr(), m.NoId, merged)
 	collateralOut := merged.Clone()
 	if collateralOut.Lt(minCollateralOut) {
-		panic("gauge: insufficient collateral out")
+		errors.Fail(errors.State, "insufficient collateral out")
 	}
 	m.CollateralLocked = math.Sub(m.CollateralLocked, collateralOut)
 	sendCoins(cur, to, m.Collateral, collateralOut)
@@ -170,11 +171,11 @@ func BuyYes(
 ) *uint256.Uint {
 	checkDeadline(deadline)
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	m := GetMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 	split := splitToSelf(cur, m, collateralIn)
 	poolId := EnsurePool(cur, marketId, feeId)
@@ -184,7 +185,7 @@ func BuyYes(
 	yesFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwapOut, noIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
 	yesOut := math.Add(split, yesFromSwap)
 	if yesOut.Lt(minYesOut) {
-		panic("gauge: insufficient output")
+		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	shares.Move(cross(cur), thisAddr(), to, m.Id, yesOut)
 	chain.Emit("Bought", "to", to.String(), "id", m.Id, "amount", yesOut.String())
@@ -198,11 +199,11 @@ func BuyNo(
 ) *uint256.Uint {
 	checkDeadline(deadline)
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	m := GetMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 	split := splitToSelf(cur, m, collateralIn)
 	poolId := EnsurePool(cur, marketId, feeId)
@@ -212,7 +213,7 @@ func BuyNo(
 	noFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwapOut, yesIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
 	noOut := math.Add(split, noFromSwap)
 	if noOut.Lt(minNoOut) {
-		panic("gauge: insufficient output")
+		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	shares.Move(cross(cur), thisAddr(), to, m.NoId, noOut)
 	chain.Emit("Bought", "to", to.String(), "id", m.NoId, "amount", noOut.String())
@@ -227,14 +228,14 @@ func SellYes(
 ) *uint256.Uint {
 	checkDeadline(deadline)
 	if yesAmount.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	m := GetMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 	caller := callerAddr()
 	shares.Move(cross(cur), caller, thisAddr(), m.Id, yesAmount)
@@ -244,7 +245,7 @@ func SellYes(
 		yesToSwap = math.Div(yesAmount, math.I64(2))
 	}
 	if yesToSwap.Gt(yesAmount) {
-		panic("gauge: invalid swap amount")
+		errors.Fail(errors.Validation, "invalid swap amount")
 	}
 	poolId := EnsurePool(cur, marketId, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
@@ -260,7 +261,7 @@ func SellYes(
 	}
 	collateralOut := merged.Clone()
 	if collateralOut.Lt(minCollateralOut) {
-		panic("gauge: insufficient collateral out")
+		errors.Fail(errors.State, "insufficient collateral out")
 	}
 	shares.Burn(cross(cur), thisAddr(), m.Id, merged)
 	shares.Burn(cross(cur), thisAddr(), m.NoId, merged)
@@ -287,14 +288,14 @@ func SellNo(
 ) *uint256.Uint {
 	checkDeadline(deadline)
 	if noAmount.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	m := GetMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 	caller := callerAddr()
 	shares.Move(cross(cur), caller, thisAddr(), m.NoId, noAmount)
@@ -304,7 +305,7 @@ func SellNo(
 		noToSwap = math.Div(noAmount, math.I64(2))
 	}
 	if noToSwap.Gt(noAmount) {
-		panic("gauge: invalid swap amount")
+		errors.Fail(errors.Validation, "invalid swap amount")
 	}
 	poolId := EnsurePool(cur, marketId, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
@@ -320,7 +321,7 @@ func SellNo(
 	}
 	collateralOut := merged.Clone()
 	if collateralOut.Lt(minCollateralOut) {
-		panic("gauge: insufficient collateral out")
+		errors.Fail(errors.State, "insufficient collateral out")
 	}
 	shares.Burn(cross(cur), thisAddr(), m.Id, merged)
 	shares.Burn(cross(cur), thisAddr(), m.NoId, merged)
@@ -338,4 +339,187 @@ func SellNo(
 	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
 		"merged", merged.String(), "collateralOut", collateralOut.String())
 	return collateralOut
+}
+
+// SellYesForExactCollateral sells YES and pays exactly collateralOut to the
+// recipient. The seller provides the collateral worth of YES plus whatever the
+// AMM needs to buy the matching NO leg, then the pair is merged.
+func SellYesForExactCollateral(
+	cur realm, marketId string, collateralOut, maxYesIn, maxSwapIn *uint256.Uint,
+	feeId string, to address, deadline int64,
+) (*uint256.Uint, *uint256.Uint) {
+	return sellForExactCollateral(cur, marketId, true, collateralOut, maxYesIn, maxSwapIn, feeId,
+		to, deadline)
+}
+
+// SellNoForExactCollateral is the NO side twin of SellYesForExactCollateral.
+func SellNoForExactCollateral(
+	cur realm, marketId string, collateralOut, maxNoIn, maxSwapIn *uint256.Uint,
+	feeId string, to address, deadline int64,
+) (*uint256.Uint, *uint256.Uint) {
+	return sellForExactCollateral(cur, marketId, false, collateralOut, maxNoIn, maxSwapIn, feeId,
+		to, deadline)
+}
+
+func sellForExactCollateral(
+	cur realm, marketId string, sellYes bool, collateralOut, maxIn, maxSwapIn *uint256.Uint,
+	feeId string, to address, deadline int64,
+) (*uint256.Uint, *uint256.Uint) {
+	checkDeadline(deadline)
+	if collateralOut.IsZero() {
+		errors.Fail(errors.Validation, "amount is zero")
+	}
+	if to == (address("")) {
+		errors.Fail(errors.Validation, "invalid receiver")
+	}
+	m := GetMarket(marketId)
+	if m.Resolved || nowUnix() >= m.Close {
+		errors.Fail(errors.State, "market closed")
+	}
+	caller := callerAddr()
+	poolId := EnsurePool(cur, marketId, feeId)
+	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
+	sellIsZeroForOne := id0 == m.Id
+	if !sellYes {
+		sellIsZeroForOne = id0 == m.NoId
+	}
+
+	// The AMM input that buys the opposite leg for the collateral that will be
+	// merged, priced before anything moves.
+	swapIn := amm.QuoteExactOut(poolId, collateralOut, sellIsZeroForOne, nowUnix())
+	if swapIn.IsZero() {
+		errors.Fail(errors.Slippage, "insufficient output")
+	}
+	if !maxSwapIn.IsZero() && swapIn.Gt(maxSwapIn) {
+		errors.Fail(errors.Slippage, "insufficient output")
+	}
+	totalIn := math.Add(collateralOut, swapIn)
+	if !maxIn.IsZero() && totalIn.Gt(maxIn) {
+		errors.Fail(errors.Slippage, "insufficient output")
+	}
+
+	inId := m.Id
+	if !sellYes {
+		inId = m.NoId
+	}
+	shares.Move(cross(cur), caller, thisAddr(), inId, totalIn)
+
+	// The quoted input is the exact bound of the swap, because the pool does not
+	// move between the quote and the execution of this message.
+	opposite := amm.SwapExactOut(cross(cur), thisAddr(), poolId, collateralOut, swapIn,
+		sellIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
+
+	// Merge the collateral worth of the sold side with the acquired opposite side.
+	merged := collateralOut.Clone()
+	if opposite.Lt(merged) {
+		merged = opposite.Clone()
+	}
+	if merged.IsZero() {
+		errors.Fail(errors.Slippage, "insufficient output")
+	}
+	shares.Burn(cross(cur), thisAddr(), m.Id, merged)
+	shares.Burn(cross(cur), thisAddr(), m.NoId, merged)
+	m.CollateralLocked = math.Sub(m.CollateralLocked, merged)
+	sendCoins(cur, to, m.Collateral, merged)
+
+	// The sold side that the merge did not use returns to the seller.
+	leftover := math.Sub(math.Sub(totalIn, swapIn), merged)
+	if !leftover.IsZero() {
+		shares.Move(cross(cur), thisAddr(), caller, inId, leftover)
+	}
+	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
+		"merged", merged.String(), "collateralOut", merged.String())
+	return math.Add(swapIn, merged), merged
+}
+
+// GetMarkets returns a page of markets with their full state.
+func GetMarkets(start, count int) []MarketView {
+	if count <= 0 {
+		count = 50
+	}
+	out := []MarketView{}
+	for i := start; i < marketCount && len(out) < count; i++ {
+		id, ok := MarketAt(i)
+		if !ok {
+			continue
+		}
+		out = append(out, MarketInfo(id))
+	}
+	return out
+}
+
+// GetMarketsByIds returns the state of the supplied markets and skips unknown
+// ids.
+func GetMarketsByIds(marketIds []string) []MarketView {
+	out := []MarketView{}
+	for _, id := range marketIds {
+		if !markets.Has(id) {
+			continue
+		}
+		out = append(out, MarketInfo(id))
+	}
+	return out
+}
+
+// UserPositionView is the position of a holder in one market.
+type UserPositionView struct {
+	MarketId    string
+	NoId        string
+	YesBalance  *uint256.Uint
+	NoBalance   *uint256.Uint
+	Collateral  string
+	Resolved    bool
+	Outcome     bool
+	Open        bool
+	Claimable   *uint256.Uint
+}
+
+// GetUserPositions returns a page of the markets in which a holder has a
+// position, together with its balances and what it can claim.
+func GetUserPositions(user address, start, count int) []UserPositionView {
+	if count <= 0 {
+		count = 50
+	}
+	out := []UserPositionView{}
+	prefix := user.String() + "/"
+	i := 0
+	if userMarkets == nil {
+		return out
+	}
+	userMarkets.Iterate(prefix, prefix+"\xff", func(key string, value any) bool {
+		if i < start {
+			i++
+			return false
+		}
+		marketId := key[len(prefix):]
+		if markets.Has(marketId) {
+			out = append(out, userPositionOf(user, marketId))
+		}
+		i++
+		return len(out) >= count
+	})
+	return out
+}
+
+func userPositionOf(user address, marketId string) UserPositionView {
+	m := GetMarket(marketId)
+	claimable := uint256.Zero()
+	if m.Resolved {
+		winId := m.NoId
+		if m.Outcome {
+			winId = m.Id
+		}
+		claimable = shares.BalanceOf(user, winId)
+	}
+	return UserPositionView{
+		MarketId:   marketId,
+		NoId:       m.NoId,
+		YesBalance: shares.BalanceOf(user, m.Id),
+		NoBalance:  shares.BalanceOf(user, m.NoId),
+		Collateral: m.Collateral,
+		Resolved:   m.Resolved,
+		Outcome:    m.Outcome,
+		Open:       TradingOpen(marketId),
+		Claimable:  claimable,
+	}
 }

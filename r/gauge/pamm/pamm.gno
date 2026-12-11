@@ -12,6 +12,7 @@
 package pamm
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
@@ -109,7 +110,7 @@ func GetNoId(marketId string) string {
 func GetMarket(marketId string) *Market {
 	v := markets.Get(marketId)
 	if v == nil {
-		panic("gauge: market not found")
+		errors.Fail(errors.NotFound, "market not found")
 	}
 	return v.(*Market)
 }
@@ -137,7 +138,7 @@ func ResolverFeeBps(resolver address) int64 {
 // SetResolverFeeBps lets a caller set the fee it charges as a resolver.
 func SetResolverFeeBps(cur realm, bps int64) {
 	if bps < 0 || bps > MaxResolverFeeBps {
-		panic("gauge: resolver fee above 10 percent")
+		errors.Fail(errors.State, "resolver fee above 10 percent")
 	}
 	caller := callerAddr()
 	resolverFees.Set(caller.String(), bps)
@@ -150,17 +151,17 @@ func CreateMarket(
 	cur realm, description string, resolver address, collateral string, close int64, canClose bool,
 ) (string, string) {
 	if resolver == (address("")) {
-		panic("gauge: invalid resolver")
+		errors.Fail(errors.Validation, "invalid resolver")
 	}
 	if close <= nowUnix() {
-		panic("gauge: invalid close time")
+		errors.Fail(errors.Validation, "invalid close time")
 	}
 	if collateral == "" {
-		panic("gauge: invalid collateral")
+		errors.Fail(errors.Validation, "invalid collateral")
 	}
 	marketId := GetMarketId(description, resolver, collateral)
 	if markets.Has(marketId) {
-		panic("gauge: market exists")
+		errors.Fail(errors.State, "market exists")
 	}
 	noId := GetNoId(marketId)
 	m := &Market{
@@ -202,16 +203,16 @@ func CloseMarket(cur realm, marketId string) {
 	m := GetMarket(marketId)
 	caller := callerAddr()
 	if caller != m.Resolver {
-		panic("gauge: only the resolver may close")
+		errors.Fail(errors.Unauthorized, "only the resolver may close")
 	}
 	if !m.CanClose {
-		panic("gauge: market is not closable")
+		errors.Fail(errors.State, "market is not closable")
 	}
 	if m.Resolved {
-		panic("gauge: market resolved")
+		errors.Fail(errors.State, "market resolved")
 	}
 	if nowUnix() >= m.Close {
-		panic("gauge: market already closed")
+		errors.Fail(errors.State, "market already closed")
 	}
 	m.Close = nowUnix()
 	syncPools(cur, m)
@@ -223,13 +224,13 @@ func Resolve(cur realm, marketId string, outcome bool) {
 	m := GetMarket(marketId)
 	caller := callerAddr()
 	if caller != m.Resolver {
-		panic("gauge: only the resolver may resolve")
+		errors.Fail(errors.Unauthorized, "only the resolver may resolve")
 	}
 	if m.Resolved {
-		panic("gauge: already resolved")
+		errors.Fail(errors.State, "already resolved")
 	}
 	if nowUnix() < m.Close {
-		panic("gauge: market not closed")
+		errors.Fail(errors.State, "market not closed")
 	}
 	m.Resolved = true
 	m.Outcome = outcome
@@ -343,11 +344,11 @@ func setReserve(denom string, amount int64) {
 // to the realm before execution, and this bookkeeping makes them spendable.
 func Deposit(cur realm, amount *uint256.Uint) {
 	if amount.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	held := uint256.NewUint(uint64(selfCoin(cur, CollateralUgnot)))
 	if amount.Gt(held) {
-		panic("gauge: deposit exceeds the balance of the realm")
+		errors.Fail(errors.Transfer, "deposit exceeds the balance of the realm")
 	}
 	setReserve(CollateralUgnot, reserveOf(CollateralUgnot)+math.ToInt64(amount))
 	chain.Emit("Deposit", "amount", amount.String())
@@ -358,7 +359,7 @@ func Credit(cur realm, amount *uint256.Uint) {
 	prev := unsafe.PreviousRealm().PkgPath()
 	if prev != shares.RouterPath && prev != shares.GaspPath && prev != shares.PammPath &&
 		prev != shares.OrderbookPath && prev != shares.PmRouterPath && prev != shares.ResolverPath {
-		panic("gauge: unauthorized credit")
+		errors.Fail(errors.Unauthorized, "unauthorized credit")
 	}
 	if amount.IsZero() {
 		return
@@ -388,10 +389,10 @@ func sendCoins(cur realm, to address, denom string, amount *uint256.Uint) {
 	}
 	n := math.ToInt64(amount)
 	if reserveOf(denom) < n {
-		panic("gauge: reserve below payout")
+		errors.Fail(errors.Transfer, "reserve below payout")
 	}
 	if selfCoin(cur, denom) < n {
-		panic("gauge: realm balance below payout")
+		errors.Fail(errors.Transfer, "realm balance below payout")
 	}
 	setReserve(denom, reserveOf(denom)-n)
 	bank(cur).SendCoins(thisAddr(), to, chain.NewCoins(chain.NewCoin(denom, n)))
@@ -413,7 +414,7 @@ func requireBacked(cur realm, denom string, extra *uint256.Uint) {
 	required := math.Add(total, extra)
 	have := uint256.NewUint(uint64(reserveOf(denom)))
 	if have.Lt(required) {
-		panic("gauge: collateral not deposited for the call")
+		errors.Fail(errors.Transfer, "collateral not deposited for the call")
 	}
 }
 

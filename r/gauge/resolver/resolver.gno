@@ -12,6 +12,7 @@
 package resolver
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain/runtime/unsafe"
 	"crypto/ed25519"
 	"strconv"
@@ -112,7 +113,7 @@ func indexKey(i int) string {
 // SetRequireSignature toggles the signature requirement for reports.
 func SetRequireSignature(cur realm, required bool) {
 	if callerAddr() != unsafe.OriginCaller() {
-		panic("gauge: origin call required")
+		errors.Fail(errors.Unauthorized, "origin call required")
 	}
 	requireSig = required
 }
@@ -121,7 +122,7 @@ func SetRequireSignature(cur realm, required bool) {
 // of the registry entry for itself.
 func RegisterRelayer(cur realm, relayer address, pubKey string) {
 	if len(pubKey) != 64 {
-		panic("gauge: public key must be 32 bytes of hex")
+		errors.Fail(errors.Validation, "public key must be 32 bytes of hex")
 	}
 	relayers.Set(relayer.String(), pubKey)
 }
@@ -137,10 +138,10 @@ func CreateMarket(
 	close int64, dispute int64, canClose bool,
 ) (string, string) {
 	if close <= nowUnix() {
-		panic("gauge: invalid close time")
+		errors.Fail(errors.Validation, "invalid close time")
 	}
 	if dispute < 0 {
-		panic("gauge: invalid dispute window")
+		errors.Fail(errors.Timing, "invalid dispute window")
 	}
 	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), pamm.CollateralUgnot, close, canClose)
 	m := &Market{
@@ -162,7 +163,7 @@ func CreateMarket(
 func GetMarket(marketId string) *Market {
 	v := markets.Get(marketId)
 	if v == nil {
-		panic("gauge: unknown market")
+		errors.Fail(errors.NotFound, "unknown market")
 	}
 	return v.(*Market)
 }
@@ -173,23 +174,23 @@ func GetMarket(marketId string) *Market {
 func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signature string) {
 	m := GetMarket(marketId)
 	if m.Finalized {
-		panic("gauge: market already settled")
+		errors.Fail(errors.State, "market already settled")
 	}
 	relayer := callerAddr()
 	if requireSig {
 		if signature == "" {
-			panic("gauge: signature required")
+			errors.Fail(errors.State, "signature required")
 		}
 		pub := relayers.Get(relayer.String())
 		if pub == nil {
-			panic("gauge: reporter is not registered")
+			errors.Fail(errors.Unauthorized, "reporter is not registered")
 		}
 		payload := marketId + "|" + value.String() + "|" + valueB.String()
 		if !ed25519.Verify(hexToBytes(pub.(string)), []byte(payload), hexToBytes(signature)) {
-			panic("gauge: invalid signature")
+			errors.Fail(errors.Validation, "invalid signature")
 		}
 	} else if !IsRelayer(relayer) {
-		panic("gauge: reporter is not registered")
+		errors.Fail(errors.Unauthorized, "reporter is not registered")
 	}
 	m.Report = &Report{
 		Value:     value.Clone(),
@@ -204,13 +205,13 @@ func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signa
 func Finalize(cur realm, marketId string) bool {
 	m := GetMarket(marketId)
 	if m.Finalized {
-		panic("gauge: market already settled")
+		errors.Fail(errors.State, "market already settled")
 	}
 	if !m.Reported {
-		panic("gauge: no report to settle")
+		errors.Fail(errors.State, "no report to settle")
 	}
 	if nowUnix() < m.Report.Timestamp+m.Dispute {
-		panic("gauge: dispute window is still open")
+		errors.Fail(errors.Timing, "dispute window is still open")
 	}
 	outcome := evaluate(m)
 	m.Finalized = true
@@ -220,7 +221,7 @@ func Finalize(cur realm, marketId string) bool {
 	info := pamm.MarketInfo(marketId)
 	if nowUnix() < info.Close {
 		if !info.CanClose {
-			panic("gauge: market is not closed yet")
+			errors.Fail(errors.Timing, "market is not closed yet")
 		}
 		pamm.CloseMarket(cross(cur), marketId)
 	}
@@ -364,5 +365,6 @@ func hexVal(c byte) byte {
 	case c >= 'A' && c <= 'F':
 		return c - 'A' + 10
 	}
-	panic("gauge: invalid hex")
+	errors.Fail(errors.Validation, "invalid hex")
+	return 0
 }

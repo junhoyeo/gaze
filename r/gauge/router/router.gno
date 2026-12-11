@@ -14,6 +14,7 @@
 package router
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
@@ -27,6 +28,7 @@ import (
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
+	"gno.land/r/gauge/orderbook"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
 )
@@ -62,7 +64,7 @@ func requireWithdrawCooldown(marketId string, user address) {
 		required = LateWithdrawCooldown
 	}
 	if nowUnix()-p.LastDeposit < required {
-		panic("gauge: WITHDRAWAL_TOO_SOON the withdrawal cooldown has not elapsed")
+		errors.Fail(errors.State, "WITHDRAWAL_TOO_SOON the withdrawal cooldown has not elapsed")
 	}
 }
 
@@ -173,7 +175,7 @@ func setVal(t *avl.Tree, key string, v *uint256.Uint) {
 func getVault(marketId string) *Vault {
 	v := vaults.Get(marketId)
 	if v == nil {
-		panic("gauge: market is not bootstrapped")
+		errors.Fail(errors.State, "market is not bootstrapped")
 	}
 	return v.(*Vault)
 }
@@ -181,7 +183,7 @@ func getVault(marketId string) *Vault {
 func getObs(marketId string) *TwapObs {
 	v := observations.Get(marketId)
 	if v == nil {
-		panic("gauge: market is not bootstrapped")
+		errors.Fail(errors.State, "market is not bootstrapped")
 	}
 	return v.(*TwapObs)
 }
@@ -217,7 +219,7 @@ func getPositionIfAny(marketId string, user address) *Position {
 func FeeIdOf(marketId string) string {
 	v := feeIds.Get(marketId)
 	if v == nil {
-		panic("gauge: market is not bootstrapped")
+		errors.Fail(errors.State, "market is not bootstrapped")
 	}
 	return v.(string)
 }
@@ -229,13 +231,13 @@ func IsBootstrapped(marketId string) bool {
 
 func requireBootstrapped(marketId string) {
 	if !markets.Has(marketId) {
-		panic("gauge: market is not bootstrapped")
+		errors.Fail(errors.State, "market is not bootstrapped")
 	}
 }
 
 func requireOpen(marketId string) {
 	if !pamm.TradingOpen(marketId) {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 }
 
@@ -247,7 +249,7 @@ func sendCoins(cur realm, to address, amount *uint256.Uint) {
 	n := math.ToInt64(amount)
 	have := banker.NewReadonlyBanker().GetCoin(thisAddr(), Denom)
 	if have < n {
-		panic("gauge: router balance below payout")
+		errors.Fail(errors.Transfer, "router balance below payout")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), to,
 		chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -267,7 +269,7 @@ func fundPamm(cur realm, amount *uint256.Uint) {
 	}
 	n := math.ToInt64(amount)
 	if selfCoin() < n {
-		panic("gauge: router balance below order size")
+		errors.Fail(errors.Transfer, "router balance below order size")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), pammAddr(),
 		chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -450,12 +452,12 @@ func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256
 // DepositToVaultWithDeadline is DepositToVault with a deadline.
 func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address, deadline int64) *uint256.Uint {
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: TIMING deadline passed")
+		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if shareAmount.IsZero() {
-		panic("gauge: zero shares")
+		errors.Fail(errors.Validation, "zero shares")
 	}
 	if receiver == (address("")) {
 		receiver = callerAddr()
@@ -528,11 +530,11 @@ func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares *uint
 func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: TIMING deadline passed")
+		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
 	requireWithdrawCooldown(marketId, callerAddr())
 	if vaultShares.IsZero() {
-		panic("gauge: zero shares")
+		errors.Fail(errors.Validation, "zero shares")
 	}
 	caller := callerAddr()
 	if to == (address("")) {
@@ -544,7 +546,7 @@ func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vault
 		held = p.NoVaultShares
 	}
 	if held.Lt(vaultShares) {
-		panic("gauge: vault shares exceed position")
+		errors.Fail(errors.State, "vault shares exceed position")
 	}
 
 	// Settle fees before the position shrinks.
@@ -601,7 +603,7 @@ func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	noEarned := claimable(marketId, p, false)
 	total := math.Add(math.Add(p.PendingYes, yesEarned), math.Add(p.PendingNo, noEarned))
 	if total.IsZero() {
-		panic("gauge: nothing to claim")
+		errors.Fail(errors.State, "nothing to claim")
 	}
 	p.PendingYes = zero()
 	p.PendingNo = zero()
@@ -660,7 +662,7 @@ func Buy(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *ui
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if collateralIn.IsZero() {
-		panic("gauge: zero collateral")
+		errors.Fail(errors.Validation, "zero collateral")
 	}
 	if to == (address("")) {
 		to = callerAddr()
@@ -748,7 +750,7 @@ func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, mi
 	}
 
 	if total.Lt(minSharesOut) {
-		panic("gauge: insufficient output")
+		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	return total, source
 }
@@ -821,7 +823,7 @@ func Sell(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Ui
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if sharesIn.IsZero() {
-		panic("gauge: zero shares")
+		errors.Fail(errors.Validation, "zero shares")
 	}
 	if to == (address("")) {
 		to = callerAddr()
@@ -856,7 +858,7 @@ func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 	}
 	feeBps := amm.CurrentFeeBps(poolId, nowUnix())
 	if feeBps > math.BPS {
-		panic("gauge: market is halted")
+		errors.Fail(errors.Halted, "market is halted")
 	}
 
 	source := "amm"
@@ -900,7 +902,7 @@ func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 		}
 	}
 	if collateralOut.Lt(minOut) {
-		panic("gauge: insufficient output")
+		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	return collateralOut, source
 }
@@ -926,7 +928,7 @@ func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint,
 		available = v.YesShares
 	}
 	if available.Lt(amount) {
-		panic("gauge: vault lacks the opposite side for the merge")
+		errors.Fail(errors.State, "vault lacks the opposite side for the merge")
 	}
 	priceBps := buyPrice(TwapPriceBps(marketId))
 	if sellYes {
@@ -934,11 +936,11 @@ func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint,
 		priceBps = math.BPS - priceBps
 	}
 	if priceBps <= 0 || priceBps >= math.BPS {
-		panic("gauge: invalid merge price")
+		errors.Fail(errors.Validation, "invalid merge price")
 	}
 	cost := collateralForShares(amount, priceBps)
 	if v.Budget.Lt(cost) {
-		panic("gauge: rebalance budget too small")
+		errors.Fail(errors.State, "rebalance budget too small")
 	}
 	// The vault LPs sell the opposite side for budget collateral.
 	v.Budget = math.Sub(v.Budget, cost)
@@ -1166,12 +1168,18 @@ func Render(path string) string {
 // Op is one operation in a multicast. Gno realms cannot accept raw calldata, so
 // the master router multicall is expressed as a typed operation list with the
 // same cumulative collateral accounting as MasterRouter.sol.
+//
+// The kinds are "buy", "sell", "deposit", and "withdraw" for the vault and the
+// router venues; "split", "merge", and "claim" for the collateral market; and
+// "ask", "bid", "fillAsk", and "sellBid" for the order book. PriceBps carries the
+// price of the order book kinds and is zero otherwise.
 type Op struct {
-	Kind     string // "buy", "sell", "deposit", "withdraw"
+	Kind     string
 	MarketId string
 	BuyYes   bool
 	Amount   *uint256.Uint
 	MinOut   *uint256.Uint
+	PriceBps int64
 }
 
 func originSendOf(denom string) *uint256.Uint {
@@ -1181,6 +1189,52 @@ func originSendOf(denom string) *uint256.Uint {
 		}
 	}
 	return zero()
+}
+
+// fundOrderbook moves collateral from the router to the order book.
+func fundOrderbook(cur realm, amount *uint256.Uint) {
+	if amount.IsZero() {
+		return
+	}
+	n := math.ToInt64(amount)
+	if selfCoin() < n {
+		errors.Fail(errors.Transfer, "router balance below the order size")
+	}
+	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), orderbookAddr(),
+		chain.NewCoins(chain.NewCoin(Denom, n)))
+}
+
+// mergeForCaller pulls a balanced pair from the caller and merges it into
+// collateral for the recipient.
+func mergeForCaller(cur realm, marketId string, amount *uint256.Uint, to address) {
+	if amount.IsZero() {
+		errors.Fail(errors.Validation, "zero amount")
+	}
+	caller := callerAddr()
+	m := pamm.GetMarket(marketId)
+	shares.Move(cross(cur), caller, thisAddr(), m.Id, amount)
+	shares.Move(cross(cur), caller, thisAddr(), m.NoId, amount)
+	pamm.Merge(cross(cur), marketId, amount, to)
+}
+
+// claimForCaller moves the winning shares of the caller to the router and claims
+// them for the recipient.
+func claimForCaller(cur realm, marketId string, to address) {
+	caller := callerAddr()
+	m := pamm.GetMarket(marketId)
+	if !m.Resolved {
+		errors.Fail(errors.State, "market not resolved")
+	}
+	winId := m.NoId
+	if m.Outcome {
+		winId = m.Id
+	}
+	held := shares.BalanceOf(caller, winId)
+	if held.IsZero() {
+		errors.Fail(errors.State, "nothing to claim")
+	}
+	shares.Move(cross(cur), caller, thisAddr(), winId, held)
+	pamm.Claim(cross(cur), marketId, to)
 }
 
 // Multicall executes a list of operations with one collateral envelope. Every
@@ -1200,7 +1254,7 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 		switch op.Kind {
 		case "buy":
 			if op.Amount.Gt(available) {
-				panic("gauge: multicall exceeds the collateral envelope")
+				errors.Fail(errors.Transfer, "multicall exceeds the collateral envelope")
 			}
 			sharesOut, _ := Buy(cross(cur), op.MarketId, op.BuyYes, op.Amount, op.MinOut, to)
 			available = math.Sub(available, op.Amount)
@@ -1212,8 +1266,42 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 			DepositToVault(cross(cur), op.MarketId, op.BuyYes, op.Amount, to)
 		case "withdraw":
 			WithdrawFromVault(cross(cur), op.MarketId, op.BuyYes, op.Amount, to)
+		case "split":
+			if op.Amount.Gt(available) {
+				errors.Fail(errors.Transfer, "multicall exceeds the collateral envelope")
+			}
+			fundPamm(cur, op.Amount)
+			pamm.Split(cross(cur), op.MarketId, op.Amount, to)
+			available = math.Sub(available, op.Amount)
+		case "merge":
+			mergeForCaller(cur, op.MarketId, op.Amount, to)
+		case "claim":
+			claimForCaller(cur, op.MarketId, to)
+		case "ask":
+			orderbook.DepositShares(cross(cur), op.MarketId, op.BuyYes, op.Amount, op.PriceBps, to)
+		case "bid":
+			if op.Amount.Gt(available) {
+				errors.Fail(errors.Transfer, "multicall exceeds the collateral envelope")
+			}
+			fundOrderbook(cur, op.Amount)
+			orderbook.CreateBidPool(cross(cur), op.MarketId, op.Amount, op.BuyYes, op.PriceBps, to)
+			available = math.Sub(available, op.Amount)
+		case "fillAsk":
+			collateral := math.MulDivUp(op.Amount, math.I64(op.PriceBps), math.I64(math.BPS))
+			if collateral.Gt(available) {
+				errors.Fail(errors.Transfer, "multicall exceeds the collateral envelope")
+			}
+			fundOrderbook(cur, collateral)
+			orderbook.FillAsk(cross(cur), op.MarketId, op.BuyYes, op.PriceBps, op.Amount,
+				uint256.Zero(), to, 0)
+			available = math.Sub(available, collateral)
+			totalShares = math.Add(totalShares, op.Amount)
+		case "sellBid":
+			_, sold := orderbook.SellToBid(cross(cur), op.MarketId, op.BuyYes, op.PriceBps,
+				op.Amount, uint256.Zero(), to, 0)
+			totalCollateral = math.Add(totalCollateral, sold)
 		default:
-			panic("gauge: unknown multicast operation")
+			errors.Fail(errors.NotFound, "unknown multicast operation")
 		}
 	}
 
@@ -1221,7 +1309,7 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 	// credited them before execution.
 	if !available.IsZero() {
 		if uint256.NewUint(uint64(selfCoin())).Lt(available) {
-			panic("gauge: refund exceeds the router balance")
+			errors.Fail(errors.Transfer, "refund exceeds the router balance")
 		}
 		sendCoins(cur, callerAddr(), available)
 	}

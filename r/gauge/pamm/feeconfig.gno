@@ -1,6 +1,7 @@
 package pamm
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/runtime/unsafe"
 
@@ -52,7 +53,7 @@ func SetFeeAdmin(cur realm, next address) {
 func requireFeeAdmin() {
 	if feeAdmin != (address("")) {
 		if unsafe.PreviousRealm().Address() != feeAdmin {
-			panic("gauge: caller is not the fee admin")
+			errors.Fail(errors.Unauthorized, "caller is not the fee admin")
 		}
 		return
 	}
@@ -64,22 +65,22 @@ func requireFeeAdmin() {
 // validateConfig rejects a policy that could not be evaluated.
 func validateConfig(cfg feehook.Config) {
 	if cfg.MinFeeBps < 0 || cfg.MaxFeeBps < 0 || cfg.MaxSkewFeeBps < 0 || cfg.AsymmetricFeeBps < 0 {
-		panic("gauge: negative fee")
+		errors.Fail(errors.State, "negative fee")
 	}
 	if cfg.MinFeeBps > cfg.MaxFeeBps {
-		panic("gauge: minimum fee above maximum fee")
+		errors.Fail(errors.State, "minimum fee above maximum fee")
 	}
 	if cfg.FeeCapBps < cfg.MaxFeeBps || cfg.FeeCapBps > math.BPS {
-		panic("gauge: fee cap outside the configured fees")
+		errors.Fail(errors.State, "fee cap outside the configured fees")
 	}
 	if cfg.CloseWindow < 0 || cfg.CloseWindowFeeBps < 0 || cfg.CloseWindowFeeBps > math.BPS {
-		panic("gauge: invalid close window fee")
+		errors.Fail(errors.Validation, "invalid close window fee")
 	}
 	if cfg.MaxPriceImpactBps < 0 || cfg.MaxPriceImpactBps > math.BPS {
-		panic("gauge: invalid price impact limit")
+		errors.Fail(errors.PriceImpact, "invalid price impact limit")
 	}
 	if cfg.BootstrapWindow < 0 || cfg.VolatilityWindow < 0 || cfg.VolatilityFeeBps < 0 {
-		panic("gauge: invalid window")
+		errors.Fail(errors.Validation, "invalid window")
 	}
 }
 

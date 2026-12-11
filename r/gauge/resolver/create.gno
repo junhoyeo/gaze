@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 
@@ -66,7 +67,7 @@ func fundPamm(cur realm, amount *uint256.Uint) {
 	n := math.ToInt64(amount)
 	have := banker.NewReadonlyBanker().GetCoin(thisAddr(), Denom)
 	if have < n {
-		panic("gauge: resolver balance below the order size")
+		errors.Fail(errors.Transfer, "resolver balance below the order size")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), pammAddr(),
 		chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -144,14 +145,14 @@ func CreateRatioMarketSeedAndBuy(cur realm, description string, op Op, threshold
 func RegisterConditionForExistingMarket(cur realm, marketId string, kind Kind, op Op,
 	threshold, upper *uint256.Uint, dispute int64) {
 	if dispute < 0 {
-		panic("gauge: invalid dispute window")
+		errors.Fail(errors.Timing, "invalid dispute window")
 	}
 	if markets.Has(marketId) {
-		panic("gauge: condition already registered")
+		errors.Fail(errors.State, "condition already registered")
 	}
 	info := pamm.MarketInfo(marketId)
 	if info.Close <= nowUnix() {
-		panic("gauge: market is already closed")
+		errors.Fail(errors.State, "market is already closed")
 	}
 	m := &Market{
 		MarketId:  marketId,
@@ -196,14 +197,14 @@ func Preview(marketId string) (bool, bool, *uint256.Uint, bool) {
 func ResolveExpiredFalse(cur realm, marketId string) bool {
 	m := GetMarket(marketId)
 	if m.Finalized {
-		panic("gauge: market already settled")
+		errors.Fail(errors.State, "market already settled")
 	}
 	if m.Reported {
-		panic("gauge: a report exists for the market")
+		errors.Fail(errors.State, "a report exists for the market")
 	}
 	info := pamm.MarketInfo(marketId)
 	if nowUnix() < info.Close {
-		panic("gauge: market is not closed yet")
+		errors.Fail(errors.Timing, "market is not closed yet")
 	}
 	m.Finalized = true
 	m.Outcome = false

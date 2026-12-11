@@ -11,6 +11,7 @@
 package router
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 
@@ -36,13 +37,13 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if collateralIn.IsZero() {
-		panic("gauge: zero collateral")
+		errors.Fail(errors.Validation, "zero collateral")
 	}
 	if to == (address("")) {
 		to = callerAddr()
 	}
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: deadline passed")
+		errors.Fail(errors.Timing, "deadline passed")
 	}
 
 	poolShares := zero()
@@ -56,7 +57,7 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 		// which is the same convention as buyWithSweep in the source contract.
 		n := math.ToInt64(collateralIn)
 		if selfCoin() < n {
-			panic("gauge: router balance below the sweep size")
+			errors.Fail(errors.Transfer, "router balance below the sweep size")
 		}
 		banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), orderbookAddr(),
 			chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -73,12 +74,12 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 	if !remaining.IsZero() {
 		restShares, source = buyWithCollateral(cur, marketId, buyYes, remaining, uint256.Zero(), to)
 	} else if !bookRouted {
-		panic("gauge: order has no venue")
+		errors.Fail(errors.State, "order has no venue")
 	}
 
 	total := math.Add(poolShares, restShares)
 	if total.Lt(minSharesOut) {
-		panic("gauge: insufficient output")
+		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	if !poolShares.IsZero() {
 		if !restShares.IsZero() {
@@ -99,13 +100,13 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut *u
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if sharesIn.IsZero() {
-		panic("gauge: zero shares")
+		errors.Fail(errors.Validation, "zero shares")
 	}
 	if to == (address("")) {
 		to = callerAddr()
 	}
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: deadline passed")
+		errors.Fail(errors.Timing, "deadline passed")
 	}
 
 	// Move the position into the router first. The book takes only the shares it
@@ -136,12 +137,12 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut *u
 	if !remaining.IsZero() {
 		rest, source = sellHeld(cur, marketId, sellYes, remaining, uint256.Zero(), to)
 	} else if !bookRouted {
-		panic("gauge: order has no venue")
+		errors.Fail(errors.State, "order has no venue")
 	}
 
 	total := math.Add(poolCollateral, rest)
 	if total.Lt(minOut) {
-		panic("gauge: insufficient output")
+		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	if !poolCollateral.IsZero() {
 		if !rest.IsZero() {

@@ -15,6 +15,7 @@
 package orderbook
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime/unsafe"
@@ -190,7 +191,7 @@ func priceKey(priceBps int64) string {
 func parsePrice(key string) int64 {
 	v, err := strconv.ParseInt(key, 10, 64)
 	if err != nil {
-		panic("gauge: malformed price level key")
+		errors.Fail(errors.Validation, "malformed price level key")
 	}
 	return v
 }
@@ -226,19 +227,19 @@ func tokenId(marketId string, isYes bool) string {
 
 func requireOpen(marketId string) {
 	if !pamm.TradingOpen(marketId) {
-		panic("gauge: market is not trading")
+		errors.Fail(errors.State, "market is not trading")
 	}
 }
 
 func requirePrice(priceBps int64) {
 	if priceBps <= 0 || priceBps >= Bps {
-		panic("gauge: price must be between 1 and 9999 basis points")
+		errors.Fail(errors.Validation, "price must be between 1 and 9999 basis points")
 	}
 }
 
 func requireDeadline(deadline int64) {
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: deadline passed")
+		errors.Fail(errors.Timing, "deadline passed")
 	}
 }
 
@@ -375,13 +376,13 @@ func requireCollateral(amount *uint256.Uint) {
 		return
 	}
 	if selfCoin() < math.ToInt64(amount) {
-		panic("gauge: orderbook balance below the order size")
+		errors.Fail(errors.Transfer, "orderbook balance below the order size")
 	}
 	if trustedVenue() {
 		return
 	}
 	if originSendOf(Denom).Lt(amount) {
-		panic("gauge: collateral was not sent with the call")
+		errors.Fail(errors.Transfer, "collateral was not sent with the call")
 	}
 }
 
@@ -392,7 +393,7 @@ func sendCoins(cur realm, to address, amount *uint256.Uint) {
 	}
 	n := math.ToInt64(amount)
 	if selfCoin() < n {
-		panic("gauge: orderbook balance below payout")
+		errors.Fail(errors.Transfer, "orderbook balance below payout")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), to,
 		chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -406,7 +407,7 @@ func fundPamm(cur realm, amount *uint256.Uint) {
 	}
 	n := math.ToInt64(amount)
 	if selfCoin() < n {
-		panic("gauge: orderbook balance below order size")
+		errors.Fail(errors.Transfer, "orderbook balance below order size")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), pammAddr(),
 		chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -436,7 +437,7 @@ func requireBacked(marketId string) {
 		have = uint256.NewUint(uint64(n))
 	}
 	if have.Lt(treeUint(owed, marketId)) {
-		panic("gauge: orderbook holds less collateral than the market owes")
+		errors.Fail(errors.State, "orderbook holds less collateral than the market owes")
 	}
 }
 
@@ -454,11 +455,11 @@ func depositShares(p *AskPool, u *AskPosition, sharesIn *uint256.Uint) {
 	} else if p.TotalShares.IsZero() {
 		// The pool is exhausted but its providers have not exited, so there is
 		// no exchange rate to price the deposit against.
-		panic("gauge: ask pool is depleted and still holds providers")
+		errors.Fail(errors.State, "ask pool is depleted and still holds providers")
 	} else {
 		mintScaled = math.MulDiv(sharesIn, p.TotalScaled, p.TotalShares)
 		if mintScaled.IsZero() {
-			panic("gauge: deposit is too small for the pool")
+			errors.Fail(errors.State, "deposit is too small for the pool")
 		}
 	}
 	p.TotalShares = math.Add(p.TotalShares, sharesIn)
@@ -471,7 +472,7 @@ func depositShares(p *AskPool, u *AskPosition, sharesIn *uint256.Uint) {
 // buyer paid across the LP units of the pool.
 func fillAsk(p *AskPool, sharesOut, collateralIn *uint256.Uint) {
 	if p.TotalScaled.IsZero() {
-		panic("gauge: ask pool has no providers")
+		errors.Fail(errors.State, "ask pool has no providers")
 	}
 	p.TotalShares = math.Sub(p.TotalShares, sharesOut)
 	p.CollateralEarned = math.Add(p.CollateralEarned, collateralIn)
@@ -496,14 +497,14 @@ func withdrawAsk(p *AskPool, u *AskPosition, sharesWanted *uint256.Uint) *uint25
 		userMax = math.MulDiv(u.Scaled, p.TotalShares, p.TotalScaled)
 	}
 	if userMax.IsZero() {
-		panic("gauge: no shares to withdraw")
+		errors.Fail(errors.State, "no shares to withdraw")
 	}
 	sharesOut := userMax
 	if !sharesWanted.IsZero() {
 		sharesOut = sharesWanted.Clone()
 	}
 	if sharesOut.Gt(userMax) {
-		panic("gauge: withdrawal exceeds the withdrawable shares")
+		errors.Fail(errors.Transfer, "withdrawal exceeds the withdrawable shares")
 	}
 	burnScaled := math.MulDivUp(sharesOut, p.TotalScaled, p.TotalShares)
 	if burnScaled.Gt(u.Scaled) {
@@ -527,11 +528,11 @@ func depositCollateral(p *BidPool, u *BidPosition, collateralIn *uint256.Uint) {
 	if p.TotalScaled.IsZero() {
 		mintScaled = collateralIn.Clone()
 	} else if p.TotalCollateral.IsZero() {
-		panic("gauge: bid pool is depleted and still holds providers")
+		errors.Fail(errors.State, "bid pool is depleted and still holds providers")
 	} else {
 		mintScaled = math.MulDiv(collateralIn, p.TotalScaled, p.TotalCollateral)
 		if mintScaled.IsZero() {
-			panic("gauge: deposit is too small for the pool")
+			errors.Fail(errors.State, "deposit is too small for the pool")
 		}
 	}
 	p.TotalCollateral = math.Add(p.TotalCollateral, collateralIn)
@@ -543,7 +544,7 @@ func depositCollateral(p *BidPool, u *BidPosition, collateralIn *uint256.Uint) {
 // fillBid spends bid collateral and distributes the acquired shares.
 func fillBid(p *BidPool, sharesIn, collateralOut *uint256.Uint) {
 	if p.TotalScaled.IsZero() {
-		panic("gauge: bid pool has no providers")
+		errors.Fail(errors.State, "bid pool has no providers")
 	}
 	p.TotalCollateral = math.Sub(p.TotalCollateral, collateralOut)
 	p.SharesAcquired = math.Add(p.SharesAcquired, sharesIn)
@@ -569,14 +570,14 @@ func withdrawBid(p *BidPool, u *BidPosition, collateralWanted *uint256.Uint) *ui
 		userMax = math.MulDiv(u.Scaled, p.TotalCollateral, p.TotalScaled)
 	}
 	if userMax.IsZero() {
-		panic("gauge: no collateral to withdraw")
+		errors.Fail(errors.State, "no collateral to withdraw")
 	}
 	collateralOut := userMax
 	if !collateralWanted.IsZero() {
 		collateralOut = collateralWanted.Clone()
 	}
 	if collateralOut.Gt(userMax) {
-		panic("gauge: withdrawal exceeds the withdrawable collateral")
+		errors.Fail(errors.Transfer, "withdrawal exceeds the withdrawable collateral")
 	}
 	burnScaled := math.MulDivUp(collateralOut, p.TotalScaled, p.TotalCollateral)
 	if burnScaled.Gt(u.Scaled) {
@@ -607,7 +608,7 @@ func MintAndPool(cur realm, marketId string, collateralIn *uint256.Uint, keepYes
 	}
 	requireOpen(marketId)
 	if collateralIn.IsZero() {
-		panic("gauge: collateral is zero")
+		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	requirePrice(priceBps)
 	requireCollateral(collateralIn)
@@ -644,7 +645,7 @@ func DepositShares(cur realm, marketId string, isYes bool, sharesIn *uint256.Uin
 	}
 	requireOpen(marketId)
 	if sharesIn.IsZero() {
-		panic("gauge: shares are zero")
+		errors.Fail(errors.Validation, "shares are zero")
 	}
 	requirePrice(priceBps)
 
@@ -676,20 +677,20 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if sharesWanted.IsZero() {
-		panic("gauge: shares are zero")
+		errors.Fail(errors.Validation, "shares are zero")
 	}
 	requirePrice(priceBps)
 
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil || sharesWanted.Gt(p.TotalShares) {
-		panic("gauge: ask level has insufficient depth")
+		errors.Fail(errors.Liquidity, "ask level has insufficient depth")
 	}
 	collateralPaid := math.MulDivUp(sharesWanted, math.I64(priceBps), math.I64(Bps))
 	if collateralPaid.IsZero() {
-		panic("gauge: collateral is zero")
+		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	if !maxCollateral.IsZero() && collateralPaid.Gt(maxCollateral) {
-		panic("gauge: collateral exceeds the slippage limit")
+		errors.Fail(errors.Transfer, "collateral exceeds the slippage limit")
 	}
 	requireCollateral(collateralPaid)
 
@@ -740,7 +741,7 @@ func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 	caller := callerAddr()
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil {
-		panic("gauge: ask level has no liquidity")
+		errors.Fail(errors.Liquidity, "ask level has no liquidity")
 	}
 	pos := askPositionFor(AskPoolId(marketId, isYes, priceBps), caller)
 
@@ -775,14 +776,14 @@ func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 	caller := callerAddr()
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil {
-		panic("gauge: ask level has no liquidity")
+		errors.Fail(errors.Liquidity, "ask level has no liquidity")
 	}
 	if !p.TotalShares.IsZero() {
-		panic("gauge: ask level is not depleted")
+		errors.Fail(errors.State, "ask level is not depleted")
 	}
 	pos := askPositionFor(AskPoolId(marketId, isYes, priceBps), caller)
 	if pos.Scaled.IsZero() {
-		panic("gauge: caller has no position")
+		errors.Fail(errors.State, "caller has no position")
 	}
 	claimed := claimAsk(p, pos)
 	burnScaled := pos.Scaled.Clone()
@@ -816,11 +817,11 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	caller := callerAddr()
 	requirePrice(newPriceBps)
 	if oldPriceBps == newPriceBps {
-		panic("gauge: the two price levels are the same")
+		errors.Fail(errors.Validation, "the two price levels are the same")
 	}
 	old := existingAskPool(marketId, isYes, oldPriceBps)
 	if old == nil {
-		panic("gauge: ask level has no liquidity")
+		errors.Fail(errors.Liquidity, "ask level has no liquidity")
 	}
 	oldId := AskPoolId(marketId, isYes, oldPriceBps)
 	oldPos := askPositionFor(oldId, caller)
@@ -867,7 +868,7 @@ func CreateBidPool(cur realm, marketId string, collateralIn *uint256.Uint, buyYe
 	}
 	requireOpen(marketId)
 	if collateralIn.IsZero() {
-		panic("gauge: collateral is zero")
+		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	requirePrice(priceBps)
 	requireCollateral(collateralIn)
@@ -898,24 +899,24 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if sharesWanted.IsZero() {
-		panic("gauge: shares are zero")
+		errors.Fail(errors.Validation, "shares are zero")
 	}
 	requirePrice(priceBps)
 
 	p := existingBidPool(marketId, isYes, priceBps)
 	if p == nil {
-		panic("gauge: bid level has no liquidity")
+		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
 	maxShares := math.MulDiv(p.TotalCollateral, math.I64(Bps), math.I64(priceBps))
 	if sharesWanted.Gt(maxShares) {
-		panic("gauge: bid level has insufficient collateral")
+		errors.Fail(errors.State, "bid level has insufficient collateral")
 	}
 	collateralReceived := math.MulDivUp(sharesWanted, math.I64(priceBps), math.I64(Bps))
 	if collateralReceived.IsZero() {
-		panic("gauge: collateral is zero")
+		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	if !minCollateral.IsZero() && collateralReceived.Lt(minCollateral) {
-		panic("gauge: collateral below the slippage limit")
+		errors.Fail(errors.Slippage, "collateral below the slippage limit")
 	}
 
 	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), sharesWanted)
@@ -965,7 +966,7 @@ func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	caller := callerAddr()
 	p := existingBidPool(marketId, isYes, priceBps)
 	if p == nil {
-		panic("gauge: bid level has no liquidity")
+		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
 	pos := bidPositionFor(BidPoolId(marketId, isYes, priceBps), caller)
 
@@ -1000,14 +1001,14 @@ func ExitDepletedBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	caller := callerAddr()
 	p := existingBidPool(marketId, isYes, priceBps)
 	if p == nil {
-		panic("gauge: bid level has no liquidity")
+		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
 	if !p.TotalCollateral.IsZero() {
-		panic("gauge: bid level is not depleted")
+		errors.Fail(errors.State, "bid level is not depleted")
 	}
 	pos := bidPositionFor(BidPoolId(marketId, isYes, priceBps), caller)
 	if pos.Scaled.IsZero() {
-		panic("gauge: caller has no position")
+		errors.Fail(errors.State, "caller has no position")
 	}
 	claimed := claimBid(p, pos)
 	burnScaled := pos.Scaled.Clone()
@@ -1038,11 +1039,11 @@ func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	caller := callerAddr()
 	requirePrice(newPriceBps)
 	if oldPriceBps == newPriceBps {
-		panic("gauge: the two price levels are the same")
+		errors.Fail(errors.Validation, "the two price levels are the same")
 	}
 	old := existingBidPool(marketId, isYes, oldPriceBps)
 	if old == nil {
-		panic("gauge: bid level has no liquidity")
+		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
 	oldId := BidPoolId(marketId, isYes, oldPriceBps)
 	oldPos := bidPositionFor(oldId, caller)

@@ -12,6 +12,7 @@
 package router
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 
 	"gno.land/p/gauge/math"
@@ -46,10 +47,10 @@ func Treasury() address {
 // SetTreasury replaces the treasury.
 func SetTreasury(cur realm, to address) {
 	if to == (address("")) {
-		panic("gauge: invalid treasury")
+		errors.Fail(errors.Validation, "invalid treasury")
 	}
 	if treasury != (address("")) && callerAddr() != treasury {
-		panic("gauge: caller is not the treasury")
+		errors.Fail(errors.Unauthorized, "caller is not the treasury")
 	}
 	treasury = to
 	chain.Emit("TreasurySet", "treasury", to.String())
@@ -57,7 +58,7 @@ func SetTreasury(cur realm, to address) {
 
 func requireTreasury() address {
 	if treasury == (address("")) {
-		panic("gauge: treasury is not configured")
+		errors.Fail(errors.State, "treasury is not configured")
 	}
 	return treasury
 }
@@ -99,7 +100,7 @@ func ClampPrice(bps int64) int64 {
 func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	if pamm.TradingOpen(marketId) {
-		panic("gauge: TIMING market is still open")
+		errors.Fail(errors.Timing, "TIMING market is still open")
 	}
 	v := getVault(marketId)
 	merged := zero()
@@ -138,7 +139,7 @@ func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.
 func clearVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 	m := pamm.GetMarket(marketId)
 	if !m.Resolved {
-		panic("gauge: STATE market is not resolved")
+		errors.Fail(errors.State, "STATE market is not resolved")
 	}
 	v := getVault(marketId)
 	winId := m.NoId
@@ -165,10 +166,10 @@ func RedeemVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 	requireBootstrapped(marketId)
 	resolved, _ := pamm.ResolvedOf(marketId)
 	if !resolved {
-		panic("gauge: STATE market is not resolved")
+		errors.Fail(errors.State, "STATE market is not resolved")
 	}
 	if !treeVal(totalYes, marketId).IsZero() || !treeVal(totalNo, marketId).IsZero() {
-		panic("gauge: STATE circulating liquidity providers remain")
+		errors.Fail(errors.Liquidity, "STATE circulating liquidity providers remain")
 	}
 	return clearVaultWinningShares(cur, marketId)
 }
@@ -181,7 +182,7 @@ func FinalizeMarket(cur realm, marketId string) *uint256.Uint {
 	requireBootstrapped(marketId)
 	resolved, _ := pamm.ResolvedOf(marketId)
 	if !resolved {
-		panic("gauge: STATE market is not resolved")
+		errors.Fail(errors.State, "STATE market is not resolved")
 	}
 	if !treeVal(totalYes, marketId).IsZero() || !treeVal(totalNo, marketId).IsZero() {
 		return zero()

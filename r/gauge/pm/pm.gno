@@ -11,6 +11,7 @@
 package pm
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime/unsafe"
@@ -98,7 +99,7 @@ func GetNoId(marketId string) string {
 func GetMarket(marketId string) *Market {
 	v := markets.Get(marketId)
 	if v == nil {
-		panic("gauge: market not found")
+		errors.Fail(errors.NotFound, "market not found")
 	}
 	return v.(*Market)
 }
@@ -106,14 +107,14 @@ func GetMarket(marketId string) *Market {
 // CreateMarket opens a parimutuel market.
 func CreateMarket(cur realm, description string, resolver address, close int64, canClose bool) (string, string) {
 	if close <= nowUnix() {
-		panic("gauge: invalid close time")
+		errors.Fail(errors.Validation, "invalid close time")
 	}
 	if resolver == (address("")) {
-		panic("gauge: invalid resolver")
+		errors.Fail(errors.Validation, "invalid resolver")
 	}
 	marketId := GetMarketId(description, resolver)
 	if markets.Has(marketId) {
-		panic("gauge: market exists")
+		errors.Fail(errors.State, "market exists")
 	}
 	noId := GetNoId(marketId)
 	m := &Market{
@@ -147,16 +148,16 @@ func indexKey(i int) string {
 func CloseMarket(cur realm, marketId string) {
 	m := GetMarket(marketId)
 	if callerAddr() != m.Resolver {
-		panic("gauge: only the resolver may close")
+		errors.Fail(errors.Unauthorized, "only the resolver may close")
 	}
 	if !m.CanClose {
-		panic("gauge: market is not closable")
+		errors.Fail(errors.State, "market is not closable")
 	}
 	if m.Resolved {
-		panic("gauge: market resolved")
+		errors.Fail(errors.State, "market resolved")
 	}
 	if nowUnix() >= m.Close {
-		panic("gauge: market already closed")
+		errors.Fail(errors.State, "market already closed")
 	}
 	m.Close = nowUnix()
 	chain.Emit("Closed", "marketId", marketId, "closedAt", math.FormatI64(m.Close))
@@ -192,7 +193,7 @@ func sendCoins(cur realm, to address, amount *uint256.Uint) {
 	}
 	n := math.ToInt64(amount)
 	if selfCoin(cur) < n {
-		panic("gauge: realm balance below payout")
+		errors.Fail(errors.Transfer, "realm balance below payout")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), to,
 		chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -202,16 +203,16 @@ func sendCoins(cur realm, to address, amount *uint256.Uint) {
 func requireBacked(cur realm, extra *uint256.Uint) {
 	required := math.Add(LockedTotal(), extra)
 	if uint256.NewUint(uint64(selfCoin(cur))).Lt(required) {
-		panic("gauge: collateral not sent with the call")
+		errors.Fail(errors.State, "collateral not sent with the call")
 	}
 }
 
 func requireOpen(m *Market) {
 	if m.Resolved {
-		panic("gauge: market resolved")
+		errors.Fail(errors.State, "market resolved")
 	}
 	if nowUnix() >= m.Close {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 }
 
@@ -220,7 +221,7 @@ func BuyYes(cur realm, marketId string, amount *uint256.Uint, to address) *uint2
 	m := GetMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	requireBacked(cur, amount)
 	shares.Mint(cross(cur), to, m.Id, amount)
@@ -235,7 +236,7 @@ func BuyNo(cur realm, marketId string, amount *uint256.Uint, to address) *uint25
 	m := GetMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	requireBacked(cur, amount)
 	shares.Mint(cross(cur), to, m.NoId, amount)
@@ -248,7 +249,7 @@ func BuyNo(cur realm, marketId string, amount *uint256.Uint, to address) *uint25
 // SellYes returns YES shares to the pot for par collateral.
 func SellYes(cur realm, marketId string, amount *uint256.Uint, to address) {
 	if amount.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	m := GetMarket(marketId)
 	requireOpen(m)
@@ -261,7 +262,7 @@ func SellYes(cur realm, marketId string, amount *uint256.Uint, to address) {
 // SellNo returns NO shares to the pot for par collateral.
 func SellNo(cur realm, marketId string, amount *uint256.Uint, to address) {
 	if amount.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	m := GetMarket(marketId)
 	requireOpen(m)
@@ -274,7 +275,7 @@ func SellNo(cur realm, marketId string, amount *uint256.Uint, to address) {
 // SetResolverFeeBps lets a caller set the fee it charges as a resolver.
 func SetResolverFeeBps(cur realm, bps int64) {
 	if bps < 0 || bps > MaxResolverFeeBps {
-		panic("gauge: resolver fee above 10 percent")
+		errors.Fail(errors.State, "resolver fee above 10 percent")
 	}
 	resolverFees.Set(callerAddr().String(), bps)
 	chain.Emit("ResolverFeeSet", "resolver", callerAddr().String(), "bps", math.FormatI64(bps))
@@ -293,13 +294,13 @@ func ResolverFeeBps(resolver address) int64 {
 func Resolve(cur realm, marketId string, outcome bool) {
 	m := GetMarket(marketId)
 	if callerAddr() != m.Resolver {
-		panic("gauge: only the resolver may resolve")
+		errors.Fail(errors.Unauthorized, "only the resolver may resolve")
 	}
 	if m.Resolved {
-		panic("gauge: already resolved")
+		errors.Fail(errors.State, "already resolved")
 	}
 	if nowUnix() < m.Close {
-		panic("gauge: market not closed")
+		errors.Fail(errors.State, "market not closed")
 	}
 	yesSupply := shares.TotalSupply(m.Id)
 	noSupply := shares.TotalSupply(m.NoId)
@@ -345,7 +346,7 @@ func boolString(v bool) string {
 func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint) {
 	m := GetMarket(marketId)
 	if !m.Resolved {
-		panic("gauge: market not resolved")
+		errors.Fail(errors.State, "market not resolved")
 	}
 	caller := callerAddr()
 	winId := m.NoId
@@ -361,11 +362,11 @@ func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint
 		}
 		userShares = shares.BalanceOf(caller, other)
 		if userShares.IsZero() {
-			panic("gauge: no winning shares")
+			errors.Fail(errors.State, "no winning shares")
 		}
 		winId = other
 	} else if userShares.IsZero() {
-		panic("gauge: no winning shares")
+		errors.Fail(errors.State, "no winning shares")
 	}
 
 	payout := userShares.Clone()
@@ -487,4 +488,78 @@ func Render(path string) string {
 	b.WriteString("- pot: " + m.Pot.String() + "\n")
 	b.WriteString("- payout per share: " + m.PayoutPerShare.String() + "\n")
 	return b.String()
+}
+
+// MarketView is a copy of a market record for callers outside the realm.
+type MarketView struct {
+	Id             string
+	NoId           string
+	Description    string
+	Resolver       address
+	Close          int64
+	Resolved       bool
+	Outcome        bool
+	Pot            *uint256.Uint
+	PayoutPerShare *uint256.Uint
+	YesSupply      *uint256.Uint
+	NoSupply       *uint256.Uint
+}
+
+// GetMarkets returns a page of markets with their full state.
+func GetMarkets(start, count int) []MarketView {
+	if count <= 0 {
+		count = 50
+	}
+	out := []MarketView{}
+	for i := start; i < marketCount && len(out) < count; i++ {
+		id, ok := MarketAt(i)
+		if !ok {
+			continue
+		}
+		out = append(out, marketViewOf(id))
+	}
+	return out
+}
+
+// GetUserMarkets returns a page of the markets in which a holder has a position.
+func GetUserMarkets(user address, start, count int) []MarketView {
+	if count <= 0 {
+		count = 50
+	}
+	out := []MarketView{}
+	if userMarkets == nil {
+		return out
+	}
+	prefix := user.String() + "/"
+	i := 0
+	userMarkets.Iterate(prefix, prefix+"\xff", func(key string, value any) bool {
+		if i < start {
+			i++
+			return false
+		}
+		marketId := key[len(prefix):]
+		if markets.Has(marketId) {
+			out = append(out, marketViewOf(marketId))
+		}
+		i++
+		return len(out) >= count
+	})
+	return out
+}
+
+func marketViewOf(marketId string) MarketView {
+	m := GetMarket(marketId)
+	return MarketView{
+		Id:             m.Id,
+		NoId:           m.NoId,
+		Description:    m.Description,
+		Resolver:       m.Resolver,
+		Close:          m.Close,
+		Resolved:       m.Resolved,
+		Outcome:        m.Outcome,
+		Pot:            m.Pot.Clone(),
+		PayoutPerShare: m.PayoutPerShare.Clone(),
+		YesSupply:      shares.TotalSupply(m.Id),
+		NoSupply:       shares.TotalSupply(m.NoId),
+	}
 }

@@ -31,8 +31,9 @@ The Solidity sources map onto Gno realms and packages as follows.
 | `ZAMM` core | `r/gauge/amm` and `p/gauge/amm` | Singleton pools, LP tokens, swaps, and time weighted prices |
 | `PMFeeHook.sol` | `p/gauge/feehook` | Bootstrap decay, skew, asymmetric fee, price impact limit, volatility fee, close window modes |
 | `PMHookRouter.sol` | `r/gauge/router` | Vault market making, order routing, merge solver, multicast |
-| `PMRouter.sol` | `r/gauge/router` | Vault positions, reward debt accounting, rebalance budget |
-| `PMHookQuoter.sol` | `p/gauge/router` | Pure quote and split math |
+| `PMRouter.sol` escrowed orders | `r/gauge/pmrouter` | Peer to peer limit orders with escrow, proportional fills, cancel, and claims |
+| `PMRouter.sol` order views | `r/gauge/pmrouter` | Order lookup, depth by price level, and the discovery views |
+| `PMHookQuoter.sol` | `p/gauge/router` and `r/gauge/router` | Pure quote and split math, and the quotes and portfolio views that need vault state |
 | `MasterRouter.sol` | `r/gauge/router` | Typed multicast with cumulative collateral accounting and refund |
 | `MasterRouter.sol` pooled orderbook | `r/gauge/orderbook` | Ask and bid pools at fixed price levels, accumulator accounting, and the orderbook views |
 | `Resolver.sol` | `r/gauge/resolver` | Conditional markets with signed reports and a dispute window |
@@ -41,7 +42,8 @@ The Solidity sources map onto Gno realms and packages as follows.
 | ERC6909 shares | `r/gauge/shares` and `p/gauge/ledger` | Share ledger, operators, allowances, per id supply |
 
 `p/gauge/math` provides checked 256 bit arithmetic, `mulDiv`, and integer square
-roots on top of `gno.land/p/onbloc/uint256/v0`.
+roots on top of `gno.land/p/onbloc/uint256/v0`. `p/gauge/errors` fixes the
+failure vocabulary: every abort carries a code, and `CodeOf` extracts it.
 
 ## Design decisions for Gno
 
@@ -86,12 +88,14 @@ p/gauge/ledger      ERC6909 style multi token ledger
 p/gauge/amm         constant product pool engine
 p/gauge/feehook     dynamic fee policy
 p/gauge/router      merge solver and quote math
+p/gauge/errors      failure codes shared by every realm
 r/gauge/shares      share ledger realm
 r/gauge/orderbook   price level orderbook realm
 r/gauge/amm         pool registry realm
 r/gauge/pamm        collateralized market realm
 r/gauge/pm          parimutuel market realm
 r/gauge/router      market making router realm
+r/gauge/pmrouter    escrowed peer to peer order realm
 r/gauge/resolver    oracle realm
 r/gauge/gaspm       metric market factory realm
 docs                design and porting notes
@@ -123,13 +127,13 @@ cd /path/to/gauge && gnodev local .
 
 The realms render their state at `/r/gauge/shares`, `/r/gauge/amm`,
 `/r/gauge/pamm`, `/r/gauge/pm`, `/r/gauge/router`, `/r/gauge/orderbook`,
-`/r/gauge/resolver`, and `/r/gauge/gaspm`. All eight realms were deployed into a
-local `gnodev` node and rendered through the RPC endpoint as part of the
-verification of this repository.
+`/r/gauge/pmrouter`, `/r/gauge/resolver`, and `/r/gauge/gaspm`. All nine realms
+were deployed into a local `gnodev` node and rendered through the RPC endpoint as
+part of the verification of this repository.
 
 ## Test coverage
 
-The test suite is organized by the seven areas of the Foundry suite.
+The test suite is organized by the nine areas of the Foundry suite.
 
 1. Core `PAMM` and `PM` lifecycle, fees, refund mode, and early close
 2. `PMFeeHook` dynamic fee curves, skew protection, price impact limits, close
@@ -143,6 +147,10 @@ The test suite is organized by the seven areas of the Foundry suite.
    cancel and claim accounting, proportional rewards, depleted levels, position
    migration, the orderbook views, and the multi level sweeps that the router
    runs before it reaches the vault and the AMM
+9. The escrowed peer to peer layer: order placement on both sides, partial and
+   full fills, the all or nothing flag, exact escrow on the last fill, cancel and
+   claim, the discovery views, the entry that fills the book before it swaps, and
+   the guards of the collateral escrow
 
 See `docs/PORTING.md` for the mapping from each Foundry file to the Gno test
 that covers it, and for the list of behaviors that the port deliberately does

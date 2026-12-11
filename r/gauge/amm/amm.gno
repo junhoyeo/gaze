@@ -12,6 +12,7 @@
 package amm
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"encoding/hex"
 	"strings"
@@ -76,7 +77,7 @@ func Exists(poolId string) bool {
 func GetPool(poolId string) *amm.Pool {
 	v := pools.Get(poolId)
 	if v == nil {
-		panic("gauge: pool not found")
+		errors.Fail(errors.NotFound, "pool not found")
 	}
 	return v.(*amm.Pool)
 }
@@ -124,7 +125,7 @@ func SyncMarket(cur realm, poolId string, close int64, resolved bool) {
 func requireRegistrar() {
 	prev := unsafe.PreviousRealm().PkgPath()
 	if prev != shares.PammPath && prev != shares.AmmPath {
-		panic("gauge: caller may not change the pool policy")
+		errors.Fail(errors.Unauthorized, "caller may not change the pool policy")
 	}
 }
 
@@ -158,7 +159,7 @@ func CurrentFeeBps(poolId string, now int64) int64 {
 	}
 	p := GetPool(poolId)
 	if !p.Hook.Active {
-		panic("gauge: pool has no fee policy")
+		errors.Fail(errors.State, "pool has no fee policy")
 	}
 	return p.CurrentFeeBps(now)
 }
@@ -193,6 +194,20 @@ func QuoteExactIn(poolId string, amountIn *uint256.Uint, zeroForOne bool, now in
 	return p.AmountOut(amountIn, zeroForOne, fee)
 }
 
+// QuoteExactOut returns the input a swap needs for an exact output, without
+// executing it. The fee comes from the pool policy when one is registered.
+func QuoteExactOut(poolId string, amountOut *uint256.Uint, zeroForOne bool, now int64) *uint256.Uint {
+	p := GetPool(poolId)
+	fee := int64(0)
+	if p.Hook.Active {
+		fee = p.CurrentFeeBps(now)
+		if fee > math.BPS {
+			return uint256.Zero()
+		}
+	}
+	return p.AmountIn(amountOut, zeroForOne, fee)
+}
+
 // authorizePayer checks that the caller may act for the supplied account. A
 // user realm may only act for itself. The deployment realms may act for a
 // position they are servicing, because they pass the verified holder.
@@ -200,14 +215,14 @@ func authorizePayer(payer address) {
 	prev := unsafe.PreviousRealm()
 	if prev.IsUser() {
 		if prev.Address() != payer {
-			panic("gauge: caller may not act for this account")
+			errors.Fail(errors.Unauthorized, "caller may not act for this account")
 		}
 		return
 	}
 	path := prev.PkgPath()
 	if path != shares.PammPath && path != shares.RouterPath && path != shares.AmmPath &&
 		path != shares.GaspPath && path != shares.PmRouterPath && path != shares.OrderbookPath {
-		panic("gauge: unauthorized payer realm")
+		errors.Fail(errors.Unauthorized, "unauthorized payer realm")
 	}
 }
 
@@ -276,7 +291,7 @@ func SwapExactIn(
 	if p.Hook.Active {
 		fee = p.CurrentFeeBps(now)
 		if fee > math.BPS {
-			panic("gauge: market is halted")
+			errors.Fail(errors.Halted, "market is halted")
 		}
 	}
 	inId := p.Id1
@@ -292,7 +307,7 @@ func SwapExactIn(
 	amountOut := p.SwapExactIn(amountIn, amountOutMin, zeroForOne, fee, now)
 	if !amountOut.IsZero() {
 		if shares.BalanceOf(self, outId).Lt(amountOut) {
-			panic("gauge: pool inventory below output")
+			errors.Fail(errors.Liquidity, "pool inventory below output")
 		}
 		shares.Move(cross(cur), self, to, outId, amountOut)
 	}
@@ -315,7 +330,7 @@ func SwapExactOut(
 	if p.Hook.Active {
 		fee = p.CurrentFeeBps(now)
 		if fee > math.BPS {
-			panic("gauge: market is halted")
+			errors.Fail(errors.Halted, "market is halted")
 		}
 	}
 	inId := p.Id1
@@ -334,7 +349,7 @@ func SwapExactOut(
 	amountIn := p.SwapExactOut(amountOut, amountInMax, zeroForOne, fee, now)
 	shares.Move(cross(cur), caller, self, inId, amountIn)
 	if shares.BalanceOf(self, outId).Lt(amountOut) {
-		panic("gauge: pool inventory below output")
+		errors.Fail(errors.Liquidity, "pool inventory below output")
 	}
 	shares.Move(cross(cur), self, to, outId, amountOut)
 	if p.Hook.Active {

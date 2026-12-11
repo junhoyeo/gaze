@@ -1,6 +1,7 @@
 package pamm
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 
 	"gno.land/p/gauge/math"
@@ -12,14 +13,14 @@ import (
 // Split locks collateral and mints a YES and a NO share per unit.
 func Split(cur realm, marketId string, collateralIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	m := GetMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 	if collateralIn.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	requireBacked(cur, m.Collateral, collateralIn)
 
@@ -36,10 +37,10 @@ func Split(cur realm, marketId string, collateralIn *uint256.Uint, to address) (
 // helpers so that the swap leg can immediately spend the NO shares.
 func splitToSelf(cur realm, m *Market, collateralIn *uint256.Uint) *uint256.Uint {
 	if m.Resolved || nowUnix() >= m.Close {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 	if collateralIn.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	requireBacked(cur, m.Collateral, collateralIn)
 	m.CollateralLocked = math.Add(m.CollateralLocked, collateralIn)
@@ -51,14 +52,14 @@ func splitToSelf(cur realm, m *Market, collateralIn *uint256.Uint) *uint256.Uint
 // Merge burns a YES and a NO pair and returns the collateral.
 func Merge(cur realm, marketId string, sharesIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
 	if sharesIn.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	m := GetMarket(marketId)
 	if m.Resolved {
-		panic("gauge: market closed")
+		errors.Fail(errors.State, "market closed")
 	}
 	caller := callerAddr()
 	yesBal := shares.BalanceOf(caller, m.Id)
@@ -72,7 +73,7 @@ func Merge(cur realm, marketId string, sharesIn *uint256.Uint, to address) (*uin
 		merged = noBal
 	}
 	if merged.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 
 	shares.Burn(cross(cur), caller, m.Id, merged)
@@ -87,15 +88,15 @@ func Merge(cur realm, marketId string, sharesIn *uint256.Uint, to address) (*uin
 // Claim burns winning shares and pays the collateral minus the resolver fee.
 func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint) {
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	m := GetMarket(marketId)
 	if !m.Resolved {
-		panic("gauge: market not resolved")
+		errors.Fail(errors.State, "market not resolved")
 	}
 	sharesOut, payout := claimCore(cur, m, to)
 	if sharesOut.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	return sharesOut, payout
 }
@@ -103,7 +104,7 @@ func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint
 // ClaimMany claims from several markets and skips those without winnings.
 func ClaimMany(cur realm, marketIds []string, to address) *uint256.Uint {
 	if to == (address("")) {
-		panic("gauge: invalid receiver")
+		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	total := uint256.Zero()
 	for _, marketId := range marketIds {
@@ -118,7 +119,7 @@ func ClaimMany(cur realm, marketIds []string, to address) *uint256.Uint {
 		total = math.Add(total, payout)
 	}
 	if total.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	return total
 }

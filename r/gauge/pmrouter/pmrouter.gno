@@ -19,6 +19,7 @@
 package pmrouter
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
@@ -135,7 +136,7 @@ func tokenId(marketId string, isYes bool) string {
 
 func requireOpen(marketId string) {
 	if !pamm.TradingOpen(marketId) {
-		panic("gauge: market is not trading")
+		errors.Fail(errors.State, "market is not trading")
 	}
 }
 
@@ -195,7 +196,7 @@ func nextNonce(owner address) int {
 func getOrder(orderHash string) *Order {
 	v := orders.Get(orderHash)
 	if v == nil {
-		panic("gauge: order not found")
+		errors.Fail(errors.NotFound, "order not found")
 	}
 	return v.(*Order)
 }
@@ -212,15 +213,15 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		to = owner
 	}
 	if !IsRegistered(marketId) {
-		panic("gauge: market is not registered for orders")
+		errors.Fail(errors.Unauthorized, "market is not registered for orders")
 	}
 	requireOpen(marketId)
 	if sharesIn.IsZero() || collateralIn.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	m := pamm.GetMarket(marketId)
 	if deadline <= nowUnix() {
-		panic("gauge: deadline passed")
+		errors.Fail(errors.Timing, "deadline passed")
 	}
 	if deadline > m.Close {
 		deadline = m.Close
@@ -229,7 +230,7 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 	hash := orderHash(to, marketId, isYes, isBuy, sharesIn, collateralIn, deadline, partialFill,
 		nextNonce(to))
 	if orders.Has(hash) {
-		panic("gauge: order exists")
+		errors.Fail(errors.State, "order exists")
 	}
 
 	order := &Order{
@@ -254,10 +255,10 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 	if isBuy {
 		// The message must carry the collateral of a buy order.
 		if selfCoin() < math.ToInt64(collateralIn) {
-			panic("gauge: collateral was not sent with the call")
+			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
 		if !trustedCaller() && originSendOf(Denom).Lt(collateralIn) {
-			panic("gauge: collateral was not sent with the call")
+			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
 		order.EscrowCollateral = collateralIn.Clone()
 	} else {
@@ -302,26 +303,26 @@ func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 	}
 	order := getOrder(orderHash)
 	if !order.Active {
-		panic("gauge: order is not active")
+		errors.Fail(errors.State, "order is not active")
 	}
 	requireOpen(order.MarketId)
 	if nowUnix() > order.Deadline {
-		panic("gauge: order expired")
+		errors.Fail(errors.Timing, "order expired")
 	}
 
 	remainingShares := math.Sub(order.Shares, order.SharesFilled)
 	if remainingShares.IsZero() {
-		panic("gauge: order is not active")
+		errors.Fail(errors.State, "order is not active")
 	}
 	fill := remainingShares.Clone()
 	if !sharesToFill.IsZero() && sharesToFill.Lt(remainingShares) {
 		fill = sharesToFill.Clone()
 	}
 	if !order.PartialFill && fill.Lt(remainingShares) {
-		panic("gauge: the order must be filled in full")
+		errors.Fail(errors.Validation, "the order must be filled in full")
 	}
 	if fill.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 
 	var movedShares *uint256.Uint
@@ -335,7 +336,7 @@ func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 			movedCollateral = order.EscrowCollateral.Clone()
 		}
 		if movedCollateral.IsZero() {
-			panic("gauge: amount is zero")
+			errors.Fail(errors.Validation, "amount is zero")
 		}
 		if order.EscrowCollateral.Lt(movedCollateral) {
 			movedCollateral = order.EscrowCollateral.Clone()
@@ -355,10 +356,10 @@ func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 			}
 		}
 		if selfCoin() < math.ToInt64(movedCollateral) {
-			panic("gauge: collateral was not sent with the call")
+			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
 		if !trustedCaller() && originSendOf(Denom).Lt(movedCollateral) {
-			panic("gauge: collateral was not sent with the call")
+			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
 		if order.EscrowShares.Lt(movedShares) {
 			movedShares = order.EscrowShares.Clone()
@@ -389,7 +390,7 @@ func CancelOrder(cur realm, orderHash string, to address) (*uint256.Uint, *uint2
 	}
 	order := getOrder(orderHash)
 	if order.Owner != owner {
-		panic("gauge: caller is not the order owner")
+		errors.Fail(errors.Unauthorized, "caller is not the order owner")
 	}
 	refundedShares := zero()
 	refundedCollateral := zero()
@@ -419,7 +420,7 @@ func ClaimProceeds(cur realm, orderHash string, to address) (*uint256.Uint, *uin
 	}
 	order := getOrder(orderHash)
 	if order.Owner != owner {
-		panic("gauge: caller is not the order owner")
+		errors.Fail(errors.Unauthorized, "caller is not the order owner")
 	}
 	sharesOut := order.ClaimableShares.Clone()
 	collateralOut := order.ClaimableColl.Clone()
@@ -464,7 +465,7 @@ func sendCoins(cur realm, to address, amount *uint256.Uint) {
 	}
 	n := math.ToInt64(amount)
 	if selfCoin() < n {
-		panic("gauge: order layer balance below payout")
+		errors.Fail(errors.Transfer, "order layer balance below payout")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), to,
 		chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -727,7 +728,7 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint25
 		to = callerAddr()
 	}
 	if amount.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 	requireOpen(marketId)
 	m := pamm.GetMarket(marketId)
@@ -755,11 +756,11 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 		to = callerAddr()
 	}
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: deadline passed")
+		errors.Fail(errors.Timing, "deadline passed")
 	}
 	requireOpen(marketId)
 	if amount.IsZero() {
-		panic("gauge: amount is zero")
+		errors.Fail(errors.Validation, "amount is zero")
 	}
 
 	filledShares := zero()
@@ -825,14 +826,14 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 		// A buy yields shares from the book and from the swap.
 		total := math.Add(filledShares, swapped)
 		if !minOut.IsZero() && total.Lt(minOut) {
-			panic("gauge: insufficient output")
+			errors.Fail(errors.Slippage, "insufficient output")
 		}
 		return total, filledShares
 	}
 	// A sale yields collateral from the book and from the swap.
 	total := math.Add(filledCollateral, swapped)
 	if !minOut.IsZero() && total.Lt(minOut) {
-		panic("gauge: insufficient output")
+		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	return total, filledShares
 }
@@ -849,7 +850,7 @@ func fundPamm(cur realm, amount *uint256.Uint) {
 	}
 	n := math.ToInt64(amount)
 	if selfCoin() < n {
-		panic("gauge: order layer balance below the order size")
+		errors.Fail(errors.Transfer, "order layer balance below the order size")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), pammAddr(),
 		chain.NewCoins(chain.NewCoin(Denom, n)))

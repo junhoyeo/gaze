@@ -10,6 +10,7 @@
 package router
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/runtime"
 
@@ -31,16 +32,16 @@ func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaul
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: TIMING deadline passed")
+		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
 	if to == (address("")) {
 		to = callerAddr()
 	}
 	if collateral.IsZero() {
-		panic("gauge: zero collateral")
+		errors.Fail(errors.Validation, "zero collateral")
 	}
 	if vaultYesShares.Gt(collateral) || vaultNoShares.Gt(collateral) {
-		panic("gauge: vault deposit exceeds the collateral")
+		errors.Fail(errors.Transfer, "vault deposit exceeds the collateral")
 	}
 
 	// Split the collateral inside the market realm, then hand each part on.
@@ -95,7 +96,7 @@ func MintAndVault(cur realm, marketId string, collateralIn *uint256.Uint, keepYe
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if collateralIn.IsZero() {
-		panic("gauge: zero collateral")
+		errors.Fail(errors.Validation, "zero collateral")
 	}
 	if to == (address("")) {
 		to = callerAddr()
@@ -122,10 +123,10 @@ func MintAndSellOther(cur realm, marketId string, collateralIn *uint256.Uint, ke
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: TIMING deadline passed")
+		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
 	if collateralIn.IsZero() {
-		panic("gauge: zero collateral")
+		errors.Fail(errors.Validation, "zero collateral")
 	}
 	if to == (address("")) {
 		to = callerAddr()
@@ -167,7 +168,7 @@ func RebalanceBootstrapVault(cur realm, marketId string, minOut *uint256.Uint,
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if deadline != 0 && nowUnix() > deadline {
-		panic("gauge: TIMING deadline passed")
+		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
 	v := getVault(marketId)
 	if v.YesShares.Eq(v.NoShares) {
@@ -181,7 +182,7 @@ func RebalanceBootstrapVault(cur realm, marketId string, minOut *uint256.Uint,
 	poolId, yesIsId0 := poolFor(marketId)
 	quote := amm.QuoteExactIn(poolId, amount, yesIsId0, nowUnix())
 	if quote.IsZero() {
-		panic("gauge: STATE pool cannot serve the rebalance")
+		errors.Fail(errors.State, "STATE pool cannot serve the rebalance")
 	}
 
 	if v.YesShares.Gt(v.NoShares) {

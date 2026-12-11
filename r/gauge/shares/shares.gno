@@ -12,6 +12,7 @@
 package shares
 
 import (
+	"gno.land/p/gauge/errors"
 	"strings"
 
 	"chain/runtime/unsafe"
@@ -50,7 +51,7 @@ func isMinter(path string) bool {
 func requireMinter() {
 	prev := unsafe.PreviousRealm().PkgPath()
 	if !isMinter(prev) {
-		panic("gauge: caller may not mint or burn shares")
+		errors.Fail(errors.Unauthorized, "caller may not mint or burn shares")
 	}
 }
 

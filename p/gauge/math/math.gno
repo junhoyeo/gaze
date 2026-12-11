@@ -12,6 +12,7 @@
 package math
 
 import (
+	"gno.land/p/gauge/errors"
 	"strconv"
 
 	"gno.land/p/onbloc/uint256/v0"
@@ -41,7 +42,7 @@ func U64(v uint64) *uint256.Uint {
 // I64 returns a fresh uint256 holding the non negative v.
 func I64(v int64) *uint256.Uint {
 	if v < 0 {
-		panic("gauge: negative value in unsigned conversion")
+		errors.Fail(errors.Overflow, "negative value in unsigned conversion")
 	}
 	return uint256.NewUint(uint64(v))
 }
@@ -71,7 +72,7 @@ func Min(a, b *uint256.Uint) *uint256.Uint {
 func Add(x, y *uint256.Uint) *uint256.Uint {
 	z, overflow := new(uint256.Uint).AddOverflow(x, y)
 	if overflow {
-		panic("gauge: addition overflow")
+		errors.Fail(errors.Overflow, "addition overflow")
 	}
 	return z
 }
@@ -80,7 +81,7 @@ func Add(x, y *uint256.Uint) *uint256.Uint {
 func Sub(x, y *uint256.Uint) *uint256.Uint {
 	z, underflow := new(uint256.Uint).SubOverflow(x, y)
 	if underflow {
-		panic("gauge: subtraction underflow")
+		errors.Fail(errors.Overflow, "subtraction underflow")
 	}
 	return z
 }
@@ -98,7 +99,7 @@ func SubOrZero(x, y *uint256.Uint) *uint256.Uint {
 func Mul(x, y *uint256.Uint) *uint256.Uint {
 	z, overflow := new(uint256.Uint).MulOverflow(x, y)
 	if overflow {
-		panic("gauge: multiplication overflow")
+		errors.Fail(errors.Overflow, "multiplication overflow")
 	}
 	return z
 }
@@ -111,7 +112,7 @@ func MulGuard(x, y *uint256.Uint) (*uint256.Uint, bool) {
 // Div performs unsigned division and panics on a zero divisor.
 func Div(x, y *uint256.Uint) *uint256.Uint {
 	if y.IsZero() {
-		panic("gauge: division by zero")
+		errors.Fail(errors.Validation, "division by zero")
 	}
 	return new(uint256.Uint).Div(x, y)
 }
@@ -127,7 +128,7 @@ func DivOrZero(x, y *uint256.Uint) *uint256.Uint {
 // Mod performs unsigned modulo and panics on a zero divisor.
 func Mod(x, y *uint256.Uint) *uint256.Uint {
 	if y.IsZero() {
-		panic("gauge: modulo by zero")
+		errors.Fail(errors.Validation, "modulo by zero")
 	}
 	return new(uint256.Uint).Mod(x, y)
 }
@@ -154,11 +155,11 @@ func MulDiv(a, b, denominator *uint256.Uint) *uint256.Uint {
 	q, r = q.DivMod(a, denominator, r)
 	hi, ovf1 := new(uint256.Uint).MulOverflow(q, b)
 	if ovf1 {
-		panic("gauge: mulDiv overflow")
+		errors.Fail(errors.Overflow, "mulDiv overflow")
 	}
 	lo, ovf2 := new(uint256.Uint).MulOverflow(r, b)
 	if ovf2 {
-		panic("gauge: mulDiv overflow")
+		errors.Fail(errors.Overflow, "mulDiv overflow")
 	}
 	loDiv := new(uint256.Uint).Div(lo, denominator)
 	return Add(hi, loDiv)
@@ -184,11 +185,11 @@ func MulDivOrZero(a, b, denominator *uint256.Uint) *uint256.Uint {
 // Solidity helper, the call aborts when the intermediate product does not fit.
 func MulDivUp(a, b, denominator *uint256.Uint) *uint256.Uint {
 	if denominator.IsZero() {
-		panic("gauge: division by zero")
+		errors.Fail(errors.Validation, "division by zero")
 	}
 	product, overflow := new(uint256.Uint).MulOverflow(a, b)
 	if overflow {
-		panic("gauge: mulDivUp overflow")
+		errors.Fail(errors.Overflow, "mulDivUp overflow")
 	}
 	q := new(uint256.Uint)
 	r := new(uint256.Uint)
@@ -247,7 +248,7 @@ func AbsDiff(a, b *uint256.Uint) *uint256.Uint {
 // fit, which can only happen if a caller ignores a balance bound.
 func ToInt64(x *uint256.Uint) int64 {
 	if x.Gt(uint256.NewUint(9_223_372_036_854_775_807)) {
-		panic("gauge: amount exceeds int64 coin range")
+		errors.Fail(errors.State, "amount exceeds int64 coin range")
 	}
 	return int64(x.Uint64())
 }
@@ -256,7 +257,7 @@ func ToInt64(x *uint256.Uint) int64 {
 func ParseDecimal(s string) *uint256.Uint {
 	v, err := uint256.FromDecimal(s)
 	if err != nil {
-		panic("gauge: invalid decimal " + s)
+		errors.Fail(errors.Validation, "invalid decimal "+s)
 	}
 	return v
 }

@@ -25,6 +25,10 @@ records where each area landed.
 | `BugFixVerification.t.sol`, `TestMergeFix.t.sol`, `TestVaultMaskBug.t.sol`, `VerifyGetNoId.t.sol` | `r/gauge/pamm/regression_test.gno` |
 | ERC6909 behavior of `PAMM.sol` and `PM.sol` | `p/gauge/ledger/ledger_test.gno` |
 | `MasterRouterBidPools.t.sol`, `MasterRouterComprehensive.t.sol`, `MasterRouterLifecycle.t.sol`, `MasterRouterSecurityFixes.t.sol`, `MasterRouterWithdrawalFix.t.sol`, `MasterRouterPMHookIntegration.t.sol` | `r/gauge/orderbook/ask_test.gno`, `bid_test.gno`, `book_test.gno`, `sweep_test.gno`, `security_test.gno`, `r/gauge/router/sweep_test.gno` |
+| `PMRouter.t.sol` peer to peer limit orders | `r/gauge/pmrouter/pmrouter_test.gno` |
+| `PMHookQuoter.t.sol` quotes | `r/gauge/router/liquidity_test.gno` |
+| `GasPM` condition and window variants | `r/gauge/gaspm/metrics_test.gno` |
+| `Resolver` constructors and previews | `r/gauge/resolver/create_test.gno` |
 
 ## Arithmetic
 
@@ -67,7 +71,7 @@ Gno computes the EVM variant of the hash.
 
 ## Realm boundaries
 
-A Gno realm cannot reach into another realm's storage, so three pieces that live
+A Gno realm cannot reach into the storage of another realm, so three pieces that live
 inside the Solidity contracts were split out.
 
 1. The ERC6909 ledger that `PAMM` inherits and that `ZAMM` deposits into becomes
@@ -138,7 +142,7 @@ Three routing paths exist, in the same order as the source.
 2. The AMM fills the remainder through the market realm buy helper, which splits
    collateral and swaps the opposite leg.
 3. The mint path splits collateral, delivers the wanted side to the buyer, and
-   deposits the opposite side into the vault on the buyer's behalf.
+   deposits the opposite side into the vault on behalf of the buyer.
 
 The sell path uses the quadratic solver for the AMM leg, merges the balanced
 pair, and returns the leftovers. When the pool has no inventory the router fills
@@ -212,6 +216,89 @@ The views of the source contract map as follows.
 | `getUserPosition` | `orderbook.AskPositionOf` |
 | `getBidPosition` | `orderbook.BidPositionOf` |
 
+## The escrowed order layer
+
+`PMRouter.sol` is the peer to peer layer of the source. A maker posts an order
+that escrows one side of a market at a fixed ratio of shares to collateral: a buy
+order escrows collateral and asks for shares, and a sell order escrows shares and
+asks for collateral. A taker fills the order, in full or in part when the order
+allows it, and the maker collects what the fills produced.
+
+The port lives in `r/gauge/pmrouter`, for the same reason the orderbook has its
+own realm: the realm that holds an escrow must own the accounting of that escrow,
+and the router can then treat peer orders as one more venue beside the book, the
+vault, and the AMM.
+
+The entry points follow the source:
+
+- `MakeOrder` escrows one side and returns the order id. The id is the hash of
+  the order terms and a per maker counter, so two identical orders can both
+  exist, which is the only difference from the source hash.
+- `FillOrder` fills against the escrow. A buy order is filled by a taker that
+  sells shares into it, and a sell order is filled by a taker that buys shares
+  from it. A zero amount fills everything that is left, and an order without the
+  partial flag refuses anything short of its full size.
+- `CancelOrder` returns the rest of the escrow and keeps the proceeds claimable.
+- `ClaimProceeds` pays what the fills produced, so a fill credits the maker and
+  the maker collects, which replaces the immediate transfer of the source and
+  keeps a fill from sending coins to an address that cannot receive them.
+- `SwapShares` swaps one side of a market for the other through the AMM, and
+  `FillOrdersThenSwap` fills the opposite book first and sends the remainder to
+  the AMM, which is the `fillOrdersThenSwap` entry of the source.
+
+Pricing follows the source ratio. A buy order pays `mulDiv(shares, collateral,
+totalShares)` rounded down, a sell order charges `mulDivUp(shares, collateral,
+totalShares)` rounded up, and the last fill of an order takes the escrow that is
+left without rounding dust.
+
+The views are `GetOrder`, `IsOrderActive`, `GetMarketOrderCount`,
+`GetUserOrderCount`, `GetMarketOrderHashes`, `GetUserOrderHashes`,
+`GetActiveOrders`, and `GetOrderbook`, which aggregates live orders by price and
+returns bids high to low and asks low to high.
+
+One piece is adapted. The source hands the escrow to the ZAMM order book and
+lets ZAMM move it during a fill. A Gno realm cannot hand custody of its coins or
+its share balance to the internal book of another realm, so the realm holds the escrow
+itself, reproduces the ratio arithmetic of the fill, and moves the two sides with
+the share ledger and the banker.
+
+## Router liquidity and quotes
+
+`PMHookRouter.sol` can split collateral, seed the vault, and seed the AMM in one
+message. The port keeps that shape:
+
+- `ProvideLiquidity` splits the collateral, deposits the two vault amounts for
+  the recipient, adds the rest to the AMM under the two minimums, and returns
+  whatever the AMM cannot pair.
+- `MintAndVault` splits, hands the kept side to the recipient, and deposits the
+  opposite side as a vault position of the recipient.
+- `MintAndSellOther` splits, hands the kept side to the recipient, and sells the
+  opposite side into the order book above a price floor, with the remainder sold
+  through the AMM and the vault.
+- `RebalanceBootstrapVault` swaps half of the excess of the abundant side into
+  the scarce side, which moves the vault back toward balance without a
+  liquidation.
+- `WithdrawFromVaultWithDeadline` and `DepositToVaultWithDeadline` add the
+  deadline the source checks, and the withdrawal cooldown is enforced: six hours
+  after a normal deposit and twenty four hours when the deposit landed within
+  twelve hours of the close, for a withdrawal and for a harvest alike.
+  `WithdrawCooldownRemaining` reports the seconds that are left.
+
+The quote layer answers what a trade would do without executing it:
+`QuoteBootstrapBuy` walks the vault, the AMM, and the mint gate in the order that
+`Buy` uses and reports the shares of each venue and the source label,
+`QuoteSellWithBootstrap` prices a sale, and `QuoteBuyWithSweep` and
+`QuoteSellWithSweep` walk the aggregated book. `GetMarketSummary`,
+`GetLiquidityBreakdown`, `GetUserFullPosition`, `GetUserActivePositions`,
+`GetUserPositionsBatch`, and `GetUserAllLimitOrders` are the portfolio and market
+views that `PMHookQuoter.sol` serves. The last one reads the per user position
+index that the orderbook keeps.
+
+The multicast of `MasterRouter.sol` covers the market and the book as well: the
+operation list accepts `split`, `merge`, `claim`, `ask`, `bid`, `fillAsk`, and
+`sellBid` beside the router kinds, and every kind that spends collateral draws
+from the same envelope and refunds the remainder.
+
 ## Oracle
 
 `Resolver.sol` reads arbitrary state with `staticcall` and supports scalar,
@@ -221,22 +308,96 @@ the comparison operators, and changes the input.
 - A relayer registers an ed25519 key.
 - A report carries the value, the optional second value for a ratio, and a
   signature when signatures are required.
-- A report enters a dispute window of the market's choosing. `Finalize` refuses
+- A report enters a dispute window that the market chooses. `Finalize` refuses
   before the window closes.
 - Finalization closes a closable market and then resolves it through the market
   realm.
 - `IsResolved` and `OutcomeOf` let other realms and clients query the result
   without reading the market realm.
 
+The constructors of the source are present: `CreateNumericMarket`,
+`CreateRatioMarket`, `CreateNumericMarketAndSeed`, `CreateRatioMarketAndSeed`,
+`CreateNumericMarketSeedAndBuy`, and `CreateRatioMarketSeedAndBuy`. A condition
+can also be attached to a market that another realm created, through
+`RegisterConditionForExistingMarket` and `RegisterRatioConditionForExistingMarket`,
+which is how the source resolver serves markets it did not deploy.
+
+Three views close the loop for a client. `Preview` reports whether a report
+exists, whether the condition holds, the reported value, and whether the market is
+ready to settle. `BuildDescription` renders a condition as a sentence.
+`ResolveExpiredFalse` settles a market whose close time passed without a report,
+which the source resolver does when a market ends without its condition becoming
+observable.
+
 ## Metric markets
 
 `GasPM.sol` builds markets on `block.basefee` and exposes averages, extremes, and
 spreads over a window. Gno does not expose a base fee, so the factory keeps a
 ring buffer of 32 reporter fed observations and computes the same statistics.
-Market kinds are `GTE`, `LTE`, `RangeMarket`, `SpreadMarket`, and
-`AverageMarket`. Ownership, the creation reward with its cooldown, public
-creation, withdrawal, and batch creation are preserved. The batch entry point
-replaces the `multicall` of the Solidity factory.
+Market kinds are `GTE`, `LTE`, `RangeMarket`, `SpreadMarket`, `AverageMarket`,
+`Peak`, `Trough`, `VolatilityMarket`, `StabilityMarket`, `SpotMarket`,
+`BreakoutMarket`, and `ComparisonMarket`. A comparison market measures its move
+from the value that was recorded when it opened.
+
+Every kind has a window variant, `CreateWindowPeakMarket` and its siblings, that
+counts only the observations recorded after the market opened. That is the
+difference between `createMarket` and `createWindowMarket` in the source factory,
+and it matters because a window market that opened after a swing must not settle
+on that swing.
+
+The create and buy helpers of the source are present as well:
+`CreateMarketAndBuy`, `CreateRangeMarketAndBuy`, `CreateWindowMarketAndBuy`, and
+`CreateWindowRangeMarketAndBuy` take a seed amount, seed the pool, and buy one
+side in the same message.
+
+The queries that the source exposes for the samples of a market are
+`AverageSince`, `MaxSince`, `MinSince`, `SpreadSince`, `InRangeSince`,
+`OutOfRangeSince`, `HigherThanStart`, `InRange`, and `OutOfRange`. `GetMarkets`
+and `GetMarketInfos` page through the factory, and `AverageSinceHeight` keeps the
+height based average.
+
+Ownership, the creation reward with its cooldown, public creation, withdrawal,
+and batch creation are preserved. The batch entry point replaces the `multicall`
+of the Solidity factory. `SetObservationReward` adds the per observation reward
+that the source factory pays a reporter, which no creation path covers.
+
+## Failure codes and events
+
+The Solidity contracts revert with a four byte selector, so a client can tell an
+expired deadline from a missing signature without parsing a string. A Gno realm
+aborts with a panic message, and the port keeps the same information in a fixed
+shape:
+
+```
+gauge: <CODE> <detail>
+```
+
+Every first party panic in the repository goes through `p/gauge/errors`. The codes
+are `VALIDATION`, `STATE`, `TIMING`, `TRANSFER`, `LIQUIDITY`, `SLIPPAGE`,
+`UNAUTHORIZED`, `NOT_FOUND`, `OVERFLOW`, `PRICE_IMPACT`, `WITHDRAWAL_TOO_SOON`,
+and `HALTED`. `errors.CodeOf` extracts the code, so a client branches on the code
+and a person still reads the detail. The arithmetic helpers report `OVERFLOW`,
+the guards that the market policy raises report `HALTED`, and a swap past its
+engine limit reports `PRICE_IMPACT`, which is the selector of the source hook.
+
+Events follow one schema. The name is a CamelCase verb phrase, the first argument
+names the subject, and every value is a string so that a client can index the
+emitted attributes without a decoder:
+
+| Event | Emitted by | Attributes |
+| --- | --- | --- |
+| `MarketCreated` | `pamm`, `pm`, `gaspm` | `marketId`, `description`, `resolver`, `close` |
+| `MarketClosed`, `MarketResolved` | `pamm` | `marketId`, `outcome` |
+| `Split`, `Merged` | `pamm` | `to`, `marketId`, `amount` |
+| `Credited`, `Deposited` | `pamm` | `from`, `amount` |
+| `Bought`, `Sold` | `pamm`, `router` | `marketId`, `buyer`, `shares`, `collateral`, `source` |
+| `VaultDeposited`, `VaultWithdrawn` | `router` | `marketId`, `user`, `isYes`, `shares`, `units` |
+| `VaultRebalanced` | `router` | `marketId`, `soldYes`, `soldNo`, `boughtYes`, `boughtNo` |
+| `LiquidityProvided` | `router` | `marketId`, `user`, `yesVault`, `noVault`, `ammLiquidity` |
+| `OrderPlaced`, `OrderFilled`, `OrderCancelled`, `ProceedsClaimed` | `pmrouter` | `orderHash`, `marketId`, `owner`, `shares`, `collateral` |
+| `AskDeposited`, `AskFilled`, `BidDeposited`, `BidFilled` | `orderbook` | `marketId`, `isYes`, `priceBps`, `shares`, `collateral` |
+| `Updated` | `gaspm` | `value` |
+| `ReportSubmitted`, `ConditionFinalized` | `resolver` | `marketId`, `value`, `outcome` |
 
 ## Behaviors that are not reproduced
 
@@ -259,12 +420,12 @@ replaces the `multicall` of the Solidity factory.
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 212 test functions
-   across thirteen packages. The suite exercises crossing realm calls, the banker,
+1. `gno test ./...` compiles every package and realm and runs 277 test functions
+   across sixteen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
 2. A local `gnodev` node loaded the workspace and served `vm/qeval` for
-   `Render("")` on all eight realms. Each call returned the rendered state of the
+   `Render("")` on all nine realms. Each call returned the rendered state of the
    realm, which proves that the packages deploy and execute in a node, not only
    in the test harness.
 

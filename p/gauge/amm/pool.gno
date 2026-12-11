@@ -12,6 +12,7 @@
 package amm
 
 import (
+	"gno.land/p/gauge/errors"
 	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -113,7 +114,7 @@ func (p *Pool) CurrentFeeBps(now int64) int64 {
 func (p *Pool) Update(balance0, balance1 *uint256.Uint, now int64) {
 	if balance0.Gt(uint256.NewUint(uint64(math.MaxUint112))) ||
 		balance1.Gt(uint256.NewUint(uint64(math.MaxUint112))) {
-		panic("gauge: reserve exceeds uint112")
+		errors.Fail(errors.State, "reserve exceeds uint112")
 	}
 	stamp := now % 4294967296
 	if stamp < 0 {
@@ -197,17 +198,17 @@ func (p *Pool) AddLiquidity(
 		amount1Optimal := math.MulDiv(amount0Desired, p.Reserve1, p.Reserve0)
 		if amount1Optimal.Lte(amount1Desired) {
 			if amount1Optimal.Lt(amount1Min) {
-				panic("gauge: insufficient amount1")
+				errors.Fail(errors.State, "insufficient amount1")
 			}
 			amount0 = amount0Desired.Clone()
 			amount1 = amount1Optimal
 		} else {
 			amount0Optimal := math.MulDiv(amount1Desired, p.Reserve0, p.Reserve1)
 			if amount0Optimal.Gt(amount0Desired) {
-				panic("gauge: liquidity amount exceeds desired")
+				errors.Fail(errors.State, "liquidity amount exceeds desired")
 			}
 			if amount0Optimal.Lt(amount0Min) {
-				panic("gauge: insufficient amount0")
+				errors.Fail(errors.State, "insufficient amount0")
 			}
 			amount0 = amount0Optimal
 			amount1 = amount1Desired.Clone()
@@ -219,7 +220,7 @@ func (p *Pool) AddLiquidity(
 		product := math.Mul(amount0, amount1)
 		root := math.Sqrt(product)
 		if root.Lte(MinimumLiquidity()) {
-			panic("gauge: insufficient liquidity minted")
+			errors.Fail(errors.State, "insufficient liquidity minted")
 		}
 		liquidity = math.Sub(root, MinimumLiquidity())
 		p.Supply = math.Add(liquidity, MinimumLiquidity())
@@ -229,7 +230,7 @@ func (p *Pool) AddLiquidity(
 		l1 := math.MulDiv(amount1, p.Supply, p.Reserve1)
 		liquidity = math.Min(l0, l1)
 		if liquidity.IsZero() {
-			panic("gauge: insufficient liquidity minted")
+			errors.Fail(errors.State, "insufficient liquidity minted")
 		}
 		p.Supply = math.Add(p.Supply, liquidity)
 	}
@@ -243,12 +244,12 @@ func (p *Pool) RemoveLiquidity(
 	liquidity, amount0Min, amount1Min *uint256.Uint,
 ) (*uint256.Uint, *uint256.Uint) {
 	if liquidity.IsZero() || p.Supply.IsZero() || liquidity.Gt(p.Supply) {
-		panic("gauge: invalid liquidity amount")
+		errors.Fail(errors.State, "invalid liquidity amount")
 	}
 	amount0 := math.MulDiv(liquidity, p.Reserve0, p.Supply)
 	amount1 := math.MulDiv(liquidity, p.Reserve1, p.Supply)
 	if amount0.Lt(amount0Min) || amount1.Lt(amount1Min) {
-		panic("gauge: insufficient output amount")
+		errors.Fail(errors.State, "insufficient output amount")
 	}
 	p.Supply = math.Sub(p.Supply, liquidity)
 	p.Reserve0 = math.Sub(p.Reserve0, amount0)
@@ -262,21 +263,21 @@ func (p *Pool) SwapExactIn(
 	amountIn, amountOutMin *uint256.Uint, zeroForOne bool, feeBps int64, now int64,
 ) *uint256.Uint {
 	if amountIn.IsZero() {
-		panic("gauge: insufficient input amount")
+		errors.Fail(errors.State, "insufficient input amount")
 	}
 	amountOut := p.AmountOut(amountIn, zeroForOne, feeBps)
 	if amountOut.IsZero() {
-		panic("gauge: insufficient output amount")
+		errors.Fail(errors.State, "insufficient output amount")
 	}
 	if amountOut.Lt(amountOutMin) {
-		panic("gauge: output below minimum")
+		errors.Fail(errors.State, "output below minimum")
 	}
 	reserveOut := p.Reserve1
 	if !zeroForOne {
 		reserveOut = p.Reserve0
 	}
 	if amountOut.Gte(reserveOut) {
-		panic("gauge: insufficient liquidity")
+		errors.Fail(errors.State, "insufficient liquidity")
 	}
 	if zeroForOne {
 		p.Update(math.Add(p.Reserve0, amountIn), math.Sub(p.Reserve1, amountOut), now)
@@ -292,17 +293,17 @@ func (p *Pool) SwapExactOut(
 ) *uint256.Uint {
 	amountIn := p.AmountIn(amountOut, zeroForOne, feeBps)
 	if amountIn.IsZero() {
-		panic("gauge: insufficient input amount")
+		errors.Fail(errors.State, "insufficient input amount")
 	}
 	if amountIn.Gt(amountInMax) {
-		panic("gauge: required input above maximum")
+		errors.Fail(errors.State, "required input above maximum")
 	}
 	reserveOut := p.Reserve1
 	if !zeroForOne {
 		reserveOut = p.Reserve0
 	}
 	if amountOut.Gte(reserveOut) {
-		panic("gauge: insufficient liquidity")
+		errors.Fail(errors.State, "insufficient liquidity")
 	}
 	if zeroForOne {
 		p.Update(math.Add(p.Reserve0, amountIn), math.Sub(p.Reserve1, amountOut), now)
@@ -333,7 +334,7 @@ func (p *Pool) EnforcePriceImpact(amountIn *uint256.Uint, zeroForOne bool, feeBp
 		return
 	}
 	if p.PriceImpactBps(amountIn, zeroForOne, feeBps) > c.MaxPriceImpactBps {
-		panic("gauge: PRICE_IMPACT price impact above the ceiling")
+		errors.Fail(errors.State, "PRICE_IMPACT price impact above the ceiling")
 	}
 }
 

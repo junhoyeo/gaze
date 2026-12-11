@@ -17,6 +17,7 @@
 package ledger
 
 import (
+	"gno.land/p/gauge/errors"
 	"strconv"
 	"strings"
 
@@ -134,7 +135,7 @@ func (l *Ledger) Burn(from address, id string, amount *uint256.Uint) {
 	}
 	bal := l.rawBalance(from, id)
 	if bal.Lt(amount) {
-		panic("gauge: burn exceeds balance")
+		errors.Fail(errors.State, "burn exceeds balance")
 	}
 	l.setBalance(from, id, math.Sub(bal, amount))
 	l.setSupply(id, math.Sub(l.TotalSupply(id), amount))
@@ -158,7 +159,7 @@ func (l *Ledger) TransferFrom(caller, sender, receiver address, id string, amoun
 			maxUint := new(uint256.Uint).SetAllOne()
 			if !allowed.Eq(maxUint) {
 				if allowed.Lt(amount) {
-					panic("gauge: insufficient allowance")
+					errors.Fail(errors.State, "insufficient allowance")
 				}
 				l.setAllowance(sender, caller, id, math.Sub(allowed, amount))
 			}
@@ -173,7 +174,7 @@ func (l *Ledger) move(from, to address, id string, amount *uint256.Uint) {
 	}
 	bal := l.rawBalance(from, id)
 	if bal.Lt(amount) {
-		panic("gauge: transfer exceeds balance for " + shortId(id) + " have " + bal.String() +
+		errors.Fail(errors.Transfer, "transfer exceeds balance for "+shortId(id)+" have "+bal.String()+
 			" want " + amount.String())
 	}
 	l.setBalance(from, id, math.Sub(bal, amount))

@@ -19,7 +19,9 @@ share ledger. `r/gauge/amm` owns pools and pool inventory. `r/gauge/pamm` owns
 collateral and market lifecycle. `r/gauge/pm` owns parimutuel pots.
 `r/gauge/router` owns vaults, positions, and the budget. `r/gauge/orderbook`
 owns the price level orderbook, its inventory, and the collateral behind its bid
-pools. `r/gauge/resolver` and `r/gauge/gaspm` own oracle and metric state.
+pools. `r/gauge/pmrouter` owns escrowed peer to peer orders, the collateral and
+the shares they hold, and the proceeds they have not paid out.
+`r/gauge/resolver` and `r/gauge/gaspm` own oracle and metric state.
 
 The dependency direction is acyclic:
 
@@ -27,6 +29,8 @@ The dependency direction is acyclic:
 shares <- amm <- pamm <- router
                  pamm <- resolver
                  pamm <- gaspm
+                 pamm <- pmrouter
+pmrouter -> amm
 pm -> shares
 ```
 
@@ -44,7 +48,8 @@ where a single call can observe them.
    never exceeds the collateral the market realm accounts for. A mint is rejected
    before any share is created if the reserve cannot cover it.
 2. Share conservation. A transferred balance moves between two accounts without
-   changing total supply. Only the four market realms may mint or burn.
+   changing total supply. Only the market realms and the escrow realm may mint or
+   burn.
 3. Pair redemption. A merge burns equal amounts of YES and NO and returns exactly
    that amount of collateral, so a holder can always exit at par.
 4. Pot conservation. In a parimutuel market the pot equals the sum of open

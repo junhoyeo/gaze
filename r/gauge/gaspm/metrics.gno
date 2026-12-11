@@ -1,6 +1,7 @@
 package gaspm
 
 import (
+	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
@@ -99,13 +100,13 @@ func createMetric(
 	close int64, windowed bool,
 ) (string, string) {
 	if !publicCreation && callerAddr() != owner {
-		panic("gauge: creation is restricted")
+		errors.Fail(errors.State, "creation is restricted")
 	}
 	if close <= nowUnix() {
-		panic("gauge: invalid close time")
+		errors.Fail(errors.Validation, "invalid close time")
 	}
 	if window <= 0 || window > WindowSize {
-		panic("gauge: invalid window")
+		errors.Fail(errors.Validation, "invalid window")
 	}
 	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, true)
 	m := &Market{
@@ -199,7 +200,7 @@ func CreateComparisonMarket(cur realm, description string, threshold *uint256.Ui
 func CreateWindowMarket(cur realm, description string, op Kind, threshold *uint256.Uint, window int,
 	close int64) (string, string) {
 	if op != GTE && op != LTE {
-		panic("gauge: a window market takes GTE or LTE")
+		errors.Fail(errors.State, "a window market takes GTE or LTE")
 	}
 	return createMetric(cur, description, op, threshold, zero(), window, close, true)
 }
@@ -251,7 +252,7 @@ func fundPamm(cur realm, amount *uint256.Uint) {
 	n := math.ToInt64(amount)
 	have := banker.NewReadonlyBanker().GetCoin(thisAddr(), Denom)
 	if have < n {
-		panic("gauge: factory balance below the order size")
+		errors.Fail(errors.Transfer, "factory balance below the order size")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), pammAddr(),
 		chain.NewCoins(chain.NewCoin(Denom, n)))
@@ -312,7 +313,7 @@ func CreateWindowMarketAndBuy(cur realm, description string, op Kind, threshold 
 	window int, close int64, seed *uint256.Uint, buyYes bool, collateral *uint256.Uint,
 	feeId string) (string, *uint256.Uint) {
 	if op != GTE && op != LTE {
-		panic("gauge: a window market takes GTE or LTE")
+		errors.Fail(errors.State, "a window market takes GTE or LTE")
 	}
 	marketId, _ := createMetric(cur, description, op, threshold, zero(), window, close, true)
 	sharesOut := seedAndBuy(cur, marketId, seed, buyYes, collateral, feeId)
