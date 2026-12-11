@@ -1044,9 +1044,15 @@ func claimForCaller(cur realm, marketId string, to address) {
 // collateral consuming operation draws from the sent envelope, and the unused
 // remainder is refunded to the caller at the end. Returning more than the
 // envelope is impossible, which is the overflow guard of MasterRouter.sol.
+//
+// Every operation acts for the caller: shares come from the caller's balance
+// and withdrawals redeem the caller's vault position. The orderbook takes
+// shares from the router, so the ask and sellBid operations move the caller's
+// shares to the router first.
 func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
+	caller := callerAddr()
 	if to == (address("")) {
-		to = callerAddr()
+		to = caller
 	}
 	envelope := originSendOf(Denom)
 	available := envelope.Clone()
@@ -1059,16 +1065,16 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 			if op.Amount.Gt(available) {
 				errors.Fail(errors.Transfer, "multicall exceeds the collateral envelope")
 			}
-			sharesOut, _ := Buy(cross(cur), op.MarketId, op.BuyYes, op.Amount, op.MinOut, to)
+			sharesOut, _ := buyFor(cur, op.MarketId, op.BuyYes, op.Amount, op.MinOut, caller, to)
 			available = math.Sub(available, op.Amount)
 			totalShares = math.Add(totalShares, sharesOut)
 		case "sell":
-			collateralOut, _ := Sell(cross(cur), op.MarketId, op.BuyYes, op.Amount, op.MinOut, to)
+			collateralOut, _ := sellFrom(cur, op.MarketId, op.BuyYes, op.Amount, op.MinOut, caller, to)
 			totalCollateral = math.Add(totalCollateral, collateralOut)
 		case "deposit":
-			DepositToVault(cross(cur), op.MarketId, op.BuyYes, op.Amount, to)
+			depositFrom(cur, op.MarketId, op.BuyYes, op.Amount, caller, to, 0)
 		case "withdraw":
-			WithdrawFromVault(cross(cur), op.MarketId, op.BuyYes, op.Amount, to)
+			withdrawFor(cur, op.MarketId, op.BuyYes, op.Amount, caller, to, 0)
 		case "split":
 			if op.Amount.Gt(available) {
 				errors.Fail(errors.Transfer, "multicall exceeds the collateral envelope")
@@ -1081,6 +1087,7 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 		case "claim":
 			claimForCaller(cur, op.MarketId, to)
 		case "ask":
+			pullShares(cur, caller, op.MarketId, op.BuyYes, op.Amount)
 			orderbook.DepositShares(cross(cur), op.MarketId, op.BuyYes, op.Amount, op.PriceBps, to)
 		case "bid":
 			if op.Amount.Gt(available) {
@@ -1100,6 +1107,7 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 			available = math.Sub(available, collateral)
 			totalShares = math.Add(totalShares, op.Amount)
 		case "sellBid":
+			pullShares(cur, caller, op.MarketId, op.BuyYes, op.Amount)
 			_, sold := orderbook.SellToBid(cross(cur), op.MarketId, op.BuyYes, op.PriceBps,
 				op.Amount, uint256.Zero(), to, 0)
 			totalCollateral = math.Add(totalCollateral, sold)
@@ -1114,7 +1122,7 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 		if uint256.NewUint(uint64(selfCoin())).Lt(available) {
 			errors.Fail(errors.Transfer, "refund exceeds the router balance")
 		}
-		sendCoins(cur, callerAddr(), available)
+		sendCoins(cur, caller, available)
 	}
 	return totalShares, totalCollateral
 }

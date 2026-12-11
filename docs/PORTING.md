@@ -129,6 +129,9 @@ calldata, so the same capability is expressed as a typed operation list in
 - The unused remainder of the envelope is refunded to the caller.
 - An operation that would exceed the envelope aborts the transaction, which is
   the overflow guard of the Solidity implementation.
+- Every operation acts for the caller of `Multicall`: sells, deposits, asks
+  and bid sales take the caller's shares, a withdrawal redeems the caller's
+  vault position, and unused collateral returns to the caller.
 
 Vault units represent a proportional claim on the inventory of the original
 deposit side. Rebalancing can leave that basket holding both YES and NO.
