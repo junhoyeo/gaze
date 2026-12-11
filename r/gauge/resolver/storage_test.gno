@@ -364,6 +364,20 @@ func TestStorageMarketGuards(cur realm, t *testing.T) {
 		CreateStorageMarket(cross(cur), uniqueLabel("storage non hex contract"), 137, "0x"+strings.Repeat("z", 40),
 			snapshot.SlotKeys[0], snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
 	})
+	// A slot without a hex digit names no slot, although it pads to the zero word.
+	storage := func(label, slot string) {
+		CreateStorageMarket(cross(cur), uniqueLabel(label), 137, snapshot.Account, slot,
+			snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
+	}
+	mustAbort(t, "empty slot", func() { twap("empty slot", 1, pair.Account, "", "0x8", 12) })
+	mustAbort(t, "bare prefix slot", func() { twap("bare prefix slot", 1, pair.Account, "0x", "0x8", 12) })
+	mustAbort(t, "storage market on an empty slot", func() { storage("storage empty slot", "") })
+	mustAbort(t, "storage market on a bare prefix slot", func() { storage("storage bare prefix slot", "0x") })
+	// Slot zero is accepted with one digit or with whole bytes.
+	twap("slot 0x0", 1, pair.Account, "0x0", "0x8", 12)
+	twap("slot 0x00", 1, pair.Account, "0x00", "0x8", 12)
+	storage("storage slot 0x0", "0x0")
+	storage("storage slot 0x00", "0x00")
 	// The edges of the decimal range are accepted.
 	twap("zero decimals", 1, pair.Account, "0xa", "0x8", 0)
 	twap("36 decimals", 1, pair.Account, "0xa", "0x8", 36)

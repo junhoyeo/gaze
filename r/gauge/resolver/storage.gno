@@ -16,6 +16,7 @@ import (
 	"gno.land/p/gauge/errors"
 	"chain"
 	"strconv"
+	"strings"
 
 	"gno.land/p/gauge/mpt"
 	"gno.land/p/nt/avl/v0"
@@ -121,11 +122,12 @@ func requireBinding(chainId uint64, contractAddr string) {
 }
 
 // requireSlot refuses a storage slot that is not hex of at most 32 bytes and
-// returns its 32 byte word, the form that the proof walk reads.
+// returns its 32 byte word, the form that the proof walk reads. A slot needs at
+// least one hex digit, because the walk pads an empty slot to slot zero.
 func requireSlot(storageSlot string) []byte {
 	word, ok := mpt.WordBytes(storageSlot)
-	if !ok {
-		errors.Fail(errors.Validation, "storage slot must be hex of at most 32 bytes")
+	if !ok || strings.TrimPrefix(strings.ToLower(storageSlot), "0x") == "" {
+		errors.Fail(errors.Validation, "storage slot must be nonempty hex of at most 32 bytes")
 	}
 	return word
 }
