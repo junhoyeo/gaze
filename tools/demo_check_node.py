@@ -8,8 +8,8 @@ unless the node holds exactly the state that the transactions produce:
 1. three markets in r/gauge/pamm, all resolved, with the same ids and outcomes in
    r/gauge/resolver
 2. one storage market, and two average markets on one range with opposite outcomes
-3. one recorded average in r/gauge/stateoracle, with the same blocks and value as
-   both average markets
+3. one recorded average in r/gauge/stateoracle, and each average market with its
+   own blocks and average equal to that record, a price, and seconds
 4. a VerifyHex call that returns true for the live slot of the run
 
   python3 tools/demo_check_node.py <node rpc> <file with the VerifyHex expression>
@@ -47,6 +47,11 @@ def check(condition, message):
         raise SystemExit("node check failed: " + message)
 
 
+def fields(record, name):
+    """Return the value of every "- name: value" line of a record."""
+    return re.findall(r"^- %s: (.+)$" % name, record, re.M)
+
+
 def main():
     rpc, verify_file = sys.argv[1], sys.argv[2]
     views = {}
@@ -71,22 +76,25 @@ def main():
     averages = resolver.split("## Average markets")[1].split("## Payout markets")[0]
     storage_ids = re.findall(r"^### ([0-9a-f]{64})$", storage, re.M)
     check(len(storage_ids) == 1 and "- value: " in storage, "the storage market is not settled")
-    average_ids = re.findall(r"^### ([0-9a-f]{64})$", averages, re.M)
+    average_records = re.findall(r"^### ([0-9a-f]{64})\n((?:- .*\n)*)", averages, re.M)
+    average_ids = [market_id for market_id, _ in average_records]
     check(len(average_ids) == 2, "the resolver does not hold two average markets")
     check(sorted(storage_ids + average_ids) == sorted(collateral), "the bound markets are not the three markets")
     check(sorted(outcomes[i] for i in average_ids) == ["false", "true"],
           "the two average markets did not settle on opposite sides")
 
-    # Both average markets read the one average that the state oracle recorded.
-    ranges = set(re.findall(r"^- blocks: (\d+) to (\d+)$", averages, re.M))
-    prices = set(re.findall(r"^- average: (\d+)$", averages, re.M))
+    # Each average market reads the one average that the state oracle recorded.
     oracle = views["stateoracle"]
     check(re.search(r"^averages: 1$", oracle, re.M), "the state oracle does not hold one average")
     recorded = oracle.split("## Averages")[1]
-    check(ranges == set(re.findall(r"^- blocks: (\d+) to (\d+)$", recorded, re.M)),
-          "the average markets and the recorded average cover different blocks")
-    check(prices == set(re.findall(r"^- average: (\d+)$", recorded, re.M)),
-          "the average markets did not settle on the recorded average")
+    blocks, average = fields(recorded, "blocks"), fields(recorded, "average")
+    check(len(blocks) == 1 and len(average) == 1, "the state oracle does not record one range and one average")
+    for market_id, record in average_records:
+        check(fields(record, "blocks") == blocks, "average market %s does not cover the recorded blocks" % market_id)
+        check(fields(record, "average") == average,
+              "average market %s did not settle on the recorded average" % market_id)
+        check(len(fields(record, "price")) == 1 and len(fields(record, "seconds")) == 1,
+              "average market %s has no price or no seconds" % market_id)
 
     answer = qeval(rpc, open(verify_file, encoding="utf-8").read())
     print("   VerifyHex -> " + answer.strip().replace("\n", " "))
