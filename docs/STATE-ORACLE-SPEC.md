@@ -60,7 +60,9 @@ caller         ResolveFromStateOracle(marketId, block, accountProof, storageProo
 The slot cache is the reason one header serves many markets. The first caller
 pays for the proof and every later market reads the cached value through
 `ReadSlot`, which also makes `ResolveFromVerifiedSlot` sufficient for the second
-and later markets on the same slot.
+and later markets on the same slot. The average record does the same for price
+averages: `ResolveTwapFromVerifiedAverage` settles every later market on a range
+without a proof.
 
 ## 2. Header finality and upgradeability
 
@@ -225,7 +227,7 @@ accepts.
 
 ### 3.6 Recorded evidence
 
-The repository replays four captures taken from public nodes with
+The repository replays six captures taken from public nodes with
 `tools/fetch_eth_proof.py`. The test suite verifies them with the same code that a
 realm runs.
 
@@ -239,6 +241,9 @@ realm runs.
 | `PolygonPool` | 137 | 98829170 | Uniswap V3 USDC/WETH | slot 4 | 7411034958572527 |
 | `PolygonPool` | 137 | 98829170 | Uniswap V3 USDC/WETH | slot 6 | absent, proof of exclusion |
 | `EthereumAbsent` | 1 | 26603469 | 0x55ab31a2e349d7b8281659c62faaf46486cbe680 | account | absent, proof of exclusion |
+| `PolygonCTF` | 137 | 98850642 | Polymarket ConditionalTokens | YES numerator and denominator of a resolved YES condition | 1 and 1 |
+| `PolygonCTF` | 137 | 98850642 | Polymarket ConditionalTokens | the same slots of a resolved NO condition | 0 (exclusion) and 1 |
+| `PolygonCTF` | 137 | 98850642 | Polymarket ConditionalTokens | the same slots of an open condition | 0 and 0, both exclusions |
 
 The Ethereum capture uses the canonical storage layout of the pair: slot 0 holds
 the LP token supply, slot 1 the LP balances, slot 2 the allowances, slot 3 the
@@ -341,38 +346,102 @@ in which the price was nearly constant. A market configured with a threshold of
 
 ## 5. Mirroring a Polymarket market
 
-Polymarket settles on Polygon through a conditional token framework and a UMA
-adapter. A Gauge market can mirror such a market by reading the payout that the
-adapter recorded, which turns a market that depends on a Polygon relayer into a
-market that depends on a Polygon header.
+Polymarket settles a binary market on Polygon when its oracle calls
+`reportPayouts` on the ConditionalTokens contract. For a standard market the
+oracle is the UMA adapter (`UmaCtfAdapter`), and for a negative risk market it is
+the `NegRiskAdapter`. The adapter keeps only its own question records, keyed by the
+question id, and does not store the answer. The answer is stored in
+ConditionalTokens at `0x4D97DCd97eC945f40cF65F87097ACe5EA0476045` on chain 137, so
+a mirror binds to that contract.
+
+### 5.1 Where the payout is stored
+
+ConditionalTokens keeps two tables keyed by the condition id:
+
+```solidity
+mapping(bytes32 => uint[]) public payoutNumerators;  // slot 3
+mapping(bytes32 => uint) public payoutDenominator;   // slot 4
+```
+
+Slots 0 to 2 hold the ERC165 and ERC1155 tables that the contract inherits. The
+condition id is `keccak256(oracle . questionId . outcomeSlotCount)`. The oracle is
+the address in the market's `resolvedBy` field, which is the UMA adapter for a
+standard market and the `NegRiskAdapter` for a negative risk market. A binary
+market has two outcomes, and outcome 0 is YES. The slots of one condition are:
+
+```
+numerator of YES  = keccak256(keccak256(conditionId . uint256(3)))
+denominator       = keccak256(conditionId . uint256(4))
+```
+
+`resolver.PayoutSlots(conditionId)` returns both words.
+
+`reportPayouts` writes the numerators and their sum once. It refuses a second
+report for a condition, and the contract is not a proxy, so the layout cannot
+move. The UMA adapter reports `[1, 0]` for YES, `[0, 1]` for NO, and `[1, 1]` for
+a 50-50 split.
+
+### 5.2 Why one slot is not enough
+
+Before the oracle reports, both numerators and the denominator are zero. A market
+bound to the YES numerator alone therefore reads an open condition as NO, and any
+holder can settle it NO with a proof from a block before the report. The minimum
+block does not prevent this, because the report block is not known when the market
+opens. A market bound to the denominator alone learns that the condition is
+resolved, but not which side won.
+
+### 5.3 The payout market
+
+`CreatePayoutMarket` binds a market to one condition and stores both slots.
+`ResolvePayoutFromStateOracle` takes the account proof and the proofs of the two
+slots at one registered block, and it refuses to settle while the denominator is
+zero. The market resolves YES when the YES share of the payout, scaled by 1e18, is
+at or above the threshold. A threshold of 1e18 asks for a clean YES and settles a
+50-50 split as NO, and a threshold of 5e17 counts the split as YES.
 
 The procedure is:
 
-1. Read the condition id of the Polymarket market, and compute the storage slot of
-   its payout entry in the adapter, which is the mapping slot of the payout table
-   at the position of the condition id.
-2. Open a storage market with `CreateStorageMarket` on chain 137, on the adapter
-   address, on that slot, with `BlockNumberMin` set to the earliest source block
-   eligible under the market terms.
-3. When the adapter records the payout, any holder supplies the account proof and
-   the storage proof of the adapter at a block at or above the minimum, and the
-   market resolves on the value.
+1. Read the condition id and the `resolvedBy` address of the market from the
+   Polymarket API, and check that the market is a version 1 market (see 5.4).
+2. Open the market with `CreatePayoutMarket` on chain 137, on ConditionalTokens, on
+   the condition id, with `BlockNumberMin` set to the earliest source block that
+   the market terms accept.
+3. After the oracle reports, any holder submits `eth_getProof` for the two slots at
+   a registered block at or above the minimum, and the market resolves.
 
-The following assumptions matter when evaluating a mirror:
+`TestPayoutMarketResolvesYes`, `TestPayoutMarketResolvesNo`, and
+`TestPayoutMarketRefusesAnOpenCondition` replay `proofs.PolygonCTF`, a capture of
+ConditionalTokens at Polygon block 98850642 that holds a resolved YES condition, a
+resolved NO condition, and a condition that was still open.
+
+### 5.4 Assumptions of a mirror
 
 1. Source finality. A minimum proof height only excludes older blocks. Relayers
    must verify finality independently before submitting the root.
 2. Settlement timing. Storage proofs do not enter the signed-report dispute
    window. Once a valid proof settles a market, the result cannot be challenged
    or superseded by a later proof.
-3. Adapter change. A proxy upgrade can move the payout table. A market binds to a
-   slot, so an upgrade makes the bound slot meaningless rather than wrong. The
-   market text should name the adapter implementation, and a deployment that
-   mirrors many markets should re-derive the binding after an upgrade rather than
-   reuse it.
-4. Monitoring. `SlotVerified`, `StorageMarketResolved`, and `HeaderSubmitted`
-   carry the chain, block, contract, slot, and value, so a monitor can compare
+3. Oracle replacement. Polymarket replaces an adapter with a new deployment
+   instead of upgrading it. A new adapter changes the condition id of the markets
+   that it creates, so the condition id must come from the market itself and not
+   from an adapter address.
+4. Protocol version. Markets created on Polymarket Protocol V2 since 2026-11-23
+   resolve through a separate oracle contract and do not write to
+   ConditionalTokens. A payout market on such a condition never settles from a
+   proof. Gauge has no binding for V2 markets yet.
+5. Monitoring. `SlotVerified`, `PayoutMarketResolved`, and `HeaderSubmitted`
+   carry the chain, block, contract, slots, and values, so a monitor can compare
    every settlement with a second provider. Monitoring does not delay payout.
+
+Sources: the `ConditionalTokens.sol` source in
+[gnosis/conditional-tokens-contracts](https://github.com/gnosis/conditional-tokens-contracts/blob/master/contracts/ConditionalTokens.sol),
+`UmaCtfAdapter.sol` in
+[Polymarket/uma-ctf-adapter](https://github.com/Polymarket/uma-ctf-adapter/blob/main/src/UmaCtfAdapter.sol),
+the [Polymarket contract list](https://docs.polymarket.com/resources/contracts.md),
+and the [Protocol V2 rollout](https://docs.polymarket.com/migrate/polymarket-v2/overview.md).
+The slot derivation was checked on 2026-12-11 by comparing `eth_getStorageAt` at
+the derived slots with `payoutNumerators` and `payoutDenominator` calls on a
+public Polygon node.
 
 ## 6. Realm API, events, and error codes
 
@@ -393,7 +462,7 @@ The following assumptions matter when evaluating a mirror:
 | `HeaderOf(chain, block)` | any | returns the header |
 | `LatestBlock(chain)` | any | returns the highest block of a chain |
 | `ReadSlot(chain, block, contract, slot)` | any | returns a cached value |
-| `TwapOf(chain, blockA, blockB, contract, slot)` | any | returns a recorded average and its window |
+| `TwapOf(chain, blockA, blockB, contract, cumulativeSlot, timestampSlot)` | any | returns a recorded average and its window |
 | `TwapPrice(average, decimals)` | any | decodes Q112.112 into a 1e18 price |
 | `Render(path)` | any | renders the registry |
 
@@ -406,15 +475,29 @@ storage proof so that a caller can reuse one account proof for several slots.
 | Function | Effect |
 | --- | --- |
 | `CreateStorageMarket(cur, description, chain, contract, slot, blockMin, op, threshold, upper, close, dispute, canClose)` | opens a market and binds it to a slot |
-| `RegisterStorageCondition(cur, marketId, chain, contract, slot, blockMin, op, threshold, upper)` | binds an existing market |
 | `ResolveFromStateOracle(cur, marketId, block, accountProof, storageProof)` | settles from a proof |
 | `ResolveFromVerifiedSlot(cur, marketId, block)` | settles from a cached value |
 | `CreateTwapMarket(cur, description, chain, contract, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | opens an average market |
-| `ResolveTwapFromStateOracle(cur, marketId, proofsA..., proofsB...)` | settles from two averages |
+| `ResolveTwapFromStateOracle(cur, marketId, proofsA..., proofsB...)` | verifies six proofs, records the average, and settles |
+| `ResolveTwapFromVerifiedAverage(cur, marketId)` | settles from an average that is already recorded for the same range |
+| `PayoutSlots(conditionId)` | returns the YES numerator slot and the denominator slot of a ConditionalTokens condition |
+| `CreatePayoutMarket(cur, description, chain, contract, conditionId, blockMin, threshold, close, dispute, canClose)` | opens a market on a reported payout |
+| `ResolvePayoutFromStateOracle(cur, marketId, block, accountProof, numeratorProof, denominatorProof)` | settles from the YES numerator and the denominator at one block |
 
 The operator is the same set that the report path uses: `EQ`, `GT`, `LT`, `GTE`,
 `LTE`, and `NEQ`. A condition with a non zero upper bound also requires the value
-to stay at or below it, which expresses a range.
+to stay at or below it, which expresses a range. A market with a proof binding
+refuses `SubmitReport`, so a relayer report cannot settle it against the proof.
+
+The average record is keyed by the chain, the contract, the cumulative slot, the
+timestamp slot, and both blocks. The first market on a range pays for the six
+proofs. Every later market on that range settles with
+`ResolveTwapFromVerifiedAverage`, which reads the record and no proof. In
+`gno test`, settling the second market costs about 9.2 million gas with the
+record and about 9.3 million gas through the proof entry, against about 417
+million gas for the first market, which verifies the six proofs. The
+second call through the proof entry is cheap because the slot cache already holds
+the four values, but the caller still has to send the six proofs.
 
 ### 6.3 Events
 
@@ -426,9 +509,9 @@ to stay at or below it, which expresses a range.
 | `RelayerRegistered`, `RelayerRevoked` | relayer, publicKey |
 | `HeaderSubmitted` | chainId, blockNumber, timestamp, stateRoot |
 | `SlotVerified` | chainId, blockNumber, contract, slot, value |
-| `TwapVerified` | chainId, contract, slot, blockA, blockB, seconds, average |
-| `StorageMarketCreated`, `TwapMarketCreated` | marketId, chainId, contract, slot, blocks |
-| `StorageMarketResolved`, `TwapMarketResolved`, `MarketResolved` | marketId, block, value or price, outcome |
+| `TwapVerified` | chainId, contract, slot, timestampSlot, blockA, blockB, seconds, average |
+| `StorageMarketCreated`, `TwapMarketCreated`, `PayoutMarketCreated` | marketId, chainId, contract, slot, blocks, or conditionId |
+| `StorageMarketResolved`, `TwapMarketResolved`, `PayoutMarketResolved`, `MarketResolved` | marketId, block, value, price, or payout, outcome |
 
 ### 6.4 Error codes
 
@@ -439,9 +522,9 @@ Every abort starts with `gauge: <CODE>` and a client reads the code with
 | --- | --- |
 | `VALIDATION` | a malformed root, signature, key, slot, threshold, or window |
 | `UNAUTHORIZED` | a caller that is not the owner or not a registered relayer |
-| `STATE` | a header with a different root, a settlement of a settled market, a quorum that is not met, an average with no update |
+| `STATE` | a header with a different root, a settlement of a settled market, a quorum that is not met, an average with no update, a payout that is not reported, a report on a proof bound market |
 | `TIMING` | a block below the minimum of a condition, a market that is not closed |
-| `NOT_FOUND` | an unknown header, slot, market, or binding |
+| `NOT_FOUND` | an unknown header, slot, average, market, or binding |
 | `PROOF` | a header signature or a Merkle proof that does not verify |
 | `OVERFLOW` | arithmetic that does not fit the fixed width |
 
@@ -456,6 +539,7 @@ The implementation was verified at three levels.
    section 3.6 with the exact bytes that a public node served.
 2. `gnodev local --no-web` loads the workspace, and `abci_query` with `vm/qeval`
    renders every realm, including `r/gauge/stateoracle`.
-3. `tools/demo_state_oracle.sh` fetches a fresh proof from a public node, runs the
-   verification against the live bytes, and prints the settlement of a market that
-   was opened for the purpose.
+3. `tools/demo_state_oracle.sh` fetches fresh proofs from public nodes, settles
+   markets from them with `gno test`, then sends the same settlement to a gnodev
+   node as `gnokey maketx run` transactions and reads the settled markets back
+   from the node.

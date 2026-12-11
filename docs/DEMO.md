@@ -2,26 +2,30 @@
 
 This document records how to run the cross chain state oracle against a live
 chain, and what the run prints. The demonstration covers a storage slot of a
-Polygon contract, a two block price average of an Ethereum pair, the settlement of
-one market of each kind, and the realm views that a node serves.
+Polygon contract and a two block price average of an Ethereum pair. It settles one
+market of each kind twice: once in `gno test`, and once as transactions in a
+gnodev node, where the markets persist and the realm views show them.
 
 ## Requirements
 
-1. `gno` and `gnodev` on the path, built from a gnolang/gno checkout, with
-   `GNOROOT` pointing at that checkout.
+1. `gno`, `gnodev`, and `gnokey` on the path, built from a gnolang/gno checkout,
+   with `GNOROOT` pointing at that checkout.
 2. `python3` with the `pycryptodome` package, which provides Keccak-256 and
    Ed25519.
 3. Outbound HTTPS to a public JSON-RPC node. The defaults are
    `https://ethereum-rpc.publicnode.com` and
    `https://polygon-bor-rpc.publicnode.com`.
+4. No node listening at `NODE_RPC` (default `http://127.0.0.1:26657`). The script
+   starts its own gnodev node and stops it at the end, because the transactions
+   expect a fresh registry. `SKIP_NODE=1` skips the node part.
 
 ```
 export GNOROOT=/path/to/gnolang/gno
 tools/demo_state_oracle.sh
 ```
 
-The script takes about two minutes, most of which is the wait between the two
-Ethereum blocks that the average needs.
+The script takes two to three minutes. Most of that time is the wait between the
+two Ethereum blocks that the average needs.
 
 ## What the script does
 
@@ -32,94 +36,229 @@ Ethereum blocks that the average needs.
    actually updated its counters.
 3. Signs the three headers with one fresh Ed25519 key, so that the run exercises
    the attested path of the registry.
-4. Writes the captures into a throwaway package under `live/`, which is ignored by
-   git, and runs `gno test ./live -v`. The test registers the relayer, submits
-   three headers, verifies two storage slots, verifies the average, opens a
-   storage market and an average market, and settles both.
-5. Starts `gnodev` when no node is listening, asks the node for `Render("")` on
-   all ten realms, and asks the node to verify one live slot through
-   `r/gauge/stateoracle.VerifyHex`.
+4. Runs `tools/demo_assemble.py`, which writes the captures into a throwaway
+   package under `live/` (ignored by git) and into three run scripts built from
+   `tools/demo_node`.
+5. Runs `gno test ./live -v`. The test registers the relayer, submits three
+   headers, verifies two storage slots and the average, opens a storage market
+   and an average market, and settles both.
+6. Starts gnodev, imports the funded gnodev deployer key into a key home under the
+   work directory, and sends the three run scripts with `gnokey maketx run`:
+   1. `headers_and_storage.gno` registers the relayer, submits the three headers,
+      and settles a storage market on the Polygon pool liquidity from its proof.
+   2. `average_from_proofs.gno` settles a market on "average at or above 1400
+      USDC" from the six proofs, which records the average in the state oracle.
+   3. `average_from_record.gno` opens the opposite market, "average below 1400
+      USDC", on the same range and settles it from the recorded average with no
+      proof.
+7. Reads `Render("")` of `r/gauge/pamm`, `r/gauge/resolver`, and
+   `r/gauge/stateoracle` from the node, and asks the node to verify one live slot
+   through `r/gauge/stateoracle.VerifyHex`.
+
+The average market does not assume a side. The test and the second run script
+compute the expected outcome from the verified price, so a run in which WETH
+averages below 1400 USDC settles the market NO and still passes. The third run
+script checks that the two opposite markets settled on opposite sides.
 
 ## A recorded run
 
 The output below is from one run on 2026-12-11. Block numbers and values change
-with every run, which is the point.
+with every run, which is the point. The state oracle view that the test prints is
+the same registry that the node prints, so it is shortened here.
 
 ```
 == fetching live proofs
-block 98829928  ts 1796950401  root 0x47a44aa6256023f738daf0fbe097adfb426aba08c518867b43f8de8abc4ccd9e
+block 98851221  ts 1796982340  root 0xcbe827b39d83a4280c9fab8e5e68d0d82d552630fe3afd6d7a6238ac5df3ab83
   account 0x45dDa9cb7c25131DF268515131f647d726f50608  accountProof nodes 9
-  slot 0x0000...0004 = 0x1a5df3260f5be5  proof nodes 6
-  slot 0x0000...0006 = 0x0  proof nodes 5
-block 26603514  ts 1796950391  root 0xffed6b4ae534de65c42f3e287c77a56040c11e46c6bde957bdb18a5c92cfe2f6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000004 = 0x1a544c0a1fabef  proof nodes 6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000006 = 0x0  proof nodes 5
+block 26606159  ts 1796982335  root 0xe54ecef9013f2dbc3e02f34205dcf12335efde2d41633a695e22d82ed4c08002
   account 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc  accountProof nodes 8
-  slot 0x0000...0008 = 0x6b1b4953...071f03938b97  proof nodes 6
-  slot 0x0000...0009 = 0x211b5f5e192c48c20d42cd1ad50a332cce4b5135824  proof nodes 5
-  slot 0x0000...000a = 0x78e89d0730c86a0cf5c2cb32c82e  proof nodes 5
-block 26603518  ts 1796950439  root 0x324f682c5ba1ddc5d683e883e681c14015ca58afc6bcbf1005ab53e76fea19db
+  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1bc57f000000000124bdabb92982d3a75e000000000000000007154cf38258  proof nodes 6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x211c9ec5aa7a4a60c3f67c2dabad5344c0df617234c  proof nodes 5
+  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78eba16aa4b0fb8121eb8b9a5602  proof nodes 5
+block 26606163  ts 1796982383  root 0x6bf9d4fa82fd440e1e499549745137c398ad6d43035106c852279970de0ae6ca
   account 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc  accountProof nodes 8
-  slot 0x0000...0008 = 0x6b1b49a7...071f0394a281  proof nodes 6
-  slot 0x0000...0009 = 0x211b6034be64d054f4e7f96f1e3c82054ebe48c2934  proof nodes 5
-  slot 0x0000...000a = 0x78e89f1527dd796721842d77eb66  proof nodes 5
+  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1bc657000000000124a925d615def9627000000000000000000715cc7e1e72  proof nodes 6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x211ca0f39991a3393cd110c62fbd3f709180431e85c  proof nodes 5
+  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78eba6a49baff1b1afb55fa4ca26  proof nodes 5
+
+== assembling the live package under live/ and the node transactions
 
 == running the settlement path against the live proofs
 === RUN   TestLiveStateOracle
-headers: chain 137 block 98829928 root 0x47a44aa6256023f738daf0fbe097adfb426aba08c518867b43f8de8abc4ccd9e
-headers: chain 1 blocks 26603514 to 26603518
-slot 0x0000...0004 of 0x45dDa9cb7c25131DF268515131f647d726f50608 at Polygon block 98829928 = 7421648291453925
-slot 0x0000...0006 of 0x45dDa9cb7c25131DF268515131f647d726f50608 is empty, verified value 0
-TWAP of 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc slot 0x0000...000a over 84 seconds: Q112 7569677003652612321897238
-TWAP price: 1457866761067401377643 (scaled by 1e18)
-storage market cca02508...d43ed7 resolved=true outcome=true
-average market 25951e33...5f1e6c resolved=true outcome=true
-state oracle view:
-# Gauge state oracle
-headers: 3
-verified slots: 6
-averages: 1
-relayers: 1
-signatures required: true
-threshold: 1
-owner: g1democaller0000000000000000000000000000
-### chain 137
-- latest block: 98829928
-- state root: 0x47a44aa6256023f738daf0fbe097adfb426aba08c518867b43f8de8abc4ccd9e
-- attestations: 1
-### chain 1
-- latest block: 26603518
-- state root: 0x324f682c5ba1ddc5d683e883e681c14015ca58afc6bcbf1005ab53e76fea19db
-- attestations: 1
-### 0x45dda9cb...6f50608 slot 0x0000...0004
-- chain: 137
-- block: 98829928
-- value: 7421648291453925
-### 0xb4e16d01...8c9dc slot 0x0000...0008
-- chain: 1
-- block: 26603514
-- value: 48445685734317409017531906208690926018956092029531907697368097250718447274903
-## Averages
-### 0xb4e16d01...8c9dc slot 0x0000...000a
-- blocks: 26603514 to 26603518
-- seconds: 84
-- average: 7569677003652612321897238
---- PASS: TestLiveStateOracle (0.46s)
-ok      ./live   3.09s
+headers: chain 137 block 98851221 root 0xcbe827b39d83a4280c9fab8e5e68d0d82d552630fe3afd6d7a6238ac5df3ab83
+headers: chain 1 blocks 26606159 to 26606163
+slot 0x0000000000000000000000000000000000000000000000000000000000000004 of 0x45dDa9cb7c25131DF268515131f647d726f50608 at Polygon block 98851221 = 7411034958572527
+slot 0x0000000000000000000000000000000000000000000000000000000000000006 of 0x45dDa9cb7c25131DF268515131f647d726f50608 is empty, verified value 0
+TWAP of 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc slot 0x000000000000000000000000000000000000000000000000000000000000000a over 216 seconds: Q112 7488426973112845795039900
+TWAP price: 1442218574387510001470 (scaled by 1e18)
+storage market cca0250823392fa61ae8526ed2d29f999cc0fc311edac155c69ebccdc8d43ed7 resolved=true outcome=true
+average market 25951e33a2aece01bb8759920ed2a8b5030e8e5a66d113bb291fac4a965f1e6c resolved=true outcome=true
+state oracle view: (the same registry that the node prints below)
+--- PASS: TestLiveStateOracle (0.33s)
+ok      ./live 	1.30s
 
-== asking the node at http://127.0.0.1:26657
-starting gnodev for the node checks
-   shares: ("# Gauge share ledger\n\nids with supply: 0\n" string)
-   amm: ("# Gauge AMM\n\npools: 0\n" string)
-   pamm: ("# Gauge collateralized markets\n\nmarkets: 0\n\n" string)
-   pm: ("# Gauge parimutuel markets\n\nmarkets: 0\n\n" string)
-   router: ("# Gauge router\n\nbootstrapped markets: 0\n" string)
-   orderbook: ("# Gauge orderbook\n\nmarkets with levels: 0\n" string)
-   pmrouter: ("# Gauge limit orders\n\nmarkets: 0\n" string)
-   resolver: ("# Gauge resolver\n\nmarkets: 0\nrelayers: 0\nsignatures required: false\n\n## Storage markets\n\n## Average markets\n" string)
-   gaspm: ("# Gauge metric markets\n\nobservations: 0\ncurrent: 0\naverage: 0\nmax: 0\nmin: 0\nspread: 0\npublic creation: true\nmarkets: 0\n" string)
-   stateoracle: ("# Gauge state oracle\n\nheaders: 0\nverified slots: 0\naverages: 0\nrelayers: 0\nsignatures required: true\nthreshold: 1\n" string)
+== settling the same markets in a gnodev node at http://127.0.0.1:26657
+   headers_and_storage
+      headers: 3
+      storage market 8146e452d05320f018f6099edefd19483f6a799111132c7cc11229926a49268d value 7411034958572527 outcome true
+      OK!
+      GAS USED:   234564162
+   average_from_proofs
+      average market 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb price 1442218574387510001470 outcome true
+      OK!
+      GAS USED:   516411077
+   average_from_record
+      average market 3fa44a6fa81338e21972c2ce5535199fbcbc6262e75b6fe17d5f84aec36dc4dc settled from the record, outcome false
+      OK!
+      GAS USED:   44385663
+
+== reading the realm views from the node
+   # Gauge collateralized markets
+
+   markets: 3
+
+   - Polygon pool liquidity above one at block 98851221
+     id: 8146e452d05320f018f6099edefd19483f6a799111132c7cc11229926a49268d
+     status: resolved true
+     locked: 0 ugnot
+     yes supply: 0
+     no supply: 0
+   - USDC/WETH average at or above 1400 USDC over blocks 26606159 to 26606163
+     id: 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb
+     status: resolved true
+     locked: 0 ugnot
+     yes supply: 0
+     no supply: 0
+   - USDC/WETH average below 1400 USDC, same range as 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb
+     id: 3fa44a6fa81338e21972c2ce5535199fbcbc6262e75b6fe17d5f84aec36dc4dc
+     status: resolved false
+     locked: 0 ugnot
+     yes supply: 0
+     no supply: 0
+
+   # Gauge resolver
+
+   markets: 3
+   relayers: 0
+   signatures required: false
+
+   ## 8146e452d05320f018f6099edefd19483f6a799111132c7cc11229926a49268d
+   - kind: 0
+   - threshold: 1
+   - reported: false
+   - finalized: true
+   - outcome: true
+
+   ## 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb
+   - kind: 0
+   - threshold: 1400000000000000000000
+   - reported: false
+   - finalized: true
+   - outcome: true
+
+   ## 3fa44a6fa81338e21972c2ce5535199fbcbc6262e75b6fe17d5f84aec36dc4dc
+   - kind: 0
+   - threshold: 1400000000000000000000
+   - reported: false
+   - finalized: true
+   - outcome: false
+
+   ## Storage markets
+
+   ### 8146e452d05320f018f6099edefd19483f6a799111132c7cc11229926a49268d
+   - chain: 137
+   - contract: 0x45dDa9cb7c25131DF268515131f647d726f50608
+   - slot: 0x0000000000000000000000000000000000000000000000000000000000000004
+   - block at least: 98851221
+   - threshold: 1
+   - value: 7411034958572527
+   - settled at block: 98851221
+
+   ## Average markets
+
+   ### 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb
+   - chain: 1
+   - contract: 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc
+   - blocks: 26606159 to 26606163
+   - threshold: 1400000000000000000000
+   - average: 7488426973112845795039900
+   - price: 1442218574387510001470
+   - seconds: 216
+
+   ### 3fa44a6fa81338e21972c2ce5535199fbcbc6262e75b6fe17d5f84aec36dc4dc
+   - chain: 1
+   - contract: 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc
+   - blocks: 26606159 to 26606163
+   - threshold: 1400000000000000000000
+   - average: 7488426973112845795039900
+   - price: 1442218574387510001470
+   - seconds: 216
+
+   ## Payout markets
+
+   # Gauge state oracle
+
+   headers: 3
+   verified slots: 5
+   averages: 1
+   relayers: 1
+   signatures required: true
+   threshold: 1
+   owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+
+   ## Headers
+
+   ### chain 137
+   - latest block: 98851221
+   - block time: 1796982340
+   - state root: 0xcbe827b39d83a4280c9fab8e5e68d0d82d552630fe3afd6d7a6238ac5df3ab83
+   - attestations: 1
+
+   ### chain 1
+   - latest block: 26606163
+   - block time: 1796982383
+   - state root: 0x6bf9d4fa82fd440e1e499549745137c398ad6d43035106c852279970de0ae6ca
+   - attestations: 1
+
+   ## Verified slots
+
+   ### 0x45dda9cb7c25131df268515131f647d726f50608 slot 0x0000000000000000000000000000000000000000000000000000000000000004
+   - chain: 137
+   - block: 98851221
+   - value: 7411034958572527
+
+   ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x000000000000000000000000000000000000000000000000000000000000000a
+   - chain: 1
+   - block: 26606159
+   - value: 2452557726639503538866175946151426
+
+   ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x0000000000000000000000000000000000000000000000000000000000000008
+   - chain: 1
+   - block: 26606159
+   - value: 48446542737102064402069851750375759504412012369862798781556254068061385228888
+
+   ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x000000000000000000000000000000000000000000000000000000000000000a
+   - chain: 1
+   - block: 26606163
+   - value: 2452559344139729731240867674769958
+
+   ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x0000000000000000000000000000000000000000000000000000000000000008
+   - chain: 1
+   - block: 26606163
+   - value: 48446548560450544506608039719886538508707638761638460949733553359950727487090
+
+   ## Averages
+
+   ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x000000000000000000000000000000000000000000000000000000000000000a
+   - timestamp slot: 0x0000000000000000000000000000000000000000000000000000000000000008
+   - blocks: 26606159 to 26606163
+   - seconds: 216
+   - average: 7488426973112845795039900
 
 == verifying one live slot through the node
-   VerifyHex -> ("7421648291453925" string)
+   VerifyHex -> ("7411034958572527" string)
 (true bool)
 ```
 
@@ -127,16 +266,21 @@ starting gnodev for the node checks
 
 The Polygon slot 4 of a Uniswap V3 pool is the active liquidity of the pool, and
 the run proves it twice: once inside the test against the header that the test
-submitted, and once inside the node against the root that the script fetched. Both
-reads return 7421648291453925 because both use the same block. Slot 6 is empty and
-the run proves that as well, which exercises the exclusion path.
+submitted, and once in the node against the same header. Slot 6 is empty and the
+test proves that as well, which exercises the exclusion path.
 
 The Ethereum pair stores the cumulative price of token1 in slot 10 and the packed
-reserves with the timestamp of the last update in slot 8. The two blocks are 84
+reserves with the timestamp of the last update in slot 8. The two blocks are 216
 seconds apart by the clock of the pair, and the difference of the counters divided
-by those seconds gives an average of 1457.866761067401377643 USDC per WETH. The
-storage market asks whether the liquidity is above one unit, which it is, and the
-average market asks whether the price is above 1400 USDC, which it is.
+by those seconds gives an average of 1442.218574387510001470 USDC per WETH. The
+storage market asks whether the liquidity is at least one unit, which it is. The
+first average market asks whether the price is at or above 1400 USDC, which it is,
+and the second asks whether it is below 1400 USDC, which it is not.
+
+The node lists three markets in `r/gauge/pamm`, all resolved. The transaction
+that settled the first average market from six proofs used 516 million gas. The
+transaction that opened the second average market and settled it from the record
+used 44 million gas.
 
 ## Refreshing the checked in fixtures
 
@@ -150,10 +294,27 @@ python3 tools/fetch_eth_proof.py \
   --gno-out /tmp/pair.gno --gno-package proofs --gno-var EthereumPair
 ```
 
+`proofs.PolygonCTF` holds the payout slots of three Polymarket conditions in the
+ConditionalTokens contract. Section 5 of `docs/STATE-ORACLE-SPEC.md` gives the
+slot derivation, and the capture is produced with one `--slot` flag per slot, in
+the order YES numerator then denominator for each condition:
+
+```
+python3 tools/fetch_eth_proof.py \
+  --rpc https://polygon-bor-rpc.publicnode.com --chain-id 137 \
+  --address 0x4D97DCd97eC945f40cF65F87097ACe5EA0476045 \
+  --slot <numerator> --slot <denominator> ... \
+  --gno-out /tmp/ctf.gno --gno-package proofs --gno-var PolygonCTF
+```
+
+Only the `var` block of a generated file goes into `proofs.gno`, because the
+package already declares `Snapshot`.
+
 A refresh changes the block numbers and the values, so the expected values in
-`p/gauge/mpt/mpt_test.gno` and `r/gauge/stateoracle/stateoracle_test.gno` must be
-updated in the same commit. The assertions state exact numbers on purpose: a
-verifier that returns a plausible value has not been tested.
+`p/gauge/mpt/mpt_test.gno`, `r/gauge/stateoracle/stateoracle_test.gno`, and
+`r/gauge/resolver/payout_test.gno` must be updated in the same commit. The
+assertions state exact numbers on purpose: a verifier that returns a plausible
+value has not been tested.
 
 ## Node rollback check
 

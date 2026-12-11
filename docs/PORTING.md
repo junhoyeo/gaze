@@ -599,8 +599,11 @@ Two levels of verification were run.
 2. A local `gnodev` node loaded the workspace and served `vm/qeval` for
    `Render("")` on all ten realms, and for a live verification through
    `r/gauge/stateoracle.VerifyHex` with a proof that was fetched minutes earlier.
-   Each call returned the rendered state of the realm, which proves that the
-   packages deploy and execute in a node, not only in the test harness.
+   `tools/demo_state_oracle.sh` also sends `gnokey maketx run` transactions to
+   the node that submit headers and settle a storage market and two average
+   markets from live proofs, and the market realm of the node then lists the
+   three resolved markets. The packages therefore deploy, execute, and keep
+   state in a node, not only in the test harness.
 
 The commands are:
 
