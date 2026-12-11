@@ -68,24 +68,20 @@ func requireTreasury() address {
 // is the weighting the source router uses when it snapshots the vault, and a
 // side without providers is skipped so that nothing is stranded.
 func distributeBudget(marketId string, amount *uint256.Uint) {
-	yesTotal := treeVal(totalYes, marketId)
-	noTotal := treeVal(totalNo, marketId)
-	if yesTotal.IsZero() && noTotal.IsZero() {
+	v := getVault(marketId)
+	if v.no.units.IsZero() {
+		v.yes.accrue(amount)
 		return
 	}
-	if noTotal.IsZero() {
-		accrue(marketId, true, amount)
-		return
-	}
-	if yesTotal.IsZero() {
-		accrue(marketId, false, amount)
+	if v.yes.units.IsZero() {
+		v.no.accrue(amount)
 		return
 	}
 	twap := ClampPrice(TwapPriceBps(marketId))
 	yesAmount := math.MulDiv(amount, math.I64(twap), math.I64(math.BPS))
 	noAmount := math.Sub(amount, yesAmount)
-	accrue(marketId, true, yesAmount)
-	accrue(marketId, false, noAmount)
+	v.yes.accrue(yesAmount)
+	v.no.accrue(noAmount)
 }
 
 // ClampPrice bounds a probability into the valid price range.
@@ -94,9 +90,8 @@ func ClampPrice(bps int64) int64 {
 }
 
 // SettleRebalanceBudget closes the books of a market that stopped trading: the
-// balanced part of the vault inventory is merged into collateral, and the
-// budget, which now includes that collateral, is distributed to the liquidity
-// providers. It returns the amount that was distributed and the shares merged.
+// merged tokens pay their owners and the separate budget pays providers.
+// It returns the total collateral distributed and the shares merged.
 func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	if pamm.TradingOpen(marketId) {
@@ -109,24 +104,20 @@ func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.
 	if !resolved {
 		merged = math.Min(v.YesShares, v.NoShares)
 		if !merged.IsZero() {
-			v.YesShares = math.Sub(v.YesShares, merged)
-			v.NoShares = math.Sub(v.NoShares, merged)
-			// The pair returns to collateral, which then belongs to the budget.
+			// Allocate each leg of the pair to its actual owners, including any
+			// inventory acquired in a rebalance of the opposite basket.
+			yesValue := collateralForShares(merged, ClampPrice(TwapPriceBps(marketId)))
+			v.sell(true, merged, yesValue)
+			v.sell(false, merged, math.Sub(merged, yesValue))
 			mergePair(cur, marketId, merged, thisAddr())
-			v.Budget = math.Add(v.Budget, merged)
 		}
 	}
 
-	distributed := zero()
-	budget := v.Budget.Clone()
-	if !budget.IsZero() {
-		before := treeVal(totalYes, marketId)
-		beforeNo := treeVal(totalNo, marketId)
-		if !before.IsZero() || !beforeNo.IsZero() {
-			distributeBudget(marketId, budget)
-			v.Budget = zero()
-			distributed = budget
-		}
+	distributed := merged.Clone()
+	if !v.Budget.IsZero() && (!v.yes.units.IsZero() || !v.no.units.IsZero()) {
+		distributeBudget(marketId, v.Budget)
+		distributed = math.Add(distributed, v.Budget)
+		v.Budget = zero()
 	}
 	v.LastActivity = nowUnix()
 	chain.Emit("BudgetSettled", "marketId", marketId, "distributed", distributed.String(),
@@ -168,7 +159,8 @@ func RedeemVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 	if !resolved {
 		errors.Fail(errors.State, "STATE market is not resolved")
 	}
-	if !treeVal(totalYes, marketId).IsZero() || !treeVal(totalNo, marketId).IsZero() {
+	v := getVault(marketId)
+	if !v.yes.units.IsZero() || !v.no.units.IsZero() {
 		errors.Fail(errors.Liquidity, "STATE circulating liquidity providers remain")
 	}
 	return clearVaultWinningShares(cur, marketId)
@@ -184,12 +176,12 @@ func FinalizeMarket(cur realm, marketId string) *uint256.Uint {
 	if !resolved {
 		errors.Fail(errors.State, "STATE market is not resolved")
 	}
-	if !treeVal(totalYes, marketId).IsZero() || !treeVal(totalNo, marketId).IsZero() {
+	v := getVault(marketId)
+	if !v.yes.units.IsZero() || !v.no.units.IsZero() {
 		return zero()
 	}
 	to := requireTreasury()
 	total := clearVaultWinningShares(cur, marketId)
-	v := getVault(marketId)
 	budget := v.Budget.Clone()
 	if !budget.IsZero() {
 		v.Budget = zero()

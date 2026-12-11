@@ -1,6 +1,7 @@
 package router
 
 import (
+	"strconv"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -46,11 +47,80 @@ func TestProvideLiquidity(cur realm, t *testing.T) {
 	// come back to the recipient.
 	eqUint(t, "bob yes", shares.BalanceOf(bob(), marketId), 10_000)
 	eqUint(t, "bob no", shares.BalanceOf(bob(), noId), 0)
-	if !shares.BalanceOf(bob(), amm.LpId(poolOf(marketId))).IsZero() {
-		_ = noId
+	if !shares.BalanceOf(bob(), amm.LpId(poolOf(marketId))).Eq(ammLp) {
+		t.Fatal("recipient did not receive the minted LP tokens")
 	}
 	if !invariantOk(marketId) {
 		t.Fatal("vault invariant broken")
+	}
+}
+
+// Use the actual market id derivation to cover both canonical token orders.
+func bootstrapOrdered(cur realm, t *testing.T, yesFirst bool) string {
+	for i := 0; i < 32; i++ {
+		desc := "Skewed reserve market " + strconv.Itoa(i)
+		id := pamm.GetMarketId(desc, alice(), Denom)
+		if (id < pamm.GetNoId(id)) == yesFirst {
+			return bootstrap(cur, t, desc, 1_000_000)
+		}
+	}
+	t.Fatal("could not find requested token order")
+	return ""
+}
+
+func TestSkewedPoolPricesAndLiquidityRefunds(cur realm, t *testing.T) {
+	resetRealm()
+	for _, yesFirst := range []bool{true, false} {
+		market := bootstrapOrdered(cur, t, yesFirst)
+		noId := pamm.GetMarket(market).NoId
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		fundRouter(80_000)
+		Buy(cross(cur), market, true, math.I64(80_000), zero(), alice())
+		for _, buyYes := range []bool{true, false} {
+			id := noId
+			if buyYes {
+				id = market
+			}
+			before := shares.BalanceOf(alice(), id)
+			order := math.I64(20_000)
+			quoted, _ := QuoteBuy(market, buyYes, order)
+			full := QuoteBootstrapBuy(market, buyYes, order)
+			fundRouter(20_000)
+			_, source := Buy(cross(cur), market, buyYes, order, zero(), alice())
+			received := math.Sub(shares.BalanceOf(alice(), id), before)
+			if source != "amm" || !full.UsesAmm || !full.Shares.Eq(received) || !quoted.Eq(received) {
+				t.Fatalf("quotes disagree with delivery: YES first %v, buy YES %v", yesFirst, buyYes)
+			}
+		}
+		yesBefore, noBefore := ammReserve(market, true), ammReserve(market, false)
+		want := math.ToInt64(math.MulDiv(noBefore, math.I64(math.BPS), math.Add(yesBefore, noBefore)))
+		if want <= 5000 || GetMarketSummary(market).PriceBps != want || TwapPriceBps(market) != want {
+			t.Fatalf("incorrect YES spot for token order %v", yesFirst)
+		}
+		// Take both observations while the pool is idle.
+		testing.SkipHeights(100)
+		if UpdateTwap(cross(cur), market) != want {
+			t.Fatal("initial observation ignored current YES spot")
+		}
+		testing.SkipHeights(400)
+		if TwapPriceBps(market) != want || UpdateTwap(cross(cur), market) != want ||
+			TwapPriceBps(market) != want {
+			t.Fatalf("incorrect idle YES TWAP for token order %v", yesFirst)
+		}
+
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		fundRouter(100_000)
+		_, _, lp := ProvideLiquidity(cross(cur), market, math.I64(100_000),
+			math.I64(10_000), math.I64(20_000), math.I64(60_000), zero(), zero(), carol(), 0)
+		usedYes := math.Sub(ammReserve(market, true), yesBefore)
+		usedNo := math.Sub(ammReserve(market, false), noBefore)
+		if usedYes.Eq(usedNo) || !shares.BalanceOf(carol(), amm.LpId(poolOf(market))).Eq(lp) {
+			t.Fatal("expected an asymmetric LP deposit credited to the recipient")
+		}
+		eqUint(t, "YES returned plus used", math.Add(shares.BalanceOf(carol(), market), usedYes), 90_000)
+		eqUint(t, "NO returned plus used", math.Add(shares.BalanceOf(carol(), noId), usedNo), 80_000)
+		eqUint(t, "router YES inventory", shares.BalanceOf(routerAddr(), market), 10_000)
+		eqUint(t, "router NO inventory", shares.BalanceOf(routerAddr(), noId), 20_000)
 	}
 }
 
@@ -142,10 +212,28 @@ func TestRebalanceBootstrapVault(cur realm, t *testing.T) {
 		t.Fatal("vault invariant broken after the rebalance")
 	}
 
-	// A balanced vault has nothing to do.
-	swappedIn, swappedOut = RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
-	if swappedIn.IsZero() && swappedOut.IsZero() {
-		return
+	// A new deposit equal to the remaining NO buys less than half of this
+	// basket, because the earlier provider also owns the swap's YES output.
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	fundRouter(50_000)
+	_, units := MintAndVault(cross(cur), marketId, math.I64(50_000), true, carol())
+	if units.IsZero() || !units.Lt(math.I64(100_000)) {
+		t.Fatal("new units ignored the value of the rebalanced YES")
+	}
+	ageDeposit(marketId, carol())
+	WithdrawFromVault(cross(cur), marketId, false, units, alice())
+	noId := pamm.GetMarket(marketId).NoId
+	aliceYes := shares.BalanceOf(alice(), marketId)
+	aliceNo := shares.BalanceOf(alice(), noId)
+	if aliceYes.IsZero() || aliceNo.IsZero() {
+		t.Fatal("mixed basket did not return both assets")
+	}
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
+	WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), alice())
+	if !shares.BalanceOf(alice(), marketId).Eq(vYes) ||
+		!shares.BalanceOf(alice(), noId).Eq(math.Add(vNo, math.I64(50_000))) {
+		t.Fatal("mixed basket lost assets on the final redemption")
 	}
 }
 

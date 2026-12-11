@@ -4,8 +4,7 @@
 // The invariants are checked after sequences of deposits, withdrawals, buys,
 // and sells. Each case asserts one property of the vault accounting:
 //
-//  1. no orphaned shares, meaning vault inventory always equals the sum of
-//     position shares on both sides
+//  1. no orphaned shares: each token belongs to a basket with outstanding units
 //  2. the activity timestamp never moves backwards
 //  3. the rebalance budget never goes negative
 //  4. a withdrawal never returns more than the position held
@@ -47,7 +46,7 @@ func TestInvariantNoOrphanedShares(cur realm, t *testing.T) {
 		t.Fatal("withdrawal broke the vault invariant")
 	}
 
-	// A vault fill must move inventory and position totals together.
+	// A vault fill reduces inventory without burning the provider's units.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(50_000)
 	Buy(cross(cur), marketId, true, math.I64(50_000), uint256.Zero(), alice())

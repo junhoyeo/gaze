@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 
+	poolmath "gno.land/p/gauge/amm"
+	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	rmath "gno.land/p/gauge/router"
 	"gno.land/p/nt/avl/v0"
@@ -89,6 +91,7 @@ func WithdrawCooldownRemaining(marketId string, user address) int64 {
 
 // Vault is the share inventory of a market.
 type Vault struct {
+	yes, no      *vaultBasket // inventory by original deposit side
 	YesShares    *uint256.Uint
 	NoShares     *uint256.Uint
 	LastActivity int64
@@ -105,25 +108,23 @@ type TwapObs struct {
 	CacheBlock int64
 }
 
-// Position is one liquidity provider position.
+// Position is one provider's stake in each side of the vault.
 type Position struct {
-	YesVaultShares *uint256.Uint
-	NoVaultShares  *uint256.Uint
-	LastDeposit    int64
-	YesRewardDebt  *uint256.Uint
-	NoRewardDebt   *uint256.Uint
-	PendingYes     *uint256.Uint
-	PendingNo      *uint256.Uint
+	yes, no     *vaultStake
+	LastDeposit int64
+}
+
+func (p *Position) stake(isYes bool) *vaultStake {
+	if isYes {
+		return p.yes
+	}
+	return p.no
 }
 
 var (
 	vaults       *avl.Tree // marketId -> *Vault
 	observations *avl.Tree // marketId -> *TwapObs
 	positions    *avl.Tree // "marketId/user" -> *Position
-	totalYes     *avl.Tree // marketId -> *uint256.Uint
-	totalNo      *avl.Tree // marketId -> *uint256.Uint
-	accYes       *avl.Tree // marketId -> *uint256.Uint
-	accNo        *avl.Tree // marketId -> *uint256.Uint
 	feeIds       *avl.Tree // marketId -> string
 	markets      *avl.Tree // marketId -> true, market ids registered here
 )
@@ -132,10 +133,6 @@ func init() {
 	vaults = avl.NewTree()
 	observations = avl.NewTree()
 	positions = avl.NewTree()
-	totalYes = avl.NewTree()
-	totalNo = avl.NewTree()
-	accYes = avl.NewTree()
-	accNo = avl.NewTree()
 	feeIds = avl.NewTree()
 	markets = avl.NewTree()
 }
@@ -154,22 +151,6 @@ func nowUnix() int64 {
 
 func zero() *uint256.Uint {
 	return uint256.Zero()
-}
-
-func treeVal(t *avl.Tree, key string) *uint256.Uint {
-	v := t.Get(key)
-	if v == nil {
-		return uint256.Zero()
-	}
-	return v.(*uint256.Uint)
-}
-
-func setVal(t *avl.Tree, key string, v *uint256.Uint) {
-	if v.IsZero() {
-		t.Remove(key)
-		return
-	}
-	t.Set(key, v)
 }
 
 func getVault(marketId string) *Vault {
@@ -192,14 +173,8 @@ func getPosition(marketId string, user address) *Position {
 	key := marketId + "/" + user.String()
 	v := positions.Get(key)
 	if v == nil {
-		p := &Position{
-			YesVaultShares: zero(),
-			NoVaultShares:  zero(),
-			YesRewardDebt:  zero(),
-			NoRewardDebt:   zero(),
-			PendingYes:     zero(),
-			PendingNo:      zero(),
-		}
+		vault := getVault(marketId)
+		p := &Position{yes: newStake(vault.yes), no: newStake(vault.no)}
 		positions.Set(key, p)
 		return p
 	}
@@ -297,6 +272,8 @@ func BootstrapMarket(
 	markets.Set(marketId, true)
 	feeIds.Set(marketId, feeId)
 	vaults.Set(marketId, &Vault{
+		yes:          newBasket(),
+		no:           newBasket(),
 		YesShares:    zero(),
 		NoShares:     zero(),
 		LastActivity: nowUnix(),
@@ -311,10 +288,6 @@ func BootstrapMarket(
 		CacheBlock: 0,
 	}
 	observations.Set(marketId, obs)
-	totalYes.Set(marketId, zero())
-	totalNo.Set(marketId, zero())
-	accYes.Set(marketId, zero())
-	accNo.Set(marketId, zero())
 	return marketId, noId
 }
 
@@ -323,6 +296,14 @@ func poolFor(marketId string) (string, bool) {
 	feeId := FeeIdOf(marketId)
 	id0, _, _, poolId := amm.PoolKey(marketId, pamm.GetMarket(marketId).NoId, feeId)
 	return poolId, id0 == marketId
+}
+
+func yesSpotPrice(poolId string, yesIs0 bool) int64 {
+	r0, r1 := amm.Reserves(poolId)
+	if yesIs0 {
+		return feehook.ProbabilityBps(r0, r1)
+	}
+	return feehook.ProbabilityBps(r1, r0)
 }
 
 // UpdateTwap records a new observation. Permissionless, but only one update per
@@ -334,23 +315,25 @@ func UpdateTwap(cur realm, marketId string) int64 {
 	if obs.T1 != 0 && now-obs.T1 < MinTwapInterval {
 		return obs.CachedBps
 	}
-	poolId, _ := poolFor(marketId)
-	cumulative := amm.Cumulative0(poolId)
+	poolId, yesIs0 := poolFor(marketId)
+	if amm.LpSupply(poolId).IsZero() {
+		return 5000
+	}
+	// Observe YES odds at both endpoints, even when YES sorts second.
+	cumulative := amm.CumulativeAt(poolId, now, yesIs0)
 	if obs.T1 == 0 {
 		obs.T0 = now
 		obs.C0 = cumulative.Clone()
 		obs.T1 = now
 		obs.C1 = cumulative.Clone()
-		obs.CachedBps = 5000
+		obs.CachedBps = yesSpotPrice(poolId, yesIs0)
 		return obs.CachedBps
 	}
 	obs.T0 = obs.T1
 	obs.C0 = obs.C1.Clone()
 	obs.T1 = now
 	obs.C1 = cumulative.Clone()
-	if now-obs.T0 >= MinTwapInterval {
-		obs.CachedBps = amm.TwapBps(poolId, obs.C0, obs.T0, now)
-	}
+	obs.CachedBps = poolmath.TwapBetween(obs.C0, obs.C1, obs.T0, now)
 	return obs.CachedBps
 }
 
@@ -358,18 +341,15 @@ func UpdateTwap(cur realm, marketId string) int64 {
 func TwapPriceBps(marketId string) int64 {
 	requireBootstrapped(marketId)
 	obs := getObs(marketId)
-	poolId, _ := poolFor(marketId)
+	poolId, yesIs0 := poolFor(marketId)
 	if obs.T1 == 0 {
-		return amm.SpotPriceBps(poolId)
+		return yesSpotPrice(poolId, yesIs0)
 	}
 	now := nowUnix()
 	if now-obs.T1 >= MinTwapInterval {
-		return amm.TwapBps(poolId, obs.C1, obs.T1, now)
+		return poolmath.TwapBetween(obs.C1, amm.CumulativeAt(poolId, now, yesIs0), obs.T1, now)
 	}
-	if obs.CachedBps != 0 {
-		return obs.CachedBps
-	}
-	return amm.SpotPriceBps(poolId)
+	return obs.CachedBps
 }
 
 // spreadFor returns the vault spread for a probability.
@@ -404,46 +384,6 @@ func collateralForShares(sharesIn *uint256.Uint, priceBps int64) *uint256.Uint {
 	return math.MulDiv(sharesIn, math.I64(priceBps), math.I64(math.BPS))
 }
 
-// accrue distributes collateral to the vault LPs of one side.
-func accrue(marketId string, isYes bool, amount *uint256.Uint) {
-	if amount.IsZero() {
-		return
-	}
-	totals := totalYes
-	acc := accYes
-	if !isYes {
-		totals = totalNo
-		acc = accNo
-	}
-	total := treeVal(totals, marketId)
-	if total.IsZero() {
-		return
-	}
-	// Increase the accumulator so that each vault share earns amount / total.
-	delta := math.MulDiv(amount, math.Q(), total)
-	setVal(acc, marketId, math.Add(treeVal(acc, marketId), delta))
-}
-
-// claimable computes the collateral owed to a position for one side.
-func claimable(marketId string, p *Position, isYes bool) *uint256.Uint {
-	total := treeVal(totalYes, marketId)
-	vaultShares := p.YesVaultShares
-	acc := accYes
-	debt := p.YesRewardDebt
-	if !isYes {
-		total = treeVal(totalNo, marketId)
-		vaultShares = p.NoVaultShares
-		acc = accNo
-		debt = p.NoRewardDebt
-	}
-	_ = total
-	earned := math.Div(math.Mul(vaultShares, treeVal(acc, marketId)), math.Q())
-	if earned.Lte(debt) {
-		return zero()
-	}
-	return math.Sub(earned, debt)
-}
-
 // DepositToVault moves share inventory into the vault and mints vault shares.
 func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
 	return DepositToVaultWithDeadline(cur, marketId, isYes, shareAmount, receiver, 0)
@@ -476,51 +416,17 @@ func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmo
 // the case when the router splits collateral itself.
 func depositHeld(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint,
 	receiver address) *uint256.Uint {
-	// Settle pending collateral for the depositor before the accumulator moves.
-	p := getPosition(marketId, receiver)
-	pending := claimable(marketId, p, isYes)
-	if !pending.IsZero() {
-		if isYes {
-			p.PendingYes = math.Add(p.PendingYes, pending)
-			p.YesRewardDebt = math.Div(math.Mul(p.YesVaultShares, treeVal(accYes, marketId)), math.Q())
-		} else {
-			p.PendingNo = math.Add(p.PendingNo, pending)
-			p.NoRewardDebt = math.Div(math.Mul(p.NoVaultShares, treeVal(accNo, marketId)), math.Q())
-		}
-	}
-
-	totals := totalYes
-	acc := accYes
-	if !isYes {
-		totals = totalNo
-		acc = accNo
-	}
-	// Vault shares are 1:1 with deposited shares, as in the Solidity vault.
-	totalBefore := treeVal(totals, marketId)
-	minted := shareAmount.Clone()
-	setVal(totals, marketId, math.Add(totalBefore, minted))
-	if isYes {
-		p.YesVaultShares = math.Add(p.YesVaultShares, minted)
-		p.YesRewardDebt = math.Div(math.Mul(p.YesVaultShares, treeVal(acc, marketId)), math.Q())
-	} else {
-		p.NoVaultShares = math.Add(p.NoVaultShares, minted)
-		p.NoRewardDebt = math.Div(math.Mul(p.NoVaultShares, treeVal(acc, marketId)), math.Q())
-	}
-	p.LastDeposit = nowUnix()
-
 	v := getVault(marketId)
-	if isYes {
-		v.YesShares = math.Add(v.YesShares, minted)
-	} else {
-		v.NoShares = math.Add(v.NoShares, minted)
-	}
+	minted := v.deposit(marketId, receiver, isYes, shareAmount)
 	v.LastActivity = nowUnix()
 	chain.Emit("VaultDeposit", "marketId", marketId, "user", receiver.String(),
 		"isYes", boolString(isYes), "shares", shareAmount.String())
 	return minted
 }
 
-// WithdrawFromVault burns vault shares and returns the share inventory.
+// WithdrawFromVault redeems both assets in kind. It returns the quantity
+// of the deposited token delivered and newly accrued collateral, which stays
+// available via ClaimProceeds. PreviewVaultWithdrawal quotes both tokens.
 func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
 	return WithdrawFromVaultWithDeadline(cur, marketId, isYes, vaultShares, to, 0)
 }
@@ -541,53 +447,33 @@ func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vault
 		to = caller
 	}
 	p := getPosition(marketId, caller)
-	held := p.YesVaultShares
-	if !isYes {
-		held = p.NoVaultShares
+	stake := p.stake(isYes)
+	yesOut, noOut := stake.preview(vaultShares)
+	fees := stake.settle()
+	b := stake.basket
+	b.yes = math.Sub(b.yes, yesOut)
+	b.no = math.Sub(b.no, noOut)
+	b.units = math.Sub(b.units, vaultShares)
+	stake.units = math.Sub(stake.units, vaultShares)
+	if stake.units.IsZero() {
+		b.holders.Remove(caller.String())
 	}
-	if held.Lt(vaultShares) {
-		errors.Fail(errors.State, "vault shares exceed position")
-	}
-
-	// Settle fees before the position shrinks.
-	earned := claimable(marketId, p, isYes)
-	fees := zero()
-	if !earned.IsZero() {
-		fees = earned.Clone()
-		if isYes {
-			p.PendingYes = math.Add(p.PendingYes, earned)
-		} else {
-			p.PendingNo = math.Add(p.PendingNo, earned)
-		}
-	}
-
-	id := pamm.GetMarket(marketId).NoId
-	if isYes {
-		id = marketId
-	}
-	// The inventory leaves the router, so the position and totals shrink first.
-	totals := totalYes
-	acc := accYes
-	if !isYes {
-		totals = totalNo
-		acc = accNo
-	}
-	setVal(totals, marketId, math.Sub(treeVal(totals, marketId), vaultShares))
 	v := getVault(marketId)
-	if isYes {
-		v.YesShares = math.Sub(v.YesShares, vaultShares)
-		p.YesVaultShares = math.Sub(p.YesVaultShares, vaultShares)
-		p.YesRewardDebt = math.Div(math.Mul(p.YesVaultShares, treeVal(acc, marketId)), math.Q())
-	} else {
-		v.NoShares = math.Sub(v.NoShares, vaultShares)
-		p.NoVaultShares = math.Sub(p.NoVaultShares, vaultShares)
-		p.NoRewardDebt = math.Div(math.Mul(p.NoVaultShares, treeVal(acc, marketId)), math.Q())
-	}
-	shares.Move(cross(cur), thisAddr(), to, id, vaultShares)
+	v.refreshInventory()
 	v.LastActivity = nowUnix()
+	if !yesOut.IsZero() {
+		shares.Move(cross(cur), thisAddr(), to, marketId, yesOut)
+	}
+	if !noOut.IsZero() {
+		shares.Move(cross(cur), thisAddr(), to, pamm.GetMarket(marketId).NoId, noOut)
+	}
 	chain.Emit("VaultWithdraw", "marketId", marketId, "user", caller.String(),
-		"isYes", boolString(isYes), "vaultShares", vaultShares.String())
-	return vaultShares, fees
+		"isYes", boolString(isYes), "vaultShares", vaultShares.String(),
+		"yesOut", yesOut.String(), "noOut", noOut.String())
+	if isYes {
+		return yesOut, fees
+	}
+	return noOut, fees
 }
 
 // ClaimProceeds pays the collateral a position earned from vault sales.
@@ -599,60 +485,60 @@ func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 		to = caller
 	}
 	p := getPosition(marketId, caller)
-	yesEarned := claimable(marketId, p, true)
-	noEarned := claimable(marketId, p, false)
-	total := math.Add(math.Add(p.PendingYes, yesEarned), math.Add(p.PendingNo, noEarned))
+	p.yes.settle()
+	p.no.settle()
+	total := math.Add(p.yes.pending, p.no.pending)
 	if total.IsZero() {
 		errors.Fail(errors.State, "nothing to claim")
 	}
-	p.PendingYes = zero()
-	p.PendingNo = zero()
-	p.YesRewardDebt = math.Div(math.Mul(p.YesVaultShares, treeVal(accYes, marketId)), math.Q())
-	p.NoRewardDebt = math.Div(math.Mul(p.NoVaultShares, treeVal(accNo, marketId)), math.Q())
+	p.yes.pending = zero()
+	p.no.pending = zero()
 	sendCoins(cur, to, total)
 	chain.Emit("ProceedsClaimed", "marketId", marketId, "user", caller.String(), "amount", total.String())
 	return total
 }
 
-// SellToVault fills a buyer from the vault inventory of the bought side.
-func sellToVault(cur realm, marketId string, buyYes bool, collateralIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+func midPrice(marketId string, isYes bool) int64 {
+	yes := TwapPriceBps(marketId)
+	if isYes {
+		return yes
+	}
+	return math.BPS - yes
+}
+
+// Apply the spread after selecting the buyer's side. A complement of the
+// spread-adjusted YES price would give the NO buyer a discount instead.
+func quoteVaultBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
 	v := getVault(marketId)
 	available := v.NoShares
 	if buyYes {
 		available = v.YesShares
 	}
-	if available.IsZero() || collateralIn.IsZero() {
-		return uint256.Zero(), uint256.Zero()
+	if available.IsZero() || collateral.IsZero() {
+		return zero(), zero()
 	}
-	priceBps := buyPrice(TwapPriceBps(marketId))
-	if !buyYes {
-		priceBps = math.BPS - priceBps
+	price := buyPrice(midPrice(marketId, buyYes))
+	fill := math.Min(sharesForCollateral(collateral, price), available)
+	cost := collateralForShares(fill, price)
+	if cost.IsZero() {
+		return zero(), zero()
 	}
-	if priceBps <= 0 {
-		return uint256.Zero(), uint256.Zero()
-	}
-	wanted := sharesForCollateral(collateralIn, priceBps)
-	fillShares := math.Min(wanted, available)
-	usedCollateral := collateralForShares(fillShares, priceBps)
-	if usedCollateral.Gt(collateralIn) {
-		usedCollateral = collateralIn.Clone()
-	}
-	if fillShares.IsZero() || usedCollateral.IsZero() {
-		return uint256.Zero(), uint256.Zero()
-	}
+	return fill, cost
+}
 
+// sellToVault fills a buyer from the vault inventory of the bought side.
+func sellToVault(cur realm, marketId string, buyYes bool, collateralIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	fillShares, usedCollateral := quoteVaultBuy(marketId, buyYes, collateralIn)
+	if fillShares.IsZero() {
+		return zero(), zero()
+	}
+	v := getVault(marketId)
 	id := pamm.GetMarket(marketId).NoId
 	if buyYes {
 		id = marketId
 	}
-	if buyYes {
-		v.YesShares = math.Sub(v.YesShares, fillShares)
-	} else {
-		v.NoShares = math.Sub(v.NoShares, fillShares)
-	}
+	v.sell(buyYes, fillShares, usedCollateral)
 	v.LastActivity = nowUnix()
-	// The collateral paid stays with the vault LPs of the sold side.
-	accrue(marketId, buyYes, usedCollateral)
 	shares.Move(cross(cur), thisAddr(), to, id, fillShares)
 	return fillShares, usedCollateral
 }
@@ -685,46 +571,16 @@ func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, mi
 		source = "otc"
 	}
 
-	// Venue 2: the AMM, using the collateral that the vault did not take. A pool
-	// without inventory cannot quote, so the order falls through to the mint.
-	poolId0, yesIsId0 := poolFor(marketId)
-	poolR0, poolR1 := amm.Reserves(poolId0)
-	ammQuote := zero()
-	if !remaining.IsZero() && !poolR0.IsZero() && !poolR1.IsZero() {
-		zeroForOne0 := yesIsId0
-		if !buyYes {
-			zeroForOne0 = !yesIsId0
+	// Venue 2: route only if the actual opposite-leg swap would produce shares.
+	if !quoteAmmBuy(marketId, buyYes, remaining).IsZero() {
+		amt := mintAndSwap(cur, marketId, buyYes, remaining, to)
+		total = math.Add(total, amt)
+		if source == "" {
+			source = "amm"
+		} else {
+			source = "mult"
 		}
-		ammQuote = quoteAmmBuy(marketId, poolId0, remaining, buyYes, zeroForOne0)
-		// The price impact ceiling of the pool policy protects the time weighted
-		// price that the vault quotes against, so an oversized AMM leg falls back
-		// to the mint path.
-		limit := amm.MaxPriceImpactBps(poolId0)
-		if limit != 0 {
-			impact := amm.PriceImpactOf(poolId0, remaining, zeroForOne0, nowUnix())
-			if impact > limit {
-				ammQuote = zero()
-			}
-		}
-	}
-	if ammQuote.IsZero() || ammQuote.Lte(remaining) {
-		// The pool cannot beat the mint, so the remainder is minted instead.
-	} else if !remaining.IsZero() {
-		poolId, yesIsId0 := poolFor(marketId)
-		zeroForOne := yesIsId0
-		if !buyYes {
-			zeroForOne = !yesIsId0
-		}
-		amt := mintAndSwap(cur, marketId, buyYes, remaining, poolId, zeroForOne, to)
-		if !amt.IsZero() {
-			total = math.Add(total, amt)
-			if source == "" {
-				source = "amm"
-			} else {
-				source = "mult"
-			}
-			remaining = zero()
-		}
+		remaining = zero()
 	}
 
 	// Venue 3: mint, which splits collateral and deposits the opposite side. The
@@ -757,30 +613,12 @@ func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, mi
 
 // mintAndSwap splits collateral inside the market realm and swaps the opposite
 // leg for the desired side.
-func mintAndSwap(cur realm, marketId string, buyYes bool, collateral *uint256.Uint, poolId string, zeroForOne bool, to address) *uint256.Uint {
-	before := shares.BalanceOf(to, marketId)
-	if buyYes {
-		before = shares.BalanceOf(to, marketId)
-	} else {
-		before = shares.BalanceOf(to, pamm.GetMarket(marketId).NoId)
-	}
+func mintAndSwap(cur realm, marketId string, buyYes bool, collateral *uint256.Uint, to address) *uint256.Uint {
 	fundPamm(cur, collateral)
 	if buyYes {
-		pamm.BuyYes(cross(cur), marketId, collateral, uint256.Zero(), uint256.Zero(), FeeIdOf(marketId), to, 0)
-	} else {
-		pamm.BuyNo(cross(cur), marketId, collateral, uint256.Zero(), uint256.Zero(), FeeIdOf(marketId), to, 0)
+		return pamm.BuyYes(cross(cur), marketId, collateral, zero(), zero(), FeeIdOf(marketId), to, 0)
 	}
-	id := marketId
-	if !buyYes {
-		id = pamm.GetMarket(marketId).NoId
-	}
-	after := shares.BalanceOf(to, id)
-	_ = poolId
-	_ = zeroForOne
-	if after.Lte(before) {
-		return uint256.Zero()
-	}
-	return math.Sub(after, before)
+	return pamm.BuyNo(cross(cur), marketId, collateral, zero(), zero(), FeeIdOf(marketId), to, 0)
 }
 
 // mintDirect splits collateral and hands the desired shares to the buyer while
@@ -796,22 +634,7 @@ func mintDirect(cur realm, marketId string, buyYes bool, collateral *uint256.Uin
 	shares.Move(cross(cur), thisAddr(), to, desiredId, collateral)
 	// The opposite side is deposited into the vault for the buyer, which keeps
 	// the vault inventory backed and lets the buyer earn the spread later.
-	v := getVault(marketId)
-	if buyYes {
-		v.NoShares = math.Add(v.NoShares, collateral)
-	} else {
-		v.YesShares = math.Add(v.YesShares, collateral)
-	}
-	p := getPosition(marketId, to)
-	if buyYes {
-		setVal(totalNo, marketId, math.Add(treeVal(totalNo, marketId), collateral))
-		p.NoVaultShares = math.Add(p.NoVaultShares, collateral)
-		p.NoRewardDebt = math.Div(math.Mul(p.NoVaultShares, treeVal(accNo, marketId)), math.Q())
-	} else {
-		setVal(totalYes, marketId, math.Add(treeVal(totalYes, marketId), collateral))
-		p.YesVaultShares = math.Add(p.YesVaultShares, collateral)
-		p.YesRewardDebt = math.Div(math.Mul(p.YesVaultShares, treeVal(accYes, marketId)), math.Q())
-	}
+	depositHeld(cur, marketId, !buyYes, collateral, to)
 	chain.Emit("MintAndVault", "marketId", marketId, "user", to.String(),
 		"isYes", boolString(buyYes), "shares", collateral.String())
 	return collateral
@@ -930,26 +753,14 @@ func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint,
 	if available.Lt(amount) {
 		errors.Fail(errors.State, "vault lacks the opposite side for the merge")
 	}
-	priceBps := buyPrice(TwapPriceBps(marketId))
-	if sellYes {
-		// Buying NO costs the complement of the YES price.
-		priceBps = math.BPS - priceBps
-	}
-	if priceBps <= 0 || priceBps >= math.BPS {
-		errors.Fail(errors.Validation, "invalid merge price")
-	}
+	priceBps := buyPrice(midPrice(marketId, !sellYes))
 	cost := collateralForShares(amount, priceBps)
 	if v.Budget.Lt(cost) {
 		errors.Fail(errors.State, "rebalance budget too small")
 	}
 	// The vault LPs sell the opposite side for budget collateral.
 	v.Budget = math.Sub(v.Budget, cost)
-	if sellYes {
-		v.NoShares = math.Sub(v.NoShares, amount)
-	} else {
-		v.YesShares = math.Sub(v.YesShares, amount)
-	}
-	accrue(marketId, !sellYes, cost)
+	v.sell(!sellYes, amount, cost)
 	merged := mergePair(cur, marketId, amount, to)
 	return merged
 }
@@ -966,59 +777,29 @@ func FundBudget(cur realm, marketId string, amount *uint256.Uint) {
 // QuoteBuy quotes a buy order against vault and AMM without executing it.
 func QuoteBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
-	v := getVault(marketId)
-	available := v.NoShares
-	if buyYes {
-		available = v.YesShares
-	}
-	vaultShares := zero()
-	vaultCollateral := zero()
-	if !available.IsZero() {
-		priceBps := buyPrice(TwapPriceBps(marketId))
-		if !buyYes {
-			priceBps = math.BPS - priceBps
-		}
-		wanted := sharesForCollateral(collateral, priceBps)
-		vaultShares = math.Min(wanted, available)
-		vaultCollateral = collateralForShares(vaultShares, priceBps)
-	}
-	remaining := math.Sub(collateral, vaultCollateral)
-	ammShares := zero()
-	poolId0, _ := poolFor(marketId)
-	poolR0, poolR1 := amm.Reserves(poolId0)
-	if !remaining.IsZero() && !poolR0.IsZero() && !poolR1.IsZero() {
-		poolId, yesIsId0 := poolFor(marketId)
-		zeroForOne := yesIsId0
-		if !buyYes {
-			zeroForOne = !yesIsId0
-		}
-		ammShares = quoteAmmBuy(marketId, poolId, remaining, buyYes, zeroForOne)
-	}
+	vaultShares, used := quoteVaultBuy(marketId, buyYes, collateral)
+	ammShares := quoteAmmBuy(marketId, buyYes, math.Sub(collateral, used))
 	return math.Add(vaultShares, ammShares), vaultShares
 }
 
-// quoteAmmBuy estimates how many shares a buy order receives from the pool.
-// Buying YES means splitting collateral and swapping the NO leg into YES.
-func quoteAmmBuy(marketId, poolId string, collateral *uint256.Uint, buyYes bool, zeroForOne bool) *uint256.Uint {
-	fee := amm.CurrentFeeBps(poolId, nowUnix())
-	if fee > math.BPS {
+// A buy keeps one side of a split and swaps the opposite side into it.
+// Use the pool's quote so execution and both router views round identically.
+func quoteAmmBuy(marketId string, buyYes bool, collateral *uint256.Uint) *uint256.Uint {
+	if collateral.IsZero() {
 		return zero()
 	}
-	// One unit of collateral splits into one YES and one NO, so the swap input is
-	// the whole collateral and the output is added to the split leg.
-	rIn, rOut := amm.Reserves(poolId)
-	if !zeroForOne {
-		rIn, rOut = rOut, rIn
+	poolId, yesIs0 := poolFor(marketId)
+	zeroForOne := buyYes != yesIs0
+	now := nowUnix()
+	swapped := amm.QuoteExactIn(poolId, collateral, zeroForOne, now)
+	if swapped.IsZero() {
+		return zero()
 	}
-	if rIn.IsZero() || rOut.IsZero() {
-		return collateral.Clone()
+	limit := amm.MaxPriceImpactBps(poolId)
+	if limit != 0 && amm.PriceImpactOf(poolId, collateral, zeroForOne, now) > limit {
+		return zero()
 	}
-	// The pool swap of the opposite leg yields shares of the desired side.
-	out := math.MulDiv(collateral, rOut, math.Add(rIn, collateral))
-	if fee != 0 {
-		out = math.MulDiv(out, math.I64(math.BPS-fee), math.I64(math.BPS))
-	}
-	return math.Add(collateral, out)
+	return math.Add(collateral, swapped)
 }
 
 // QuoteSell quotes a sell order.
@@ -1044,18 +825,10 @@ func QuoteSell(marketId string, sellYes bool, sharesIn *uint256.Uint) *uint256.U
 	if swapAmount.IsZero() {
 		return zero()
 	}
-	amountOut := feehookAmountOut(swapAmount, rIn, rOut, fee)
+	amountOut := amm.QuoteExactIn(poolId, swapAmount, sellIsToken0, nowUnix())
 	remaining := math.Sub(sharesIn, swapAmount)
 	merged := math.Min(remaining, amountOut)
 	return merged
-}
-
-func feehookAmountOut(amountIn, rIn, rOut *uint256.Uint, feeBps int64) *uint256.Uint {
-	if amountIn.IsZero() || feeBps >= math.BPS {
-		return zero()
-	}
-	inWithFee := math.MulDiv(amountIn, math.I64(math.BPS-feeBps), math.I64(math.BPS))
-	return math.Div(math.Mul(inWithFee, rOut), math.Add(rIn, inWithFee))
 }
 
 // VaultState returns the vault inventory.
@@ -1067,25 +840,20 @@ func VaultState(marketId string) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 
 // PositionOf returns the vault position of a user.
 func PositionOf(marketId string, user address) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
-	p := getPosition(marketId, user)
-	pending := math.Add(p.PendingYes, p.PendingNo)
-	return p.YesVaultShares.Clone(), p.NoVaultShares.Clone(), pending
+	p := getPositionIfAny(marketId, user)
+	if p == nil {
+		return zero(), zero(), zero()
+	}
+	return p.yes.units.Clone(), p.no.units.Clone(), math.Add(p.yes.claimable(), p.no.claimable())
 }
 
-// invariantOk checks the vault inventory against the LP claims. A vault that
-// holds inventory has providers, and a vault without providers holds no
-// inventory. Equality is not required in either direction: a vault fill reduces
-// inventory while the claim stays with the LPs, which the accrued collateral
-// compensates, and a rebalance converts inventory from one side to the other
-// while the units stay with the side that owns them.
+// Every token belongs to exactly one deposit basket, including after swaps.
 func invariantOk(marketId string) bool {
 	v := getVault(marketId)
-	yesTotal := treeVal(totalYes, marketId)
-	noTotal := treeVal(totalNo, marketId)
-	if yesTotal.IsZero() && noTotal.IsZero() {
-		return v.YesShares.IsZero() && v.NoShares.IsZero()
-	}
-	return true
+	return (!v.yes.units.IsZero() || v.yes.empty()) &&
+		(!v.no.units.IsZero() || v.no.empty()) &&
+		v.YesShares.Eq(math.Add(v.yes.yes, v.no.yes)) &&
+		v.NoShares.Eq(math.Add(v.yes.no, v.no.no))
 }
 
 // BootstrapWindow is the window before the close time in which the mint path is
@@ -1097,13 +865,22 @@ const BootstrapWindow int64 = 4 * 3600
 // mint that deepens an imbalance beyond twice the smaller side, and a mint that
 // replenishes an empty side only when the buy takes the scarce side.
 func shouldUseVaultMint(marketId string, buyYes bool) bool {
+	return canMintAfterFill(marketId, buyYes, zero())
+}
+
+// A quote must simulate inventory already consumed by the vault leg.
+func canMintAfterFill(marketId string, buyYes bool, filled *uint256.Uint) bool {
 	m := pamm.GetMarket(marketId)
 	if m.Close < nowUnix()+BootstrapWindow {
 		return false
 	}
 	v := getVault(marketId)
-	yesShares := v.YesShares
-	noShares := v.NoShares
+	yesShares, noShares := v.YesShares, v.NoShares
+	if buyYes {
+		yesShares = math.Sub(yesShares, filled)
+	} else {
+		noShares = math.Sub(noShares, filled)
+	}
 	if yesShares.IsZero() && noShares.IsZero() {
 		return true
 	}
@@ -1234,7 +1011,8 @@ func claimForCaller(cur realm, marketId string, to address) {
 		errors.Fail(errors.State, "nothing to claim")
 	}
 	shares.Move(cross(cur), caller, thisAddr(), winId, held)
-	pamm.Claim(cross(cur), marketId, to)
+	// The router may also hold winning inventory for vault providers.
+	pamm.ClaimAmount(cross(cur), marketId, held, to)
 }
 
 // Multicall executes a list of operations with one collateral envelope. Every

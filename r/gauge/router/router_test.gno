@@ -17,10 +17,6 @@ func resetRealm() {
 	vaults = avl.NewTree()
 	observations = avl.NewTree()
 	positions = avl.NewTree()
-	totalYes = avl.NewTree()
-	totalNo = avl.NewTree()
-	accYes = avl.NewTree()
-	accNo = avl.NewTree()
 	feeIds = avl.NewTree()
 	markets = avl.NewTree()
 }
@@ -294,6 +290,8 @@ func TestMergeByMintWithBudget(cur realm, t *testing.T) {
 	if out.IsZero() || source != "mint" {
 		t.Fatalf("expected mint merge, got %s %s", source, out.String())
 	}
+	eqUint(t, "budget after purchasing NO", BudgetOf(marketId), 49_500)
+	eqUint(t, "NO provider proceeds", GetUserFullPosition(marketId, bob()).Claimable, 50_500)
 }
 
 func TestPammViewOfRouterMarket(cur realm, t *testing.T) {

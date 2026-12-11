@@ -57,7 +57,7 @@ func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaul
 		vaultNoMinted = depositHeld(cur, marketId, false, vaultNoShares, to)
 	}
 
-	// The rest becomes AMM liquidity, which needs the same amount of each side.
+	// Offer the same cap on both sides. A skewed pool may use less of either.
 	yesLeft := math.Sub(collateral, vaultYesShares)
 	noLeft := math.Sub(collateral, vaultNoShares)
 	available := math.Min(yesLeft, noLeft)
@@ -66,17 +66,22 @@ func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaul
 		lpAmount = ammLpShares.Clone()
 	}
 	ammLiquidity := zero()
+	usedYes, usedNo := zero(), zero()
 	m := pamm.GetMarket(marketId)
 	feeId := FeeIdOf(marketId)
 	pamm.EnsurePool(cross(cur), marketId, feeId)
 	if !lpAmount.IsZero() {
-		_, _, ammLiquidity = amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
+		usedYes, usedNo, ammLiquidity = amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
 			lpAmount, lpAmount, minAmount0, minAmount1, to, nowUnix())
+		// AddLiquidity returns amounts in canonical pool order.
+		if _, yesIs0 := poolFor(marketId); !yesIs0 {
+			usedYes, usedNo = usedNo, usedYes
+		}
 	}
 
 	// Whatever is left of each side returns to the recipient.
-	leftYes := math.Sub(yesLeft, lpAmount)
-	leftNo := math.Sub(noLeft, lpAmount)
+	leftYes := math.Sub(yesLeft, usedYes)
+	leftNo := math.Sub(noLeft, usedNo)
 	if !leftYes.IsZero() {
 		shares.Move(cross(cur), thisAddr(), to, m.Id, leftYes)
 	}
@@ -180,27 +185,23 @@ func RebalanceBootstrapVault(cur realm, marketId string, minOut *uint256.Uint,
 		return zero(), zero()
 	}
 	poolId, yesIsId0 := poolFor(marketId)
-	quote := amm.QuoteExactIn(poolId, amount, yesIsId0, nowUnix())
+	sellYes := v.YesShares.Gt(v.NoShares)
+	zeroForOne := sellYes == yesIsId0
+	quote := amm.QuoteExactIn(poolId, amount, zeroForOne, nowUnix())
 	if quote.IsZero() {
 		errors.Fail(errors.State, "STATE pool cannot serve the rebalance")
 	}
 
-	if v.YesShares.Gt(v.NoShares) {
-		out := amm.SwapExactIn(cross(cur), thisAddr(), poolId, amount, minOut, yesIsId0,
-			thisAddr(), nowUnix(), runtime.ChainHeight())
-		v.YesShares = math.Sub(v.YesShares, amount)
-		v.NoShares = math.Add(v.NoShares, out)
-		v.LastActivity = nowUnix()
+	out := amm.SwapExactIn(cross(cur), thisAddr(), poolId, amount, minOut, zeroForOne,
+		thisAddr(), nowUnix(), runtime.ChainHeight())
+	v.rebalance(sellYes, amount, out)
+	v.LastActivity = nowUnix()
+	if sellYes {
 		chain.Emit("VaultRebalanced", "marketId", marketId, "soldYes", amount.String(),
 			"boughtNo", out.String())
-		return amount, out
+	} else {
+		chain.Emit("VaultRebalanced", "marketId", marketId, "soldNo", amount.String(),
+			"boughtYes", out.String())
 	}
-	out := amm.SwapExactIn(cross(cur), thisAddr(), poolId, amount, minOut, !yesIsId0,
-		thisAddr(), nowUnix(), runtime.ChainHeight())
-	v.NoShares = math.Sub(v.NoShares, amount)
-	v.YesShares = math.Add(v.YesShares, out)
-	v.LastActivity = nowUnix()
-	chain.Emit("VaultRebalanced", "marketId", marketId, "soldNo", amount.String(),
-		"boughtYes", out.String())
 	return amount, out
 }

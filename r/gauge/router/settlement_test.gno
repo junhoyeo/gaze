@@ -80,9 +80,13 @@ func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 	// The providers collect the pot through the accumulator.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
+	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, math.I64(50_000), bob())
+	noOut, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
+	eqUint(t, "merged YES position closed", yesOut, 0)
+	eqUint(t, "remaining NO inventory", noOut, 50_000)
 	claimed := ClaimProceeds(cross(cur), marketId, bob())
-	if claimed.IsZero() {
-		t.Fatal("the provider earned nothing from the settlement")
+	if !claimed.Eq(distributed) || !invariantOk(marketId) {
+		t.Fatal("the provider did not receive the merged collateral and budget")
 	}
 }
 
