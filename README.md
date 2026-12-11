@@ -1,102 +1,657 @@
 # Gauge
 
-Gauge is a prediction market protocol written for Gno.land and derived from the
-z-fi/pm contracts by z0r0z (Ross Campbell). The repository ports the nine
-Solidity contracts, the ZAMM constant product AMM that they depend on, and a Gno
-test suite that exercises the same behavior the Foundry suite covers. The few
-behaviors that the port deliberately does not reproduce, such as ERC20 collateral,
-are listed with their reasons in `docs/PORTING.md`.
+Gauge is a prediction market protocol written for Gno.land. It ports the nine
+Solidity contracts of [z-fi/pm](https://github.com/z-fi/pm) by z0r0z (Ross
+Campbell) and the [ZAMM](https://github.com/zammdefi/ZAMM) constant product AMM
+that they depend on, and it adds a Gauge native layer that the source does not
+have: a cross chain state oracle with a Merkle Patricia Trie proof verifier and a
+two block price average, so a market can settle on a value of a foreign chain
+without trusting a report at settlement time.
 
-Beyond the port, the repository adds one Gauge native layer: a cross chain state
-oracle. A relayer commits the state root of a foreign block once, and any caller
-can then prove a single storage slot of that block with a Merkle Patricia Trie
-proof that the realm checks itself. Markets settle from those proofs, including
-markets on a two block price average. The protocol is specified in
-`docs/STATE-ORACLE-SPEC.md` and demonstrated live in `docs/DEMO.md`.
+The port keeps the economic design of the source. A collateralized market emits
+one YES share and one NO share per unit of collateral, a parimutuel market pools
+collateral and pays the winning side pro rata, and a vault, an AMM, a price level
+orderbook, and an escrowed limit order book make those shares tradable before
+resolution. What changes is the execution environment, the arithmetic library,
+the storage layout, and the oracle model, and every change is recorded with its
+reason in [docs/PORTING.md](docs/PORTING.md).
 
-The project was built for the Gnome Tavern Hackathon. The repository is licensed
-under AGPL-3.0-or-later.
+The repository was built for the Gnome Tavern Hackathon and is licensed under the
+GNU Affero General Public License, version 3 or later.
 
-## Credit
+## At a glance
 
-The protocol design, the contract architecture, the fee model, and the test
-expectations come from [z-fi/pm](https://github.com/z-fi/pm), which is released
-under the MIT License and authored by z0r0z (Ross Campbell). The AMM core follows
-[ZAMM](https://github.com/zammdefi/ZAMM). Every file that carries derived logic
-states this in its header. Gauge changes the execution environment, the
-arithmetic library, the storage layout, and the oracle model, and it adds Gno
-specific safety properties. It does not change the economic design of the
-markets.
+| Item | Value |
+| --- | --- |
+| Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
+| Realms under `r/gauge` | 10 |
+| Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
+| Test suite | 316 test functions across 17 packages, all passing |
+| Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
+| License | AGPL-3.0-or-later |
 
-## What the port contains
+## Contents
 
-The Solidity sources map onto Gno realms and packages as follows.
+1. [Overview](#1-overview)
+2. [Architecture and module reference](#2-architecture-and-module-reference)
+3. [Cross chain state oracle and TWAP](#3-cross-chain-state-oracle-and-twap)
+4. [Developer quickstart](#4-developer-quickstart)
+5. [Repository layout](#5-repository-layout)
+6. [Test coverage](#6-test-coverage)
+7. [Documentation](#7-documentation)
+8. [Credit](#8-credit)
+9. [License](#9-license)
 
-| Solidity contract | Gno location | Responsibility |
+## 1. Overview
+
+### 1.1 Market primitives
+
+Gauge keeps two economic primitives and one market making layer.
+
+1. A collateralized market in `r/gauge/pamm` locks one collateral denom, mints one
+   YES share and one NO share per unit of collateral, and lets a holder merge the
+   pair back into collateral or claim the winning side after resolution. The pair
+   is always redeemable at par, so share supply is fully backed at every moment.
+2. A parimutuel market in `r/gauge/pm` collects a single pot of collateral, sells
+   YES and NO at par, and pays the winning side pro rata. When one side is empty
+   at resolution the pot refunds at par, and the resolver may take a fee of at
+   most ten percent of the pot.
+3. The market making layer makes those shares tradable. `r/gauge/router` runs a
+   vault and a typed multicast, `r/gauge/amm` runs the constant product pools,
+   `r/gauge/orderbook` runs ask and bid pools at fixed price levels, and
+   `r/gauge/pmrouter` runs peer to peer orders with escrow.
+
+### 1.2 The Gauge native extension
+
+The Solidity resolver reads foreign state with `staticcall`, which a Gno realm
+cannot execute. The port first replaces that read with an Ed25519 signed report
+that enters a dispute window. That path is cheap, and it moves the risk of a
+market onto the relayers: a relayer that reports a false value settles a market
+wrongly, and every market pays for its own report.
+
+The state oracle removes the report from the settlement path. A foreign chain
+commits to its entire state with one 32 byte root per block. A relayer submits
+that root once, and any caller can then prove a single storage slot with the nodes
+along one path of the Merkle Patricia Trie. The realm checks the proof against the
+root itself. A false settlement then requires a false root rather than a false
+report, and one header serves every market on that chain and block.
+
+The extension has three layers.
+
+| Layer | Location | Question it answers |
 | --- | --- | --- |
-| `PAMM.sol` | `r/gauge/pamm` | Collateral custody, split, merge, claim, market lifecycle, buy and sell helpers |
-| `PM.sol` | `r/gauge/pm` | Parimutuel markets with a single pot and a resolver fee |
-| `ZAMM` core | `r/gauge/amm` and `p/gauge/amm` | Singleton pools, LP tokens, swaps, and time weighted prices |
-| `PMFeeHook.sol` | `p/gauge/feehook` | Bootstrap decay, skew, asymmetric fee, price impact limit, volatility fee, close window modes |
-| `PMHookRouter.sol` | `r/gauge/router` | Vault market making, order routing, merge solver, multicast |
-| `PMRouter.sol` escrowed orders | `r/gauge/pmrouter` | Peer to peer limit orders with escrow, proportional fills, cancel, and claims |
-| `PMRouter.sol` order views | `r/gauge/pmrouter` | Order lookup, depth by price level, and the discovery views |
-| `PMHookQuoter.sol` | `p/gauge/router` and `r/gauge/router` | Pure quote and split math, and the quotes and portfolio views that need vault state |
-| `MasterRouter.sol` | `r/gauge/router` | Typed multicast with cumulative collateral accounting and refund |
-| `MasterRouter.sol` pooled orderbook | `r/gauge/orderbook` | Ask and bid pools at fixed price levels, accumulator accounting, and the orderbook views |
-| `Resolver.sol` | `r/gauge/resolver` | Conditional markets with signed reports and a dispute window |
-| Gauge extension | `p/gauge/mpt` | RLP, Merkle Patricia Trie, and Ethereum account and storage proofs |
-| Gauge extension | `r/gauge/stateoracle` | Header registry, verified slots, and two block price averages |
-| Gauge extension | `r/gauge/resolver` | Storage proof markets and price average markets |
-| `GasPM.sol` | `r/gauge/gaspm` | Metric markets with window statistics, rewards, and ownership |
-| `GasPM` metrics | `r/gauge/gaspm` | Reporter fed series that replaces the EVM base fee |
-| ERC6909 shares | `r/gauge/shares` and `p/gauge/ledger` | Share ledger, operators, allowances, per id supply |
+| Header registry | `r/gauge/stateoracle` | Which state root belongs to which block of which chain |
+| Proof verifier | `p/gauge/mpt` | Which value does this root give to this account and slot |
+| Market consumer | `r/gauge/resolver` | Did the verified value satisfy the condition of this market |
 
-`p/gauge/math` provides checked 256 bit arithmetic, `mulDiv`, and integer square
-roots on top of `gno.land/p/onbloc/uint256/v0`. `p/gauge/errors` fixes the
-failure vocabulary: every abort carries a code, and `CodeOf` extracts it.
-`p/gauge/mpt` verifies Ethereum Merkle Patricia Trie proofs, and
-`p/gauge/mpt/proofs` holds replay data that was captured from live chains so that
-the verifier is tested against bytes a real chain produced.
+### 1.3 What is verified
 
-## Design decisions for Gno
+The repository was verified at three levels, and each level has a command in
+section 4.
 
-Gno differs from the EVM in ways that change the shape of a port. The full
-reasoning is in `docs/PORTING.md`, and the summary follows.
+1. `gno test ./...` compiles every package and realm and runs 316 test functions
+   across 17 packages, including a replay of captures that real Ethereum and
+   Polygon nodes served.
+2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
+   renders all ten realms through the RPC endpoint.
+3. `tools/demo_state_oracle.sh` fetches a fresh proof from a public node, runs the
+   attestation, verification, average, and settlement path against those bytes,
+   and asks the node for the realm views.
 
-1. State lives in AVL trees. Gno realms must not keep unbounded native maps, so
-   every growable collection is an `avl.Tree` keyed by a string. Market ids and
-   pool ids are keccak256 hashes encoded as hex, which preserves the identity
-   scheme of the Solidity contracts while giving `O(log n)` storage reads.
-2. Arithmetic is explicit. Gno integers are 64 bit and wrap on overflow, so all
-   amounts are `uint256.Uint` values and every operation that Solidity checks is
-   checked here. The seven overflow guards of the merge solver return zero
-   instead of reverting.
-3. Collateral is a native denom with an internal reserve ledger. A realm cannot
-   call `transferFrom` on an ERC20 contract, so collateral is `ugnot` (or any
-   realm issued denom) and the market realm tracks a reserve that must cover
-   every outstanding obligation before shares are minted.
-4. The AMM hook becomes a policy object. The EVM hook contract is replaced by
-   the fee policy in `p/gauge/feehook`, which the pool realm evaluates. The
-   market realm pushes close and resolution state into the pool registry, so no
-   realm callback is needed and no cycle appears between realms.
-5. Transient storage becomes call local state. EIP-1153 caches in the hook are
-   not needed because the policy runs inside the pool call with its own values.
-   The reentrancy guard of the Solidity routers is unnecessary in Gno, because
-   a realm call cannot reenter itself in the middle of a message.
-6. The oracle reads reports and proofs instead of foreign state. `Resolver.sol`
-   performs `staticcall` against arbitrary contracts. A Gno realm cannot do that,
-   so a market either evaluates a value that a registered relayer signs with
-   ed25519 after a dispute window, or binds to a storage slot of a foreign chain
-   and settles from a Merkle Patricia Trie proof that `p/gauge/mpt` checks against
-   a header in `r/gauge/stateoracle`. The proof path needs no relayer at
-   settlement time and no dispute window.
-7. The base fee series is reported. `GasPM.sol` reads `block.basefee`, which Gno
-   does not expose. The factory keeps the same statistics (current value,
-   average, maximum, minimum, spread, windowed average since creation) over a
-   reporter fed ring buffer of 32 observations.
+## 2. Architecture and module reference
 
-## Repository layout
+### 2.1 Settlement and execution paths
+
+```
+  execution plane
+
+    user or client
+         |
+         +--> r/gauge/router      vault, typed multicast, quotes
+         +--> r/gauge/pamm        collateralized market entry
+         +--> r/gauge/pm          parimutuel market entry
+         +--> r/gauge/pmrouter    escrowed peer to peer orders
+                    |
+                    v
+    r/gauge/orderbook    ask and bid pools at fixed price levels
+    r/gauge/amm          constant product pools, fee policy record
+    r/gauge/shares       ERC6909 share ledger
+
+
+  settlement plane
+
+    r/gauge/resolver -----> r/gauge/stateoracle -----> p/gauge/mpt
+    condition, storage,          header registry,          RLP, hex prefix,
+    and TWAP markets             verified slot cache,      trie walk,
+         |                       TWAP records              eth_getProof
+         |                            ^
+         v                            | SubmitHeader (Ed25519)
+    r/gauge/pamm                      |
+    Resolve and Claim            relayer
+                                      ^
+                                      | eth_getProof JSON over HTTPS
+                                      |
+                             external EVM RPC node
+                             Ethereum, Polygon, and any EVM chain
+```
+
+The entry realms create and trade markets, and the pools, the orderbook, and the
+share ledger hold the assets behind them. The settlement plane is separate: the
+resolver evaluates a condition against a signed report, a verified slot, or a
+verified average, and then calls the market realm to resolve and to pay out. The
+proof travels in the opposite direction from the settlement call, and it reaches
+the verifier as the answer of `eth_getProof` that the relayer fetched from an EVM
+node.
+
+The execution graph is acyclic. `pamm` calls `amm` to swap and to add liquidity,
+and `amm` never calls `pamm`. Instead, `pamm` pushes close and resolution state
+into the pool registry with `SyncMarket`, which replaces the EVM hook callback
+that a Gno realm cannot perform. The proof path is a straight line: the resolver
+reads a header and a cached slot from the oracle realm, and the oracle realm calls
+the pure verifier with no storage of its own.
+
+### 2.2 Realms under `r/gauge`
+
+The repository holds ten realms. A realm owns storage and coins, so the boundary
+of each realm follows the custody of the assets it accounts for.
+
+| Realm | Role | Principal entry points |
+| --- | --- | --- |
+| `r/gauge/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply` |
+| `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, cumulative price accumulator, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `TwapBps`, `Cumulative0` |
+| `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf` |
+| `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
+| `r/gauge/router` | Market making router: vault positions, three venue routing, collateral budget, multicast envelope, pool TWAP checkpoints, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `Multicall`, `ProvideLiquidity`, `QuoteBuy`, `GetUserFullPosition` |
+| `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskDepths` |
+| `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `GetOrderbook`, `FillOrdersThenSwap` |
+| `r/gauge/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
+| `r/gauge/gaspm` | Metric market factory of `GasPM.sol`: reporter fed ring buffer of 32 observations, statistics, market kinds, window variants, rewards, cooldown, and ownership | `Update`, `CreateMarket`, `CreateWindowMarket`, `AverageSince`, `InRange`, `SetObservationReward` |
+| `r/gauge/stateoracle` | Cross chain header registry, verified slot cache, and TWAP records that settlement reads | `SubmitHeader`, `SubmitHeaderBundle`, `VerifyAndStoreSlot`, `VerifyAndComputeTwap`, `ReadSlot`, `TwapOf`, `HeaderOf` |
+
+### 2.3 Packages under `p/gauge`
+
+The repository holds eight packages. A `p/` package holds stateless logic that a
+realm stores and calls, so it can be tested without a chain.
+
+| Package | Role |
+| --- | --- |
+| `p/gauge/math` | Checked 256 bit arithmetic on top of `gno.land/p/onbloc/uint256/v0`: `Add`, `Sub`, `Mul`, `Div`, `MulDiv`, `MulDivUp`, basis point helpers, `Sqrt` by Newton iteration, absolute difference, decimal parsing, and formatting |
+| `p/gauge/errors` | The failure vocabulary shared by every realm. Every first party abort reads `gauge: <CODE> <detail>`, and `CodeOf` extracts the code |
+| `p/gauge/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id |
+| `p/gauge/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the cumulative price accumulator |
+| `p/gauge/feehook` | The dynamic fee policy that replaces `PMFeeHook.sol`: bootstrap decay on four curves, skew protection, asymmetric imbalance, volatility, the four close window modes, fee cap, and the price impact limit |
+| `p/gauge/router` | Pure routing math: the quadratic merge solver `CalcSwapAmountForMerge` with its seven overflow guards, `OptimalSplit`, `CollateralFromMerge`, and `VaultQuote` |
+| `p/gauge/mpt` | RLP decoding and encoding, the hex prefix path encoding, the branch, extension, leaf, and exclusion walk, and the Ethereum account and storage proof helpers that consume the answer of `eth_getProof` |
+| `p/gauge/mpt/proofs` | Data only package of captures taken from live chains, so the verifier is tested against bytes that a real chain produced without a network connection |
+
+### 2.4 Storage and arithmetic
+
+Gno realms must not keep unbounded native maps, so every growable collection is an
+`avl.Tree` keyed by a string. Market ids and pool ids stay keccak256 hashes
+encoded as hex, which preserves the identity scheme of the Solidity contracts and
+gives `O(log n)` reads. The composite keys are `id/owner` for a share balance,
+`id` for supply, `owner/operator` for an operator, `owner/operator/id` for an
+allowance, `marketId/user` for a vault position, and a zero padded creation index
+for the market tables.
+
+Gno integers are 64 bit and wrap on overflow, so every amount is a `uint256.Uint`
+and every operation that Solidity 0.8 checks is checked here. Two behaviors stay
+deliberately unchecked because the source does the same: the seven overflow guards
+of the merge solver return zero, and the volatility fee clamps its variance at
+zero before the square root.
+
+### 2.5 Trust boundaries
+
+The realms that may mint shares are a compile time list. A user realm may act only
+on its own position, a deployment realm may act for a position it services, and
+the share ledger and the pool realm check which case applies before they move
+shares. Collateral custody stays with `r/gauge/pamm`, which tracks a reserve per
+denom and accepts a mint only when the reserve covers every unresolved obligation
+plus the new one. A trusted deployment realm credits the reserve with `Credit`
+after it sends coins, and a user credits it with `Deposit` in the same message
+that carries the coins.
+
+The report path of the resolver accepts values only from registered Ed25519 keys
+and refuses to settle before the dispute window of the market has passed. The
+proof path has a different boundary, and section 3 states it in one place.
+
+### 2.6 Failure codes and events
+
+Every first party abort goes through `p/gauge/errors` and reads
+`gauge: <CODE> <detail>`. The codes are `VALIDATION`, `STATE`, `TIMING`,
+`TRANSFER`, `LIQUIDITY`, `SLIPPAGE`, `UNAUTHORIZED`, `NOT_FOUND`, `OVERFLOW`,
+`PRICE_IMPACT`, `WITHDRAWAL_TOO_SOON`, `HALTED`, and `PROOF`, where `PROOF`
+belongs to the state oracle and separates a rejected proof from a malformed
+request. A client branches on the code and a person still reads the detail.
+
+Events follow one schema. The name is a CamelCase verb phrase, the first argument
+names the subject, and every value is a string, so a client indexes the emitted
+attributes without a decoder. `MarketCreated`, `Split`, `Merged`, `Bought`, `Sold`,
+`VaultDeposited`, `AskDeposited`, `BidFilled`, `OrderPlaced`, `OrderFilled`,
+`ReportSubmitted`, `ConditionFinalized`, `HeaderSubmitted`, `SlotVerified`,
+`TwapVerified`, `StorageMarketResolved`, and `TwapMarketResolved` are the events
+that a monitor consumes. The full table is in
+[docs/PORTING.md](docs/PORTING.md#failure-codes-and-events), and the oracle events
+are in [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md#63-events).
+
+## 3. Cross chain state oracle and TWAP
+
+The full specification, written for a reviewer who reads the code next to it, is
+[docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md). This section states the
+architecture, the byte formats, the arithmetic, and the safety rules that a market
+deployer must apply.
+
+### 3.1 Header finality and the upgrade path
+
+A header is the only trust anchor of the system. Everything below it is a pure
+function of the root, so the security of a settlement equals the security of the
+header set.
+
+The registry today accepts a header when a registered relayer signs the exact
+payload
+
+```
+HeaderPayload(chainId, blockNumber, timestamp, stateRoot)
+  = "<chainId>|<blockNumber>|<timestamp>|<stateRoot>"
+```
+
+with an Ed25519 key. The registry stores the lowercase hexadecimal form of the
+root, so a client that formats the payload from a JSON response reproduces the
+signed bytes. `SetThreshold` raises the number of distinct relayers that a header
+needs, and `SubmitHeaderBundle` accepts a comma separated list of
+`address:signature` attestations where every signer must be registered and no
+signer counts twice. `SetRequireSignature(false)` lifts the requirement, which is
+appropriate only on a local chain where the submission path is already controlled,
+and the default keeps the requirement in force.
+
+The registry rejects a second header for a block that carries a different root and
+treats a repeated header with the same root as a no operation. The first rule
+prevents a relayer from rewriting history inside the registry, and the second
+makes submission idempotent for concurrent clients.
+
+The three layers meet at one interface,
+`HeaderOf(chainId, blockNumber uint64) (Header, bool)`, and the layers below never
+see how a header was attested. The attestation is therefore replaceable without a
+change to a consumer:
+
+1. A light client of the foreign consensus, such as the CometBLS verifier that the
+   Gnoland ecosystem uses for cross chain proofs on a Tendermint chain.
+2. A sync committee verifier for Ethereum, which checks the aggregate signature of
+   the next committee against the current one.
+3. A zero knowledge proof of a header and a batch of storage proofs, which removes
+   the per slot cost of the trie walk.
+
+The registry does not enforce a finality depth, because a depth rule that the
+chain cannot check would look like a guarantee and would be a policy. Depth is
+enforced where it can be checked: a market records `BlockNumberMin` when it binds
+to a slot, and a settlement below that block is refused with the `TIMING` code. A
+client that mirrors a real market sets the minimum to the depth that the chain
+considers final, which is twelve blocks on Ethereum and one hundred twenty eight
+blocks on Polygon at the time of writing.
+
+### 3.2 Merkle Patricia Trie proof verification
+
+A proof is the answer of `eth_getProof` for one account and one or more storage
+slots, expressed as a list of hexadecimal nodes. `p/gauge/mpt` is a pure function
+of those bytes.
+
+**RLP.** The decoder accepts only canonical forms: a single byte below `0x80` as
+itself, a string of up to 55 bytes behind `0x80 + length`, a longer string behind
+`0xb7 + lengthOfLength`, a short list behind `0xc0 + length`, and a long list
+behind `0xf7 + lengthOfLength`. It rejects a one byte string that was wrapped in a
+header, a long form whose length fits the short form, a length with a leading zero
+byte, a payload that runs past the buffer, and any byte after a complete item.
+Those forms never appear in a canonical encoding, and accepting them would let a
+caller present two encodings of one node.
+
+**Node shapes and the hex prefix.** A branch holds sixteen child references and
+one value. A leaf holds a path and a value. An extension holds a path and one
+child. A path packs two nibbles per byte, and the high nibble of the first byte
+carries the flag: zero for an even extension, one for an odd extension, two for an
+even leaf, and three for an odd leaf. An odd path stores its first nibble in the
+low half of the flag byte. The decoder rejects a flag above three and an even path
+with a non zero low half.
+
+**Hashing.** A child reference shorter than 32 bytes is the RLP encoding of the
+child and is walked in place, and a reference of 32 bytes is the Keccak-256 digest
+of the child encoding. The verifier checks the hash of every node that it reaches
+through a hash reference, including a node shorter than 32 bytes that a parent
+referenced by hash, because the parent committed to that hash regardless of the
+size of the child.
+
+**The walk.** The verifier starts from the root hash, recomputes the hash of each
+node, decodes it, and reads the next nibble. At a branch it follows the child of
+that nibble and loses one nibble. At an extension it requires the path to be a
+prefix of the remaining nibbles. At a leaf it requires the path to equal the
+remaining nibbles exactly. The result is a value, a presence flag, and a validity
+flag. Absence and validity are different facts: a branch without a child is a
+valid proof that the key holds no value, and a hash mismatch is an invalid proof
+that says nothing. The realm turns a false validity into the `PROOF` abort and a
+false presence into a zero value, which is the value of a slot that was never
+written.
+
+**Keys and values.** The account trie is keyed by the Keccak-256 digest of the
+twenty byte address, and the value is the RLP list
+`[nonce, balance, storageRoot, codeHash]`. The storage trie is keyed by the
+Keccak-256 digest of the 32 byte slot word, and the value is the RLP encoding of
+the integer that the slot holds with leading zeros removed. `VerifyAccountProof`
+returns the storage root, the nonce, the balance, and the code hash, and
+`VerifyStorageSlotIn` takes that storage root and one slot, so a caller verifies
+an account once and reads several slots at the same block. `AccountExists` is true
+only for a valid proof of a present account, and `ProveAbsent` is true only for a
+valid proof of an absent one.
+
+### 3.3 Two block price average
+
+A storage slot is a sample of one block, and a trade inside that block can move it.
+A market that settles on a price needs a value that a single block cannot move, and
+the cumulative counters of a Uniswap V2 pair give one.
+
+A pair stores two counters. On every update it adds the marginal price as a
+Q112.112 fixed point number multiplied by the seconds since the previous update.
+
+```
+price0Cumulative += (reserve1 << 112) / reserve0 * elapsed
+price1Cumulative += (reserve0 << 112) / reserve1 * elapsed
+```
+
+For two verified blocks A and B with B later than A, the average is
+
+```
+average = (cumulativeB - cumulativeA) / (timestampB - timestampA)
+```
+
+and the result is a Q112.112 number. The timestamps are the ones that the pair
+recorded in slot 8, not the timestamps of the headers. The difference matters: a
+pair that nobody touched does not advance its counters, so two headers five
+minutes apart with no trade between them would divide a zero delta by three
+hundred seconds and report a price of zero. The pair timestamp moves only when the
+pair updates, so the divisor is exactly the number of seconds that the numerator
+covers. A pair that did not update between the blocks produces equal timestamps,
+and the realm refuses the average with the `STATE` code.
+
+The counter is a plain uint256 and is allowed to wrap. `CumulativeDelta` takes the
+plain difference when the second reading is at least the first and takes
+`2^256 - a + b` otherwise, computed in 256 bit arithmetic from the all one word.
+`TwapPrice` decodes the average into a human price scaled by 1e18, adjusted for the
+decimal difference of the two assets.
+
+```
+price = average * 10^(18 + decimals) / 2^112
+```
+
+A trade inside one block cannot move the average over a window of W seconds by
+more than the share of that block in the window, which is the seconds of one block
+divided by W, and it pays the swap fee on the full size of the move. An attacker
+that wants to shift the average by one percent over a thirty minute window must
+hold the distorted price for about eighteen seconds of accumulated weight and pay
+the fee and the slippage of the trades that produce it. The cost grows with the
+window, which is why a market that settles on an average states a window of at
+least thirty minutes and why the realm records the window in seconds next to the
+average.
+
+### 3.4 Settlement in the resolver
+
+`r/gauge/resolver` binds a market to a slot or to a pair of blocks and settles the
+market from a verified value.
+
+| Function | Effect |
+| --- | --- |
+| `CreateStorageMarket(cur, description, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one storage slot, with the lowest accepted block and the comparison |
+| `RegisterStorageCondition(cur, marketId, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper)` | Binds an existing market to a slot |
+| `ResolveFromStateOracle(cur, marketId, blockNumber, accountProof, storageProof)` | Verifies the slot against a registered header and settles the market |
+| `ResolveFromVerifiedSlot(cur, marketId, blockNumber)` | Settles from the slot cache, so the second and later markets on one slot pay nothing |
+| `CreateTwapMarket(cur, description, chainId, contractAddr, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one average over two blocks |
+| `ResolveTwapFromStateOracle(cur, marketId, accountProofA, cumulativeProofA, timestampProofA, accountProofB, cumulativeProofB, timestampProofB)` | Verifies both blocks, computes the average, and settles the market |
+
+The operator is the same set that the report path uses: `EQ`, `GT`, `LT`, `GTE`,
+`LTE`, and `NEQ`. A condition with a non zero upper bound also requires the value
+to stay at or below it, which expresses a range. The market stores the block and
+the value that the proof established, so a second settlement cannot use a
+different block or a different value. The proof path needs no report and no
+dispute window, because the value is a cryptographic fact about the root. The
+report path keeps its dispute window for the condition types that have no slot to
+prove.
+
+### 3.5 Mirroring a Polymarket market
+
+Polymarket settles on Polygon through a conditional token framework and a UMA
+adapter. A Gauge market mirrors such a market by reading the payout that the
+`UmaCtfAdapter` recorded, which turns a market that depends on a Polygon relayer
+into a market that depends on a Polygon header.
+
+1. Read the condition id of the Polymarket market, and compute the storage slot of
+   its payout entry in the adapter, which is the mapping slot of the payout table
+   at the position of the condition id.
+2. Open a storage market with `CreateStorageMarket` on chain 137, on the adapter
+   address, on that slot, with `BlockNumberMin` set to at least one hundred twenty
+   eight blocks behind the head.
+3. When the adapter records the payout, any holder supplies the account proof and
+   the storage proof of the adapter at a block at or above the minimum, and the
+   market resolves on the value.
+
+A mirrored market carries four risks beyond relayer honesty, and the
+configuration covers all of them.
+
+1. Finality depth. A settlement at twelve blocks could be reorganized away, so the
+   minimum block is set to the depth that exchanges use for Polygon.
+2. Challenge window. The storage path settles as soon as the proof verifies, so a
+   market that pays real money opens with a close time later than the expected
+   settlement and settles only after a challenge window. A reorganized header can
+   be replaced inside the registry, and a conflicting proof can be presented before
+   the payout is claimable.
+3. Adapter change. A proxy upgrade can move the payout table, so the market text
+   names the adapter implementation, and a deployment re-derives the binding after
+   an upgrade rather than reusing it.
+4. Monitoring. `SlotVerified`, `StorageMarketResolved`, and `HeaderSubmitted` carry
+   the chain, block, contract, slot, and value, so a monitor compares every
+   settlement with a second provider before the payout is claimable.
+
+### 3.6 Recorded evidence
+
+`p/gauge/mpt/proofs` holds five captures taken from public nodes with
+`tools/fetch_eth_proof.py`. The test suite verifies them with the same code that a
+realm runs.
+
+| Fixture | Chain | Block | Content |
+| --- | --- | --- | --- |
+| `EthereumPairA` | Ethereum (1) | 26603408 | Uniswap V2 USDC/WETH slots 8, 9, and 10, which hold the packed reserves with the update time and the two cumulative prices |
+| `EthereumPairB` | Ethereum (1) | 26603418 | The same slots at the later block, which gives the pair for the average |
+| `EthereumWETH` | Ethereum (1) | 26603419 | WETH9 storage, keyed by the keccak hash of a holder and slot 3 |
+| `PolygonPool` | Polygon (137) | 98829170 | Uniswap V3 USDC/WETH slot 4, which holds the liquidity, and the exclusion of the empty slot 6 |
+| `EthereumAbsent` | Ethereum (1) | 26603469 | Exclusion of an address that holds no account |
+
+One recorded run of the live demo on 2026-12-11 produced the following numbers.
+The pair timestamps moved 84 seconds between block 26603514 and block 26603518, the
+average was `7569677003652612321897238` in Q112.112, and the decoded price was
+`1457866761067401377643` scaled by 1e18, which is 1457.866761067401377643 USDC per
+WETH. The storage market asked whether the Polygon liquidity was above one unit,
+and the average market asked whether the price was above 1400 USDC. Both resolved
+YES. The full log is in [docs/DEMO.md](docs/DEMO.md#a-recorded-run).
+
+The specification has a second worked example over a 180 second window in which
+the average equals the spot price to the last digit and a threshold of 1400 USDC
+per WETH resolves YES.
+
+## 4. Developer quickstart
+
+### 4.1 Requirements
+
+1. A checkout of [gnolang/gno](https://github.com/gnolang/gno) with a Go toolchain
+   that the checkout supports.
+2. The `gno` and `gnodev` commands, built from that checkout, and `GNOROOT`
+   pointing at it.
+3. `python3` with the `pycryptodome` package for the demo and the fixture tool,
+   which provides Keccak-256 and Ed25519.
+4. Outbound HTTPS to a public JSON RPC node for the live demo. The defaults are
+   `https://ethereum-rpc.publicnode.com` and
+   `https://polygon-bor-rpc.publicnode.com`.
+
+### 4.2 Build the toolchain
+
+```
+git clone https://github.com/gnolang/gno
+cd gno
+make install
+export GNOROOT=$PWD
+```
+
+`make install` builds `gnokey`, `gno`, and `gnodev` into the Go binary directory.
+A single component can be built on its own, for example
+`cd contribs/gnodev && go build -o gnodev .`.
+
+### 4.3 Run the test suite
+
+```
+export GNOROOT=/path/to/gnolang/gno
+gno test ./...
+```
+
+Every package has its own `gnomod.toml`, and `gnowork.toml` at the root marks the
+workspace, so the command resolves `gno.land/p/gauge/...` and
+`gno.land/r/gauge/...` from this repository and resolves
+`gno.land/p/nt/avl/v0` and `gno.land/p/onbloc/uint256/v0` from the local
+`GNOROOT` checkout. A full run reports seventeen packages as `ok` and reports
+`p/gauge/mpt/proofs` as having no test files. An excerpt of one run follows.
+
+```
+ok      ./p/gauge/errors        3.39s
+ok      ./p/gauge/math          0.72s
+ok      ./p/gauge/mpt           0.42s
+ok      ./r/gauge/pamm          1.05s
+ok      ./r/gauge/resolver      2.12s
+ok      ./r/gauge/stateoracle   1.15s
+ok      ./p/gauge/router        8.60s
+```
+
+One package can be run with its test names and gas:
+
+```
+gno test ./r/gauge/stateoracle -v
+```
+
+`gno test` keeps realm storage between test functions in one package while it
+resets bank balances, so every test clears the market registry of its own package
+and funds its own coins in the same function. The negative tests use the test
+builtin `revive`, because a panic that crosses a realm boundary is transaction
+fatal and cannot be caught by `defer` and `recover`.
+
+### 4.4 Run a local node and query the realms
+
+```
+cd /path/to/gauge
+gnodev local --no-web .
+```
+
+The node loads the workspace and serves the RPC endpoint on
+`http://127.0.0.1:26657`. A realm renders through `vm/qeval`, where the data
+parameter is the base64 form of the expression. The command below renders the
+state oracle, and it was run against a local node for this README.
+
+```
+curl -s "http://127.0.0.1:26657/abci_query?path=%22vm/qeval%22&data=Z25vLmxhbmQvci9nYXVnZS9zdGF0ZW9yYWNsZS5SZW5kZXIoIiIp"
+```
+
+All ten realms rendered through the node, and an empty node returned the following
+state.
+
+| Realm | Render output on an empty node |
+| --- | --- |
+| `r/gauge/shares` | `# Gauge share ledger` with `ids with supply: 0` |
+| `r/gauge/amm` | `# Gauge AMM` with `pools: 0` |
+| `r/gauge/pamm` | `# Gauge collateralized markets` with `markets: 0` |
+| `r/gauge/pm` | `# Gauge parimutuel markets` with `markets: 0` |
+| `r/gauge/router` | `# Gauge router` with `bootstrapped markets: 0` |
+| `r/gauge/orderbook` | `# Gauge orderbook` with `markets with levels: 0` |
+| `r/gauge/pmrouter` | `# Gauge limit orders` with `markets: 0` |
+| `r/gauge/resolver` | `# Gauge resolver` with `markets: 0`, `relayers: 0`, and the storage and average market sections |
+| `r/gauge/gaspm` | `# Gauge metric markets` with the observation statistics, `public creation: true`, and `markets: 0` |
+| `r/gauge/stateoracle` | `# Gauge state oracle` with `headers: 0`, `verified slots: 0`, `averages: 0`, `relayers: 0`, `signatures required: true`, `threshold: 1`, and the header, slot, and average sections |
+
+### 4.5 Run the live mainnet demo
+
+`docs/DEMO.md` walks through the demo, and the entry point is one script.
+
+```
+export GNOROOT=/path/to/gnolang/gno
+tools/demo_state_oracle.sh
+```
+
+The script takes about two minutes, most of which is the wait for an Ethereum
+block in which the pair actually updated its counters. When the pair does not
+update within the gap, the fetch retries, so a run can take several minutes. It
+performs five steps.
+
+1. Fetches `eth_getProof` for slot 4 and slot 6 of the Polygon Uniswap V3
+   USDC/WETH pool, together with the header that roots the answer.
+2. Fetches `eth_getProof` for slot 8, slot 9, and slot 10 of the Ethereum Uniswap
+   V2 USDC/WETH pair at two blocks, and waits for a pair update between them.
+3. Signs the three headers with one fresh Ed25519 key, so the run exercises the
+   attested path of the registry.
+4. Writes the captures into a throwaway package under `live/`, which is ignored by
+   git, and runs `gno test ./live -v`. The test registers the relayer, submits three
+   headers, verifies two storage slots, verifies the average, opens a storage market
+   and an average market, and settles both.
+5. Starts `gnodev` when no node is listening, asks the node for `Render("")` on all
+   ten realms, and asks the node to verify one live slot through
+   `r/gauge/stateoracle.VerifyHex`.
+
+A condensed excerpt of the recorded run follows.
+
+```
+== fetching live proofs
+block 98829928  ts 1796950401  root 0x47a4...
+  account 0x45dDa9cb7c25131DF268515131f647d726f50608  accountProof nodes 9
+  slot 0x0000...0004 = 0x1a5df3260f5be5  proof nodes 6
+  slot 0x0000...0006 = 0x0  proof nodes 5
+block 26603514  ts 1796950391  root 0xffed...
+  slot 0x0000...0008 = 0x6b1b4953...071f03938b97  proof nodes 6
+  slot 0x0000...0009 = 0x211b5f5e...ce4b5135824  proof nodes 5
+  slot 0x0000...000a = 0x78e89d07...c82e  proof nodes 5
+block 26603518  ts 1796950439  root 0x324f...
+  slot 0x0000...0008 = 0x6b1b49a7...071f0394a281  proof nodes 6
+  slot 0x0000...0009 = 0x211b6034...ebe48c2934  proof nodes 5
+
+== running the settlement path against the live proofs
+slot 0x0000...0004 of 0x45dD...0608 at Polygon block 98829928 = 7421648291453925
+slot 0x0000...0006 of 0x45dD...0608 is empty, verified value 0
+TWAP of 0xB4e1...c9dc slot 0x0000...000a over 84 seconds: Q112 7569677003652612321897238
+TWAP price: 1457866761067401377643 (scaled by 1e18)
+storage market cca02508...d43ed7 resolved=true outcome=true
+average market 25951e33...5f1e6c resolved=true outcome=true
+--- PASS: TestLiveStateOracle (0.46s)
+ok      ./live   3.09s
+```
+
+The Polygon slot 4 of a Uniswap V3 pool is the active liquidity, and the run proves
+it twice: once inside the test against the header that the test submitted, and once
+inside the node against the root that the script fetched. Both reads return the
+same number because both use the same block. Slot 6 is empty, and the run proves
+that as well, which exercises the exclusion path.
+
+The script accepts environment overrides. `SKIP_NODE=1` stops after the test,
+`GAP_SECONDS` sets the wait between the two Ethereum blocks, `ETH_RPC` and
+`POL_RPC` point at other nodes, and `NODE_RPC` points at another node endpoint.
+
+### 4.6 Refresh the checked in fixtures
+
+The test suite ships captures that were taken the same way, so `gno test ./...`
+needs no network. They live in `p/gauge/mpt/proofs` and are produced with
+`tools/fetch_eth_proof.py`.
+
+```
+python3 tools/fetch_eth_proof.py \
+  --address 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc \
+  --slot 0x8 --slot 0x9 --slot 0xa --blocks 2 --gap-seconds 60 --require-change \
+  --gno-out /tmp/pair.gno --gno-package proofs --gno-var EthereumPair
+```
+
+A refresh changes the block numbers and the values, so the expected values in
+`p/gauge/mpt/mpt_test.gno` and `r/gauge/stateoracle/stateoracle_test.gno` must be
+updated in the same commit. The assertions state exact numbers on purpose: a
+verifier that returns a plausible value has not been tested.
+
+## 5. Repository layout
 
 ```
 p/gauge/math        checked arithmetic, mulDiv, sqrt
@@ -108,97 +663,95 @@ p/gauge/errors      failure codes shared by every realm
 p/gauge/mpt         RLP, Merkle Patricia Trie, and Ethereum proof verification
 p/gauge/mpt/proofs  replay data captured from live chains
 r/gauge/shares      share ledger realm
-r/gauge/orderbook   price level orderbook realm
 r/gauge/amm         pool registry realm
 r/gauge/pamm        collateralized market realm
 r/gauge/pm          parimutuel market realm
 r/gauge/router      market making router realm
+r/gauge/orderbook   price level orderbook realm
 r/gauge/pmrouter    escrowed peer to peer order realm
 r/gauge/resolver    oracle realm, including storage proof and average markets
 r/gauge/stateoracle cross chain header registry and verified slot reader
 r/gauge/gaspm       metric market factory realm
-docs                design and porting notes
+tools               live proof fetcher and demo script
+docs                design, porting, oracle, and demo notes
 ```
 
-## Building and testing
+## 6. Test coverage
 
-Gauge is a Gno workspace. Local testing requires the `gno` tool and a checkout of
-`gnolang/gno` for the standard library and the packages that Gauge imports.
+The suite follows the areas of the Foundry suite. Each area maps to the Gno test
+file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 
-```
-export GNOROOT=/path/to/gnolang/gno
-gno test ./...
-```
-
-Every package has its own `gnomod.toml`, and `gnowork.toml` at the root marks the
-workspace, so `gno test ./...` resolves `gno.land/p/gauge/...` and
-`gno.land/r/gauge/...` from this repository and resolves
-`gno.land/p/nt/avl/v0` and `gno.land/p/onbloc/uint256/v0` from the chain or from
-the local `GNOROOT` checkout.
-
-To explore the realms locally, build `gnodev` from the same checkout and run it
-from the repository root:
-
-```
-cd contribs/gnodev && go build -o gnodev .
-cd /path/to/gauge && gnodev local .
-```
-
-The realms render their state at `/r/gauge/shares`, `/r/gauge/amm`,
-`/r/gauge/pamm`, `/r/gauge/pm`, `/r/gauge/router`, `/r/gauge/orderbook`,
-`/r/gauge/pmrouter`, `/r/gauge/resolver`, `/r/gauge/gaspm`, and
-`/r/gauge/stateoracle`. All ten realms were deployed into a local `gnodev` node and
-rendered through the RPC endpoint as part of the verification of this repository.
-
-## Test coverage
-
-The test suite is organized by the nine areas of the Foundry suite.
-
-1. Core `PAMM` and `PM` lifecycle, fees, refund mode, and early close
+1. Core `PAMM` and `PM` lifecycle, fees, refund mode, and early close.
 2. `PMFeeHook` dynamic fee curves, skew protection, price impact limits, close
-   window modes, and volatility
-3. The merge solver property suite, including all seven overflow guards
-4. Router vault accounting, order routing, and merge paths
-5. Time weighted prices and multicast refund accounting
-6. Resolver and metric factory behavior
-7. Regression cases for the Solidity bug fixes
-8. The price level orderbook: ask and bid placement, partial and full fills,
-   cancel and claim accounting, proportional rewards, depleted levels, position
-   migration, the orderbook views, and the multi level sweeps that the router
-   runs before it reaches the vault and the AMM
-9. The escrowed peer to peer layer: order placement on both sides, partial and
-   full fills, the all or nothing flag, exact escrow on the last fill, cancel and
-   claim, the discovery views, the entry that fills the book before it swaps, and
-   the guards of the collateral escrow
-10. The cross chain state oracle: RLP round trips and canonical form rejection,
-    the hex prefix path encoding, branch, extension, leaf, and inline node proofs,
-    tampered node and root rejection, exclusion proofs, header attestation and
-    quorum, storage proof settlement, and two block price averages. The suite
-    replays proofs captured from Ethereum and Polygon at named blocks.
+   window modes, and volatility.
+3. The merge solver property suite, including all seven overflow guards.
+4. Router vault accounting, order routing, and merge paths.
+5. Time weighted prices and multicast refund accounting.
+6. Resolver and metric factory behavior.
+7. Regression cases for the Solidity bug fixes.
+8. The price level orderbook: placement, partial and full fills, cancel and claim,
+   proportional rewards, depleted levels, migration, views, and multi level sweeps.
+9. The escrowed peer to peer layer: placement on both sides, fills, the all or
+   nothing flag, exact escrow on the last fill, cancel and claim, discovery views,
+   fill then swap, and the escrow guards.
+10. The cross chain state oracle: RLP round trips and canonical form rejection, the
+    hex prefix encoding, branch, extension, leaf, and inline node proofs, tampered
+    node and root rejection, exclusion proofs, header attestation and quorum,
+    storage proof settlement, and two block price averages.
 
-The test suite holds 316 test functions across seventeen packages. See
-`docs/PORTING.md` for the mapping from each Foundry file to the Gno test
-that covers it, and for the list of behaviors that the port deliberately does
-not reproduce.
+The distribution of the 316 test functions is:
 
-## Live demonstration
+| Package | Test functions |
+| --- | --- |
+| `p/gauge/math` | 11 |
+| `p/gauge/errors` | 2 |
+| `p/gauge/ledger` | 10 |
+| `p/gauge/amm` | 7 |
+| `p/gauge/feehook` | 12 |
+| `p/gauge/router` | 20 |
+| `p/gauge/mpt` | 17 |
+| `r/gauge/shares` | 6 |
+| `r/gauge/amm` | 13 |
+| `r/gauge/pamm` | 30 |
+| `r/gauge/pm` | 10 |
+| `r/gauge/router` | 54 |
+| `r/gauge/orderbook` | 57 |
+| `r/gauge/pmrouter` | 9 |
+| `r/gauge/resolver` | 23 |
+| `r/gauge/gaspm` | 21 |
+| `r/gauge/stateoracle` | 14 |
+| Total | 316 |
 
-`docs/DEMO.md` walks through the demo that fetches a fresh proof from a public
-node and runs the settlement path against it:
+The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
+that were fetched from a public node minutes earlier.
 
-```
-export GNOROOT=/path/to/gnolang/gno
-tools/demo_state_oracle.sh
-```
+## 7. Documentation
 
-The script fetches an Ethereum pair capture across two blocks and a Polygon pool
-capture, writes them into a throwaway package under `live/`, runs the
-attestation, verification, average, and settlement path with `gno test`, and then
-asks a running `gnodev` node for the realm views and for one verification through
-`vm/qeval`.
+| Document | Content |
+| --- | --- |
+| [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md) | Protocol specification of the header registry, the proof verifier, the average, the realm API, and the mirroring policy |
+| [docs/DEMO.md](docs/DEMO.md) | How to run the live demonstration and a full recorded run with the numbers it printed |
+| [docs/DESIGN.md](docs/DESIGN.md) | Design of the protocol: primitives, invariants, pricing, fee policy, and trust boundaries |
+| [docs/PORTING.md](docs/PORTING.md) | Mapping from each Solidity contract and test file to Gno, and the behaviors that the port deliberately omits |
 
-## License
+## 8. Credit
 
-AGPL-3.0-or-later. The upstream `z-fi/pm` repository is MIT licensed, and its
-notice is preserved in the credit section above and in the header of every file
-that carries derived logic.
+The protocol design, the contract architecture, the fee model, and the test
+expectations come from [z-fi/pm](https://github.com/z-fi/pm), which is released
+under the MIT License and authored by z0r0z (Ross Campbell). The AMM core follows
+[ZAMM](https://github.com/zammdefi/ZAMM), which is also released under the MIT
+License. Every file that carries derived logic states this in its header. Gauge
+changes the execution environment, the arithmetic library, the storage layout, and
+the oracle model, and it adds Gno specific safety properties. It does not change
+the economic design of the markets.
+
+The cross chain state oracle, the Merkle Patricia Trie verifier, and the average
+layer are Gauge native and have no upstream counterpart, because the source
+contracts read foreign state through `staticcall`.
+
+## 9. License
+
+AGPL-3.0-or-later. The upstream `z-fi/pm` and `ZAMM` repositories are MIT
+licensed, and their notices are preserved in the credit section above and in the
+header of every file that carries derived logic. See [LICENSE](LICENSE) for the
+full text.
