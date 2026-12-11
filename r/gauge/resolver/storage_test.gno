@@ -341,6 +341,32 @@ func TestStorageMarketGuards(cur realm, t *testing.T) {
 			proofs.EthereumPairB.BlockNumber, proofs.EthereumPairA.BlockNumber, 12, GTE,
 			math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
 	})
+	// A binding that settlement would refuse is refused when the market opens,
+	// because a proof market otherwise stays pending for good.
+	pair := proofs.EthereumPairA
+	twap := func(label string, chainId uint64, contract, cumulative, timestamp string, decimals int64) {
+		CreateTwapMarket(cross(cur), uniqueLabel(label), chainId, contract, cumulative, timestamp,
+			pair.BlockNumber, pair.BlockNumber+10, decimals, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
+	}
+	mustAbort(t, "same slot in two spellings", func() { twap("same slot", 1, pair.Account, "0xa", pair.SlotKeys[2], 12) })
+	mustAbort(t, "decimals below zero", func() { twap("negative decimals", 1, pair.Account, "0xa", "0x8", -1) })
+	mustAbort(t, "decimals above 36", func() { twap("large decimals", 1, pair.Account, "0xa", "0x8", 37) })
+	mustAbort(t, "zero chain", func() { twap("zero chain", 0, pair.Account, "0xa", "0x8", 12) })
+	mustAbort(t, "short contract", func() { twap("short contract", 1, "0x1234", "0xa", "0x8", 12) })
+	mustAbort(t, "non hex contract", func() { twap("non hex contract", 1, "0x"+strings.Repeat("z", 40), "0xa", "0x8", 12) })
+	mustAbort(t, "non hex slot", func() { twap("non hex slot", 1, pair.Account, "0xzz", "0x8", 12) })
+	mustAbort(t, "slot above 32 bytes", func() { twap("long slot", 1, pair.Account, "0x"+strings.Repeat("11", 33), "0x8", 12) })
+	mustAbort(t, "storage market on a non hex slot", func() {
+		CreateStorageMarket(cross(cur), uniqueLabel("storage non hex slot"), 137, snapshot.Account, "0xzz",
+			snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
+	})
+	mustAbort(t, "storage market on a non hex contract", func() {
+		CreateStorageMarket(cross(cur), uniqueLabel("storage non hex contract"), 137, "0x"+strings.Repeat("z", 40),
+			snapshot.SlotKeys[0], snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
+	})
+	// The edges of the decimal range are accepted.
+	twap("zero decimals", 1, pair.Account, "0xa", "0x8", 0)
+	twap("36 decimals", 1, pair.Account, "0xa", "0x8", 36)
 }
 
 func TestRenderShowsStorageMarkets(cur realm, t *testing.T) {

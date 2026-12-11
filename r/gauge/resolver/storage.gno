@@ -17,6 +17,7 @@ import (
 	"chain"
 	"strconv"
 
+	"gno.land/p/gauge/mpt"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
@@ -88,12 +89,8 @@ func registerStorage(marketId string, chainId uint64, contractAddr, storageSlot 
 	if storageConditions.Has(marketId) {
 		errors.Fail(errors.State, "storage condition already registered")
 	}
-	if chainId == 0 {
-		errors.Fail(errors.Validation, "chain id is zero")
-	}
-	if len(contractAddr) != 42 {
-		errors.Fail(errors.Validation, "contract must be a 20 byte hex address")
-	}
+	requireBinding(chainId, contractAddr)
+	requireSlot(storageSlot)
 	if blockNumberMin == 0 {
 		errors.Fail(errors.Validation, "block number is zero")
 	}
@@ -110,6 +107,27 @@ func registerStorage(marketId string, chainId uint64, contractAddr, storageSlot 
 	}
 	storageConditions.Set(marketId, condition)
 	storageIndex = append(storageIndex, marketId)
+}
+
+// requireBinding refuses a binding that no proof could ever settle: a zero chain id
+// or a contract that is not a 20 byte address.
+func requireBinding(chainId uint64, contractAddr string) {
+	if chainId == 0 {
+		errors.Fail(errors.Validation, "chain id is zero")
+	}
+	if _, ok := mpt.AddressBytes(contractAddr); !ok {
+		errors.Fail(errors.Validation, "contract must be a 20 byte hex address")
+	}
+}
+
+// requireSlot refuses a storage slot that is not hex of at most 32 bytes and
+// returns its 32 byte word, the form that the proof walk reads.
+func requireSlot(storageSlot string) []byte {
+	word, ok := mpt.WordBytes(storageSlot)
+	if !ok {
+		errors.Fail(errors.Validation, "storage slot must be hex of at most 32 bytes")
+	}
+	return word
 }
 
 // hasProofBinding reports whether a market settles from a state proof. Such a
@@ -213,6 +231,14 @@ func CreateTwapMarket(cur realm, description string, chainId uint64, contractAdd
 	close int64, dispute int64, canClose bool) (string, string) {
 	if blockB <= blockA {
 		errors.Fail(errors.Validation, "block B must be later than block A")
+	}
+	requireBinding(chainId, contractAddr)
+	cumulative := requireSlot(cumulativeSlot)
+	if mpt.EqualBytes(cumulative, requireSlot(timestampSlot)) {
+		errors.Fail(errors.Validation, "the cumulative slot and the timestamp slot are the same")
+	}
+	if decimals < 0 || decimals > 36 {
+		errors.Fail(errors.Validation, "decimals outside the supported range")
 	}
 	marketId, noId := CreateMarket(cross(cur), description, Scalar, op, threshold, upper, close, dispute, canClose)
 	condition := &TwapCondition{

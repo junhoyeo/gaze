@@ -496,7 +496,7 @@ storage proof so that a caller can reuse one account proof for several slots.
 | `CreateStorageMarket(cur, description, chain, contract, slot, blockMin, op, threshold, upper, close, dispute, canClose)` | opens a market and binds it to a slot |
 | `ResolveFromStateOracle(cur, marketId, block, accountProof, storageProof)` | settles from a proof |
 | `ResolveFromVerifiedSlot(cur, marketId, block)` | settles from a cached value |
-| `CreateTwapMarket(cur, description, chain, contract, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | opens an average market |
+| `CreateTwapMarket(cur, description, chain, contract, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | opens an average market; refuses a zero chain, a malformed contract or slot, the same slot twice, and decimals outside 0 to 36 |
 | `ResolveTwapFromStateOracle(cur, marketId, proofsA..., proofsB...)` | verifies six proofs, records the average, and settles |
 | `ResolveTwapFromVerifiedAverage(cur, marketId)` | settles from an average that is already recorded for the same range |
 | `PayoutSlots(conditionId)` | returns the YES numerator slot and the denominator slot of a ConditionalTokens condition |
@@ -553,7 +553,7 @@ Every abort starts with `gauge: <CODE>` and a client reads the code with
 
 | Code | When |
 | --- | --- |
-| `VALIDATION` | a malformed root, signature, key, slot, threshold, or window |
+| `VALIDATION` | a malformed root, signature, key, contract, slot, threshold, decimals, or window |
 | `UNAUTHORIZED` | a caller that is not the owner or not a registered relayer |
 | `STATE` | a header with a different root, a settlement of a settled market, a quorum that is not met, an average with no update, a payout that is not reported, a report or an expiry on a proof bound market |
 | `TIMING` | a block below the minimum of a condition, a market that is not closed |
