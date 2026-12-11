@@ -415,6 +415,20 @@ emitted attributes without a decoder:
    properties and the input ranges match the Solidity suite.
 5. The gas snapshot. Gas is not comparable between the two virtual machines, and
    the repository does not publish one.
+6. The `staticcall` oracle reads. A Gno realm cannot read the state of another
+   contract, so the resolver evaluates signed reports instead, which the Oracle
+   section describes. The condition types and the operators are the same.
+7. ERC6909 display metadata. `name`, `symbol`, `tokenURI`, and `supportsInterface`
+   have no consumer in a realm, so the share ledger does not implement them. A
+   client reads the description from the market realm and the supply from the
+   ledger.
+8. `ZAMM` `coin`, `lockup`, `unlock`, and the swap callback. The first three serve
+   the vesting product that the AMM also powers and have no market meaning here.
+   The callback path is replaced by a recipient parameter on every swap entry
+   point, which reaches the same result without a foreign call.
+9. Transient storage. Gno has no equivalent, and the accounting that depended on
+   it is call local in each realm, which is what the hook and router sections
+   describe.
 
 ## End to end verification
 

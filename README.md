@@ -1,10 +1,12 @@
 # Gauge
 
 Gauge is a prediction market protocol written for Gno.land and derived from the
-z-fi/pm contracts by z0r0z (Ross Campbell). The repository contains a full port
-of the nine Solidity contracts, the ZAMM constant product AMM that they depend
-on, and a Gno test suite that exercises the same behavior the Foundry suite
-covers.
+z-fi/pm contracts by z0r0z (Ross Campbell). The repository ports the nine
+Solidity contracts, the ZAMM constant product AMM that they depend on, and a Gno
+test suite that exercises the same behavior the Foundry suite covers. The few
+behaviors that the port deliberately does not reproduce, such as ERC20 collateral
+and the `staticcall` oracle reads, are listed with their reasons in
+`docs/PORTING.md`.
 
 The project was built for the Gnome Tavern Hackathon. The repository is licensed
 under AGPL-3.0-or-later.
