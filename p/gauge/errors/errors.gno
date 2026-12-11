@@ -41,6 +41,9 @@ const (
 	WithdrawalTooSoon = "WITHDRAWAL_TOO_SOON"
 	// Halted marks trading that the market policy stopped.
 	Halted = "HALTED"
+	// Proof marks a Merkle proof or a header attestation that does not
+	// verify against the root it claims.
+	Proof = "PROOF"
 )
 
 // Fail aborts with a coded message.
