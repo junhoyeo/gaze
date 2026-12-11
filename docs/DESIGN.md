@@ -61,11 +61,10 @@ where a single call can observe them.
    the payout per share is computed.
 5. Pool constant product. A swap never decreases the product of the reserves,
    because the fee is retained in the pool.
-6. Vault inventory. The vault inventory of each side never exceeds the sum of
-   the position shares of that side, and a vault with no positions holds no
-   inventory. A fill reduces inventory while the claim stays with the liquidity
-   providers, and the accrued collateral compensates them. `invariantOk` checks
-   this after every deposit, withdrawal, fill, and mint.
+6. Vault inventory. The two deposit baskets together account for all YES and
+   NO inventory. A rebalance credits the output to the baskets that supplied
+   the input. Fills convert inventory to collateral for the same providers.
+   Units redeem pro rata, including both sides when a basket is mixed.
 7. Envelope accounting. A multicast can never spend more collateral than the
    message carried, and the unused remainder returns to the caller.
 8. Proof settlement. A storage market resolves on a value that the verifier
@@ -88,8 +87,9 @@ impact limit.
 
 The vault quotes the same probability with a spread of 100 to 500 basis points
 that widens as the pool moves away from even odds. Time weighted prices come from
-the cumulative price accumulator of the pool, sampled at two checkpoints that are
-at least thirty minutes apart.
+the pool accumulator for the YES token in the pool's actual token order. A
+read includes the elapsed time at the last recorded reserves, even when the
+pool has not traded since the previous checkpoint.
 
 ## Fee policy
 

@@ -121,13 +121,16 @@ they are, which is the property the separation exists for.
 
 ### 2.3 Finality depth
 
-The registry does not enforce a depth. Gno has no clock of the foreign chain, and a
-depth rule that the chain cannot check is a policy rather than a guarantee. Depth
-is therefore enforced where it can be checked: a market records `BlockNumberMin`
-when it binds to a slot, and a settlement with a lower block is refused. A client
-that mirrors a real market sets the minimum to the block that the chain considers
-final, which is twelve blocks on Ethereum and one hundred twenty eight blocks on
-Polygon at the time of writing. Section 5 states the policy for mirrored markets.
+A storage market's `BlockNumberMin` is an **absolute lower bound** on the proof
+block. For example, a minimum of 1,000 rejects block 999 and accepts both block
+1,000 and a newly produced block 1,200. It does not count confirmations, compare
+the block with a canonical tip, or verify consensus finality.
+
+Relayers must apply the source chain's finality policy **before** attesting each
+header, including both endpoints of a price average. The registry rejects a
+different root for the same chain and height. There is no header replacement
+procedure or proof challenge window. A market close time limits when settlement
+can occur; it does not make an already registered root reversible.
 
 ## 3. Storage proofs
 
@@ -171,10 +174,11 @@ with a non zero low half.
 
 ### 3.3 References and hashing
 
-A child reference is either a 32 byte hash or an embedded node. The rule is by
-length: a reference shorter than 32 bytes is the RLP encoding of the child itself
-and is walked in place, and a reference of 32 bytes is the Keccak-256 digest of the
-child encoding.
+An embedded child is a nested RLP list whose entire encoding is shorter than
+32 bytes. The parent includes that list directly, without wrapping its encoding
+as a byte string. A nonempty byte-string reference is exactly the 32-byte
+Keccak-256 digest of the child encoding. An empty string marks an absent branch
+child.
 
 The verifier checks the hash of every node that it reaches through a hash
 reference, including a node shorter than 32 bytes that a parent references by
@@ -309,9 +313,9 @@ the trades that produce it. The cost grows with the window, which is why a marke
 that settles on an average states a window of at least thirty minutes and why the
 realm records the window in seconds next to the average.
 
-The average also inherits the trust boundary of section 2: both headers must be at
-the finality depth that the buyer accepts, because a reorganization would replace
-the counters of the blocks that the average used.
+Both observations inherit the trust boundary in section 2. Neither the length
+of the averaging window nor the separation between endpoints establishes
+finality for either header.
 
 ### 4.4 A worked example
 
@@ -348,25 +352,19 @@ The procedure is:
    its payout entry in the adapter, which is the mapping slot of the payout table
    at the position of the condition id.
 2. Open a storage market with `CreateStorageMarket` on chain 137, on the adapter
-   address, on that slot, with `BlockNumberMin` set to a block that is at least
-   one hundred twenty eight blocks behind the head.
+   address, on that slot, with `BlockNumberMin` set to the earliest source block
+   eligible under the market terms.
 3. When the adapter records the payout, any holder supplies the account proof and
    the storage proof of the adapter at a block at or above the minimum, and the
    market resolves on the value.
 
-A mirrored market carries two risks beyond relayer honesty: finality and contract
-change. The configuration should cover both.
+The following assumptions matter when evaluating a mirror:
 
-1. Finality depth. Polygon finality is probabilistic, and the payout slot is
-   written once. A settlement at twelve blocks could be reorganized away. Set
-   `BlockNumberMin` to a depth of at least one hundred twenty eight blocks, which
-   is the depth that exchanges use for Polygon.
-2. Challenge window. The storage path settles as soon as the proof verifies,
-   because the proof is cryptographic. A mirrored market that pays real money
-   should still delay the payout: open the market with a close time that is later
-   than the expected settlement, and have the resolver settle only after a
-   challenge window, so that a reorganized header can be replaced inside the
-   registry and a conflicting proof can be presented first.
+1. Source finality. A minimum proof height only excludes older blocks. Relayers
+   must verify finality independently before submitting the root.
+2. Settlement timing. Storage proofs do not enter the signed-report dispute
+   window. Once a valid proof settles a market, the result cannot be challenged
+   or superseded by a later proof.
 3. Adapter change. A proxy upgrade can move the payout table. A market binds to a
    slot, so an upgrade makes the bound slot meaningless rather than wrong. The
    market text should name the adapter implementation, and a deployment that
@@ -374,12 +372,7 @@ change. The configuration should cover both.
    reuse it.
 4. Monitoring. `SlotVerified`, `StorageMarketResolved`, and `HeaderSubmitted`
    carry the chain, block, contract, slot, and value, so a monitor can compare
-   every settlement with a second provider before the payout is claimable.
-
-The registry does not enforce any of those numbers. It exposes
-`BlockNumberMin` on every storage market and leaves the depth to the party that
-opens the market, because a depth that the registry cannot check would look like a
-guarantee and would be a policy.
+   every settlement with a second provider. Monitoring does not delay payout.
 
 ## 6. Realm API, events, and error codes
 

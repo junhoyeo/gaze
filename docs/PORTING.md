@@ -36,7 +36,8 @@ Solidity 0.8 reverts on overflow. Gno integers are 64 bit and wrap. Every amount
 in the port is therefore a `uint256.Uint` from
 `gno.land/p/onbloc/uint256/v0`, and the helpers in `p/gauge/math` perform
 checked addition, subtraction, and multiplication that panic where Solidity
-reverts.
+reverts. `MulDiv` and `MulDivUp` use a full 512-bit intermediate when needed:
+the rounded quotient must fit in a uint256, not the intermediate product.
 
 Two deliberate exceptions exist, both taken from the source.
 
@@ -129,11 +130,22 @@ calldata, so the same capability is expressed as a typed operation list in
 - An operation that would exceed the envelope aborts the transaction, which is
   the overflow guard of the Solidity implementation.
 
-The vault uses the same accumulator and reward debt accounting as the source:
-`accYesCollateralPerShare` and `accNoCollateralPerShare` grow with each fill, and
-a position settles against its stored debt. Vault shares are one to one with the
-deposited shares, and the invariant that vault inventory equals the sum of
-position shares is checked by `invariantOk`.
+Vault units represent a proportional claim on the inventory of the original
+deposit side. Rebalancing can leave that basket holding both YES and NO.
+`PreviewVaultWithdrawal` returns both quantities; a withdrawal transfers both.
+The original return value for the deposited leg excludes the opposite leg.
+A fill accrues collateral to the baskets supplying the sold shares. Positions
+settle their accrued collateral before their units change, including on a mint
+fallback. The last holder receives rounding remainders. A sold-out basket keeps
+its accrued proceeds when deposits reopen the side with fresh inventory.
+Mixed baskets price deposits at the router's clamped time-weighted price.
+Multicall redeems only the user's transferred winning shares via `ClaimAmount`,
+leaving the router's own vault inventory available to its providers.
+
+**Deployment:** the vault position layout and the metric observation index
+differ from the previous storage layout. A new deployment starts empty. An
+existing populated realm needs a separate migration before upgrading. A prior
+32-sample buffer alone cannot reconstruct older observations.
 
 Three routing paths exist, in the same order as the source.
 
@@ -246,10 +258,17 @@ The entry points follow the source:
   `FillOrdersThenSwap` fills the opposite book first and sends the remainder to
   the AMM, which is the `fillOrdersThenSwap` entry of the source.
 
-Pricing follows the source ratio. A buy order pays `mulDiv(shares, collateral,
-totalShares)` rounded down, a sell order charges `mulDivUp(shares, collateral,
-totalShares)` rounded up, and the last fill of an order takes the escrow that is
-left without rounding dust.
+A buy order pays `mulDiv(shares, collateral, totalShares)` rounded down, with
+the final fill paying the remaining escrow. For an ask, each fill pays the
+difference between the rounded-up cumulative price and what has already been
+paid. Partial fills cannot cost zero or leave an unpriced remainder.
+
+Combined routes match by exact price and then placement order, skipping orders
+that cannot be filled under the remaining budget. The limit bounds successful
+fills, not the scan or sort of the active book. Sales swap part of the remaining
+shares and merge pairs, so both venues contribute collateral to `minOut`.
+A buy produces shares. Unspendable buy dust after a book fill goes back to the
+payer, while unsellable share dust stays with the seller.
 
 The views are `GetOrder`, `IsOrderActive`, `GetMarketOrderCount`,
 `GetUserOrderCount`, `GetMarketOrderHashes`, `GetUserOrderHashes`,
@@ -310,8 +329,11 @@ the comparison operators, and changes the input.
   signature when signatures are required.
 - A report enters a dispute window that the market chooses. `Finalize` refuses
   before the window closes.
-- Finalization closes a closable market and then resolves it through the market
-  realm.
+- Only a positive report on a market that explicitly allows early close may
+  settle before the deadline. A negative report waits until close. Both paths
+  must also satisfy the dispute period. `Preview` uses the same readiness check.
+- Boolean reports normalize zero to 0 and any nonzero observation to 1, then
+  compare that value with the configured Boolean threshold.
 - `IsResolved` and `OutcomeOf` let other realms and clients query the result
   without reading the market realm.
 
@@ -320,7 +342,7 @@ The constructors of the source are present: `CreateNumericMarket`,
 `CreateNumericMarketSeedAndBuy`, and `CreateRatioMarketSeedAndBuy`. A condition
 can also be attached to a market that another realm created, through
 `RegisterConditionForExistingMarket` and `RegisterRatioConditionForExistingMarket`,
-which is how the source resolver serves markets it did not deploy.
+provided that the open market already names this realm as its resolver.
 
 The port adds a second settlement path that the source does not have. A market can
 bind to one storage slot of a foreign contract, and any caller can settle it by
@@ -341,18 +363,28 @@ observable.
 ## Metric markets
 
 `GasPM.sol` builds markets on `block.basefee` and exposes averages, extremes, and
-spreads over a window. Gno does not expose a base fee, so the factory keeps a
-ring buffer of 32 reporter fed observations and computes the same statistics.
+spreads over a window. Gno does not expose a base fee, so reporters supply at
+most one observation per block. The rolling views expose up to 32 samples.
+A shared index stores each observation and aggregates of aligned intervals of
+2, 4, 8, ... samples. Storage grows with observation count (fewer than two index
+records per sample), independent of the number of markets. A range query reads
+logarithmically many aggregates.
 Market kinds are `GTE`, `LTE`, `RangeMarket`, `SpreadMarket`, `AverageMarket`,
 `Peak`, `Trough`, `VolatilityMarket`, `StabilityMarket`, `SpotMarket`,
 `BreakoutMarket`, and `ComparisonMarket`. A comparison market measures its move
 from the value that was recorded when it opened.
 
-Every kind has a window variant, `CreateWindowPeakMarket` and its siblings, that
-counts only the observations recorded after the market opened. That is the
-difference between `createMarket` and `createWindowMarket` in the source factory,
-and it matters because a window market that opened after a swing must not settle
-on that swing.
+Plain markets use the latest requested number of samples, including earlier
+history. A window variant such as `CreateWindowPeakMarket` counts every sample
+recorded after the creation transaction. The 32-sample rolling cap does not
+truncate that interval. Both paths exclude observations at or after the scheduled
+close, even when settlement is delayed. Early settlement freezes the observations
+used by that market.
+
+Threshold, peak, trough, spread, volatility and breakout markets may close
+early on a positive hit. A negative result waits until close. Spot, comparison,
+range, average and stability conditions always wait until close. A market with
+no qualifying samples settles false at its deadline.
 
 The create and buy helpers of the source are present as well:
 `CreateMarketAndBuy`, `CreateRangeMarketAndBuy`, `CreateWindowMarketAndBuy`, and
@@ -400,7 +432,8 @@ emitted attributes without a decoder:
 | `Split`, `Merged` | `pamm` | `to`, `marketId`, `amount` |
 | `Credited`, `Deposited` | `pamm` | `from`, `amount` |
 | `Bought`, `Sold` | `pamm`, `router` | `marketId`, `buyer`, `shares`, `collateral`, `source` |
-| `VaultDeposited`, `VaultWithdrawn` | `router` | `marketId`, `user`, `isYes`, `shares`, `units` |
+| `VaultDeposit` | `router` | `marketId`, `user`, `isYes`, `shares` |
+| `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `yesOut`, `noOut` |
 | `VaultRebalanced` | `router` | `marketId`, `soldYes`, `soldNo`, `boughtYes`, `boughtNo` |
 | `LiquidityProvided` | `router` | `marketId`, `user`, `yesVault`, `noVault`, `ammLiquidity` |
 | `OrderPlaced`, `OrderFilled`, `OrderCancelled`, `ProceedsClaimed` | `pmrouter` | `orderHash`, `marketId`, `owner`, `shares`, `collateral` |
@@ -446,7 +479,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 316 test functions
+1. `gno test ./...` compiles every package and realm and runs 346 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

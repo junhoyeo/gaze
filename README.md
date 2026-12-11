@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 316 test functions across 17 packages, all passing |
+| Test suite | 346 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -89,7 +89,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 316 test functions
+1. `gno test ./...` compiles every package and realm and runs 346 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -165,7 +165,7 @@ of each realm follows the custody of the assets it accounts for.
 | `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskDepths` |
 | `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `GetOrderbook`, `FillOrdersThenSwap` |
 | `r/gauge/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
-| `r/gauge/gaspm` | Metric market factory of `GasPM.sol`: reporter fed ring buffer of 32 observations, statistics, market kinds, window variants, rewards, cooldown, and ownership | `Update`, `CreateMarket`, `CreateWindowMarket`, `AverageSince`, `InRange`, `SetObservationReward` |
+| `r/gauge/gaspm` | Metric market factory of `GasPM.sol`: 32-sample rolling views and indexed history, statistics, market kinds, window variants, rewards, cooldown, and ownership | `Update`, `CreateMarket`, `CreateWindowMarket`, `AverageSince`, `InRange`, `SetObservationReward` |
 | `r/gauge/stateoracle` | Cross chain header registry, verified slot cache, and TWAP records that settlement reads | `SubmitHeader`, `SubmitHeaderBundle`, `VerifyAndStoreSlot`, `VerifyAndComputeTwap`, `ReadSlot`, `TwapOf`, `HeaderOf` |
 
 ### 2.3 Packages under `p/gauge`
@@ -281,13 +281,16 @@ change to a consumer:
 3. A zero knowledge proof of a header and a batch of storage proofs, which removes
    the per slot cost of the trie walk.
 
-The registry does not enforce a finality depth, because a depth rule that the
-chain cannot check would look like a guarantee and would be a policy. Depth is
-enforced where it can be checked: a market records `BlockNumberMin` when it binds
-to a slot, and a settlement below that block is refused with the `TIMING` code. A
-client that mirrors a real market sets the minimum to the depth that the chain
-considers final, which is twelve blocks on Ethereum and one hundred twenty eight
-blocks on Polygon at the time of writing.
+A storage market's `BlockNumberMin` is an **absolute lower bound** on the proof
+block. For example, a minimum of 1,000 rejects block 999 and accepts both block
+1,000 and a newly produced block 1,200. It does not count confirmations, compare
+the block with a canonical tip, or verify consensus finality.
+
+Relayers must apply the source chain's finality policy **before** attesting each
+header, including both endpoints of a price average. The registry rejects a
+different root for the same chain and height. There is no header replacement
+procedure or proof challenge window. A market close time limits when settlement
+can occur; it does not make an already registered root reversible.
 
 ### 3.2 Merkle Patricia Trie proof verification
 
@@ -312,9 +315,9 @@ even leaf, and three for an odd leaf. An odd path stores its first nibble in the
 low half of the flag byte. The decoder rejects a flag above three and an even path
 with a non zero low half.
 
-**Hashing.** A child reference shorter than 32 bytes is the RLP encoding of the
-child and is walked in place, and a reference of 32 bytes is the Keccak-256 digest
-of the child encoding. The verifier checks the hash of every node that it reaches
+**Hashing.** An embedded child is a nested RLP list whose entire encoding is
+shorter than 32 bytes. A nonempty byte-string reference must be a 32-byte
+Keccak-256 digest. The verifier checks the hash of every node that it reaches
 through a hash reference, including a node shorter than 32 bytes that a parent
 referenced by hash, because the parent committed to that hash regardless of the
 size of the child.
@@ -424,28 +427,25 @@ into a market that depends on a Polygon header.
    its payout entry in the adapter, which is the mapping slot of the payout table
    at the position of the condition id.
 2. Open a storage market with `CreateStorageMarket` on chain 137, on the adapter
-   address, on that slot, with `BlockNumberMin` set to at least one hundred twenty
-   eight blocks behind the head.
+   address, on that slot, with `BlockNumberMin` set to the earliest source block
+   eligible under the market terms.
 3. When the adapter records the payout, any holder supplies the account proof and
    the storage proof of the adapter at a block at or above the minimum, and the
    market resolves on the value.
 
-A mirrored market carries four risks beyond relayer honesty, and the
-configuration covers all of them.
+The following assumptions matter when evaluating a mirror:
 
-1. Finality depth. A settlement at twelve blocks could be reorganized away, so the
-   minimum block is set to the depth that exchanges use for Polygon.
-2. Challenge window. The storage path settles as soon as the proof verifies, so a
-   market that pays real money opens with a close time later than the expected
-   settlement and settles only after a challenge window. A reorganized header can
-   be replaced inside the registry, and a conflicting proof can be presented before
-   the payout is claimable.
+1. Source finality. A minimum proof height only excludes older blocks. Relayers
+   must verify finality independently before submitting the root.
+2. Settlement timing. Storage proofs do not enter the signed-report dispute
+   window. Once a valid proof settles a market, the result cannot be challenged
+   or superseded by a later proof.
 3. Adapter change. A proxy upgrade can move the payout table, so the market text
    names the adapter implementation, and a deployment re-derives the binding after
    an upgrade rather than reusing it.
 4. Monitoring. `SlotVerified`, `StorageMarketResolved`, and `HeaderSubmitted` carry
    the chain, block, contract, slot, and value, so a monitor compares every
-   settlement with a second provider before the payout is claimable.
+   settlement with a second provider. Monitoring does not delay payout.
 
 ### 3.6 Recorded evidence
 
@@ -699,28 +699,28 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 316 test functions is:
+The distribution of the 346 test functions is:
 
 | Package | Test functions |
 | --- | --- |
-| `p/gauge/math` | 11 |
+| `p/gauge/math` | 13 |
 | `p/gauge/errors` | 2 |
 | `p/gauge/ledger` | 10 |
-| `p/gauge/amm` | 7 |
-| `p/gauge/feehook` | 12 |
-| `p/gauge/router` | 20 |
-| `p/gauge/mpt` | 17 |
+| `p/gauge/amm` | 8 |
+| `p/gauge/feehook` | 13 |
+| `p/gauge/router` | 22 |
+| `p/gauge/mpt` | 19 |
 | `r/gauge/shares` | 6 |
 | `r/gauge/amm` | 13 |
-| `r/gauge/pamm` | 30 |
+| `r/gauge/pamm` | 34 |
 | `r/gauge/pm` | 10 |
-| `r/gauge/router` | 54 |
+| `r/gauge/router` | 60 |
 | `r/gauge/orderbook` | 57 |
-| `r/gauge/pmrouter` | 9 |
+| `r/gauge/pmrouter` | 18 |
 | `r/gauge/resolver` | 23 |
-| `r/gauge/gaspm` | 21 |
+| `r/gauge/gaspm` | 24 |
 | `r/gauge/stateoracle` | 14 |
-| Total | 316 |
+| Total | 346 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier.
