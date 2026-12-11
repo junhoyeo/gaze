@@ -177,6 +177,9 @@ func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signa
 	if m.Finalized {
 		errors.Fail(errors.State, "market already settled")
 	}
+	if hasProofBinding(marketId) {
+		errors.Fail(errors.State, "market settles from a state proof")
+	}
 	relayer := callerAddr()
 	if requireSig {
 		if signature == "" {

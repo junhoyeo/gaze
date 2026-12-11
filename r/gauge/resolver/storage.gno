@@ -83,13 +83,6 @@ func CreateStorageMarket(cur realm, description string, chainId uint64, contract
 	return marketId, noId
 }
 
-// RegisterStorageCondition binds an existing market to a foreign storage slot.
-func RegisterStorageCondition(cur realm, marketId string, chainId uint64, contractAddr, storageSlot string,
-	blockNumberMin uint64, op Op, threshold, upper *uint256.Uint) {
-	GetMarket(marketId)
-	registerStorage(marketId, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper)
-}
-
 func registerStorage(marketId string, chainId uint64, contractAddr, storageSlot string,
 	blockNumberMin uint64, op Op, threshold, upper *uint256.Uint) {
 	if storageConditions.Has(marketId) {
@@ -117,6 +110,12 @@ func registerStorage(marketId string, chainId uint64, contractAddr, storageSlot 
 	}
 	storageConditions.Set(marketId, condition)
 	storageIndex = append(storageIndex, marketId)
+}
+
+// hasProofBinding reports whether a market settles from a state proof. Such a
+// market never takes a relayer report, because the proof is its only source.
+func hasProofBinding(marketId string) bool {
+	return storageConditions.Has(marketId) || twapConditions.Has(marketId) || payoutConditions.Has(marketId)
 }
 
 // StorageConditionOf returns the storage binding of a market.

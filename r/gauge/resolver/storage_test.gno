@@ -324,13 +324,16 @@ func TestStorageMarketGuards(cur realm, t *testing.T) {
 		CreateStorageMarket(cross(cur), uniqueLabel("zero block"), 137, snapshot.Account, snapshot.SlotKeys[0], 0,
 			GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
 	})
-	// The same market cannot carry two bindings.
+	// A proof bound market takes no relayer report, so a registered relayer cannot
+	// settle it against the proof.
 	bound, _ := CreateStorageMarket(cross(cur), uniqueLabel("bound"), 137, snapshot.Account, snapshot.SlotKeys[0],
 		snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
-	mustAbort(t, "double binding", func() {
-		RegisterStorageCondition(cross(cur), bound, 137, snapshot.Account, snapshot.SlotKeys[1],
-			snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero())
+	RegisterRelayer(cross(cur), bob(), "0000000000000000000000000000000000000000000000000000000000000000")
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbort(t, "report on a proof bound market", func() {
+		SubmitReport(cross(cur), bound, uint256.Zero(), uint256.Zero(), "")
 	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	// A reversed average window is refused.
 	mustAbort(t, "reversed window", func() {
 		CreateTwapMarket(cross(cur), uniqueLabel("reversed"), 1, proofs.EthereumPairA.Account,
