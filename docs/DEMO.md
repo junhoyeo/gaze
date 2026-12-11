@@ -16,8 +16,9 @@ gnodev node, where the markets persist and the realm views show them.
    `https://ethereum-rpc.publicnode.com` and
    `https://polygon-bor-rpc.publicnode.com`.
 4. No node listening at `NODE_RPC` (default `http://127.0.0.1:26657`). The script
-   starts its own gnodev node and stops it at the end, because the transactions
-   expect a fresh registry. `SKIP_NODE=1` skips the node part.
+   starts its own gnodev node on that address and stops it at the end, because the
+   transactions expect a fresh registry. `SKIP_NODE=1` skips the node part, and
+   then only `gno` is required.
 
 ```
 export GNOROOT=/path/to/gnolang/gno
@@ -25,7 +26,9 @@ tools/demo_state_oracle.sh
 ```
 
 The script takes two to three minutes. Most of that time is the wait between the
-two Ethereum blocks that the average needs.
+two Ethereum blocks that the average needs. When the pair does not trade between
+the sampled blocks, the fetch retries, so a run can take several minutes or fail
+after six attempts; a longer `GAP_SECONDS` makes an update more likely.
 
 ## What the script does
 
@@ -48,91 +51,101 @@ two Ethereum blocks that the average needs.
       and settles a storage market on the Polygon pool liquidity from its proof.
    2. `average_from_proofs.gno` settles a market on "average at or above 1400
       USDC" from the six proofs, which records the average in the state oracle.
+      The average covers the time between the last updates that the pair
+      recorded at or before the two blocks, not the time between the blocks.
    3. `average_from_record.gno` opens the opposite market, "average below 1400
       USDC", on the same range and settles it from the recorded average with no
       proof.
-7. Reads `Render("")` of `r/gauge/pamm`, `r/gauge/resolver`, and
-   `r/gauge/stateoracle` from the node, and asks the node to verify one live slot
-   through `r/gauge/stateoracle.VerifyHex`.
+7. Runs `tools/demo_check_node.py`, which reads `Render("")` of `r/gauge/pamm`,
+   `r/gauge/resolver`, and `r/gauge/stateoracle` from the node and asks the node
+   to verify one live slot through `r/gauge/stateoracle.VerifyHex`.
 
-The average market does not assume a side. The test and the second run script
-compute the expected outcome from the verified price, so a run in which WETH
-averages below 1400 USDC settles the market NO and still passes. The third run
-script checks that the two opposite markets settled on opposite sides.
+No market assumes a side. The test and the run scripts compute the expected
+outcome from the verified liquidity and the verified price, so a run in which WETH
+averages below 1400 USDC settles the market NO and still passes.
+
+The script exits non zero when a transaction fails, and
+`tools/demo_check_node.py` exits non zero unless the node holds three resolved
+markets, the two average markets settled on opposite sides, one recorded average,
+and a `VerifyHex` call that returns true. A query that the node answers with an
+error also fails the run.
 
 ## A recorded run
 
-The output below is from one run on 2026-12-11. Block numbers and values change
-with every run, which is the point. The state oracle view that the test prints is
-the same registry that the node prints, so it is shortened here.
+The output below is from one run on 2026-12-11 with `GAP_SECONDS=75`. Block
+numbers and values change with every run, which is the point. The first fetch
+attempts found no pair update between the sampled blocks, and the public node
+briefly reported one block as not found, so the tool retried as designed. The
+state oracle view that the test prints is the same registry that the node prints,
+so it is shortened here.
 
 ```
 == fetching live proofs
-block 98851221  ts 1796982340  root 0xcbe827b39d83a4280c9fab8e5e68d0d82d552630fe3afd6d7a6238ac5df3ab83
+block 98853696  ts 1796986053  root 0x89fa0b092c07ce8f5690f9401520dd4fd0c5c20c13c356c4085c75a28675a909
   account 0x45dDa9cb7c25131DF268515131f647d726f50608  accountProof nodes 9
-  slot 0x0000000000000000000000000000000000000000000000000000000000000004 = 0x1a544c0a1fabef  proof nodes 6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000004 = 0x1a5cc9e38e61d6  proof nodes 6
   slot 0x0000000000000000000000000000000000000000000000000000000000000006 = 0x0  proof nodes 5
-block 26606159  ts 1796982335  root 0xe54ecef9013f2dbc3e02f34205dcf12335efde2d41633a695e22d82ed4c08002
+the two blocks carry the same sample, waiting for an update
+retry (eth_getProof: {'code': -32001, 'message': 'block not found: 0x195fb90'})
+the two blocks carry the same sample, waiting for an update
+block 26606467  ts 1796986043  root 0x7b0c761e6da0cb5e850ca07e81689bd554a176764469339a837366f6ee032882
   account 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc  accountProof nodes 8
-  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1bc57f000000000124bdabb92982d3a75e000000000000000007154cf38258  proof nodes 6
-  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x211c9ec5aa7a4a60c3f67c2dabad5344c0df617234c  proof nodes 5
-  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78eba16aa4b0fb8121eb8b9a5602  proof nodes 5
-block 26606163  ts 1796982383  root 0x6bf9d4fa82fd440e1e499549745137c398ad6d43035106c852279970de0ae6ca
+  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1bd2cf000000000123509f57a563b7b55c0000000000000000071e3410420d  proof nodes 6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x211cc0e83893401d92d4b185269f00282f1fb946bc4  proof nodes 5
+  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78ebf47c96ae2ad9d7e0ac33dfbe  proof nodes 5
+block 26606486  ts 1796986271  root 0x93389071de9490f6e7e99c9f55b447ec2080ac88eaf2103ae20e043fc9513679
   account 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc  accountProof nodes 8
-  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1bc657000000000124a925d615def9627000000000000000000715cc7e1e72  proof nodes 6
-  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x211ca0f39991a3393cd110c62fbd3f709180431e85c  proof nodes 5
-  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78eba6a49baff1b1afb55fa4ca26  proof nodes 5
+  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1bd59f000000000123476479a17e5a225c0000000000000000071e6dfa8fc2  proof nodes 6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x211cc819eb38a59428e94454fb95013c8cc75630e44  proof nodes 5
+  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78ec0614424c676456f46d32a10e  proof nodes 5
 
 == assembling the live package under live/ and the node transactions
 
 == running the settlement path against the live proofs
 === RUN   TestLiveStateOracle
-headers: chain 137 block 98851221 root 0xcbe827b39d83a4280c9fab8e5e68d0d82d552630fe3afd6d7a6238ac5df3ab83
-headers: chain 1 blocks 26606159 to 26606163
-slot 0x0000000000000000000000000000000000000000000000000000000000000004 of 0x45dDa9cb7c25131DF268515131f647d726f50608 at Polygon block 98851221 = 7411034958572527
+headers: chain 137 block 98853696 root 0x89fa0b092c07ce8f5690f9401520dd4fd0c5c20c13c356c4085c75a28675a909
+headers: chain 1 blocks 26606467 to 26606486
+slot 0x0000000000000000000000000000000000000000000000000000000000000004 of 0x45dDa9cb7c25131DF268515131f647d726f50608 at Polygon block 98853696 = 7420371570418134
 slot 0x0000000000000000000000000000000000000000000000000000000000000006 of 0x45dDa9cb7c25131DF268515131f647d726f50608 is empty, verified value 0
-TWAP of 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc slot 0x000000000000000000000000000000000000000000000000000000000000000a over 216 seconds: Q112 7488426973112845795039900
-TWAP price: 1442218574387510001470 (scaled by 1e18)
+TWAP of 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc slot 0x000000000000000000000000000000000000000000000000000000000000000a over 720 seconds: Q112 7561949179640622834754697
+TWAP price: 1456378436300436851760 (scaled by 1e18)
 storage market cca0250823392fa61ae8526ed2d29f999cc0fc311edac155c69ebccdc8d43ed7 resolved=true outcome=true
 average market 25951e33a2aece01bb8759920ed2a8b5030e8e5a66d113bb291fac4a965f1e6c resolved=true outcome=true
 state oracle view: (the same registry that the node prints below)
---- PASS: TestLiveStateOracle (0.33s)
-ok      ./live 	1.30s
+--- PASS: TestLiveStateOracle (0.32s)
+ok      ./live 	1.28s
 
 == settling the same markets in a gnodev node at http://127.0.0.1:26657
    headers_and_storage
       headers: 3
-      storage market 8146e452d05320f018f6099edefd19483f6a799111132c7cc11229926a49268d value 7411034958572527 outcome true
-      OK!
-      GAS USED:   234564162
+      storage market 0324aaa71c470e565417ebad18e8b52afe966254beb9272087c0563378afb7c0 value 7420371570418134 outcome true
+      GAS USED:   234843945
    average_from_proofs
-      average market 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb price 1442218574387510001470 outcome true
-      OK!
-      GAS USED:   516411077
+      average market 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda price 1456378436300436851760 outcome true
+      GAS USED:   517525451
    average_from_record
-      average market 3fa44a6fa81338e21972c2ce5535199fbcbc6262e75b6fe17d5f84aec36dc4dc settled from the record, outcome false
-      OK!
-      GAS USED:   44385663
+      average market fb29ea62a1e622c19908f8394ed9527dee1ff288cef93144a1f6133d535546e2 settled from the record, outcome false
+      GAS USED:   44615061
 
-== reading the realm views from the node
+== reading the settled state from the node
    # Gauge collateralized markets
 
    markets: 3
 
-   - Polygon pool liquidity above one at block 98851221
-     id: 8146e452d05320f018f6099edefd19483f6a799111132c7cc11229926a49268d
+   - Polygon pool liquidity above one at block 98853696
+     id: 0324aaa71c470e565417ebad18e8b52afe966254beb9272087c0563378afb7c0
      status: resolved true
      locked: 0 ugnot
      yes supply: 0
      no supply: 0
-   - USDC/WETH average at or above 1400 USDC over blocks 26606159 to 26606163
-     id: 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb
+   - USDC/WETH average at or above 1400 USDC between the pair updates recorded at blocks 26606467 and 26606486
+     id: 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda
      status: resolved true
      locked: 0 ugnot
      yes supply: 0
      no supply: 0
-   - USDC/WETH average below 1400 USDC, same range as 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb
-     id: 3fa44a6fa81338e21972c2ce5535199fbcbc6262e75b6fe17d5f84aec36dc4dc
+   - USDC/WETH average below 1400 USDC, same range as 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda
+     id: fb29ea62a1e622c19908f8394ed9527dee1ff288cef93144a1f6133d535546e2
      status: resolved false
      locked: 0 ugnot
      yes supply: 0
@@ -144,21 +157,21 @@ ok      ./live 	1.30s
    relayers: 0
    signatures required: false
 
-   ## 8146e452d05320f018f6099edefd19483f6a799111132c7cc11229926a49268d
+   ## 0324aaa71c470e565417ebad18e8b52afe966254beb9272087c0563378afb7c0
    - kind: 0
    - threshold: 1
    - reported: false
    - finalized: true
    - outcome: true
 
-   ## 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb
+   ## 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda
    - kind: 0
    - threshold: 1400000000000000000000
    - reported: false
    - finalized: true
    - outcome: true
 
-   ## 3fa44a6fa81338e21972c2ce5535199fbcbc6262e75b6fe17d5f84aec36dc4dc
+   ## fb29ea62a1e622c19908f8394ed9527dee1ff288cef93144a1f6133d535546e2
    - kind: 0
    - threshold: 1400000000000000000000
    - reported: false
@@ -167,34 +180,34 @@ ok      ./live 	1.30s
 
    ## Storage markets
 
-   ### 8146e452d05320f018f6099edefd19483f6a799111132c7cc11229926a49268d
+   ### 0324aaa71c470e565417ebad18e8b52afe966254beb9272087c0563378afb7c0
    - chain: 137
    - contract: 0x45dDa9cb7c25131DF268515131f647d726f50608
    - slot: 0x0000000000000000000000000000000000000000000000000000000000000004
-   - block at least: 98851221
+   - block at least: 98853696
    - threshold: 1
-   - value: 7411034958572527
-   - settled at block: 98851221
+   - value: 7420371570418134
+   - settled at block: 98853696
 
    ## Average markets
 
-   ### 04f295ba6c7579c002634c61ce620541fe81b4301b417faf1b4c59488785a4fb
+   ### 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda
    - chain: 1
    - contract: 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc
-   - blocks: 26606159 to 26606163
+   - blocks: 26606467 to 26606486
    - threshold: 1400000000000000000000
-   - average: 7488426973112845795039900
-   - price: 1442218574387510001470
-   - seconds: 216
+   - average: 7561949179640622834754697
+   - price: 1456378436300436851760
+   - seconds: 720
 
-   ### 3fa44a6fa81338e21972c2ce5535199fbcbc6262e75b6fe17d5f84aec36dc4dc
+   ### fb29ea62a1e622c19908f8394ed9527dee1ff288cef93144a1f6133d535546e2
    - chain: 1
    - contract: 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc
-   - blocks: 26606159 to 26606163
+   - blocks: 26606467 to 26606486
    - threshold: 1400000000000000000000
-   - average: 7488426973112845795039900
-   - price: 1442218574387510001470
-   - seconds: 216
+   - average: 7561949179640622834754697
+   - price: 1456378436300436851760
+   - seconds: 720
 
    ## Payout markets
 
@@ -211,55 +224,54 @@ ok      ./live 	1.30s
    ## Headers
 
    ### chain 137
-   - latest block: 98851221
-   - block time: 1796982340
-   - state root: 0xcbe827b39d83a4280c9fab8e5e68d0d82d552630fe3afd6d7a6238ac5df3ab83
+   - latest block: 98853696
+   - block time: 1796986053
+   - state root: 0x89fa0b092c07ce8f5690f9401520dd4fd0c5c20c13c356c4085c75a28675a909
    - attestations: 1
 
    ### chain 1
-   - latest block: 26606163
-   - block time: 1796982383
-   - state root: 0x6bf9d4fa82fd440e1e499549745137c398ad6d43035106c852279970de0ae6ca
+   - latest block: 26606486
+   - block time: 1796986271
+   - state root: 0x93389071de9490f6e7e99c9f55b447ec2080ac88eaf2103ae20e043fc9513679
    - attestations: 1
 
    ## Verified slots
 
    ### 0x45dda9cb7c25131df268515131f647d726f50608 slot 0x0000000000000000000000000000000000000000000000000000000000000004
    - chain: 137
-   - block: 98851221
-   - value: 7411034958572527
+   - block: 98853696
+   - value: 7420371570418134
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x000000000000000000000000000000000000000000000000000000000000000a
    - chain: 1
-   - block: 26606159
-   - value: 2452557726639503538866175946151426
+   - block: 26606467
+   - value: 2452583435589818404254591237742526
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x0000000000000000000000000000000000000000000000000000000000000008
    - chain: 1
-   - block: 26606159
-   - value: 48446542737102064402069851750375759504412012369862798781556254068061385228888
+   - block: 26606467
+   - value: 48446634616600306051450135394755445706647546327384054857038145737609280766477
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x000000000000000000000000000000000000000000000000000000000000000a
    - chain: 1
-   - block: 26606163
-   - value: 2452559344139729731240867674769958
+   - block: 26606486
+   - value: 2452588880193227745503032261124366
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x0000000000000000000000000000000000000000000000000000000000000008
    - chain: 1
-   - block: 26606163
-   - value: 48446548560450544506608039719886538508707638761638460949733553359950727487090
+   - block: 26606486
+   - value: 48446654027761906399910784101671958151275315570651139850080185869709285691330
 
    ## Averages
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x000000000000000000000000000000000000000000000000000000000000000a
    - timestamp slot: 0x0000000000000000000000000000000000000000000000000000000000000008
-   - blocks: 26606159 to 26606163
-   - seconds: 216
-   - average: 7488426973112845795039900
+   - blocks: 26606467 to 26606486
+   - seconds: 720
+   - average: 7561949179640622834754697
 
-== verifying one live slot through the node
-   VerifyHex -> ("7411034958572527" string)
-(true bool)
+   VerifyHex -> ("7420371570418134" string) (true bool)
+   node state checked: 3 resolved markets, opposite average outcomes, 1 recorded average
 ```
 
 ## Reading the numbers
@@ -270,17 +282,20 @@ submitted, and once in the node against the same header. Slot 6 is empty and the
 test proves that as well, which exercises the exclusion path.
 
 The Ethereum pair stores the cumulative price of token1 in slot 10 and the packed
-reserves with the timestamp of the last update in slot 8. The two blocks are 216
-seconds apart by the clock of the pair, and the difference of the counters divided
-by those seconds gives an average of 1442.218574387510001470 USDC per WETH. The
-storage market asks whether the liquidity is at least one unit, which it is. The
-first average market asks whether the price is at or above 1400 USDC, which it is,
-and the second asks whether it is below 1400 USDC, which it is not.
+reserves with the timestamp of the last update in slot 8. The average covers the
+seconds between the last updates that the pair recorded at or before the two
+blocks, which were 720 seconds apart, while the two block headers were 228
+seconds apart. The difference of the counters divided by those 720 seconds gives
+an average of 1456.378436300436851760 USDC per WETH. The storage market asks
+whether the liquidity is at least one unit, which it is. The first average market
+asks whether the price is at or above 1400 USDC, which it is, and the second asks
+whether it is below 1400 USDC, which it is not.
 
-The node lists three markets in `r/gauge/pamm`, all resolved. The transaction
-that settled the first average market from six proofs used 516 million gas. The
-transaction that opened the second average market and settled it from the record
-used 44 million gas.
+The node lists three markets in `r/gauge/pamm`, all resolved, and
+`tools/demo_check_node.py` checks that state before the script exits 0. The
+transaction that settled the first average market from six proofs used 517
+million gas. The transaction that opened the second average market and settled it
+from the record used 45 million gas.
 
 ## Refreshing the checked in fixtures
 

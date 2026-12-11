@@ -314,9 +314,16 @@ window, which is the seconds of one block divided by W, and it pays the swap fee
 on the full size of the move. An attacker that wants to shift the average by one
 percent over a thirty minute window must therefore hold the distorted price for
 about eighteen seconds of accumulated weight and pay the fee and the slippage of
-the trades that produce it. The cost grows with the window, which is why a market
-that settles on an average states a window of at least thirty minutes and why the
-realm records the window in seconds next to the average.
+the trades that produce it. The cost grows with the window, so a market that
+settles on an average should choose blocks at least thirty minutes apart. The
+realm does not enforce a minimum window. It records the window in seconds next to
+the average, and a client should check it before trading.
+
+The window is measured by the pair's own clock, from the last update that the pair
+recorded at or before block A to the last update at or before block B. When the
+pair trades rarely, that interval can differ from the time between the two blocks.
+In the recorded demo run the two blocks were 228 seconds apart and the average
+covered 720 seconds.
 
 Both observations inherit the trust boundary in section 2. Neither the length
 of the averaging window nor the separation between endpoints establishes
@@ -399,10 +406,16 @@ zero. The market resolves YES when the YES share of the payout, scaled by 1e18, 
 at or above the threshold. A threshold of 1e18 asks for a clean YES and settles a
 50-50 split as NO, and a threshold of 5e17 counts the split as YES.
 
+A payout market is therefore a binary market on the payout ratio. It does not copy
+the Polymarket position: on a 50-50 split the Polymarket YES and NO tokens each
+redeem for half, while the Gauge market pays one side in full.
+`TestPayoutOutcomeAtTheSplit` checks the boundaries: a `[1, 1]` payout resolves YES
+at 5e17, NO at 5e17 + 1, and NO at 1e18.
+
 The procedure is:
 
-1. Read the condition id and the `resolvedBy` address of the market from the
-   Polymarket API, and check that the market is a version 1 market (see 5.4).
+1. Read the market from the Polymarket Gamma API. Check that its `version` field
+   is `v1` (see 5.4), and take its `conditionId` and `resolvedBy` address.
 2. Open the market with `CreatePayoutMarket` on chain 137, on ConditionalTokens, on
    the condition id, with `BlockNumberMin` set to the earliest source block that
    the market terms accept.
@@ -420,16 +433,22 @@ resolved NO condition, and a condition that was still open.
    must verify finality independently before submitting the root.
 2. Settlement timing. Storage proofs do not enter the signed-report dispute
    window. Once a valid proof settles a market, the result cannot be challenged
-   or superseded by a later proof.
-3. Oracle replacement. Polymarket replaces an adapter with a new deployment
+   or superseded by a later proof. The close time of the mirror ends trading
+   only. The source may report well after it, so the mirror stays open for
+   settlement, and the expiry path that settles a report market NO refuses it.
+3. No outcome. A condition that is never reported leaves the mirror unsettled.
+   The market realm has no cancellation or refund path today, so a holder can
+   only merge a YES and NO pair back into collateral.
+4. Oracle replacement. Polymarket replaces an adapter with a new deployment
    instead of upgrading it. A new adapter changes the condition id of the markets
    that it creates, so the condition id must come from the market itself and not
    from an adapter address.
-4. Protocol version. Markets created on Polymarket Protocol V2 since 2026-11-23
+5. Protocol version. Markets created on Polymarket Protocol V2 since 2026-11-23
    resolve through a separate oracle contract and do not write to
-   ConditionalTokens. A payout market on such a condition never settles from a
-   proof. Gauge has no binding for V2 markets yet.
-5. Monitoring. `SlotVerified`, `PayoutMarketResolved`, and `HeaderSubmitted`
+   ConditionalTokens. The Gamma API marks them with `version: "v2"`. A payout
+   market on such a condition never settles from a proof. Gauge has no binding for
+   V2 markets yet.
+6. Monitoring. `SlotVerified`, `PayoutMarketResolved`, and `HeaderSubmitted`
    carry the chain, block, contract, slots, and values, so a monitor can compare
    every settlement with a second provider. Monitoring does not delay payout.
 
@@ -490,14 +509,28 @@ to stay at or below it, which expresses a range. A market with a proof binding
 refuses `SubmitReport`, so a relayer report cannot settle it against the proof.
 
 The average record is keyed by the chain, the contract, the cumulative slot, the
-timestamp slot, and both blocks. The first market on a range pays for the six
-proofs. Every later market on that range settles with
-`ResolveTwapFromVerifiedAverage`, which reads the record and no proof. In
-`gno test`, settling the second market costs about 9.2 million gas with the
-record and about 9.3 million gas through the proof entry, against about 417
-million gas for the first market, which verifies the six proofs. The
-second call through the proof entry is cheap because the slot cache already holds
-the four values, but the caller still has to send the six proofs.
+timestamp slot, and both blocks. Every slot in the slot cache and in the average
+record is keyed by its 32 byte word, the same word the proof walk reads, so `0xa`
+and its zero padded form name one slot.
+
+The first market on a range pays for the six proofs. Every later market on that
+range should settle with `ResolveTwapFromVerifiedAverage`, which reads the record
+and no proof. The proof entry `ResolveTwapFromStateOracle` verifies all six proofs
+on every call, even when the average is already recorded. Measured in `gno test`
+with the captured Ethereum pair:
+
+| Settlement | Gas |
+| --- | ---: |
+| First market on a range, from six proofs | 415,087,819 |
+| Second market on the range, from six proofs again | 410,676,220 |
+| Third market on the range, from the recorded average | 9,241,565 |
+
+A proof bound market of any kind refuses `ResolveExpiredFalse`. Its close time
+ends trading, and the market then waits for a proof, because the expiry rule of
+the report path, which settles an unreported market NO, would let any caller
+settle a mirror before the source chain reports. The market realm has no
+cancellation or refund path today, so a market whose source never reports stays
+unsettled, and a holder can only merge a YES and NO pair back into collateral.
 
 ### 6.3 Events
 
@@ -522,7 +555,7 @@ Every abort starts with `gauge: <CODE>` and a client reads the code with
 | --- | --- |
 | `VALIDATION` | a malformed root, signature, key, slot, threshold, or window |
 | `UNAUTHORIZED` | a caller that is not the owner or not a registered relayer |
-| `STATE` | a header with a different root, a settlement of a settled market, a quorum that is not met, an average with no update, a payout that is not reported, a report on a proof bound market |
+| `STATE` | a header with a different root, a settlement of a settled market, a quorum that is not met, an average with no update, a payout that is not reported, a report or an expiry on a proof bound market |
 | `TIMING` | a block below the minimum of a condition, a market that is not closed |
 | `NOT_FOUND` | an unknown header, slot, average, market, or binding |
 | `PROOF` | a header signature or a Merkle proof that does not verify |

@@ -500,9 +500,16 @@ divided by W, and it pays the swap fee on the full size of the move. An attacker
 that wants to shift the average by one percent over a thirty minute window must
 hold the distorted price for about eighteen seconds of accumulated weight and pay
 the fee and the slippage of the trades that produce it. The cost grows with the
-window, which is why a market that settles on an average states a window of at
-least thirty minutes and why the realm records the window in seconds next to the
-average.
+window, so a market that settles on an average should choose blocks at least
+thirty minutes apart. The realm does not enforce a minimum window. It records the
+window in seconds next to the average, and a client should check it before
+trading.
+
+The window is measured by the pair's own clock: it runs from the last update that
+the pair recorded at or before block A to the last update at or before block B.
+When the pair trades rarely, that interval can differ from the time between the
+two blocks. In the recorded demo run the blocks were 228 seconds apart and the
+average covered 720 seconds.
 
 ### 3.4 Settlement in the resolver
 
@@ -512,7 +519,6 @@ market from a verified value.
 | Function | Effect |
 | --- | --- |
 | `CreateStorageMarket(cur, description, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one storage slot, with the lowest accepted block and the comparison |
-| `RegisterStorageCondition(cur, marketId, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper)` | Binds an existing market to a slot |
 | `ResolveFromStateOracle(cur, marketId, blockNumber, accountProof, storageProof)` | Verifies the slot against a registered header and settles the market |
 | `ResolveFromVerifiedSlot(cur, marketId, blockNumber)` | Settles from the slot cache, so the second and later markets on one slot need no proof |
 | `CreateTwapMarket(cur, description, chainId, contractAddr, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one average over two blocks |
@@ -527,31 +533,54 @@ to stay at or below it, which expresses a range. The market stores the block and
 the value that the proof established, so a second settlement cannot use a
 different block or a different value. The proof path needs no report and no
 dispute window, because the value is a cryptographic fact about the root. A market
-with a proof binding refuses `SubmitReport`, so a relayer report cannot settle it
-against the proof. The report path keeps its dispute window for the condition
+with a proof binding refuses `SubmitReport` and `ResolveExpiredFalse`, so neither a
+relayer report nor the close time can settle it against the proof. After its close
+it waits for a proof. The report path keeps its dispute window for the condition
 types that have no slot to prove.
 
-The average record is keyed by the contract, the two slots, and the two blocks.
-In `gno test`, the first market on a range used about 417 million gas to verify
-six proofs, and a second market on the range settled from the record with about
-9.2 million gas.
+The average record is keyed by the chain, the contract, the two slots, and the two
+blocks. Every slot is keyed by its 32 byte word, so `0xa` and its zero padded form
+name the same slot. Only `ResolveTwapFromVerifiedAverage` skips the proofs. The
+proof entry `ResolveTwapFromStateOracle` verifies all six proofs on every call,
+even when the average is already recorded. Measured in `gno test` with the
+captured Ethereum pair:
+
+| Settlement | Gas |
+| --- | ---: |
+| First market on a range, from six proofs | 415,087,819 |
+| Second market on the range, from six proofs again | 410,676,220 |
+| Third market on the range, from the recorded average | 9,241,565 |
 
 ### 3.5 Mirroring a Polymarket market
 
-Polymarket settles on Polygon through a conditional token framework and a UMA
-adapter. A Gauge market mirrors such a market by reading the payout that the
-`UmaCtfAdapter` recorded, which turns a market that depends on a Polygon relayer
-into a market that depends on a Polygon header.
+Polymarket settles a binary market on Polygon when its oracle, the UMA adapter or
+the `NegRiskAdapter`, calls `reportPayouts` on the ConditionalTokens contract at
+`0x4D97DCd97eC945f40cF65F87097ACe5EA0476045`. The adapter keeps only its own
+question records and does not store the answer. ConditionalTokens stores it in
+`payoutNumerators` (slot 3) and `payoutDenominator` (slot 4), keyed by the
+condition id, so a mirror binds to ConditionalTokens.
 
-1. Read the condition id of the Polymarket market, and compute the storage slot of
-   its payout entry in the adapter, which is the mapping slot of the payout table
-   at the position of the condition id.
-2. Open a storage market with `CreateStorageMarket` on chain 137, on the adapter
-   address, on that slot, with `BlockNumberMin` set to the earliest source block
-   eligible under the market terms.
-3. When the adapter records the payout, any holder supplies the account proof and
-   the storage proof of the adapter at a block at or above the minimum, and the
-   market resolves on the value.
+One slot cannot carry the answer, because an open condition reads zero in every
+slot and a one slot market would settle it as NO. A payout market proves the YES
+numerator and the denominator at the same block and refuses to settle while the
+denominator is zero.
+
+1. Read the market from the Polymarket Gamma API and check its `version` field.
+   Only a `v1` market resolves through ConditionalTokens. Markets created on
+   Polymarket Protocol V2 since 2026-11-23 resolve through a separate oracle, and a
+   payout market on such a condition never settles.
+2. Take the `conditionId` of the market. Open the mirror with
+   `CreatePayoutMarket` on chain 137, on ConditionalTokens, on that condition id,
+   with `BlockNumberMin` set to the earliest source block that the market terms
+   accept. `PayoutSlots` derives the two slots.
+3. After the oracle reports, any holder supplies the account proof and the proofs
+   of the two slots at a registered block at or above the minimum, and calls
+   `ResolvePayoutFromStateOracle`. The market resolves YES when the YES share of
+   the payout, scaled by 1e18, is at or above the threshold.
+
+A payout market is a binary market on the payout ratio. A 50-50 resolution writes
+`[1, 1]`, which resolves YES at a threshold of 5e17 and NO above it, while a
+Polymarket position on the same split pays half to each side.
 
 The following assumptions matter when evaluating a mirror:
 
@@ -559,13 +588,22 @@ The following assumptions matter when evaluating a mirror:
    must verify finality independently before submitting the root.
 2. Settlement timing. Storage proofs do not enter the signed-report dispute
    window. Once a valid proof settles a market, the result cannot be challenged
-   or superseded by a later proof.
-3. Adapter change. A proxy upgrade can move the payout table, so the market text
-   names the adapter implementation, and a deployment re-derives the binding after
-   an upgrade rather than reusing it.
-4. Monitoring. `SlotVerified`, `StorageMarketResolved`, and `HeaderSubmitted` carry
-   the chain, block, contract, slot, and value, so a monitor compares every
+   or superseded by a later proof. The close time of the market ends trading, and
+   the market then stays open for settlement until a proof arrives; the expiry
+   path that settles a report market NO does not apply to it.
+3. No outcome. When the source never reports, the market never settles. The
+   market realm has no cancellation or refund path today, so a holder can only
+   merge a YES and NO pair back into collateral.
+4. Oracle replacement. ConditionalTokens is not a proxy, and it writes a payout
+   once. Polymarket replaces an adapter with a new deployment, which changes the
+   condition id of new markets, so the condition id must come from the market.
+5. Monitoring. `SlotVerified`, `PayoutMarketResolved`, and `HeaderSubmitted` carry
+   the chain, block, contract, slots, and values, so a monitor compares every
    settlement with a second provider. Monitoring does not delay payout.
+
+Section 5 of [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md) gives the slot
+derivation and the sources. `proofs.PolygonCTF` replays a resolved YES condition,
+a resolved NO condition, and an open condition from one Polygon block.
 
 ### 3.6 Recorded evidence
 
@@ -583,9 +621,10 @@ realm runs.
 | `PolygonCTF` | Polygon (137) | 98850642 | Polymarket ConditionalTokens: the YES numerator and the denominator of a resolved YES condition, a resolved NO condition, and an open condition |
 
 One recorded run of the live demo on 2026-12-11 produced the following numbers.
-The pair timestamps moved 216 seconds between block 26606159 and block 26606163,
-the average was `7488426973112845795039900` in Q112.112, and the decoded price was
-`1442218574387510001470` scaled by 1e18, which is 1442.218574387510001470 USDC per
+The pair recorded updates 720 seconds apart at or before block 26606467 and block
+26606486, whose headers were 228 seconds apart. The average was
+`7561949179640622834754697` in Q112.112, and the decoded price was
+`1456378436300436851760` scaled by 1e18, which is 1456.378436300436851760 USDC per
 WETH. The storage market asked whether the Polygon liquidity was at least one
 unit, and resolved YES. The average market asked whether the price was at or
 above 1400 USDC, and resolved YES. In the node, a second average market on the
@@ -717,44 +756,47 @@ performs six steps.
 4. Runs `gno test ./live -v` on a throwaway package under `live/`, which is
    ignored by git. The test registers the relayer, submits three headers, verifies
    two storage slots and the average, and settles a storage market and an average
-   market. The expected outcome of the average market comes from the verified
-   price, so the test passes whether WETH averages above or below 1400 USDC.
+   market. The expected outcomes come from the verified liquidity and price, so
+   the test passes whether WETH averages above or below 1400 USDC.
 5. Starts gnodev and sends three `gnokey maketx run` transactions built from
    `tools/demo_node`: the headers and a storage market settled from its proof, an
    average market settled from six proofs, and the opposite average market on the
    same range settled from the recorded average with no proof.
-6. Reads the market, resolver, and state oracle views back from the node, and
-   asks the node to verify one live slot through `r/gauge/stateoracle.VerifyHex`.
+6. Reads the market, resolver, and state oracle views back from the node, asks
+   the node to verify one live slot through `r/gauge/stateoracle.VerifyHex`, and
+   exits non zero unless the node holds three resolved markets, two average
+   markets with opposite outcomes, one recorded average, and a verified slot.
 
 A condensed excerpt of the recorded run follows.
 
 ```
 == running the settlement path against the live proofs
-slot 0x0000...0004 of 0x45dD...0608 at Polygon block 98851221 = 7411034958572527
+slot 0x0000...0004 of 0x45dD...0608 at Polygon block 98853696 = 7420371570418134
 slot 0x0000...0006 of 0x45dD...0608 is empty, verified value 0
-TWAP of 0xB4e1...c9dc slot 0x0000...000a over 216 seconds: Q112 7488426973112845795039900
-TWAP price: 1442218574387510001470 (scaled by 1e18)
+TWAP of 0xB4e1...c9dc slot 0x0000...000a over 720 seconds: Q112 7561949179640622834754697
+TWAP price: 1456378436300436851760 (scaled by 1e18)
 storage market cca02508...d43ed7 resolved=true outcome=true
 average market 25951e33...5f1e6c resolved=true outcome=true
---- PASS: TestLiveStateOracle (0.33s)
+--- PASS: TestLiveStateOracle
 
 == settling the same markets in a gnodev node at http://127.0.0.1:26657
    headers_and_storage
-      storage market 8146e452...49268d value 7411034958572527 outcome true
+      storage market 0324aaa7...78afb7c0 value 7420371570418134 outcome true
    average_from_proofs
-      average market 04f295ba...85a4fb price 1442218574387510001470 outcome true
+      average market 35dc3e14...c55eadda price 1456378436300436851760 outcome true
    average_from_record
-      average market 3fa44a6f...36dc4dc settled from the record, outcome false
+      average market fb29ea62...d535546e2 settled from the record, outcome false
 
-== reading the realm views from the node
-   # Gauge collateralized markets
+== reading the settled state from the node
    markets: 3
-   - Polygon pool liquidity above one at block 98851221
+   - Polygon pool liquidity above one at block 98853696
      status: resolved true
-   - USDC/WETH average at or above 1400 USDC over blocks 26606159 to 26606163
+   - USDC/WETH average at or above 1400 USDC between the pair updates recorded at blocks 26606467 and 26606486
      status: resolved true
-   - USDC/WETH average below 1400 USDC, same range as 04f295ba...85a4fb
+   - USDC/WETH average below 1400 USDC, same range as 35dc3e14...c55eadda
      status: resolved false
+   VerifyHex -> ("7420371570418134" string) (true bool)
+   node state checked: 3 resolved markets, opposite average outcomes, 1 recorded average
 ```
 
 The Polygon slot 4 of a Uniswap V3 pool is the active liquidity, and the run proves
@@ -762,10 +804,10 @@ it twice: once inside the test and once inside the node, against the same header
 Slot 6 is empty, and the test proves that as well, which exercises the exclusion
 path.
 
-The script accepts environment overrides. `SKIP_NODE=1` stops after the test,
-`GAP_SECONDS` sets the wait between the two Ethereum blocks, `ETH_RPC` and
-`POL_RPC` point at other nodes, and `NODE_RPC` sets the address that the started
-node is checked at.
+The script accepts environment overrides. `SKIP_NODE=1` stops after the test and
+then needs only `gno`, `GAP_SECONDS` sets the wait between the two Ethereum
+blocks, `ETH_RPC` and `POL_RPC` point at other nodes, and `NODE_RPC` sets the
+address that the started node listens on.
 
 ### 4.6 Refresh the checked in fixtures
 
