@@ -32,7 +32,6 @@ import (
 	"time"
 
 	"gno.land/p/gauge/math"
-	rmath "gno.land/p/gauge/router"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
@@ -904,30 +903,29 @@ func sellSharesForCollateral(cur realm, marketId string, sellYes bool, amount *u
 	inId := tokenId(marketId, sellYes)
 	outId := tokenId(marketId, !sellYes)
 	zeroForOne := inId < outId
-	rIn, rOut := amm.Reserves(poolId)
-	if !zeroForOne {
-		rIn, rOut = rOut, rIn
-	}
+	r0, r1 := amm.Reserves(poolId)
 	now := nowUnix()
-	fee := amm.CurrentFeeBps(poolId, now)
-	if rIn.IsZero() || rOut.IsZero() || fee >= math.BPS {
+	if r0.IsZero() || r1.IsZero() || amm.CurrentFeeBps(poolId, now) >= math.BPS {
 		errors.Fail(errors.Liquidity, "insufficient liquidity for a sale")
 	}
 
-	// The solver floors its continuous root. Rounding the fee and the swap
-	// output can make the next integer yield more complete pairs.
-	swapIn := rmath.CalcSwapAmountForMerge(amount, rIn, rOut, fee)
-	quoted := amm.QuoteExactIn(poolId, swapIn, zeroForOne, now)
-	pairs := rmath.CollateralFromMerge(amount, swapIn, quoted)
-	if swapIn.Lt(amount) {
-		next := math.Add(swapIn, uint256.One())
-		if next.Lt(amount) && math.Sub(amount, next).Gt(pairs) {
-			out := amm.QuoteExactIn(poolId, next, zeroForOne, now)
-			if out.Gt(pairs) {
-				swapIn = next
-				pairs = rmath.CollateralFromMerge(amount, next, out)
-			}
+	// The swap output never falls as the swap grows, and the unswapped rest
+	// falls by one per share. So the merged pairs, min(output, rest), never
+	// fall before the output covers the rest and always fall after it. The
+	// best swap is the first one whose output covers the rest, or the one
+	// just below it.
+	lo, hi := zero(), amount.Clone()
+	for math.Sub(hi, lo).Gt(uint256.One()) {
+		mid := math.Add(lo, new(uint256.Uint).Rsh(math.Sub(hi, lo), 1))
+		if amm.QuoteExactIn(poolId, mid, zeroForOne, now).Lt(math.Sub(amount, mid)) {
+			lo = mid
+		} else {
+			hi = mid
 		}
+	}
+	swapIn, pairs := hi, math.Sub(amount, hi)
+	if below := amm.QuoteExactIn(poolId, lo, zeroForOne, now); below.Gte(pairs) {
+		swapIn, pairs = lo, below
 	}
 	if pairs.IsZero() {
 		// Leave unswappable dust with the seller. The caller checks the
