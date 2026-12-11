@@ -1,0 +1,468 @@
+# Cross chain state oracle
+
+This document specifies the cross chain state oracle of Gauge: the header
+registry in `r/gauge/stateoracle`, the proof verifier in `p/gauge/mpt`, and the
+market consumers in `r/gauge/resolver`. It is written for a reviewer who will
+read the code next to it, and it states the trust assumptions, the byte formats,
+and the arithmetic in enough detail to reimplement a client.
+
+## 1. Motivation and architecture
+
+The upstream resolver reads foreign state through `staticcall`, which a Gno realm
+cannot do. The port replaces that read with a signed report and a dispute window.
+The report is cheap and it works, but it moves the risk of a market onto the
+relayers: a relayer that reports a false value, or two relayers that agree on one,
+settle a market wrongly, and every market pays for its own report.
+
+The state oracle removes the report from the settlement path. A foreign chain
+commits to its entire state with one 32 byte root per block. If a relayer submits
+that root once, any party can prove a single value of that state with the nodes
+along one path of the Merkle Patricia Trie, and the proof is checked inside the
+realm. A false settlement then requires a false root, not a false report, and one
+header serves every market on that chain and block.
+
+The system has three layers.
+
+```
+Layer 1  r/gauge/stateoracle   header registry      (chainId, blockNumber) -> (timestamp, stateRoot)
+Layer 2  p/gauge/mpt           proof verifier       (stateRoot, key, proof) -> value
+Layer 3  r/gauge/resolver      market consumers     (chainId, contract, slot, block) -> outcome
+```
+
+Layer 1 answers one question: which state root belongs to which block of which
+chain. Layer 2 answers one question: which value does this root give to this key.
+Layer 3 binds a market to a key and a comparison, and settles the market from the
+verified value. A consumer never parses a proof and never trusts a report.
+
+The data flow of a settlement is:
+
+```
+relayer        SubmitHeader(chainId, blockNumber, timestamp, stateRoot, sig)
+                    |
+                    v
+        header table: (chain, block) -> stateRoot
+                    |
+caller         VerifyAndStoreSlot(chainId, block, contract, slot, accountProof, storageProof)
+                    |
+                    v
+        p/gauge/mpt: keccak(address) -> account -> storageRoot
+                     keccak(slot)    -> storage proof -> value
+                    |
+                    v
+        slot cache: (chain, block, contract, slot) -> value
+                    |
+caller         ResolveFromStateOracle(marketId, block, accountProof, storageProof)
+                    |
+                    v
+        r/gauge/resolver: compare(value, threshold) -> pamm.Resolve -> pamm.Claim
+```
+
+The slot cache is the reason one header serves many markets. The first caller
+pays for the proof and every later market reads the cached value through
+`ReadSlot`, which also makes `ResolveFromVerifiedSlot` sufficient for the second
+and later markets on the same slot.
+
+## 2. Header finality and upgradeability
+
+A header is the only trust anchor of the system. Everything downstream is a pure
+function of the root, so the security of the system equals the security of the
+header set.
+
+### 2.1 The attestation of today
+
+The registry accepts a header when a registered relayer signs the payload
+
+```
+HeaderPayload(chainId, blockNumber, timestamp, stateRoot)
+  = "<chainId>|<blockNumber>|<timestamp>|<stateRoot>"
+```
+
+with an Ed25519 key and the signature covers the exact bytes of that string. The
+registry stores the lowercase hexadecimal form of the root, so a client that
+formats the payload from a JSON response reproduces the signed bytes.
+
+The owner of the registry controls the relayer set, the signature requirement, and
+the quorum. `SetThreshold` raises the number of distinct relayers that a header
+needs, and `SubmitHeaderBundle` accepts a comma separated list of
+`address:signature` attestations where every signer must be registered and no
+signer counts twice. `SetRequireSignature(false)` lifts the requirement, which is
+appropriate only on a local chain where the submission path is already controlled,
+and the default keeps the requirement in force.
+
+The registry rejects a second header for a block that carries a different root and
+treats a repeated header with the same root as a no operation. The first rule
+prevents a relayer from rewriting history inside the registry, and the second makes
+submission idempotent for concurrent clients.
+
+### 2.2 The upgrade path
+
+The three layers meet at one interface:
+
+```go
+func HeaderOf(chainId, blockNumber uint64) (Header, bool)
+```
+
+Layer 2 and layer 3 read a header and never see how it was attested. The
+attestation can therefore be replaced without touching a consumer:
+
+1. A light client of the foreign consensus. A Tendermint chain can be verified
+   from validator signatures and a trusted validator set, and the CometBLS
+   verifier that the Gnoland ecosystem uses for cross chain proofs is the
+   intended drop in on that side.
+2. A sync committee verifier for Ethereum, which checks the aggregate signature of
+   the next committee against the current one and yields a header root at the
+   cost of one pair of committee updates.
+3. A zero knowledge proof of the header and of a batch of storage proofs, which
+   removes the per slot gas cost of the walk in layer 2.
+
+Each of those replaces the body of `SubmitHeader` and keeps the header table. The
+events, the slot cache, the TWAP record, and every market that reads them stay as
+they are, which is the property the separation exists for.
+
+### 2.3 Finality depth
+
+The registry does not enforce a depth. Gno has no clock of the foreign chain, and a
+depth rule that the chain cannot check is a policy rather than a guarantee. Depth
+is therefore enforced where it can be checked: a market records `BlockNumberMin`
+when it binds to a slot, and a settlement with a lower block is refused. A client
+that mirrors a real market sets the minimum to the block that the chain considers
+final, which is twelve blocks on Ethereum and one hundred twenty eight blocks on
+Polygon at the time of writing. Section 5 states the policy for mirrored markets.
+
+## 3. Storage proofs
+
+A proof is the answer of `eth_getProof` for one account and one or more storage
+slots, expressed as a list of hexadecimal nodes. This section states what the
+verifier accepts and why.
+
+### 3.1 RLP
+
+Every trie node is RLP encoded, so the decoder is the first gate.
+
+| Input | Encoding |
+| --- | --- |
+| one byte below 0x80 | the byte itself |
+| string of 0 to 55 bytes | `0x80 + length` then the bytes |
+| longer string | `0xb7 + lengthOfLength`, the length, then the bytes |
+| list with 0 to 55 payload bytes | `0xc0 + length` then the items |
+| longer list | `0xf7 + lengthOfLength`, the length, then the items |
+
+The decoder rejects a byte string of one byte below 0x80 that was wrapped in a
+header, a long form header whose length fits the short form, a length with a
+leading zero byte, a payload that runs past the buffer, and any byte after a
+complete item. Those forms never appear in a canonical encoding, and accepting
+them would let a caller present two encodings of one node.
+
+### 3.2 Node shapes and the hex prefix
+
+A node is one of three shapes.
+
+1. A branch holds sixteen child references and one value. Item 16 is the value of
+   the empty remainder of the key.
+2. A leaf holds a path and a value.
+3. An extension holds a path and one child reference.
+
+The path of a leaf or an extension is a sequence of nibbles packed two per byte.
+The high nibble of the first byte carries the flag: zero for an even extension,
+one for an odd extension, two for an even leaf, and three for an odd leaf. An odd
+path stores its first nibble in the low half of the flag byte, and an even path
+leaves that half at zero. The decoder rejects a flag above three and an even path
+with a non zero low half.
+
+### 3.3 References and hashing
+
+A child reference is either a 32 byte hash or an embedded node. The rule is by
+length: a reference shorter than 32 bytes is the RLP encoding of the child itself
+and is walked in place, and a reference of 32 bytes is the Keccak-256 digest of the
+child encoding.
+
+The verifier checks the hash of every node that it reaches through a hash
+reference, including a node shorter than 32 bytes that a parent references by
+hash. It does not decide by the length of the node it holds, because a parent that
+stores a hash has committed to that hash regardless of the size of the child.
+
+### 3.4 The walk
+
+The verifier walks the proof from the root.
+
+1. Start with the root hash as the expected reference and the first node.
+2. Recompute the hash and compare it with the expected reference.
+3. Decode the node and read the next nibble.
+4. At a branch, follow the child of that nibble and lose one nibble. An empty child
+   proves absence. With no nibble left, the branch value is the answer.
+5. At an extension, require that the path is a prefix of the remaining nibbles,
+   drop the path, and follow the child.
+6. At a leaf, require that the path equals the remaining nibbles exactly. A
+   mismatch proves absence.
+
+The result is a value, a presence flag, and a validity flag. Absence and validity
+are different facts: a branch without a child is a valid proof that the key holds
+no value, and a hash mismatch is an invalid proof that says nothing. The realm
+turns a false validity into the `PROOF` abort and turns a false presence into a
+zero value, which is the value of a slot that was never written.
+
+### 3.5 Account and storage keys
+
+The account trie is keyed by the Keccak-256 digest of the twenty byte address, and
+the value is the RLP list `[nonce, balance, storageRoot, codeHash]`. The storage
+trie of an account is keyed by the Keccak-256 digest of the 32 byte slot word, and
+the value is the RLP encoding of the integer that the slot holds, with leading
+zeros removed.
+
+`VerifyAccountProof` returns the storage root, the nonce, the balance, and the code
+hash. `VerifyStorageSlotIn` takes that storage root and one storage slot so that a
+caller verifies the account once and reads several slots of the same account at the
+same block, which is what the price average needs.
+
+Two helpers cover the absence case. `AccountExists` is true only for a valid proof
+of a present account, and `ProveAbsent` is true only for a valid proof of an
+absent one. A caller that reads a balance decides which of the two answers it
+accepts.
+
+### 3.6 Recorded evidence
+
+The repository replays four captures taken from public nodes with
+`tools/fetch_eth_proof.py`. The test suite verifies them with the same code that a
+realm runs.
+
+| Fixture | Chain | Block | Contract | Key | Value |
+| --- | --- | --- | --- | --- | --- |
+| `EthereumPairA` | 1 | 26603408 | Uniswap V2 USDC/WETH | slot 8 | packed reserves and update time |
+| `EthereumPairA` | 1 | 26603408 | Uniswap V2 USDC/WETH | slot 9 | price0CumulativeLast |
+| `EthereumPairA` | 1 | 26603408 | Uniswap V2 USDC/WETH | slot 10 | price1CumulativeLast |
+| `EthereumPairB` | 1 | 26603418 | Uniswap V2 USDC/WETH | slots 8, 9, 10 | the same keys at the later block |
+| `EthereumWETH` | 1 | 26603419 | WETH9 | keccak(holder, slot 3) | 2176977416040445173 |
+| `PolygonPool` | 137 | 98829170 | Uniswap V3 USDC/WETH | slot 4 | 7411034958572527 |
+| `PolygonPool` | 137 | 98829170 | Uniswap V3 USDC/WETH | slot 6 | absent, proof of exclusion |
+| `EthereumAbsent` | 1 | 26603469 | 0x55ab31a2e349d7b8281659c62faaf46486cbe680 | account | absent, proof of exclusion |
+
+The Ethereum capture uses the canonical storage layout of the pair: slot 0 holds
+the LP token supply, slot 1 the LP balances, slot 2 the allowances, slot 3 the
+permit domain separator, slot 4 the nonces, slot 5 the factory, slot 6 token0,
+slot 7 token1, slot 8 the packed reserves with the timestamp of the last update,
+slot 9 the cumulative price of token0, slot 10 the cumulative price of token1,
+slot 11 the product of the reserves at the last update, and slot 12 the reentrancy
+flag.
+
+## 4. Cumulative price averages
+
+A storage slot is a sample of one block, and a single sample can be moved by a
+trade inside that block. A market that settles on a price needs a value that a
+single block cannot move, and the cumulative counters of a Uniswap V2 pair give one.
+
+### 4.1 The counter
+
+A pair stores two counters. On every update it adds the marginal price,
+represented as a Q112.112 fixed point number, multiplied by the seconds since the
+previous update:
+
+```
+price0Cumulative += (reserve1 << 112) / reserve0 * elapsed
+price1Cumulative += (reserve0 << 112) / reserve1 * elapsed
+```
+
+The counter is a plain uint256 and it is allowed to wrap. The difference between
+two readings is still correct while the counter wraps at most once between them,
+which at current prices takes centuries.
+
+### 4.2 The average
+
+For two verified blocks A and B with B later than A,
+
+```
+average = (cumulativeB - cumulativeA) / (timestampB - timestampA)
+```
+
+and the result is a Q112.112 number. The timestamps are the ones that the pair
+recorded in slot 8, not the timestamps of the headers. The difference matters: a
+pair that nobody touched does not advance its counters, so two headers five
+minutes apart with no trade between them would divide a zero delta by three
+hundred seconds and report a price of zero. The pair timestamp moves only when the
+pair updates, so the divisor is exactly the number of seconds that the numerator
+covers. A pair that did not update between the blocks produces equal timestamps,
+and the realm refuses the average with `gauge: STATE the pair recorded no update
+between the blocks`.
+
+The wrap of the counter is handled by `CumulativeDelta`, which takes the plain
+difference when the second reading is at least the first and takes
+`2^256 - a + b` otherwise, computed in 256 bit arithmetic from the all one word.
+
+The average is decoded into a human price in two steps. `TwapPrice` returns the
+price scaled by 1e18, adjusted for the decimal difference of the two assets:
+
+```
+price = average * 10^(18 + decimals) / 2^112
+```
+
+so the USDC/WETH pair with six and eighteen decimals passes twelve and the result
+is the number of USDC per WETH scaled by 1e18.
+
+### 4.3 Resistance to manipulation
+
+A trade inside one block can move the spot price arbitrarily. It cannot move the
+average over a window of W seconds by more than the share of that block in the
+window, which is the seconds of one block divided by W, and it pays the swap fee
+on the full size of the move. An attacker that wants to shift the average by one
+percent over a thirty minute window must therefore hold the distorted price for
+about eighteen seconds of accumulated weight and pay the fee and the slippage of
+the trades that produce it. The cost grows with the window, which is why a market
+that settles on an average states a window of at least thirty minutes and why the
+realm records the window in seconds next to the average.
+
+The average also inherits the trust boundary of section 2: both headers must be at
+the finality depth that the buyer accepts, because a reorganization would replace
+the counters of the blocks that the average used.
+
+### 4.4 A worked example
+
+The two captures of the pair produce the following numbers.
+
+| Field | Value |
+| --- | --- |
+| Block A | 26603408, pair update time 1796949023 |
+| Block B | 26603418, pair update time 1796949203 |
+| Cumulative price of token1 at A | 2452308646687395493582109073313790 |
+| Cumulative price of token1 at B | 2452310001129895579103740242222950 |
+| Delta | 1354442500085521631168909160 |
+| Seconds | 180 |
+| Average, Q112.112 | 7524680556030675728716162 |
+| Price, 1e18 scaled | 1449200760480787426257 |
+| Spot price at block A | 1449200760480787426257 |
+
+The average equals the spot price at the start of the window to the last digit,
+because the pair traded inside the window and the two readings bracket a period
+in which the price was nearly constant. A market configured with a threshold of
+1400 USDC per WETH resolves YES on this capture, and a market with a threshold of
+1500 resolves NO.
+
+## 5. Mirroring a Polymarket market
+
+Polymarket settles on Polygon through a conditional token framework and a UMA
+adapter. A Gauge market can mirror such a market by reading the payout that the
+adapter recorded, which turns a market that depends on a Polygon relayer into a
+market that depends on a Polygon header.
+
+The procedure is:
+
+1. Read the condition id of the Polymarket market, and compute the storage slot of
+   its payout entry in the adapter, which is the mapping slot of the payout table
+   at the position of the condition id.
+2. Open a storage market with `CreateStorageMarket` on chain 137, on the adapter
+   address, on that slot, with `BlockNumberMin` set to a block that is at least
+   one hundred twenty eight blocks behind the head.
+3. When the adapter records the payout, any holder supplies the account proof and
+   the storage proof of the adapter at a block at or above the minimum, and the
+   market resolves on the value.
+
+A mirrored market carries two risks beyond relayer honesty: finality and contract
+change. The configuration should cover both.
+
+1. Finality depth. Polygon finality is probabilistic, and the payout slot is
+   written once. A settlement at twelve blocks could be reorganized away. Set
+   `BlockNumberMin` to a depth of at least one hundred twenty eight blocks, which
+   is the depth that exchanges use for Polygon.
+2. Challenge window. The storage path settles as soon as the proof verifies,
+   because the proof is cryptographic. A mirrored market that pays real money
+   should still delay the payout: open the market with a close time that is later
+   than the expected settlement, and have the resolver settle only after a
+   challenge window, so that a reorganized header can be replaced inside the
+   registry and a conflicting proof can be presented first.
+3. Adapter change. A proxy upgrade can move the payout table. A market binds to a
+   slot, so an upgrade makes the bound slot meaningless rather than wrong. The
+   market text should name the adapter implementation, and a deployment that
+   mirrors many markets should re-derive the binding after an upgrade rather than
+   reuse it.
+4. Monitoring. `SlotVerified`, `StorageMarketResolved`, and `HeaderSubmitted`
+   carry the chain, block, contract, slot, and value, so a monitor can compare
+   every settlement with a second provider before the payout is claimable.
+
+The registry does not enforce any of those numbers. It exposes
+`BlockNumberMin` on every storage market and leaves the depth to the party that
+opens the market, because a depth that the registry cannot check would look like a
+guarantee and would be a policy.
+
+## 6. Realm API, events, and error codes
+
+### 6.1 The registry
+
+| Function | Caller | Effect |
+| --- | --- | --- |
+| `Init(cur)` | first caller | sets the owner once |
+| `SetRequireSignature(cur, bool)` | owner | toggles the attestation requirement |
+| `SetThreshold(cur, int)` | owner | sets the number of attestations |
+| `RegisterRelayer(cur, address, hexKey)` | owner | adds an Ed25519 key |
+| `RevokeRelayer(cur, address)` | owner | removes a key |
+| `SubmitHeader(cur, chain, block, timestamp, root, sig)` | relayer | records an attested header |
+| `SubmitHeaderBundle(cur, chain, block, timestamp, root, bundle)` | any | records a header with a quorum |
+| `VerifySlot(chain, block, contract, slot, accountProof, storageProof)` | any | read only verification |
+| `VerifyAndStoreSlot(cur, chain, block, contract, slot, accountProof, storageProof)` | any | verifies and caches |
+| `VerifyAndComputeTwap(cur, chain, blockA, blockB, contract, cumulativeSlot, timestampSlot, proofs...)` | any | verifies four slots and records the average |
+| `HeaderOf(chain, block)` | any | returns the header |
+| `LatestBlock(chain)` | any | returns the highest block of a chain |
+| `ReadSlot(chain, block, contract, slot)` | any | returns a cached value |
+| `TwapOf(chain, blockA, blockB, contract, slot)` | any | returns a recorded average and its window |
+| `TwapPrice(average, decimals)` | any | decodes Q112.112 into a 1e18 price |
+| `Render(path)` | any | renders the registry |
+
+The proof arguments are `[]string` lists of hexadecimal nodes, one entry per node
+in the answer of `eth_getProof`. The account proof is passed separately from the
+storage proof so that a caller can reuse one account proof for several slots.
+
+### 6.2 The market side
+
+| Function | Effect |
+| --- | --- |
+| `CreateStorageMarket(cur, description, chain, contract, slot, blockMin, op, threshold, upper, close, dispute, canClose)` | opens a market and binds it to a slot |
+| `RegisterStorageCondition(cur, marketId, chain, contract, slot, blockMin, op, threshold, upper)` | binds an existing market |
+| `ResolveFromStateOracle(cur, marketId, block, accountProof, storageProof)` | settles from a proof |
+| `ResolveFromVerifiedSlot(cur, marketId, block)` | settles from a cached value |
+| `CreateTwapMarket(cur, description, chain, contract, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | opens an average market |
+| `ResolveTwapFromStateOracle(cur, marketId, proofsA..., proofsB...)` | settles from two averages |
+
+The operator is the same set that the report path uses: `EQ`, `GT`, `LT`, `GTE`,
+`LTE`, and `NEQ`. A condition with a non zero upper bound also requires the value
+to stay at or below it, which expresses a range.
+
+### 6.3 Events
+
+| Event | Fields |
+| --- | --- |
+| `OwnershipTransferred` | owner |
+| `SignaturePolicyChanged` | required |
+| `ThresholdChanged` | threshold |
+| `RelayerRegistered`, `RelayerRevoked` | relayer, publicKey |
+| `HeaderSubmitted` | chainId, blockNumber, timestamp, stateRoot |
+| `SlotVerified` | chainId, blockNumber, contract, slot, value |
+| `TwapVerified` | chainId, contract, slot, blockA, blockB, seconds, average |
+| `StorageMarketCreated`, `TwapMarketCreated` | marketId, chainId, contract, slot, blocks |
+| `StorageMarketResolved`, `TwapMarketResolved`, `MarketResolved` | marketId, block, value or price, outcome |
+
+### 6.4 Error codes
+
+Every abort starts with `gauge: <CODE>` and a client reads the code with
+`p/gauge/errors.CodeOf`.
+
+| Code | When |
+| --- | --- |
+| `VALIDATION` | a malformed root, signature, key, slot, threshold, or window |
+| `UNAUTHORIZED` | a caller that is not the owner or not a registered relayer |
+| `STATE` | a header with a different root, a settlement of a settled market, a quorum that is not met, an average with no update |
+| `TIMING` | a block below the minimum of a condition, a market that is not closed |
+| `NOT_FOUND` | an unknown header, slot, market, or binding |
+| `PROOF` | a header signature or a Merkle proof that does not verify |
+| `OVERFLOW` | arithmetic that does not fit the fixed width |
+
+The `PROOF` code is new in this extension. It separates a rejected proof from a
+malformed request, which lets a client tell a wrong provider from a wrong input.
+
+### 6.5 Verification record
+
+The implementation was verified at three levels.
+
+1. `gno test ./...` runs the whole suite, including the replay of the captures in
+   section 3.6 with the exact bytes that a public node served.
+2. `gnodev local --no-web` loads the workspace, and `abci_query` with `vm/qeval`
+   renders every realm, including `r/gauge/stateoracle`.
+3. `tools/demo_state_oracle.sh` fetches a fresh proof from a public node, runs the
+   verification against the live bytes, and prints the settlement of a market that
+   was opened for the purpose.

@@ -1,0 +1,306 @@
+package resolver
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"gno.land/p/gauge/math"
+	"gno.land/p/gauge/mpt/proofs"
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/pamm"
+	"gno.land/r/gauge/stateoracle"
+)
+
+// The markets below settle from proofs that were captured from live chains with
+// tools/fetch_eth_proof.py. Every byte reaches the resolver through
+// r/gauge/stateoracle, so the settlement path here is the trustless one.
+
+// descriptionSeq keeps the market descriptions of this file unique, because the
+// market realm derives a market id from the description and keeps its state across
+// the tests of one package run.
+var descriptionSeq int
+
+func uniqueLabel(base string) string {
+	descriptionSeq++
+	return base + " #" + strconv.Itoa(descriptionSeq)
+}
+
+func resetStorage() {
+	storageConditions = avl.NewTree()
+	twapConditions = avl.NewTree()
+	storageIndex = make([]string, 0, 16)
+	twapIndex = make([]string, 0, 16)
+}
+
+// resetBoth clears the report side and the proof side of the realm.
+func resetBoth() {
+	resetRealm()
+	resetStorage()
+}
+
+func bootstrapOracle(cur realm) {
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	stateoracle.Init(cross(cur))
+	stateoracle.SetRequireSignature(cross(cur), false)
+}
+
+func submitPolygonHeader(cur realm) {
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	stateoracle.SubmitHeader(cross(cur), 137, proofsPolygon().BlockNumber, proofsPolygon().Timestamp,
+		proofsPolygon().StateRoot, "")
+}
+
+func submitPairHeaders(cur realm) {
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	stateoracle.SubmitHeader(cross(cur), 1, proofs.EthereumPairA.BlockNumber,
+		proofs.EthereumPairA.Timestamp, proofs.EthereumPairA.StateRoot, "")
+	stateoracle.SubmitHeader(cross(cur), 1, proofs.EthereumPairB.BlockNumber,
+		proofs.EthereumPairB.Timestamp, proofs.EthereumPairB.StateRoot, "")
+}
+
+func proofsPolygon() proofs.Snapshot {
+	return proofs.PolygonPool
+}
+
+func TestStorageMarketResolvesFromLiveProof(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPolygonHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	snapshot := proofsPolygon()
+	slot := snapshot.SlotKeys[0]
+	marketId, _ := CreateStorageMarket(cross(cur), uniqueLabel("Polygon pool liquidity above one"), 137,
+		snapshot.Account, slot, snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(),
+		nowUnix()+7200, 0, true)
+	if StorageMarketCount() != 1 {
+		t.Fatal("the storage market was not registered")
+	}
+	seedPool(cross(cur), marketId, math.I64(10_000), "30")
+	buySide(cross(cur), marketId, true, math.I64(1_000), "30")
+
+	outcome := ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber,
+		snapshot.AccountProof, snapshot.SlotProof(slot))
+	if !outcome {
+		t.Fatal("the market should resolve to YES")
+	}
+	condition, ok := StorageConditionOf(marketId)
+	if !ok || !condition.Settled || condition.Value.String() != "7411034958572527" {
+		t.Fatalf("the condition was not settled with the verified value: %v", ok)
+	}
+	resolved, yes := pamm.ResolvedOf(marketId)
+	if !resolved || !yes {
+		t.Fatal("the collateral market did not resolve to YES")
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	_, payout := pamm.Claim(cross(cur), marketId, alice())
+	if payout.IsZero() {
+		t.Fatal("the winning side paid nothing")
+	}
+}
+
+func TestStorageMarketResolvesFalse(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPolygonHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	snapshot := proofsPolygon()
+	slot := snapshot.SlotKeys[0]
+	// The pool holds about 7.4e15 units of liquidity, so a threshold of 1e17 is
+	// above it and the condition is false.
+	marketId, _ := CreateStorageMarket(cross(cur), uniqueLabel("Polygon pool liquidity above 1e17"), 137,
+		snapshot.Account, slot, snapshot.BlockNumber, GTE, math.ParseDecimal("100000000000000000"), uint256.Zero(),
+		nowUnix()+7200, 0, true)
+	seedPool(cross(cur), marketId, math.I64(10_000), "30")
+	buySide(cross(cur), marketId, true, math.I64(1_000), "30")
+
+	if ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber,
+		snapshot.AccountProof, snapshot.SlotProof(slot)) {
+		t.Fatal("the market should resolve to NO")
+	}
+	if resolved, yes := pamm.ResolvedOf(marketId); !resolved || yes {
+		t.Fatal("the collateral market did not resolve to NO")
+	}
+}
+
+func TestStorageMarketRejectsTamperedProof(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPolygonHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	snapshot := proofsPolygon()
+	slot := snapshot.SlotKeys[0]
+	marketId, _ := CreateStorageMarket(cross(cur), uniqueLabel("Polygon pool liquidity above one"), 137,
+		snapshot.Account, slot, snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(),
+		nowUnix()+7200, 0, true)
+	proof := snapshot.SlotProof(slot)
+	tampered := make([]string, 0, len(proof))
+	for i := 0; i < len(proof); i++ {
+		tampered = append(tampered, proof[i])
+	}
+	leaf := tampered[len(tampered)-1]
+	tampered[len(tampered)-1] = leaf[:len(leaf)-1] + "0"
+
+	mustAbort(t, "tampered proof", func() {
+		ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber, snapshot.AccountProof, tampered)
+	})
+	if resolved, _ := pamm.ResolvedOf(marketId); resolved {
+		t.Fatal("a tampered proof settled the market")
+	}
+	// A block below the minimum of the condition is refused.
+	mustAbort(t, "block below the minimum", func() {
+		ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber-1,
+			snapshot.AccountProof, snapshot.SlotProof(slot))
+	})
+}
+
+func TestStorageMarketFromVerifiedSlot(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPolygonHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	snapshot := proofsPolygon()
+	slot := snapshot.SlotKeys[0]
+	marketId, _ := CreateStorageMarket(cross(cur), uniqueLabel("Polygon pool liquidity above one"), 137,
+		snapshot.Account, slot, snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(),
+		nowUnix()+7200, 0, true)
+	seedPool(cross(cur), marketId, math.I64(10_000), "30")
+	// A reader verifies the slot once.
+	stateoracle.VerifyAndStoreSlot(cross(cur), 137, snapshot.BlockNumber, snapshot.Account, slot,
+		snapshot.AccountProof, snapshot.SlotProof(slot))
+	if !ResolveFromVerifiedSlot(cross(cur), marketId, snapshot.BlockNumber) {
+		t.Fatal("the market did not resolve from the verified slot")
+	}
+	// A second settlement is refused.
+	mustAbort(t, "second settlement", func() {
+		ResolveFromVerifiedSlot(cross(cur), marketId, snapshot.BlockNumber)
+	})
+}
+
+func TestTwapMarketResolvesFromLiveProof(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPairHeaders(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	a := proofs.EthereumPairA
+	b := proofs.EthereumPairB
+	cumulativeSlot := a.SlotKeys[2]
+	timestampSlot := a.SlotKeys[0]
+	// The average price of WETH in USDC over the window is 1449.2, so a threshold
+	// of 1400 resolves YES and the upper bound of 1500 keeps it inside a range.
+	marketId, _ := CreateTwapMarket(cross(cur), uniqueLabel("USDC/WETH average above 1400 USDC"), 1, a.Account,
+		cumulativeSlot, timestampSlot, a.BlockNumber, b.BlockNumber, 12, GTE,
+		math.ParseDecimal("1400000000000000000000"), uint256.Zero(), nowUnix()+7200, 0, true)
+	if TwapMarketCount() != 1 {
+		t.Fatal("the average market was not registered")
+	}
+	seedPool(cross(cur), marketId, math.I64(10_000), "30")
+	buySide(cross(cur), marketId, true, math.I64(1_000), "30")
+
+	outcome := ResolveTwapFromStateOracle(cross(cur), marketId,
+		a.AccountProof, a.SlotProof(cumulativeSlot), a.SlotProof(timestampSlot),
+		b.AccountProof, b.SlotProof(cumulativeSlot), b.SlotProof(timestampSlot))
+	if !outcome {
+		t.Fatal("the average is above the threshold, the market should resolve to YES")
+	}
+	condition, ok := TwapConditionOf(marketId)
+	if !ok || !condition.Settled {
+		t.Fatal("the average condition was not settled")
+	}
+	if condition.Price.String() != "1449200760480787426257" {
+		t.Fatalf("the settled price is %s", condition.Price.String())
+	}
+	if condition.Seconds != 180 {
+		t.Fatalf("the settled window is %d seconds", condition.Seconds)
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	if _, payout := pamm.Claim(cross(cur), marketId, alice()); payout.IsZero() {
+		t.Fatal("the winning side paid nothing")
+	}
+}
+
+func TestTwapMarketResolvesFalse(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPairHeaders(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	a := proofs.EthereumPairA
+	b := proofs.EthereumPairB
+	cumulativeSlot := a.SlotKeys[2]
+	timestampSlot := a.SlotKeys[0]
+	marketId, _ := CreateTwapMarket(cross(cur), uniqueLabel("USDC/WETH average above 1500 USDC"), 1, a.Account,
+		cumulativeSlot, timestampSlot, a.BlockNumber, b.BlockNumber, 12, GTE,
+		math.ParseDecimal("1500000000000000000000"), uint256.Zero(), nowUnix()+7200, 0, true)
+	seedPool(cross(cur), marketId, math.I64(10_000), "30")
+	buySide(cross(cur), marketId, true, math.I64(1_000), "30")
+
+	if ResolveTwapFromStateOracle(cross(cur), marketId,
+		a.AccountProof, a.SlotProof(cumulativeSlot), a.SlotProof(timestampSlot),
+		b.AccountProof, b.SlotProof(cumulativeSlot), b.SlotProof(timestampSlot)) {
+		t.Fatal("the average is below the threshold, the market should resolve to NO")
+	}
+}
+
+func TestStorageMarketGuards(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+	snapshot := proofsPolygon()
+	// A market without a binding cannot resolve from the oracle.
+	marketId, _ := CreateNumericMarket(cross(cur), uniqueLabel("unbound"), GTE, math.I64(1), nowUnix()+7200, 0, true)
+	mustAbort(t, "unbound market", func() {
+		ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber,
+			snapshot.AccountProof, snapshot.SlotProof(snapshot.SlotKeys[0]))
+	})
+	// A zero block is not a binding.
+	mustAbort(t, "zero block", func() {
+		CreateStorageMarket(cross(cur), uniqueLabel("zero block"), 137, snapshot.Account, snapshot.SlotKeys[0], 0,
+			GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
+	})
+	// The same market cannot carry two bindings.
+	bound, _ := CreateStorageMarket(cross(cur), uniqueLabel("bound"), 137, snapshot.Account, snapshot.SlotKeys[0],
+		snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
+	mustAbort(t, "double binding", func() {
+		RegisterStorageCondition(cross(cur), bound, 137, snapshot.Account, snapshot.SlotKeys[1],
+			snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero())
+	})
+	// A reversed average window is refused.
+	mustAbort(t, "reversed window", func() {
+		CreateTwapMarket(cross(cur), uniqueLabel("reversed"), 1, proofs.EthereumPairA.Account,
+			proofs.EthereumPairA.SlotKeys[2], proofs.EthereumPairA.SlotKeys[0],
+			proofs.EthereumPairB.BlockNumber, proofs.EthereumPairA.BlockNumber, 12, GTE,
+			math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
+	})
+}
+
+func TestRenderShowsStorageMarkets(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPolygonHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+	snapshot := proofsPolygon()
+	CreateStorageMarket(cross(cur), uniqueLabel("Polygon pool liquidity above one"), 137, snapshot.Account,
+		snapshot.SlotKeys[0], snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
+	out := Render("")
+	if !strings.Contains(out, "## Storage markets") {
+		t.Fatalf("the render has no storage section: %s", out)
+	}
+	if !strings.Contains(out, snapshot.Account) {
+		t.Fatal("the render does not name the contract")
+	}
+}

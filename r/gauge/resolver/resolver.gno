@@ -327,6 +327,7 @@ func Render(path string) string {
 				b.WriteString("- outcome: " + boolString(m.Outcome) + "\n")
 			}
 		}
+		b.WriteString(renderStorage())
 		return b.String()
 	}
 	m := GetMarket(path)

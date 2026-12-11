@@ -22,6 +22,9 @@ owns the price level orderbook, its inventory, and the collateral behind its bid
 pools. `r/gauge/pmrouter` owns escrowed peer to peer orders, the collateral and
 the shares they hold, and the proceeds they have not paid out.
 `r/gauge/resolver` and `r/gauge/gaspm` own oracle and metric state.
+`r/gauge/stateoracle` owns the cross chain header registry, the verified slot
+cache, and the price averages that settlement reads, and `p/gauge/mpt` is the
+pure verifier that it calls.
 
 The dependency direction is acyclic:
 
@@ -32,6 +35,7 @@ shares <- amm <- pamm <- router
                  pamm <- pmrouter
 pmrouter -> amm
 pm -> shares
+mpt <- stateoracle <- resolver
 ```
 
 `pamm` calls `amm` to swap and add liquidity. `amm` never calls `pamm`, and it
@@ -64,7 +68,11 @@ where a single call can observe them.
    this after every deposit, withdrawal, fill, and mint.
 7. Envelope accounting. A multicast can never spend more collateral than the
    message carried, and the unused remainder returns to the caller.
-8. Orderbook backing. The collateral a market owes to its bid pools and its
+8. Proof settlement. A storage market resolves on a value that the verifier
+   derived from a header root. The realm stores the block and the value that the
+   proof established, so a second settlement of the same market cannot use a
+   different block or a different value.
+9. Orderbook backing. The collateral a market owes to its bid pools and its
    unclaimed ask proceeds never exceeds the balance of the orderbook realm, and
    the shares it holds equal the ask inventory it offers plus the shares its bid
    pools acquired and did not hand out. A message must deliver the collateral it
@@ -104,6 +112,17 @@ act on its own position, while a deployment realm may act for a position it
 services, and the pool realm checks which case applies before it moves shares.
 The resolver accepts reports only from registered keys, and a report cannot settle
 a market until its dispute window has passed.
+
+The cross chain state oracle has a different boundary and it is worth stating in
+one place. A header enters the registry with the attestation of the relayer set,
+which the owner of the registry controls and which can require a quorum. Below the
+header, everything is arithmetic: the account proof, the storage proof, and the
+price average are checked against the root, so the settlement of a storage market
+depends on the root and on nothing else. The trust therefore sits in the header
+layer alone, and that layer is the one that a light client or a zero knowledge
+verifier can replace without touching a market. Section 2 of
+`docs/STATE-ORACLE-SPEC.md` states the upgrade path and section 5 states the depth
+policy for a mirrored real money market.
 
 ## Reading the code
 

@@ -4,9 +4,15 @@ Gauge is a prediction market protocol written for Gno.land and derived from the
 z-fi/pm contracts by z0r0z (Ross Campbell). The repository ports the nine
 Solidity contracts, the ZAMM constant product AMM that they depend on, and a Gno
 test suite that exercises the same behavior the Foundry suite covers. The few
-behaviors that the port deliberately does not reproduce, such as ERC20 collateral
-and the `staticcall` oracle reads, are listed with their reasons in
-`docs/PORTING.md`.
+behaviors that the port deliberately does not reproduce, such as ERC20 collateral,
+are listed with their reasons in `docs/PORTING.md`.
+
+Beyond the port, the repository adds one Gauge native layer: a cross chain state
+oracle. A relayer commits the state root of a foreign block once, and any caller
+can then prove a single storage slot of that block with a Merkle Patricia Trie
+proof that the realm checks itself. Markets settle from those proofs, including
+markets on a two block price average. The protocol is specified in
+`docs/STATE-ORACLE-SPEC.md` and demonstrated live in `docs/DEMO.md`.
 
 The project was built for the Gnome Tavern Hackathon. The repository is licensed
 under AGPL-3.0-or-later.
@@ -39,6 +45,9 @@ The Solidity sources map onto Gno realms and packages as follows.
 | `MasterRouter.sol` | `r/gauge/router` | Typed multicast with cumulative collateral accounting and refund |
 | `MasterRouter.sol` pooled orderbook | `r/gauge/orderbook` | Ask and bid pools at fixed price levels, accumulator accounting, and the orderbook views |
 | `Resolver.sol` | `r/gauge/resolver` | Conditional markets with signed reports and a dispute window |
+| Gauge extension | `p/gauge/mpt` | RLP, Merkle Patricia Trie, and Ethereum account and storage proofs |
+| Gauge extension | `r/gauge/stateoracle` | Header registry, verified slots, and two block price averages |
+| Gauge extension | `r/gauge/resolver` | Storage proof markets and price average markets |
 | `GasPM.sol` | `r/gauge/gaspm` | Metric markets with window statistics, rewards, and ownership |
 | `GasPM` metrics | `r/gauge/gaspm` | Reporter fed series that replaces the EVM base fee |
 | ERC6909 shares | `r/gauge/shares` and `p/gauge/ledger` | Share ledger, operators, allowances, per id supply |
@@ -46,6 +55,9 @@ The Solidity sources map onto Gno realms and packages as follows.
 `p/gauge/math` provides checked 256 bit arithmetic, `mulDiv`, and integer square
 roots on top of `gno.land/p/onbloc/uint256/v0`. `p/gauge/errors` fixes the
 failure vocabulary: every abort carries a code, and `CodeOf` extracts it.
+`p/gauge/mpt` verifies Ethereum Merkle Patricia Trie proofs, and
+`p/gauge/mpt/proofs` holds replay data that was captured from live chains so that
+the verifier is tested against bytes a real chain produced.
 
 ## Design decisions for Gno
 
@@ -72,11 +84,13 @@ reasoning is in `docs/PORTING.md`, and the summary follows.
    not needed because the policy runs inside the pool call with its own values.
    The reentrancy guard of the Solidity routers is unnecessary in Gno, because
    a realm call cannot reenter itself in the middle of a message.
-6. The oracle reads reports instead of foreign state. `Resolver.sol` performs
-   `staticcall` against arbitrary contracts. A Gno realm cannot do that, so the
-   resolver evaluates conditions against values that a registered relayer signs
-   with ed25519, and every report waits out a dispute window before it settles a
-   market. This is a stronger trust model than the original.
+6. The oracle reads reports and proofs instead of foreign state. `Resolver.sol`
+   performs `staticcall` against arbitrary contracts. A Gno realm cannot do that,
+   so a market either evaluates a value that a registered relayer signs with
+   ed25519 after a dispute window, or binds to a storage slot of a foreign chain
+   and settles from a Merkle Patricia Trie proof that `p/gauge/mpt` checks against
+   a header in `r/gauge/stateoracle`. The proof path needs no relayer at
+   settlement time and no dispute window.
 7. The base fee series is reported. `GasPM.sol` reads `block.basefee`, which Gno
    does not expose. The factory keeps the same statistics (current value,
    average, maximum, minimum, spread, windowed average since creation) over a
@@ -91,6 +105,8 @@ p/gauge/amm         constant product pool engine
 p/gauge/feehook     dynamic fee policy
 p/gauge/router      merge solver and quote math
 p/gauge/errors      failure codes shared by every realm
+p/gauge/mpt         RLP, Merkle Patricia Trie, and Ethereum proof verification
+p/gauge/mpt/proofs  replay data captured from live chains
 r/gauge/shares      share ledger realm
 r/gauge/orderbook   price level orderbook realm
 r/gauge/amm         pool registry realm
@@ -98,7 +114,8 @@ r/gauge/pamm        collateralized market realm
 r/gauge/pm          parimutuel market realm
 r/gauge/router      market making router realm
 r/gauge/pmrouter    escrowed peer to peer order realm
-r/gauge/resolver    oracle realm
+r/gauge/resolver    oracle realm, including storage proof and average markets
+r/gauge/stateoracle cross chain header registry and verified slot reader
 r/gauge/gaspm       metric market factory realm
 docs                design and porting notes
 ```
@@ -129,9 +146,9 @@ cd /path/to/gauge && gnodev local .
 
 The realms render their state at `/r/gauge/shares`, `/r/gauge/amm`,
 `/r/gauge/pamm`, `/r/gauge/pm`, `/r/gauge/router`, `/r/gauge/orderbook`,
-`/r/gauge/pmrouter`, `/r/gauge/resolver`, and `/r/gauge/gaspm`. All nine realms
-were deployed into a local `gnodev` node and rendered through the RPC endpoint as
-part of the verification of this repository.
+`/r/gauge/pmrouter`, `/r/gauge/resolver`, `/r/gauge/gaspm`, and
+`/r/gauge/stateoracle`. All ten realms were deployed into a local `gnodev` node and
+rendered through the RPC endpoint as part of the verification of this repository.
 
 ## Test coverage
 
@@ -153,10 +170,32 @@ The test suite is organized by the nine areas of the Foundry suite.
    full fills, the all or nothing flag, exact escrow on the last fill, cancel and
    claim, the discovery views, the entry that fills the book before it swaps, and
    the guards of the collateral escrow
+10. The cross chain state oracle: RLP round trips and canonical form rejection,
+    the hex prefix path encoding, branch, extension, leaf, and inline node proofs,
+    tampered node and root rejection, exclusion proofs, header attestation and
+    quorum, storage proof settlement, and two block price averages. The suite
+    replays proofs captured from Ethereum and Polygon at named blocks.
 
-See `docs/PORTING.md` for the mapping from each Foundry file to the Gno test
+The test suite holds 316 test functions across seventeen packages. See
+`docs/PORTING.md` for the mapping from each Foundry file to the Gno test
 that covers it, and for the list of behaviors that the port deliberately does
 not reproduce.
+
+## Live demonstration
+
+`docs/DEMO.md` walks through the demo that fetches a fresh proof from a public
+node and runs the settlement path against it:
+
+```
+export GNOROOT=/path/to/gnolang/gno
+tools/demo_state_oracle.sh
+```
+
+The script fetches an Ethereum pair capture across two blocks and a Polygon pool
+capture, writes them into a throwaway package under `live/`, runs the
+attestation, verification, average, and settlement path with `gno test`, and then
+asks a running `gnodev` node for the realm views and for one verification through
+`vm/qeval`.
 
 ## License
 

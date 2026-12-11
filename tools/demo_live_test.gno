@@ -1,0 +1,110 @@
+// Live demonstration of the cross chain state oracle.
+//
+// tools/demo_state_oracle.sh copies this file into the generated live package
+// next to fixtures_test.gno, which holds the proofs that the script just fetched
+// from a public node. The test drives the whole path that a market takes:
+//
+//   1. a relayer attests three headers with the key that signed the captures
+//   2. a storage slot of a Polygon contract is verified against the Polygon header
+//   3. a cumulative price average of an Ethereum pair is verified across two headers
+//   4. a Gauge market settles from the verified value, and the market realm reports
+//      the outcome
+//
+// Run it with `gno test ./live -v` from the repository root.
+package live
+
+import (
+	"testing"
+	"time"
+
+	"chain"
+
+	"gno.land/p/gauge/math"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/pamm"
+	"gno.land/r/gauge/resolver"
+	"gno.land/r/gauge/stateoracle"
+)
+
+func demoCaller() address {
+	return address("g1democaller0000000000000000000000000000")
+}
+
+func resolverAddress() address {
+	return chain.PackageAddress("gno.land/r/gauge/resolver")
+}
+
+func nowPlus(seconds int64) int64 {
+	return time.Now().Unix() + seconds
+}
+
+func TestLiveStateOracle(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(demoCaller()))
+
+	poly := livePolygonPool
+	pairA := liveEthereumPairA
+	pairB := liveEthereumPairB
+
+	// 1. The relayer that signed the captured headers takes its place in the
+	// registry, and the headers enter it with their signatures.
+	stateoracle.Init(cross(cur))
+	stateoracle.RegisterRelayer(cross(cur), demoCaller(), poly.RelayerPubKey)
+	stateoracle.SubmitHeader(cross(cur), poly.ChainId, poly.BlockNumber, poly.Timestamp, poly.StateRoot, poly.HeaderSignature)
+	stateoracle.SubmitHeader(cross(cur), pairA.ChainId, pairA.BlockNumber, pairA.Timestamp, pairA.StateRoot, pairA.HeaderSignature)
+	stateoracle.SubmitHeader(cross(cur), pairB.ChainId, pairB.BlockNumber, pairB.Timestamp, pairB.StateRoot, pairB.HeaderSignature)
+	t.Logf("headers: chain %d block %d root %s", poly.ChainId, poly.BlockNumber, poly.StateRoot)
+	t.Logf("headers: chain %d blocks %d to %d", pairA.ChainId, pairA.BlockNumber, pairB.BlockNumber)
+
+	// 2. One storage slot of a live Polygon contract, and one empty slot that
+	// proves its own absence.
+	liquiditySlot := poly.SlotKeys[0]
+	liquidity := stateoracle.VerifyAndStoreSlot(cross(cur), poly.ChainId, poly.BlockNumber,
+		poly.Account, liquiditySlot, poly.AccountProof, poly.SlotProof(liquiditySlot))
+	t.Logf("slot %s of %s at Polygon block %d = %s", liquiditySlot, poly.Account, poly.BlockNumber, liquidity.String())
+	emptySlot := poly.SlotKeys[1]
+	empty := stateoracle.VerifyAndStoreSlot(cross(cur), poly.ChainId, poly.BlockNumber,
+		poly.Account, emptySlot, poly.AccountProof, poly.SlotProof(emptySlot))
+	t.Logf("slot %s of %s is empty, verified value %s", emptySlot, poly.Account, empty.String())
+
+	// 3. The cumulative price average of the Ethereum pair over the two blocks.
+	cumulativeSlot := pairA.SlotKeys[2]
+	timestampSlot := pairA.SlotKeys[0]
+	average, seconds := stateoracle.VerifyAndComputeTwap(cross(cur), pairA.ChainId,
+		pairA.BlockNumber, pairB.BlockNumber, pairA.Account, cumulativeSlot, timestampSlot,
+		pairA.AccountProof, pairA.SlotProof(cumulativeSlot), pairA.SlotProof(timestampSlot),
+		pairB.AccountProof, pairB.SlotProof(cumulativeSlot), pairB.SlotProof(timestampSlot))
+	price := stateoracle.TwapPrice(average, 12)
+	t.Logf("TWAP of %s slot %s over %d seconds: Q112 %s", pairA.Account, cumulativeSlot, seconds, average.String())
+	t.Logf("TWAP price: %s (scaled by 1e18)", price.String())
+
+	// 4. A market settles from the verified slot.
+	testing.IssueCoins(resolverAddress(), chain.NewCoins(chain.NewCoin("ugnot", 100_000)))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100_000)))
+	marketId, _ := resolver.CreateStorageMarket(cross(cur),
+		"Live demo: Polygon pool liquidity above one", poly.ChainId, poly.Account, liquiditySlot,
+		poly.BlockNumber, resolver.GTE, math.I64(1), uint256.Zero(), nowPlus(7200), 0, true)
+	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.BlockNumber,
+		poly.AccountProof, poly.SlotProof(liquiditySlot))
+	resolved, yes := pamm.ResolvedOf(marketId)
+	t.Logf("storage market %s resolved=%v outcome=%v", marketId, resolved, yes)
+	if !outcome || !resolved {
+		t.Fatal("the storage market did not settle from the live proof")
+	}
+
+	// 5. A market settles from the verified average.
+	twapMarketId, _ := resolver.CreateTwapMarket(cross(cur),
+		"Live demo: USDC/WETH average above 1400 USDC", pairA.ChainId, pairA.Account,
+		cumulativeSlot, timestampSlot, pairA.BlockNumber, pairB.BlockNumber, 12, resolver.GTE,
+		math.ParseDecimal("1400000000000000000000"), uint256.Zero(), nowPlus(7200), 0, true)
+	twapOutcome := resolver.ResolveTwapFromStateOracle(cross(cur), twapMarketId,
+		pairA.AccountProof, pairA.SlotProof(cumulativeSlot), pairA.SlotProof(timestampSlot),
+		pairB.AccountProof, pairB.SlotProof(cumulativeSlot), pairB.SlotProof(timestampSlot))
+	resolvedTwap, yesTwap := pamm.ResolvedOf(twapMarketId)
+	t.Logf("average market %s resolved=%v outcome=%v", twapMarketId, resolvedTwap, yesTwap)
+	if !twapOutcome || !resolvedTwap {
+		t.Fatal("the average market did not settle from the live proofs")
+	}
+
+	// 6. The realm views that a client reads.
+	t.Logf("state oracle view:\n%s", stateoracle.Render(""))
+}

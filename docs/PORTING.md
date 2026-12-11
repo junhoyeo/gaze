@@ -322,6 +322,15 @@ can also be attached to a market that another realm created, through
 `RegisterConditionForExistingMarket` and `RegisterRatioConditionForExistingMarket`,
 which is how the source resolver serves markets it did not deploy.
 
+The port adds a second settlement path that the source does not have. A market can
+bind to one storage slot of a foreign contract, and any caller can settle it by
+presenting the Merkle Patricia Trie proof of that slot at a block whose state root
+a relayer registered. `p/gauge/mpt` verifies the proof and `r/gauge/stateoracle`
+holds the roots, so the settlement needs no report and no dispute window. A second
+form of the same path settles on a two block price average of a Uniswap V2 pair,
+which a single block of trading cannot move. `docs/STATE-ORACLE-SPEC.md` specifies
+the header layer, the proof format, the average, and the mirroring policy.
+
 Three views close the loop for a client. `Preview` reports whether a report
 exists, whether the condition holds, the reported value, and whether the market is
 ready to settle. `BuildDescription` renders a condition as a sentence.
@@ -415,9 +424,12 @@ emitted attributes without a decoder:
    properties and the input ranges match the Solidity suite.
 5. The gas snapshot. Gas is not comparable between the two virtual machines, and
    the repository does not publish one.
-6. The `staticcall` oracle reads. A Gno realm cannot read the state of another
-   contract, so the resolver evaluates signed reports instead, which the Oracle
-   section describes. The condition types and the operators are the same.
+6. The `staticcall` oracle reads. A Gno realm cannot execute a foreign contract,
+   so the resolver evaluates signed reports for the condition types of the source,
+   which the Oracle section describes. The proof path that the port adds reads
+   foreign state without executing it, but it settles on a storage slot or a price
+   average rather than on an arbitrary function call, so it extends the source
+   instead of reproducing it.
 7. ERC6909 display metadata. `name`, `symbol`, `tokenURI`, and `supportsInterface`
    have no consumer in a realm, so the share ledger does not implement them. A
    client reads the description from the market realm and the supply from the
@@ -434,14 +446,15 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 277 test functions
-   across fifteen packages. The suite exercises crossing realm calls, the banker,
+1. `gno test ./...` compiles every package and realm and runs 316 test functions
+   across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
 2. A local `gnodev` node loaded the workspace and served `vm/qeval` for
-   `Render("")` on all nine realms. Each call returned the rendered state of the
-   realm, which proves that the packages deploy and execute in a node, not only
-   in the test harness.
+   `Render("")` on all ten realms, and for a live verification through
+   `r/gauge/stateoracle.VerifyHex` with a proof that was fetched minutes earlier.
+   Each call returned the rendered state of the realm, which proves that the
+   packages deploy and execute in a node, not only in the test harness.
 
 The commands are:
 
@@ -451,7 +464,8 @@ cd /path/to/gauge && gnodev local --no-web .
 ```
 
 followed by an `abci_query` call to `vm/qeval` with data
-`gno.land/r/gauge/pamm.Render("")`.
+`gno.land/r/gauge/pamm.Render("")`. `tools/demo_state_oracle.sh` runs the whole
+path, including the node queries, and `docs/DEMO.md` records its output.
 
 ## Test notes
 
