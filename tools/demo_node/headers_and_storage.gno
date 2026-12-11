@@ -33,5 +33,8 @@ func main(cur realm) {
 	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.BlockNumber,
 		poly.AccountProof, poly.SlotProof(slot))
 	condition, _ := resolver.StorageConditionOf(marketId)
+	if outcome != condition.Value.Gte(math.I64(1)) {
+		panic("the storage market disagrees with the verified liquidity")
+	}
 	println("storage market", marketId, "value", condition.Value.String(), "outcome", outcome)
 }

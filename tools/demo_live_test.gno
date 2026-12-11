@@ -87,8 +87,8 @@ func TestLiveStateOracle(cur realm, t *testing.T) {
 		poly.AccountProof, poly.SlotProof(liquiditySlot))
 	resolved, yes := pamm.ResolvedOf(marketId)
 	t.Logf("storage market %s resolved=%v outcome=%v", marketId, resolved, yes)
-	if !outcome || !resolved {
-		t.Fatal("the storage market did not settle from the live proof")
+	if !resolved || outcome != liquidity.Gte(math.I64(1)) || yes != outcome {
+		t.Fatal("the storage market did not settle on the verified liquidity")
 	}
 
 	// 5. A market settles from the verified average. The price moves between runs,

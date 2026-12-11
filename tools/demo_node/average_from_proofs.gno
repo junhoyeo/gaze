@@ -1,8 +1,10 @@
 // Second node transaction of the live demo: tools/demo_state_oracle.sh appends the
 // two Ethereum pair captures to this file and sends it with `gnokey maketx run`.
 //
-// The transaction opens a market on the two block average of the USDC/WETH pair
-// and settles it from the six proofs. The price moves between runs, so the script
+// The transaction opens a market on the average price of the USDC/WETH pair and
+// settles it from the six proofs. The average covers the seconds between the last
+// updates that the pair recorded at or before the two blocks, which can be longer
+// than the time between the blocks. The price moves between runs, so the script
 // derives the expected answer from the verified price and aborts when the market
 // disagrees, whichever side that is.
 package main
@@ -24,8 +26,8 @@ func main(cur realm) {
 	timestampSlot := a.SlotKeys[0]
 	threshold := math.ParseDecimal("1400000000000000000000")
 	marketId, _ := resolver.CreateTwapMarket(cross(cur),
-		"USDC/WETH average at or above 1400 USDC over blocks "+strconv.FormatUint(a.BlockNumber, 10)+
-			" to "+strconv.FormatUint(b.BlockNumber, 10),
+		"USDC/WETH average at or above 1400 USDC between the pair updates recorded at blocks "+
+			strconv.FormatUint(a.BlockNumber, 10)+" and "+strconv.FormatUint(b.BlockNumber, 10),
 		a.ChainId, a.Account, cumulativeSlot, timestampSlot, a.BlockNumber, b.BlockNumber, 12, resolver.GTE,
 		threshold, uint256.Zero(), time.Now().Unix()+7200, 0, true)
 	outcome := resolver.ResolveTwapFromStateOracle(cross(cur), marketId,
