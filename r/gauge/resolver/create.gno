@@ -151,6 +151,7 @@ func CreateRatioMarketSeedAndBuy(cur realm, description string, op Op, threshold
 // serves markets that were created elsewhere.
 func RegisterConditionForExistingMarket(cur realm, marketId string, kind Kind, op Op,
 	threshold, upper *uint256.Uint, dispute int64) {
+	validateThreshold(kind, threshold)
 	if dispute < 0 {
 		errors.Fail(errors.Timing, "invalid dispute window")
 	}
@@ -158,7 +159,10 @@ func RegisterConditionForExistingMarket(cur realm, marketId string, kind Kind, o
 		errors.Fail(errors.State, "condition already registered")
 	}
 	info := pamm.MarketInfo(marketId)
-	if info.Close <= nowUnix() {
+	if info.Resolver != thisAddr() {
+		errors.Fail(errors.Validation, "market has a different resolver")
+	}
+	if info.Resolved || info.Close <= nowUnix() {
 		errors.Fail(errors.State, "market is already closed")
 	}
 	m := &Market{
@@ -194,8 +198,8 @@ func Preview(marketId string) (bool, bool, *uint256.Uint, bool) {
 		return false, false, uint256.Zero(), false
 	}
 	info := pamm.MarketInfo(marketId)
-	ready := m.Report.Timestamp+m.Dispute <= nowUnix() && nowUnix() >= info.Close
-	return true, evaluate(m), m.Report.Value.Clone(), ready
+	outcome := evaluate(m)
+	return true, outcome, m.Report.Value.Clone(), reportReady(m, info, outcome, nowUnix())
 }
 
 // ResolveExpiredFalse settles a market whose close time passed without a report.

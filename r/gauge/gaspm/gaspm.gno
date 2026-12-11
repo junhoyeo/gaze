@@ -31,7 +31,7 @@ import (
 // Denom is the collateral denom of metric markets.
 const Denom = "ugnot"
 
-// WindowSize is the number of observations the statistics run over.
+// WindowSize caps the rolling views. Since-open intervals use the full history.
 const WindowSize = 32
 
 // Kind is the market condition of a metric market.
@@ -66,7 +66,9 @@ type Market struct {
 	Upper      *uint256.Uint
 	Window     int
 	CreatedAt  int64
-	StartIndex int
+	StartIndex int // first observation recorded after creation
+	EndIndex   int // exclusive, frozen at settlement
+	Deadline   int64
 	// Windowed markets count only the samples recorded after creation.
 	Windowed bool
 	// StartValue is the metric value when the market opened, and StartHeight
@@ -78,12 +80,6 @@ type Market struct {
 }
 
 var (
-	series       [WindowSize]Observation
-	seriesIndex  int
-	seriesCount  int
-	lastReported int64
-	lastReporter address
-
 	markets     *avl.Tree
 	marketIndex *avl.Tree
 	marketCount int
@@ -170,108 +166,62 @@ func Update(cur realm, value *uint256.Uint) {
 		errors.Fail(errors.Unauthorized, "caller is not a reporter")
 	}
 	height := runtime.ChainHeight()
-	if lastReporter == callerAddr() && lastReported == height && seriesCount > 0 {
+	if sampleCount > 0 && blockAt(sampleCount-1, 1).Last.Height == height {
 		errors.Fail(errors.State, "already updated in this block")
 	}
-	series[seriesIndex] = Observation{Value: value.Clone(), Timestamp: nowUnix(), Height: height}
-	seriesIndex = (seriesIndex + 1) % WindowSize
-	if seriesCount < WindowSize {
-		seriesCount++
-	}
-	lastReported = height
-	lastReporter = callerAddr()
+	recordObservation(Observation{Value: value.Clone(), Timestamp: nowUnix(), Height: height})
 	payObservationReward(cur, callerAddr())
 	chain.Emit("Updated", "value", value.String())
 }
 
 // Current returns the most recent value.
 func Current() *uint256.Uint {
-	if seriesCount == 0 {
-		return zero()
-	}
-	idx := seriesIndex - 1
-	if idx < 0 {
-		idx = WindowSize - 1
-	}
-	return series[idx].Value.Clone()
+	return latest(sampleCount)
 }
 
-// Observations returns up to count observations from newest to oldest.
+// Observations returns the newest samples in the rolling window.
 func Observations(count int) []Observation {
 	out := []Observation{}
-	if count > seriesCount {
-		count = seriesCount
+	if count > ObservationCount() {
+		count = ObservationCount()
 	}
-	idx := seriesIndex
 	for i := 0; i < count; i++ {
-		idx--
-		if idx < 0 {
-			idx = WindowSize - 1
-		}
-		out = append(out, series[idx])
+		o := blockAt(sampleCount-1-i, 1).Last
+		o.Value = o.Value.Clone()
+		out = append(out, o)
 	}
 	return out
 }
 
-// ObservationCount returns the number of stored samples.
+// ObservationCount returns the number of samples in the rolling window.
 func ObservationCount() int {
-	return seriesCount
-}
-
-// stats computes count, sum, max, and min over the newest n samples.
-func stats(n int) (int, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
-	if n <= 0 || n > seriesCount {
-		n = seriesCount
+	if sampleCount > WindowSize {
+		return WindowSize
 	}
-	sum := zero()
-	max := zero()
-	min := zero()
-	for i := 0; i < n; i++ {
-		idx := seriesIndex - 1 - i
-		for idx < 0 {
-			idx += WindowSize
-		}
-		v := series[idx].Value
-		sum = math.Add(sum, v)
-		if i == 0 {
-			max = v.Clone()
-			min = v.Clone()
-			continue
-		}
-		if v.Gt(max) {
-			max = v.Clone()
-		}
-		if v.Lt(min) {
-			min = v.Clone()
-		}
-	}
-	return n, sum, max, min
+	return sampleCount
 }
 
 // Average returns the average of the newest n samples.
 func Average(n int) *uint256.Uint {
-	count, sum, _, _ := stats(n)
-	if count == 0 {
-		return zero()
-	}
-	return math.Div(sum, math.I64(int64(count)))
+	_, avg, _, _ := rollingStats(n, sampleCount)
+	return avg
 }
 
 // Max returns the maximum of the newest n samples.
 func Max(n int) *uint256.Uint {
-	_, _, max, _ := stats(n)
+	_, _, max, _ := rollingStats(n, sampleCount)
 	return max
 }
 
 // Min returns the minimum of the newest n samples.
 func Min(n int) *uint256.Uint {
-	_, _, _, min := stats(n)
+	_, _, _, min := rollingStats(n, sampleCount)
 	return min
 }
 
 // Spread returns max minus min over the newest n samples.
 func Spread(n int) *uint256.Uint {
-	_, _, max, min := stats(n)
+	_, _, max, min := rollingStats(n, sampleCount)
 	return math.Sub(max, min)
 }
 
@@ -316,32 +266,7 @@ func Withdraw(cur realm, to address, amount *uint256.Uint) {
 func CreateMarket(
 	cur realm, description string, kind Kind, threshold, upper *uint256.Uint, window int, close int64,
 ) (string, string) {
-	if !publicCreation && callerAddr() != owner {
-		errors.Fail(errors.State, "creation is restricted")
-	}
-	if close <= nowUnix() {
-		errors.Fail(errors.Validation, "invalid close time")
-	}
-	if window <= 0 || window > WindowSize {
-		errors.Fail(errors.Validation, "invalid window")
-	}
-	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, true)
-	m := &Market{
-		MarketId:    marketId,
-		Kind:        kind,
-		Threshold:   threshold.Clone(),
-		Upper:       upper.Clone(),
-		Window:      window,
-		CreatedAt:   nowUnix(),
-		StartIndex:  seriesIndex,
-		StartValue:  Current(),
-		StartHeight: runtime.ChainHeight(),
-	}
-	markets.Set(marketId, m)
-	marketIndex.Set(indexKey(marketCount), marketId)
-	marketCount++
-	payReward(cur)
-	return marketId, noId
+	return createMetric(cur, description, kind, threshold, upper, window, close, false)
 }
 
 // payReward sends the configured creation reward to the creator when the
@@ -383,24 +308,25 @@ func Resolve(cur realm, marketId string) bool {
 		errors.Fail(errors.State, "already resolved")
 	}
 	info := pamm.MarketInfo(marketId)
+	outcome := evaluate(m)
+	end := endIndex(m)
 	if nowUnix() < info.Close {
-		if !info.CanClose {
-			errors.Fail(errors.State, "market is not closed")
+		if !info.CanClose || !outcome {
+			errors.Fail(errors.Timing, "metric condition is not ready to settle")
 		}
 		pamm.CloseMarket(cross(cur), marketId)
 	}
-	outcome := evaluate(m)
+	pamm.Resolve(cross(cur), marketId, outcome)
+	m.EndIndex = end
 	m.Resolved = true
 	m.Outcome = outcome
-	pamm.Resolve(cross(cur), marketId, outcome)
 	chain.Emit("MarketResolved", "marketId", marketId, "outcome", boolString(outcome))
 	return outcome
 }
 
 func evaluate(m *Market) bool {
 	count, windowAvg, windowMax, windowMin := windowMetrics(m)
-	if count == 0 && m.Windowed {
-		// A window market has no evidence until a sample arrives after it opened.
+	if count == 0 {
 		return false
 	}
 	spread := math.Sub(windowMax, windowMin)
@@ -424,11 +350,12 @@ func evaluate(m *Market) bool {
 	case StabilityMarket:
 		return count > 0 && spread.Lte(m.Threshold)
 	case SpotMarket:
-		return Current().Gte(m.Threshold)
+		return latest(endIndex(m)).Gte(m.Threshold)
 	case BreakoutMarket:
-		return Current().Gt(m.Upper)
+		return latest(endIndex(m)).Gt(m.Upper)
 	case ComparisonMarket:
-		return Current().Gte(math.Add(m.StartValue, m.Threshold))
+		current := latest(endIndex(m))
+		return current.Gte(m.StartValue) && math.Sub(current, m.StartValue).Gte(m.Threshold)
 	}
 	return false
 }
@@ -481,12 +408,12 @@ func boolString(v bool) string {
 func Render(path string) string {
 	var b strings.Builder
 	b.WriteString("# Gauge metric markets\n\n")
-	b.WriteString("observations: " + strconv.Itoa(seriesCount) + "\n")
+	b.WriteString("observations: " + strconv.Itoa(ObservationCount()) + "\n")
 	b.WriteString("current: " + Current().String() + "\n")
-	b.WriteString("average: " + Average(seriesCount).String() + "\n")
-	b.WriteString("max: " + Max(seriesCount).String() + "\n")
-	b.WriteString("min: " + Min(seriesCount).String() + "\n")
-	b.WriteString("spread: " + Spread(seriesCount).String() + "\n")
+	b.WriteString("average: " + Average(ObservationCount()).String() + "\n")
+	b.WriteString("max: " + Max(ObservationCount()).String() + "\n")
+	b.WriteString("min: " + Min(ObservationCount()).String() + "\n")
+	b.WriteString("spread: " + Spread(ObservationCount()).String() + "\n")
 	b.WriteString("public creation: " + boolString(publicCreation) + "\n")
 	b.WriteString("markets: " + strconv.Itoa(marketCount) + "\n")
 	if path != "" {

@@ -41,65 +41,14 @@ const (
 	ComparisonMarket
 )
 
-// statsSinceHeight computes count, sum, max, and min over the samples recorded
-// after the supplied height. It returns a zero count when no sample qualifies.
-func statsSinceHeight(height int64) (int, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
-	sum := zero()
-	max := zero()
-	min := zero()
-	count := 0
-	for i := 0; i < seriesCount; i++ {
-		idx := seriesIndex - 1 - i
-		for idx < 0 {
-			idx += WindowSize
-		}
-		o := series[idx]
-		if o.Height <= height {
-			continue
-		}
-		sum = math.Add(sum, o.Value)
-		if count == 0 {
-			max = o.Value.Clone()
-			min = o.Value.Clone()
-		} else {
-			if o.Value.Gt(max) {
-				max = o.Value.Clone()
-			}
-			if o.Value.Lt(min) {
-				min = o.Value.Clone()
-			}
-		}
-		count++
+// Only event conditions may settle on an early hit. End-of-period values
+// and conditions that must hold throughout the period wait for the deadline.
+func canCloseOnHit(kind Kind) bool {
+	switch kind {
+	case GTE, LTE, Peak, Trough, SpreadMarket, VolatilityMarket, BreakoutMarket:
+		return true
 	}
-	return count, sum, max, min
-}
-
-// metricsSince returns the count, average, max, and min of the samples recorded
-// after a market opened.
-func metricsSince(m *Market) (int, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
-	count, sum, max, min := statsSinceHeight(m.StartHeight)
-	avg := zero()
-	if count > 0 {
-		avg = math.Div(sum, math.I64(int64(count)))
-	}
-	return count, avg, max, min
-}
-
-// windowMetrics returns the statistics the evaluation of a market runs over. A
-// window market counts only the samples recorded after it opened, which is the
-// difference between createMarket and createWindowMarket in the source factory.
-func windowMetrics(m *Market) (int, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
-	if m.Windowed {
-		return metricsSince(m)
-	}
-	windowMax := Max(m.Window)
-	windowMin := Min(m.Window)
-	windowAvg := Average(m.Window)
-	count := m.Window
-	if count > seriesCount {
-		count = seriesCount
-	}
-	return count, windowAvg, windowMax, windowMin
+	return false
 }
 
 // createMetric opens a metric market through the shared path of every
@@ -117,7 +66,7 @@ func createMetric(
 	if window <= 0 || window > WindowSize {
 		errors.Fail(errors.Validation, "invalid window")
 	}
-	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, true)
+	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, canCloseOnHit(kind))
 	m := &Market{
 		MarketId:    marketId,
 		Kind:        kind,
@@ -125,7 +74,8 @@ func createMetric(
 		Upper:       upper.Clone(),
 		Window:      window,
 		CreatedAt:   nowUnix(),
-		StartIndex:  seriesIndex,
+		StartIndex:  sampleCount,
+		Deadline:    close,
 		Windowed:    windowed,
 		StartValue:  Current(),
 		StartHeight: runtime.ChainHeight(),

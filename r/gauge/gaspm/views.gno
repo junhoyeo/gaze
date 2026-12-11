@@ -22,24 +22,9 @@ func AverageSince(marketId string) *uint256.Uint {
 
 // AverageSinceHeight returns the average of the samples recorded after a height.
 func AverageSinceHeight(height int64) *uint256.Uint {
-	sum := zero()
-	count := int64(0)
-	for i := 0; i < seriesCount; i++ {
-		idx := seriesIndex - 1 - i
-		for idx < 0 {
-			idx += WindowSize
-		}
-		o := series[idx]
-		if o.Height <= height {
-			continue
-		}
-		sum = math.Add(sum, o.Value)
-		count++
-	}
-	if count == 0 {
-		return zero()
-	}
-	return math.Div(sum, math.I64(count))
+	start := firstSample(func(o Observation) bool { return o.Height > height })
+	_, avg, _, _ := intervalStats(start, sampleCount)
+	return avg
 }
 
 // MaxSince returns the highest sample recorded after a market opened.
@@ -86,7 +71,7 @@ func OutOfRangeSince(marketId string) bool {
 // recorded when the market opened.
 func HigherThanStart(marketId string) bool {
 	m := getMarket(marketId)
-	return Current().Gt(m.StartValue)
+	return latest(endIndex(m)).Gt(m.StartValue)
 }
 
 // InRange reports whether the window statistics of a market stay inside its
