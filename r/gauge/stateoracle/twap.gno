@@ -65,8 +65,8 @@ func VerifyAndComputeTwap(cur realm, chainId, blockA, blockB uint64, contractAdd
 	average := new(uint256.Uint).Div(delta, math.U64(uint64(seconds)))
 
 	contract := normalizeAddress(contractAddr)
-	slot := normalizeHex(cumulativeSlot)
-	stampSlot := normalizeHex(timestampSlot)
+	slot := normalizeSlot(cumulativeSlot)
+	stampSlot := normalizeSlot(timestampSlot)
 	key := twapKey(chainId, contract, slot, stampSlot, blockA, blockB)
 	if v := twaps.Get(key); v != nil {
 		record := v.(*Twap)
@@ -153,5 +153,5 @@ func packedTimestamp(word *uint256.Uint) int64 {
 }
 
 func sameSlot(a, b string) bool {
-	return normalizeHex(a) == normalizeHex(b)
+	return normalizeSlot(a) == normalizeSlot(b)
 }

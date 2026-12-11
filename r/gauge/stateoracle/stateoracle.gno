@@ -408,7 +408,7 @@ func VerifyAndStoreSlot(cur realm, chainId, blockNumber uint64, contractAddr, st
 
 func storeSlot(chainId, blockNumber uint64, contractAddr, storageSlot string, value *uint256.Uint) *Slot {
 	contract := normalizeAddress(contractAddr)
-	slot := normalizeHex(storageSlot)
+	slot := normalizeSlot(storageSlot)
 	key := slotKey(chainId, blockNumber, contract, slot)
 	if v := slots.Get(key); v != nil {
 		return v.(*Slot)
@@ -434,7 +434,7 @@ func storeSlot(chainId, blockNumber uint64, contractAddr, storageSlot string, va
 // ReadSlot returns a verified storage value. The second result is false when the
 // slot has not been verified at that block.
 func ReadSlot(chainId, blockNumber uint64, contractAddr, storageSlot string) (*uint256.Uint, bool) {
-	v := slots.Get(slotKey(chainId, blockNumber, normalizeAddress(contractAddr), normalizeHex(storageSlot)))
+	v := slots.Get(slotKey(chainId, blockNumber, normalizeAddress(contractAddr), normalizeSlot(storageSlot)))
 	if v == nil {
 		return nil, false
 	}
@@ -480,8 +480,8 @@ func TwapAt(i int) (Twap, bool) {
 // the average covers, and the third is false when no average has been computed for
 // that range.
 func TwapOf(chainId, blockA, blockB uint64, contractAddr, cumulativeSlot, timestampSlot string) (*uint256.Uint, int64, bool) {
-	v := twaps.Get(twapKey(chainId, normalizeAddress(contractAddr), normalizeHex(cumulativeSlot),
-		normalizeHex(timestampSlot), blockA, blockB))
+	v := twaps.Get(twapKey(chainId, normalizeAddress(contractAddr), normalizeSlot(cumulativeSlot),
+		normalizeSlot(timestampSlot), blockA, blockB))
 	if v == nil {
 		return nil, 0, false
 	}
@@ -574,6 +574,17 @@ func indexKey(v uint64) string {
 
 func normalizeHex(s string) string {
 	b, ok := mpt.HexToBytes(s)
+	if !ok {
+		return strings.ToLower(s)
+	}
+	return mpt.BytesToHex(b)
+}
+
+// normalizeSlot returns the 32 byte word that a storage slot names, so that 0xa
+// and its zero padded form share one key. The proof walk reads the same word
+// through mpt.WordBytes.
+func normalizeSlot(s string) string {
+	b, ok := mpt.WordBytes(s)
 	if !ok {
 		return strings.ToLower(s)
 	}

@@ -346,6 +346,16 @@ func TestTwapAcrossTwoBlocks(cur realm, t *testing.T) {
 		VerifyAndComputeTwap(cross(cur), 1, a.BlockNumber, b.BlockNumber, a.Account,
 			cumulativeSlot, timestampSlot, nil, nil, nil, nil, nil, nil)
 	})
+	// A slot reads the same in any spelling of its word, as the proof walk does.
+	if short, seconds, ok := TwapOf(1, a.BlockNumber, b.BlockNumber, a.Account, "0xa", "0x08"); !ok || seconds != 180 || !short.Eq(average) {
+		t.Fatal("the record was not found under the short form of the slots")
+	}
+	if _, ok := ReadSlot(1, a.BlockNumber, a.Account, "0xA"); !ok {
+		t.Fatal("the slot was not found under the short form of its word")
+	}
+	if !sameSlot("0xa", cumulativeSlot) {
+		t.Fatal("the short and the padded form of one slot compare as different")
+	}
 	// The record belongs to its timestamp slot, so the same cumulative slot with
 	// another timestamp slot finds nothing.
 	if _, _, ok := TwapOf(1, a.BlockNumber, b.BlockNumber, a.Account, cumulativeSlot, a.SlotKeys[1]); ok {
