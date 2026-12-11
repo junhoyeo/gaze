@@ -16,6 +16,7 @@ import (
 	"chain"
 	"encoding/hex"
 	"strings"
+	"time"
 
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
@@ -101,6 +102,12 @@ func OpenMarket(
 ) string {
 	id0, id1, fee, poolId := PoolKey(a, b, feeId)
 	p := getOrCreatePool(id0, id1, fee)
+	if p.Hook.Active {
+		if p.Hook.MarketId != marketId || p.Hook.YesIsToken0 != yesIsToken0 {
+			errors.Fail(errors.State, "pool already belongs to a different market")
+		}
+		return poolId
+	}
 	p.Hook.Active = true
 	p.Hook.MarketId = marketId
 	p.Hook.YesIsToken0 = yesIsToken0
@@ -268,6 +275,9 @@ func RemoveLiquidity(
 	shares.Move(cross(cur), caller, self, LpId(poolId), liquidity)
 	shares.Burn(cross(cur), self, LpId(poolId), liquidity)
 
+	// Rounding on withdrawal can move the price. Accrue the elapsed interval
+	// at the old reserve ratio before burning the position.
+	p.Update(p.Reserve0, p.Reserve1, time.Now().Unix())
 	a0, a1 := p.RemoveLiquidity(liquidity, amount0Min, amount1Min)
 	if !a0.IsZero() {
 		shares.Move(cross(cur), self, to, p.Id0, a0)
@@ -366,6 +376,12 @@ func TwapBps(poolId string, fromCumulative *uint256.Uint, fromTimestamp, now int
 // Cumulative0 exposes the price accumulator for TWAP observers.
 func Cumulative0(poolId string) *uint256.Uint {
 	return GetPool(poolId).Price0Cumulative.Clone()
+}
+
+// CumulativeAt includes the elapsed time since the last pool update without
+// changing the stored reserves or accumulator.
+func CumulativeAt(poolId string, now int64, token0 bool) *uint256.Uint {
+	return GetPool(poolId).CurrentCumulative(now, token0)
 }
 
 // TimestampLast exposes the last pool update time.

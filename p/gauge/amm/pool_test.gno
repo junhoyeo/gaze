@@ -89,6 +89,29 @@ func TestTwapAccumulator(t *testing.T) {
 	}
 }
 
+func TestIdleTwapAcrossTimestampWrap(t *testing.T) {
+	p := NewPool("id0", "id1", "30")
+	start := int64(4294967296 - 120)
+	p.Update(math.I64(10_000), math.I64(20_000), start)
+	c0 := p.CurrentCumulative(start+60, true)
+	c1 := p.CurrentCumulative(start+60, false)
+	if !p.Price0Cumulative.IsZero() || !p.Price1Cumulative.IsZero() || p.BlockTimestampLast != start {
+		t.Fatal("observing an idle pool changed the stored checkpoint")
+	}
+	if got := p.TwapBps(c0, start+60, start+120); got != 6666 {
+		t.Fatalf("idle TWAP: got %d, want 6666", got)
+	}
+	// Equal time at odds 2:1 and 1:1 gives 1.5:1 for token0 and 0.75:1
+	// for token1. Averaging reciprocal odds is not the same as inverting.
+	p.Update(math.I64(10_000), math.I64(10_000), start+120)
+	if got := p.TwapBps(c0, start+60, start+180); got != 6000 {
+		t.Fatalf("token0 TWAP: got %d, want 6000", got)
+	}
+	if got := TwapBetween(c1, p.CurrentCumulative(start+180, false), start+60, start+180); got != 4285 {
+		t.Fatalf("token1 TWAP: got %d, want 4285", got)
+	}
+}
+
 func TestHookFeeBootstrapDecays(t *testing.T) {
 	p := NewPool("id0", "id1", "hook")
 	p.Hook.Active = true

@@ -85,8 +85,21 @@ func Merge(cur realm, marketId string, sharesIn *uint256.Uint, to address) (*uin
 	return merged, merged.Clone()
 }
 
-// Claim burns winning shares and pays the collateral minus the resolver fee.
+// Claim redeems the caller's entire winning balance.
 func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint) {
+	return claimSingle(cur, marketId, nil, to)
+}
+
+// ClaimAmount redeems exactly amount winning shares. A realm holding shares
+// for several providers can settle one position without disturbing the rest.
+func ClaimAmount(cur realm, marketId string, amount *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	if amount == nil || amount.IsZero() {
+		errors.Fail(errors.Validation, "amount is zero")
+	}
+	return claimSingle(cur, marketId, amount, to)
+}
+
+func claimSingle(cur realm, marketId string, amount *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
@@ -94,7 +107,7 @@ func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint
 	if !m.Resolved {
 		errors.Fail(errors.State, "market not resolved")
 	}
-	sharesOut, payout := claimCore(cur, m, to)
+	sharesOut, payout := claimCore(cur, m, amount, to)
 	if sharesOut.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
@@ -115,7 +128,7 @@ func ClaimMany(cur realm, marketIds []string, to address) *uint256.Uint {
 		if !m.Resolved {
 			continue
 		}
-		_, payout := claimCore(cur, m, to)
+		_, payout := claimCore(cur, m, nil, to)
 		total = math.Add(total, payout)
 	}
 	if total.IsZero() {
@@ -124,15 +137,20 @@ func ClaimMany(cur realm, marketIds []string, to address) *uint256.Uint {
 	return total
 }
 
-// claimCore pays the caller winning shares. It returns zero amounts when the
-// caller holds none.
-func claimCore(cur realm, m *Market, to address) (*uint256.Uint, *uint256.Uint) {
+// A nil amount redeems the full balance and lets ClaimMany skip empty accounts.
+func claimCore(cur realm, m *Market, amount *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
 	caller := callerAddr()
 	winId := m.NoId
 	if m.Outcome {
 		winId = m.Id
 	}
 	userShares := shares.BalanceOf(caller, winId)
+	if amount != nil {
+		if userShares.Lt(amount) {
+			errors.Fail(errors.Transfer, "insufficient winning shares")
+		}
+		userShares = amount.Clone()
+	}
 	if userShares.IsZero() {
 		return uint256.Zero(), uint256.Zero()
 	}

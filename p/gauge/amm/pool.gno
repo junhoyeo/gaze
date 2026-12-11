@@ -109,31 +109,30 @@ func (p *Pool) CurrentFeeBps(now int64) int64 {
 	}, p.Hook.State, p.Reserve0, p.Reserve1, &p.Hook.History, now)
 }
 
-// update records reserves and advances the cumulative price. It mirrors the
-// ZAMM _update helper including the uint32 timestamp wrap.
+// CurrentCumulative extends the selected token's price through idle time
+// without writing a checkpoint. Timestamps wrap at 32 bits as in ZAMM.
+func (p *Pool) CurrentCumulative(now int64, token0 bool) *uint256.Uint {
+	stored, base, quote := p.Price0Cumulative, p.Reserve0, p.Reserve1
+	if !token0 {
+		stored, base, quote = p.Price1Cumulative, p.Reserve1, p.Reserve0
+	}
+	elapsed := (now - p.BlockTimestampLast) & 0xffffffff
+	if elapsed == 0 || base.IsZero() || quote.IsZero() {
+		return stored.Clone()
+	}
+	price := math.Div(new(uint256.Uint).Lsh(quote, TwapScale), base)
+	return math.Add(stored, math.Mul(price, math.I64(elapsed)))
+}
+
+// Update closes the previous price interval before replacing the reserves.
 func (p *Pool) Update(balance0, balance1 *uint256.Uint, now int64) {
 	if balance0.Gt(uint256.NewUint(uint64(math.MaxUint112))) ||
 		balance1.Gt(uint256.NewUint(uint64(math.MaxUint112))) {
 		errors.Fail(errors.State, "reserve exceeds uint112")
 	}
-	stamp := now % 4294967296
-	if stamp < 0 {
-		stamp += 4294967296
-	}
-	elapsed := stamp - p.BlockTimestampLast
-	if elapsed < 0 {
-		elapsed += 4294967296
-	}
-	if elapsed > 0 && !p.Reserve0.IsZero() && !p.Reserve1.IsZero() {
-		price0 := math.Div(new(uint256.Uint).Lsh(p.Reserve1, TwapScale), p.Reserve0)
-		price1 := math.Div(new(uint256.Uint).Lsh(p.Reserve0, TwapScale), p.Reserve1)
-		// ZAMM accumulates the price multiplied by the elapsed time. Replacing
-		// the accumulator instead of adding to it would make every checkpoint
-		// after the first one meaningless and could underflow the TWAP.
-		p.Price0Cumulative = math.Add(p.Price0Cumulative, math.Mul(price0, math.I64(elapsed)))
-		p.Price1Cumulative = math.Add(p.Price1Cumulative, math.Mul(price1, math.I64(elapsed)))
-	}
-	p.BlockTimestampLast = stamp
+	p.Price0Cumulative = p.CurrentCumulative(now, true)
+	p.Price1Cumulative = p.CurrentCumulative(now, false)
+	p.BlockTimestampLast = now & 0xffffffff
 	p.Reserve0 = balance0.Clone()
 	p.Reserve1 = balance1.Clone()
 }
@@ -141,10 +140,15 @@ func (p *Pool) Update(balance0, balance1 *uint256.Uint, now int64) {
 // TwapBps returns the time weighted probability of id0 over the elapsed period
 // since the supplied checkpoint.
 func (p *Pool) TwapBps(cumulative0 *uint256.Uint, lastTimestamp int64, now int64) int64 {
+	return TwapBetween(cumulative0, p.CurrentCumulative(now, true), lastTimestamp, now)
+}
+
+// TwapBetween converts two observations of the same token's odds to basis points.
+func TwapBetween(start, end *uint256.Uint, lastTimestamp, now int64) int64 {
 	if now <= lastTimestamp {
 		return 0
 	}
-	delta := math.Sub(p.Price0Cumulative, cumulative0)
+	delta := math.Sub(end, start)
 	elapsed := math.I64(now - lastTimestamp)
 	average := math.Div(delta, elapsed)
 	// average is (r1 << 128) / r0, so the probability of token0 is
