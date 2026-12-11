@@ -494,16 +494,14 @@ decimal difference of the two assets.
 price = average * 10^(18 + decimals) / 2^112
 ```
 
-A trade inside one block cannot move the average over a window of W seconds by
-more than the share of that block in the window, which is the seconds of one block
-divided by W, and it pays the swap fee on the full size of the move. An attacker
-that wants to shift the average by one percent over a thirty minute window must
-hold the distorted price for about eighteen seconds of accumulated weight and pay
-the fee and the slippage of the trades that produce it. The cost grows with the
-window, so a market that settles on an average should choose blocks at least
-thirty minutes apart. The realm does not enforce a minimum window. It records the
-window in seconds next to the average, and a client should check it before
-trading.
+A time weighted average gives each price a weight proportional to how long it
+held. A price that is moved by `ΔP` for `Δt` seconds of a window of `W` seconds
+moves the average by `ΔP × Δt / W`, so the effect depends on the size of the move
+as well as on its duration. A longer window dilutes a short distortion, and a
+trader who holds a distorted price pays the swap fee and the slippage of the trades
+that produce it for as long as it is held. Gauge recommends a window of at least
+thirty minutes. The realm does not enforce a minimum window. It records the window
+in seconds next to the average, and a client should check it before trading.
 
 The window is measured by the pair's own clock: it runs from the last update that
 the pair recorded at or before block A to the last update at or before block B.
