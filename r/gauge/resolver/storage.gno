@@ -169,10 +169,10 @@ func ResolveFromStateOracle(cur realm, marketId string, blockNumber uint64,
 	value := stateoracle.VerifyAndStoreSlot(cross(cur), condition.ChainId, blockNumber,
 		condition.Contract, condition.Slot, accountProof, storageProof)
 	outcome := evaluateValue(condition.Op, value, condition.Threshold, condition.Upper)
+	settleMarket(cross(cur), marketId, outcome)
 	condition.Value = value.Clone()
 	condition.BlockNumber = blockNumber
 	condition.Settled = true
-	settleMarket(cross(cur), marketId, outcome)
 	chain.Emit("StorageMarketResolved", "marketId", marketId, "blockNumber",
 		strconv.FormatUint(blockNumber, 10), "value", value.String(), "outcome", boolString(outcome))
 	return outcome
@@ -197,10 +197,10 @@ func ResolveFromVerifiedSlot(cur realm, marketId string, blockNumber uint64) boo
 		errors.Fail(errors.NotFound, "slot is not verified at that block")
 	}
 	outcome := evaluateValue(condition.Op, value, condition.Threshold, condition.Upper)
+	settleMarket(cross(cur), marketId, outcome)
 	condition.Value = value.Clone()
 	condition.BlockNumber = blockNumber
 	condition.Settled = true
-	settleMarket(cross(cur), marketId, outcome)
 	chain.Emit("StorageMarketResolved", "marketId", marketId, "blockNumber",
 		strconv.FormatUint(blockNumber, 10), "value", value.String(), "outcome", boolString(outcome))
 	return outcome
@@ -313,11 +313,11 @@ func ResolveTwapFromVerifiedAverage(cur realm, marketId string) bool {
 func settleTwap(cur realm, condition *TwapCondition, average *uint256.Uint, seconds int64) bool {
 	price := stateoracle.TwapPrice(average, condition.Decimals)
 	outcome := evaluateValue(condition.Op, price, condition.Threshold, condition.Upper)
+	settleMarket(cross(cur), condition.MarketId, outcome)
 	condition.Average = average.Clone()
 	condition.Price = price.Clone()
 	condition.Seconds = seconds
 	condition.Settled = true
-	settleMarket(cross(cur), condition.MarketId, outcome)
 	chain.Emit("TwapMarketResolved", "marketId", condition.MarketId, "average", average.String(),
 		"price", price.String(), "seconds", strconv.FormatInt(seconds, 10), "outcome", boolString(outcome))
 	return outcome

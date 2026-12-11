@@ -269,7 +269,9 @@ func Preview(marketId string) (bool, bool, *uint256.Uint, bool) {
 
 // ResolveExpiredFalse settles a market whose close time passed without a report.
 // The source resolver pushes a resolution for a market that ended without its
-// condition ever becoming observable.
+// condition ever becoming observable. A market with a proof binding never takes a
+// report, so it is refused here and stays pending after its close until a proof
+// settles it.
 func ResolveExpiredFalse(cur realm, marketId string) bool {
 	m := GetMarket(marketId)
 	if m.Finalized {
@@ -277,6 +279,9 @@ func ResolveExpiredFalse(cur realm, marketId string) bool {
 	}
 	if m.Reported {
 		errors.Fail(errors.State, "a report exists for the market")
+	}
+	if hasProofBinding(marketId) {
+		errors.Fail(errors.State, "market settles from a state proof")
 	}
 	info := pamm.MarketInfo(marketId)
 	if nowUnix() < info.Close {

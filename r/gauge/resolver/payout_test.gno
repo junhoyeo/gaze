@@ -6,6 +6,7 @@ import (
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/gauge/mpt/proofs"
+	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/stateoracle"
 )
@@ -154,5 +155,68 @@ func TestPayoutMarketGuardsAndRender(cur realm, t *testing.T) {
 	out := Render("")
 	if !strings.Contains(out, "## Payout markets") || !strings.Contains(out, openCondition) {
 		t.Fatalf("the render has no payout market: %s", out)
+	}
+}
+
+
+// A proof bound market never takes a report, so the expiry path must not settle
+// it NO at the close. Each kind stays pending past its close and then settles
+// from a valid proof.
+func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPolygonHeader(cur)
+	submitPairHeaders(cur)
+	submitCTFHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	poly := proofsPolygon()
+	a := proofs.EthereumPairA
+	b := proofs.EthereumPairB
+	ctf := proofs.PolygonCTF
+	closeAt := nowUnix() + 60
+	storageId, _ := CreateStorageMarket(cross(cur), uniqueLabel("fixed term liquidity"), 137, poly.Account,
+		poly.SlotKeys[0], poly.BlockNumber, GTE, math.I64(1), uint256.Zero(), closeAt, 0, false)
+	twapId, _ := CreateTwapMarket(cross(cur), uniqueLabel("fixed term average"), 1, a.Account,
+		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE,
+		math.ParseDecimal("1400000000000000000000"), uint256.Zero(), closeAt, 0, false)
+	payoutId, _ := CreatePayoutMarket(cross(cur), uniqueLabel("fixed term mirror"), ctf.ChainId, ctf.Account,
+		resolvedYesCondition, ctf.BlockNumber, math.Q(), closeAt, 0, false)
+	ids := []string{storageId, twapId, payoutId}
+
+	// Before the close a fixed term market cannot settle, even from a valid proof.
+	mustAbort(t, "proof before the close", func() {
+		ResolveFromStateOracle(cross(cur), storageId, poly.BlockNumber, poly.AccountProof,
+			poly.SlotProof(poly.SlotKeys[0]))
+	})
+
+	testing.SkipHeights(100)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	for _, id := range ids {
+		mustAbort(t, "expiry of a proof market", func() {
+			ResolveExpiredFalse(cross(cur), id)
+		})
+		if resolved, _ := pamm.ResolvedOf(id); resolved {
+			t.Fatal("a proof market resolved at its close without a proof")
+		}
+	}
+
+	if !ResolveFromStateOracle(cross(cur), storageId, poly.BlockNumber, poly.AccountProof,
+		poly.SlotProof(poly.SlotKeys[0])) {
+		t.Fatal("the storage market should resolve YES after the close")
+	}
+	if !ResolveTwapFromStateOracle(cross(cur), twapId,
+		a.AccountProof, a.SlotProof(a.SlotKeys[2]), a.SlotProof(a.SlotKeys[0]),
+		b.AccountProof, b.SlotProof(a.SlotKeys[2]), b.SlotProof(a.SlotKeys[0])) {
+		t.Fatal("the average market should resolve YES after the close")
+	}
+	if !resolvePayout(cur, payoutId) {
+		t.Fatal("the payout market should resolve YES after the close")
+	}
+	for _, id := range ids {
+		if resolved, yes := pamm.ResolvedOf(id); !resolved || !yes {
+			t.Fatal("a proof market did not resolve YES after the close")
+		}
 	}
 }

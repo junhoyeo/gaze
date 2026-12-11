@@ -172,11 +172,11 @@ func ResolvePayoutFromStateOracle(cur realm, marketId string, blockNumber uint64
 		condition.Contract, condition.NumeratorSlot, accountProof, numeratorProof)
 	share := math.MulDiv(numerator, math.Q(), denominator)
 	outcome := share.Gte(condition.Threshold)
+	settleMarket(cross(cur), marketId, outcome)
 	condition.Numerator = numerator.Clone()
 	condition.Denominator = denominator.Clone()
 	condition.BlockNumber = blockNumber
 	condition.Settled = true
-	settleMarket(cross(cur), marketId, outcome)
 	chain.Emit("PayoutMarketResolved", "marketId", marketId, "blockNumber", strconv.FormatUint(blockNumber, 10),
 		"numerator", numerator.String(), "denominator", denominator.String(), "outcome", boolString(outcome))
 	return outcome
