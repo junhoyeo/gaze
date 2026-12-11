@@ -55,6 +55,32 @@ func TestPayoutSlotsMatchTheCapture(cur realm, t *testing.T) {
 	}
 }
 
+// The live capture holds only [1, 0] and [0, 1] payouts, so the split boundaries
+// are checked on the decision itself. The UMA adapter reports a 50-50 split as
+// [1, 1], and an oracle may report any vector with the same ratio.
+func TestPayoutOutcomeAtTheSplit(t *testing.T) {
+	half := math.ParseDecimal("500000000000000000")
+	justAboveHalf := math.Add(half, math.I64(1))
+	cases := []struct {
+		numerator, denominator int64
+		threshold              *uint256.Uint
+		yes                    bool
+	}{
+		{1, 2, half, true},
+		{1, 2, justAboveHalf, false},
+		{1, 2, math.Q(), false},
+		{1_000_000, 2_000_000, half, true},
+		{1, 1, math.Q(), true},
+		{0, 1, math.I64(1), false},
+	}
+	for i, c := range cases {
+		if got := payoutOutcome(math.I64(c.numerator), math.I64(c.denominator), c.threshold); got != c.yes {
+			t.Fatalf("case %d: %d of %d at threshold %s resolved %v", i, c.numerator, c.denominator,
+				c.threshold.String(), got)
+		}
+	}
+}
+
 func TestPayoutMarketResolvesYes(cur realm, t *testing.T) {
 	resetBoth()
 	bootstrapOracle(cur)

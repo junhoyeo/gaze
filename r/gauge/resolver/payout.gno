@@ -12,8 +12,10 @@
 // A payout market therefore proves the YES numerator and the denominator at the
 // same block and settles only when the denominator is set. The market resolves YES
 // when the YES share of the payout, scaled by 1e18, meets the threshold, so a
-// threshold of 1e18 asks for a clean YES and a 50-50 split resolves NO. See
-// docs/STATE-ORACLE-SPEC.md section 5 for the slot derivation.
+// threshold of 1e18 asks for a clean YES and a 50-50 split resolves NO. A payout
+// market is therefore a binary market on the payout ratio, not a copy of the
+// Polymarket position. See docs/STATE-ORACLE-SPEC.md section 5 for the slot
+// derivation.
 package resolver
 
 import (
@@ -170,8 +172,7 @@ func ResolvePayoutFromStateOracle(cur realm, marketId string, blockNumber uint64
 	}
 	numerator := stateoracle.VerifyAndStoreSlot(cross(cur), condition.ChainId, blockNumber,
 		condition.Contract, condition.NumeratorSlot, accountProof, numeratorProof)
-	share := math.MulDiv(numerator, math.Q(), denominator)
-	outcome := share.Gte(condition.Threshold)
+	outcome := payoutOutcome(numerator, denominator, condition.Threshold)
 	settleMarket(cross(cur), marketId, outcome)
 	condition.Numerator = numerator.Clone()
 	condition.Denominator = denominator.Clone()
@@ -180,6 +181,15 @@ func ResolvePayoutFromStateOracle(cur realm, marketId string, blockNumber uint64
 	chain.Emit("PayoutMarketResolved", "marketId", marketId, "blockNumber", strconv.FormatUint(blockNumber, 10),
 		"numerator", numerator.String(), "denominator", denominator.String(), "outcome", boolString(outcome))
 	return outcome
+}
+
+// payoutOutcome decides a payout market: YES when the YES share of the payout,
+// numerator / denominator scaled by 1e18, is at or above the threshold. The market
+// is binary on that ratio, so a 50-50 payout of [1, 1] resolves YES at a threshold
+// of 5e17 and NO at any threshold above it, while a Polymarket position on the same
+// split pays half to each side.
+func payoutOutcome(numerator, denominator, threshold *uint256.Uint) bool {
+	return math.MulDiv(numerator, math.Q(), denominator).Gte(threshold)
 }
 
 // renderPayout adds the payout markets to the realm view.
