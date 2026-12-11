@@ -173,16 +173,16 @@ func SkewFee(yesIsToken0 bool, c Config, r0, r1 *uint256.Uint) int64 {
 		return c.MaxSkewFeeBps
 	}
 	ratio := (skew * math.BPS) / c.SkewRefBps
-	switch c.SkewCurveExponent() {
-	case 0:
-		return (c.MaxSkewFeeBps * ratio) / math.BPS
-	case 1:
-		return (c.MaxSkewFeeBps * ratio * ratio) / math.BPSSquared
-	case 2:
-		return (c.MaxSkewFeeBps * ratio * ratio * ratio) / math.BPSCubed
-	default:
-		return (c.MaxSkewFeeBps * ratio * ratio * ratio * ratio) / math.BPSQuartic
+	// Each power is at most 10^16 and fits in int64. Multiplying the fourth
+	// power by a basis-point fee can exceed int64, so widen that step before
+	// dividing once (preserving the curve's rounding).
+	numerator, denominator := ratio, math.BPS
+	exponent := c.SkewCurveExponent()
+	for power := int64(0); power < exponent; power++ {
+		numerator *= ratio
+		denominator *= math.BPS
 	}
+	return math.ToInt64(math.MulDiv(math.I64(c.MaxSkewFeeBps), math.I64(numerator), math.I64(denominator)))
 }
 
 // AsymmetricFee is the linear imbalance component that complements the skew

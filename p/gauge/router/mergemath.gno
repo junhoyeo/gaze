@@ -30,7 +30,7 @@ import (
 //
 // and the positive root is x = (-b + sqrt(b^2 - 4ac)) / (2a).
 func CalcSwapAmountForMerge(sharesIn, rIn, rOut *uint256.Uint, feeBps int64) *uint256.Uint {
-	if sharesIn.IsZero() || rIn.IsZero() || rOut.IsZero() || feeBps >= math.BPS {
+	if sharesIn.IsZero() || rIn.IsZero() || rOut.IsZero() || feeBps < 0 || feeBps >= math.BPS {
 		return uint256.Zero()
 	}
 	fm := math.I64(math.BPS - feeBps)
@@ -49,7 +49,10 @@ func CalcSwapAmountForMerge(sharesIn, rIn, rOut *uint256.Uint, feeBps int64) *ui
 		if ovf {
 			return uint256.Zero()
 		}
-		b = math.Add(rIn10k, delta)
+		b, overflow = new(uint256.Uint).AddOverflow(rIn10k, delta)
+		if overflow {
+			return uint256.Zero()
+		}
 	} else {
 		diff := math.Sub(sharesIn, rOut)
 		// Guard 2: fm * diff must fit in 256 bits.
@@ -91,8 +94,8 @@ func CalcSwapAmountForMerge(sharesIn, rIn, rOut *uint256.Uint, feeBps int64) *ui
 	fourAC := new(uint256.Uint).Lsh(fmAbsC, 2)
 
 	// Guard 7: b^2 + 4ac must not overflow.
-	discriminant := math.Add(bSquared, fourAC)
-	if discriminant.Lt(bSquared) {
+	discriminant, overflow := new(uint256.Uint).AddOverflow(bSquared, fourAC)
+	if overflow {
 		return uint256.Zero()
 	}
 
@@ -147,7 +150,7 @@ func OptimalSplit(sharesIn, rIn, rOut *uint256.Uint, feeBps int64) (*uint256.Uin
 // feehookAmountOut duplicates the constant product quote locally so the router
 // package has no dependency on the pool package.
 func feehookAmountOut(amountIn, rIn, rOut *uint256.Uint, feeBps int64) *uint256.Uint {
-	if amountIn.IsZero() || feeBps >= math.BPS {
+	if amountIn.IsZero() || feeBps < 0 || feeBps >= math.BPS {
 		return uint256.Zero()
 	}
 	inWithFee := math.MulDiv(amountIn, math.I64(math.BPS-feeBps), math.I64(math.BPS))

@@ -27,6 +27,7 @@ func TestMulDiv(t *testing.T) {
 }
 
 func TestMulDivUp(t *testing.T) {
+	expectPanic(t, "zero divisor", func() { MulDivUp(I64(1), I64(1), I64(0)) })
 	if got := MulDivUp(I64(10), I64(3), I64(4)).String(); got != "8" {
 		t.Fatalf("muldivup rounding: %s", got)
 	}
@@ -141,5 +142,73 @@ func TestToInt64Guard(t *testing.T) {
 	}
 	expectPanic(t, "range guard", func() {
 		ToInt64(ParseDecimal("9223372036854775808"))
+	})
+}
+
+// The expected values were calculated independently with arbitrary-precision
+// integer arithmetic. Both odd and even divisors require a full-width product.
+func TestMulDivWideReferenceValues(t *testing.T) {
+	const two200 = "1606938044258990275541962092341162602522202993782792835301376"
+	const max = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+	cases := []struct {
+		a, b, divisor, floor, ceiling string
+	}{
+		// n² / (n + 1) = n - 1, remainder 1. Subtracting the remainder
+		// borrows from the high product limb when n is 2^200.
+		{
+			two200, two200,
+			"1606938044258990275541962092341162602522202993782792835301377",
+			"1606938044258990275541962092341162602522202993782792835301375",
+			two200,
+		},
+		{max, max, max, max, max},
+		{
+			"57896044618658097711785492504343953926634992332820282019728792003956564820091",
+			"1000000000000000000000000000000",
+			"10000000000000000000000000000000",
+			"5789604461865809771178549250434395392663499233282028201972879200395656482009",
+			"5789604461865809771178549250434395392663499233282028201972879200395656482010",
+		},
+		{
+			"26959946667150639794667015087019630673637144422540572481103610249233",
+			"340282366920938463463374607431768211487",
+			"1461501637330902918203684832716283019655932542978",
+			"6277101735386680763835789423207666416674204510740440678400",
+			"6277101735386680763835789423207666416674204510740440678401",
+		},
+		{
+			"16315010321254829812765524125660886129324758132193751550297898968999365807526",
+			"38071700212132928984617471697139010434031761762040461697011854247010448816942",
+			"38071700212132928984617471697139010434031761762040461697011854247010448816943",
+			"16315010321254829812765524125660886129324758132193751550297898968999365807525",
+			"16315010321254829812765524125660886129324758132193751550297898968999365807526",
+		},
+	}
+	for i, tc := range cases {
+		a, b, divisor := ParseDecimal(tc.a), ParseDecimal(tc.b), ParseDecimal(tc.divisor)
+		if got := MulDiv(a, b, divisor).String(); got != tc.floor {
+			t.Fatalf("case %d floor %s, want %s", i, got, tc.floor)
+		}
+		if got := MulDiv(b, a, divisor).String(); got != tc.floor {
+			t.Fatalf("case %d reversed operands %s, want %s", i, got, tc.floor)
+		}
+		if got := MulDivUp(a, b, divisor).String(); got != tc.ceiling {
+			t.Fatalf("case %d ceiling %s, want %s", i, got, tc.ceiling)
+		}
+		if a.String() != tc.a || b.String() != tc.b || divisor.String() != tc.divisor {
+			t.Fatalf("case %d mutated an input", i)
+		}
+	}
+}
+
+func TestMulDivRejectsAnUnrepresentableQuotient(t *testing.T) {
+	max := new(uint256.Uint).SetAllOne()
+	expectPanic(t, "wide quotient overflow", func() {
+		MulDiv(max, max, uint256.One())
+	})
+	// The floor fits while rounding upward exceeds the type's maximum.
+	a := Sub(max, uint256.One())
+	expectPanic(t, "rounded quotient overflow", func() {
+		MulDivUp(a, a, Sub(a, uint256.One()))
 	})
 }

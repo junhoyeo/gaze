@@ -24,7 +24,7 @@ func list(items ...Item) Item {
 func branch(children [][]byte, value []byte) []byte {
 	items := make([]Item, 0, 17)
 	for i := 0; i < 16; i++ {
-		items = append(items, StrItem(children[i]))
+		items = append(items, referenceItem(children[i]))
 	}
 	items = append(items, StrItem(value))
 	return Encode(ListItem(items...))
@@ -37,7 +37,20 @@ func leaf(path []byte, value []byte) []byte {
 
 // extension builds an extension node for a nibble path that leads to child.
 func extension(path []byte, child []byte) []byte {
-	return Encode(ListItem(StrItem(EncodePath(path, false)), StrItem(child)))
+	return Encode(ListItem(StrItem(EncodePath(path, false)), referenceItem(child)))
+}
+
+// referenceItem embeds short child nodes as lists, matching Ethereum's trie
+// encoding. Empty children and hashes remain byte strings.
+func referenceItem(child []byte) Item {
+	if len(child) == 0 || len(child) == 32 {
+		return StrItem(child)
+	}
+	it, ok := Decode(child)
+	if !ok || !it.IsList || len(child) >= 32 {
+		panic("invalid child in test fixture")
+	}
+	return it
 }
 
 func emptyChildren() [][]byte {
@@ -453,5 +466,52 @@ func TestLiveEthereumAbsentAccount(t *testing.T) {
 	}
 	if _, _, _, _, ok := VerifyAccountProof(root, snapshot.Account, snapshot.AccountProof); ok {
 		t.Fatal("VerifyAccountProof accepted an absent account")
+	}
+}
+
+// These literal RLP nodes are independent of the fixture builder above. The
+// two keys in the branch end in 1a (z) and 2b (y); the second fixture also
+// includes an extension for the shared prefix 12. All children are embedded.
+func TestCanonicalInlineNodeFixtures(t *testing.T) {
+	cases := []struct {
+		node, key string
+	}{
+		{"d580c23a7ac23b798080808080808080808080808080", "1a"},
+		{"d9820012d580c23a7ac23b798080808080808080808080808080", "121a"},
+	}
+	for i, tc := range cases {
+		node := toBytes(t, tc.node)
+		value, present, valid := VerifyProof(Keccak(node), toBytes(t, tc.key), [][]byte{node})
+		if !valid || !present || string(value) != "z" {
+			t.Fatalf("inline fixture %d did not return z", i)
+		}
+	}
+}
+
+func TestCanonicalChildReferenceSizeBoundary(t *testing.T) {
+	for size := 28; size <= 29; size++ {
+		value := make([]byte, size)
+		for i := range value {
+			value[i] = byte(i + 1)
+		}
+		child := leaf([]byte{10}, value)
+		if len(child) != size+3 {
+			t.Fatal("unexpected leaf encoding length")
+		}
+		children := emptyChildren()
+		children[1] = child
+		children[2] = leaf([]byte{11}, []byte("y"))
+		if len(child) >= 32 {
+			children[1] = Keccak(child)
+		}
+		rootNode := branch(children, nil)
+		proof := [][]byte{rootNode}
+		if len(child) >= 32 {
+			proof = append(proof, child)
+		}
+		got, present, valid := VerifyProof(Keccak(rootNode), []byte{0x1a}, proof)
+		if !valid || !present || !EqualBytes(got, value) {
+			t.Fatalf("canonical child of %d bytes did not verify", len(child))
+		}
 	}
 }
