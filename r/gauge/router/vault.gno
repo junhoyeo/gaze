@@ -14,8 +14,28 @@ type vaultBasket struct {
 	yes, no   *uint256.Uint
 	units     *uint256.Uint
 	holders   *avl.Tree     // address -> true, for the transition from one holder to two
-	index     *uint256.Uint // cumulative collateral per unit, scaled by Q
+	index     *uint256.Uint // cumulative collateral per unit, scaled by indexScale
 	unclaimed *uint256.Uint // collateral not yet moved to a provider's pending balance
+	closed    bool          // sold out and replaced; its tokens wait for their holders
+}
+
+// maxUnitsPerToken marks a basket as sold out. Units are minted pro rata, so a
+// refill of a basket that was sold down to a few tokens multiplies its units by
+// the refill over the remainder. Repeated, that growth makes a whole sale add
+// nothing to the proceeds index and finally overflows the units. A deposit into a
+// basket with more units than this many times its tokens therefore opens a fresh
+// basket instead, and the holders of the old one keep its remaining tokens.
+const maxUnitsPerToken = 1_000_000
+
+// indexScale is 2^128, the fixed point of the proceeds index. Shares are backed
+// one to one by int64 coin amounts, so a basket holds fewer than 2^64 YES and NO
+// tokens together. A deposit joins a basket with at most maxUnitsPerToken units
+// per token and mints at most 9,999 times that rate, the price bound of a mixed
+// basket, and units grow only on a deposit. A basket therefore has fewer than
+// 2^64 * 10^10 < 2^98 units, and a sale loses less than 2^-30 of a token to the
+// truncation of the index.
+func indexScale() *uint256.Uint {
+	return new(uint256.Uint).Lsh(uint256.One(), 128)
 }
 
 func newBasket() *vaultBasket {
@@ -25,6 +45,11 @@ func newBasket() *vaultBasket {
 
 func (b *vaultBasket) empty() bool {
 	return b.yes.IsZero() && b.no.IsZero()
+}
+
+func (b *vaultBasket) soldOut() bool {
+	tokens := math.Add(b.yes, b.no)
+	return !b.units.IsZero() && math.Mul(tokens, math.I64(maxUnitsPerToken)).Lt(b.units)
 }
 
 func (b *vaultBasket) assets(isYes bool) *uint256.Uint {
@@ -46,7 +71,7 @@ func (b *vaultBasket) accrue(amount *uint256.Uint) {
 	if amount.IsZero() {
 		return
 	}
-	b.index = math.Add(b.index, math.MulDiv(amount, math.Q(), b.units))
+	b.index = math.Add(b.index, math.MulDiv(amount, indexScale(), b.units))
 	b.unclaimed = math.Add(b.unclaimed, amount)
 }
 
@@ -69,7 +94,7 @@ func (s *vaultStake) earned() *uint256.Uint {
 	if s.units.Eq(s.basket.units) {
 		return s.basket.unclaimed.Clone()
 	}
-	return math.MulDiv(s.units, math.Sub(s.basket.index, s.paidAt), math.Q())
+	return math.MulDiv(s.units, math.Sub(s.basket.index, s.paidAt), indexScale())
 }
 
 func (s *vaultStake) claimable() *uint256.Uint {
@@ -109,14 +134,16 @@ func (b *vaultBasket) unitsFor(marketId string, isYes bool, amount *uint256.Uint
 	return math.MulDiv(math.Mul(amount, math.I64(price)), b.units, value)
 }
 
-func (v *Vault) deposit(marketId string, receiver address, isYes bool, amount *uint256.Uint) *uint256.Uint {
+// deposit mints units for the receiver. When the receiver still holds units of a
+// closed basket, the deposit returns their tokens first, so the stake can move to
+// the open basket; the caller moves the returned tokens to the receiver.
+func (v *Vault) deposit(marketId string, receiver address, isYes bool, amount *uint256.Uint) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	b := v.yes
 	if !isYes {
 		b = v.no
 	}
-	// Reopen a sold-out side without giving its old units any new inventory.
-	// Prior holders keep a reference to the old basket for their proceeds.
-	if b.empty() && !b.units.IsZero() {
+	if b.soldOut() {
+		v.close(b)
 		b = newBasket()
 		if isYes {
 			v.yes = b
@@ -131,10 +158,11 @@ func (v *Vault) deposit(marketId string, receiver address, isYes bool, amount *u
 	p := getPosition(marketId, receiver)
 	s := p.stake(isYes)
 	s.settle()
+	yesBack, noBack := zero(), zero()
 	if s.basket != b {
-		s.basket.units = math.Sub(s.basket.units, s.units)
-		s.basket.holders.Remove(receiver.String())
-		s.units = zero()
+		if !s.units.IsZero() {
+			yesBack, noBack, _ = v.withdraw(s, receiver, s.units)
+		}
 		s.basket = b
 		s.paidAt = b.index
 	}
@@ -152,7 +180,36 @@ func (v *Vault) deposit(marketId string, receiver address, isYes bool, amount *u
 	b.add(isYes, amount)
 	v.refreshInventory()
 	p.LastDeposit = nowUnix()
-	return minted
+	return minted, yesBack, noBack
+}
+
+// close takes a sold-out basket off the books. Its holders withdraw its tokens
+// later, and the vault counts them apart so that no sweep takes them.
+func (v *Vault) close(b *vaultBasket) {
+	b.closed = true
+	v.closedYes = math.Add(v.closedYes, b.yes)
+	v.closedNo = math.Add(v.closedNo, b.no)
+}
+
+// withdraw burns units of a stake and returns the YES and NO tokens they redeem
+// together with the proceeds that settled into the stake's pending balance.
+func (v *Vault) withdraw(s *vaultStake, holder address, units *uint256.Uint) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
+	yesOut, noOut := s.preview(units)
+	earned := s.settle()
+	b := s.basket
+	b.yes = math.Sub(b.yes, yesOut)
+	b.no = math.Sub(b.no, noOut)
+	b.units = math.Sub(b.units, units)
+	s.units = math.Sub(s.units, units)
+	if s.units.IsZero() {
+		b.holders.Remove(holder.String())
+	}
+	if b.closed {
+		v.closedYes = math.Sub(v.closedYes, yesOut)
+		v.closedNo = math.Sub(v.closedNo, noOut)
+	}
+	v.refreshInventory()
+	return yesOut, noOut, earned
 }
 
 func (s *vaultStake) preview(units *uint256.Uint) (*uint256.Uint, *uint256.Uint) {

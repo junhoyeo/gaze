@@ -96,6 +96,9 @@ type Vault struct {
 	NoShares     *uint256.Uint
 	LastActivity int64
 	Budget       *uint256.Uint
+	// Tokens of closed baskets that their holders have not withdrawn yet. They
+	// are not for sale and no settlement sweep may take them.
+	closedYes, closedNo *uint256.Uint
 }
 
 // TwapObs holds the two checkpoints used for time weighted pricing.
@@ -278,6 +281,8 @@ func BootstrapMarket(
 		NoShares:     zero(),
 		LastActivity: nowUnix(),
 		Budget:       zero(),
+		closedYes:    zero(),
+		closedNo:     zero(),
 	})
 	obs := &TwapObs{
 		T0:         0,
@@ -417,7 +422,8 @@ func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmo
 func depositHeld(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint,
 	receiver address) *uint256.Uint {
 	v := getVault(marketId)
-	minted := v.deposit(marketId, receiver, isYes, shareAmount)
+	minted, yesBack, noBack := v.deposit(marketId, receiver, isYes, shareAmount)
+	moveOut(cur, marketId, receiver, yesBack, noBack)
 	v.LastActivity = nowUnix()
 	chain.Emit("VaultDeposit", "marketId", marketId, "user", receiver.String(),
 		"isYes", boolString(isYes), "shares", shareAmount.String())
@@ -446,27 +452,10 @@ func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vault
 	if to == (address("")) {
 		to = caller
 	}
-	p := getPosition(marketId, caller)
-	stake := p.stake(isYes)
-	yesOut, noOut := stake.preview(vaultShares)
-	fees := stake.settle()
-	b := stake.basket
-	b.yes = math.Sub(b.yes, yesOut)
-	b.no = math.Sub(b.no, noOut)
-	b.units = math.Sub(b.units, vaultShares)
-	stake.units = math.Sub(stake.units, vaultShares)
-	if stake.units.IsZero() {
-		b.holders.Remove(caller.String())
-	}
 	v := getVault(marketId)
-	v.refreshInventory()
+	yesOut, noOut, fees := v.withdraw(getPosition(marketId, caller).stake(isYes), caller, vaultShares)
 	v.LastActivity = nowUnix()
-	if !yesOut.IsZero() {
-		shares.Move(cross(cur), thisAddr(), to, marketId, yesOut)
-	}
-	if !noOut.IsZero() {
-		shares.Move(cross(cur), thisAddr(), to, pamm.GetMarket(marketId).NoId, noOut)
-	}
+	moveOut(cur, marketId, to, yesOut, noOut)
 	chain.Emit("VaultWithdraw", "marketId", marketId, "user", caller.String(),
 		"isYes", boolString(isYes), "vaultShares", vaultShares.String(),
 		"yesOut", yesOut.String(), "noOut", noOut.String())
@@ -474,6 +463,16 @@ func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vault
 		return yesOut, fees
 	}
 	return noOut, fees
+}
+
+// moveOut sends redeemed vault tokens from the router to a holder.
+func moveOut(cur realm, marketId string, to address, yesOut, noOut *uint256.Uint) {
+	if !yesOut.IsZero() {
+		shares.Move(cross(cur), thisAddr(), to, marketId, yesOut)
+	}
+	if !noOut.IsZero() {
+		shares.Move(cross(cur), thisAddr(), to, pamm.GetMarket(marketId).NoId, noOut)
+	}
 }
 
 // ClaimProceeds pays the collateral a position earned from vault sales.

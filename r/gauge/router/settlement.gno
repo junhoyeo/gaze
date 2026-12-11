@@ -137,11 +137,15 @@ func clearVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 	if m.Outcome {
 		winId = m.Id
 	}
-	held := shares.BalanceOf(thisAddr(), winId)
+	owed := v.closedNo
+	if m.Outcome {
+		owed = v.closedYes
+	}
+	held := math.Sub(shares.BalanceOf(thisAddr(), winId), owed)
 	payout := zero()
 	if !held.IsZero() {
 		// The claim burns the winning shares of the router and pays the treasury.
-		_, payout = pamm.Claim(cross(cur), marketId, requireTreasury())
+		_, payout = pamm.ClaimAmount(cross(cur), marketId, held, requireTreasury())
 	}
 	v.YesShares = zero()
 	v.NoShares = zero()
