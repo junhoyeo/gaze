@@ -396,6 +396,13 @@ func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256
 
 // DepositToVaultWithDeadline is DepositToVault with a deadline.
 func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address, deadline int64) *uint256.Uint {
+	return depositFrom(cur, marketId, isYes, shareAmount, callerAddr(), receiver, deadline)
+}
+
+// depositFrom pulls shares from the owner and credits them to the receiver as a
+// vault position.
+func depositFrom(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint,
+	owner, receiver address, deadline int64) *uint256.Uint {
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
@@ -405,16 +412,19 @@ func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmo
 		errors.Fail(errors.Validation, "zero shares")
 	}
 	if receiver == (address("")) {
-		receiver = callerAddr()
+		receiver = owner
 	}
-	caller := callerAddr()
-	id := pamm.GetMarket(marketId).NoId
-	if isYes {
-		id = marketId
-	}
-	// Pull the deposited shares into the router.
-	shares.Move(cross(cur), caller, thisAddr(), id, shareAmount)
+	pullShares(cur, owner, marketId, isYes, shareAmount)
 	return depositHeld(cur, marketId, isYes, shareAmount, receiver)
+}
+
+// pullShares moves shares of the owner into the router.
+func pullShares(cur realm, owner address, marketId string, isYes bool, amount *uint256.Uint) {
+	id := marketId
+	if !isYes {
+		id = pamm.GetMarket(marketId).NoId
+	}
+	shares.Move(cross(cur), owner, thisAddr(), id, amount)
 }
 
 // depositHeld credits a deposit whose shares the router already holds, which is
@@ -440,23 +450,29 @@ func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares *uint
 // WithdrawFromVaultWithDeadline is WithdrawFromVault with a deadline and the
 // withdrawal cooldown of the source router.
 func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	return withdrawFor(cur, marketId, isYes, vaultShares, callerAddr(), to, deadline)
+}
+
+// withdrawFor redeems units of the owner's position and sends the tokens to the
+// recipient.
+func withdrawFor(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint,
+	owner, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
-	requireWithdrawCooldown(marketId, callerAddr())
+	requireWithdrawCooldown(marketId, owner)
 	if vaultShares.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}
-	caller := callerAddr()
 	if to == (address("")) {
-		to = caller
+		to = owner
 	}
 	v := getVault(marketId)
-	yesOut, noOut, fees := v.withdraw(getPosition(marketId, caller).stake(isYes), caller, vaultShares)
+	yesOut, noOut, fees := v.withdraw(getPosition(marketId, owner).stake(isYes), owner, vaultShares)
 	v.LastActivity = nowUnix()
 	moveOut(cur, marketId, to, yesOut, noOut)
-	chain.Emit("VaultWithdraw", "marketId", marketId, "user", caller.String(),
+	chain.Emit("VaultWithdraw", "marketId", marketId, "user", owner.String(),
 		"isYes", boolString(isYes), "vaultShares", vaultShares.String(),
 		"yesOut", yesOut.String(), "noOut", noOut.String())
 	if isYes {
@@ -544,21 +560,30 @@ func sellToVault(cur realm, marketId string, buyYes bool, collateralIn *uint256.
 
 // Buy executes a buy order with vault first ordering.
 func Buy(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint, to address) (*uint256.Uint, string) {
+	return buyFor(cur, marketId, buyYes, collateralIn, minSharesOut, callerAddr(), to)
+}
+
+// buyFor executes a buy order paid with collateral that the router holds for the
+// payer.
+func buyFor(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint,
+	payer, to address) (*uint256.Uint, string) {
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if collateralIn.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
 	if to == (address("")) {
-		to = callerAddr()
+		to = payer
 	}
-	return buyWithCollateral(cur, marketId, buyYes, collateralIn, minSharesOut, to)
+	return buyWithCollateral(cur, marketId, buyYes, collateralIn, minSharesOut, payer, to)
 }
 
 // buyWithCollateral routes collateral that the router already holds through the
-// vault, the AMM, and the mint path. The orderbook sweep calls it for the part
-// of an order that the price levels did not fill.
-func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint, to address) (*uint256.Uint, string) {
+// vault, the AMM, and the mint path, and refunds what no venue takes to the
+// payer. The orderbook sweep calls it for the part of an order that the price
+// levels did not fill.
+func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint,
+	payer, to address) (*uint256.Uint, string) {
 	total := zero()
 	source := ""
 
@@ -595,7 +620,7 @@ func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, mi
 		}
 		remaining = zero()
 	} else if !remaining.IsZero() {
-		sendCoins(cur, callerAddr(), remaining)
+		sendCoins(cur, payer, remaining)
 		if source == "" {
 			source = "refund"
 		} else {
@@ -642,29 +667,30 @@ func mintDirect(cur realm, marketId string, buyYes bool, collateral *uint256.Uin
 // Sell executes a sell order: AMM first, then merge, with a vault OTC leg when
 // the seller holds the scarce side.
 func Sell(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint, to address) (*uint256.Uint, string) {
+	return sellFrom(cur, marketId, sellYes, sharesIn, minOut, callerAddr(), to)
+}
+
+// sellFrom pulls a position from the seller and sells it.
+func sellFrom(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint,
+	seller, to address) (*uint256.Uint, string) {
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if sharesIn.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}
 	if to == (address("")) {
-		to = callerAddr()
+		to = seller
 	}
-	caller := callerAddr()
-	sellId := marketId
-	if !sellYes {
-		sellId = pamm.GetMarket(marketId).NoId
-	}
-	// Pull the position into the router.
-	shares.Move(cross(cur), caller, thisAddr(), sellId, sharesIn)
-	return sellHeld(cur, marketId, sellYes, sharesIn, minOut, to)
+	pullShares(cur, seller, marketId, sellYes, sharesIn)
+	return sellHeld(cur, marketId, sellYes, sharesIn, minOut, seller, to)
 }
 
-// sellHeld routes a position that the router already holds through the AMM, the
-// merge solver, and the vault inventory. The orderbook sweep calls it for the
-// part of an order that the price levels did not take.
-func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint, to address) (*uint256.Uint, string) {
-	caller := callerAddr()
+// sellHeld routes a position that the router already holds for the seller
+// through the AMM, the merge solver, and the vault inventory. Collateral goes to
+// the recipient and unmerged shares return to the seller. The orderbook sweep
+// calls it for the part of an order that the price levels did not take.
+func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint,
+	seller, to address) (*uint256.Uint, string) {
 	poolId, yesIsId0 := poolFor(marketId)
 	// The pool reserves of the two sides in token order.
 	r0, r1 := amm.Reserves(poolId)
@@ -715,10 +741,10 @@ func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 				leftoverYes = math.Sub(amountOut, merged)
 			}
 			if !leftoverYes.IsZero() {
-				shares.Move(cross(cur), thisAddr(), caller, marketId, leftoverYes)
+				shares.Move(cross(cur), thisAddr(), seller, marketId, leftoverYes)
 			}
 			if !leftoverNo.IsZero() {
-				shares.Move(cross(cur), thisAddr(), caller, pamm.GetMarket(marketId).NoId, leftoverNo)
+				shares.Move(cross(cur), thisAddr(), seller, pamm.GetMarket(marketId).NoId, leftoverNo)
 			}
 			source = "amm"
 		}

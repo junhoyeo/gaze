@@ -72,7 +72,7 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 	restShares := zero()
 	source := "orderbook"
 	if !remaining.IsZero() {
-		restShares, source = buyWithCollateral(cur, marketId, buyYes, remaining, uint256.Zero(), to)
+		restShares, source = buyWithCollateral(cur, marketId, buyYes, remaining, uint256.Zero(), callerAddr(), to)
 	} else if !bookRouted {
 		errors.Fail(errors.State, "order has no venue")
 	}
@@ -135,7 +135,7 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut *u
 	rest := zero()
 	source := "orderbook"
 	if !remaining.IsZero() {
-		rest, source = sellHeld(cur, marketId, sellYes, remaining, uint256.Zero(), to)
+		rest, source = sellHeld(cur, marketId, sellYes, remaining, uint256.Zero(), caller, to)
 	} else if !bookRouted {
 		errors.Fail(errors.State, "order has no venue")
 	}

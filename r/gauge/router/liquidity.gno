@@ -156,7 +156,7 @@ func MintAndSellOther(cur realm, marketId string, collateralIn *uint256.Uint, ke
 	}
 	if sold.Lt(collateralIn) {
 		rest := math.Sub(collateralIn, sold)
-		ammOut, _ := sellHeld(cur, marketId, sellYes, rest, uint256.Zero(), to)
+		ammOut, _ := sellHeld(cur, marketId, sellYes, rest, uint256.Zero(), callerAddr(), to)
 		recovered = math.Add(recovered, ammOut)
 	}
 	chain.Emit("MintAndSellOther", "marketId", marketId, "user", to.String(),
