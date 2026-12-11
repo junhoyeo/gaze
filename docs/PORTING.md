@@ -458,9 +458,11 @@ bind to one storage slot of a foreign contract, and any caller can settle it by
 presenting the Merkle Patricia Trie proof of that slot at a block whose state root
 a relayer registered. `p/gauge/mpt` verifies the proof and `r/gauge/stateoracle`
 holds the roots, so the settlement needs no report and no dispute window. A second
-form of the same path settles on a two block price average of a Uniswap V2 pair,
-which a single block of trading cannot move. `docs/STATE-ORACLE-SPEC.md` specifies
-the header layer, the proof format, the average, and the mirroring policy.
+form of the same path settles on a two block price average of a Uniswap V2 pair.
+A price that is moved by `ΔP` for `Δt` seconds of a window of `W` seconds moves
+that average by `ΔP × Δt / W`, so a longer window dilutes a short distortion but
+does not bound it. `docs/STATE-ORACLE-SPEC.md` specifies the header layer, the
+proof format, the average, and the mirroring policy.
 
 Three views close the loop for a client. `Preview` reports whether a report
 exists, whether the condition holds, the reported value, and whether the market is

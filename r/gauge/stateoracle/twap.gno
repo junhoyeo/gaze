@@ -22,11 +22,11 @@ import (
 // counters and a header based divisor would dilute the average with seconds that
 // carry no observation.
 //
-// The average cannot be moved by a single block of trading. A trader who pushes
-// the spot price inside one block changes the cumulative value by the price times
-// the seconds of that block, and the average over a window of minutes weights that
-// block by its share of the window. This is the property that a market needs when
-// it settles on a price rather than on a single observation.
+// The average weights each price by how long it held. A price that is moved by dP
+// for dt seconds of a window of W seconds moves the average by dP * dt / W, so a
+// longer window dilutes a short distortion but does not bound it. The realm records
+// the window in seconds next to the average and does not enforce a minimum;
+// docs/STATE-ORACLE-SPEC.md recommends at least thirty minutes.
 
 // VerifyAndComputeTwap verifies the cumulative slot and the timestamp slot at both
 // blocks and records the average between them. Every proof is checked against the

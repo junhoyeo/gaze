@@ -458,8 +458,8 @@ valid proof of an absent one.
 ### 3.3 Two block price average
 
 A storage slot is a sample of one block, and a trade inside that block can move it.
-A market that settles on a price needs a value that a single block cannot move, and
-the cumulative counters of a Uniswap V2 pair give one.
+A market that settles on a price needs a value that weights each price by how long
+it held, and the cumulative counters of a Uniswap V2 pair give one.
 
 A pair stores two counters. On every update it adds the marginal price as a
 Q112.112 fixed point number multiplied by the seconds since the previous update.

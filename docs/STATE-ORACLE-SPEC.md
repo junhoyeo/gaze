@@ -256,8 +256,9 @@ flag.
 ## 4. Cumulative price averages
 
 A storage slot is a sample of one block, and a single sample can be moved by a
-trade inside that block. A market that settles on a price needs a value that a
-single block cannot move, and the cumulative counters of a Uniswap V2 pair give one.
+trade inside that block. A market that settles on a price needs a value that
+weights each price by how long it held, and the cumulative counters of a Uniswap V2
+pair give one. Section 4.3 states how far a distorted price moves that average.
 
 ### 4.1 The counter
 
