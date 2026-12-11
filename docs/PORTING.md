@@ -482,7 +482,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 346 test functions
+1. `gno test ./...` compiles every package and realm and runs 357 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
