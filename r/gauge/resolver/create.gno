@@ -1,3 +1,10 @@
+// Market constructors, condition registration, and settlement previews.
+//
+// Resolver.sol creates numeric and ratio markets, seeds them, and settles a
+// market that ended without a report. This file ports those entries.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). See docs/PORTING.md for the adaptation.
 package resolver
 
 import (

@@ -1,3 +1,10 @@
+// Queries over the samples of a metric market.
+//
+// GasPM.sol answers how a metric behaved since a market opened. This file ports
+// those queries and the paged market lookups.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). See docs/PORTING.md for the adaptation.
 package gaspm
 
 import (

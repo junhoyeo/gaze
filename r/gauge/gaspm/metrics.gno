@@ -1,3 +1,12 @@
+// Condition kinds, window markets, and the create and buy helpers of the metric
+// factory.
+//
+// GasPM.sol creates markets on a metric with a condition that the factory
+// evaluates at resolution. This file ports the condition kinds and the window
+// variants that the source factory exposes.
+//
+// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
+// https://github.com/z-fi/pm). See docs/PORTING.md for the adaptation.
 package gaspm
 
 import (
