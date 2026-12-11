@@ -32,6 +32,8 @@ func resetStorage() {
 	twapConditions = avl.NewTree()
 	storageIndex = make([]string, 0, 16)
 	twapIndex = make([]string, 0, 16)
+	payoutConditions = avl.NewTree()
+	payoutIndex = make([]string, 0, 16)
 }
 
 // resetBoth clears the report side and the proof side of the realm.

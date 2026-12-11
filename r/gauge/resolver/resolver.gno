@@ -342,6 +342,7 @@ func Render(path string) string {
 			}
 		}
 		b.WriteString(renderStorage())
+		b.WriteString(renderPayout())
 		return b.String()
 	}
 	m := GetMarket(path)
