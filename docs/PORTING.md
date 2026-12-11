@@ -435,7 +435,7 @@ emitted attributes without a decoder:
 Two levels of verification were run.
 
 1. `gno test ./...` compiles every package and realm and runs 277 test functions
-   across sixteen packages. The suite exercises crossing realm calls, the banker,
+   across fifteen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
 2. A local `gnodev` node loaded the workspace and served `vm/qeval` for
