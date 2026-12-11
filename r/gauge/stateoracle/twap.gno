@@ -37,6 +37,10 @@ import (
 // two reserves and the timestamp of the last update into one word. The time is the
 // top 32 bits of that word. The second result is the number of seconds the average
 // covers.
+//
+// The record is keyed by the contract, both slots, and both blocks. A second call
+// for a recorded range still checks its proofs and returns the record. A caller
+// that only needs the recorded average reads it with TwapOf without any proof.
 func VerifyAndComputeTwap(cur realm, chainId, blockA, blockB uint64, contractAddr, cumulativeSlot, timestampSlot string,
 	accountProofA []string, cumulativeProofA, timestampProofA []string,
 	accountProofB []string, cumulativeProofB, timestampProofB []string) (*uint256.Uint, int64) {
@@ -62,28 +66,30 @@ func VerifyAndComputeTwap(cur realm, chainId, blockA, blockB uint64, contractAdd
 
 	contract := normalizeAddress(contractAddr)
 	slot := normalizeHex(cumulativeSlot)
-	key := twapKey(chainId, contract, slot, blockA, blockB)
-	if twaps.Has(key) {
-		record := twaps.Get(key).(*Twap)
+	stampSlot := normalizeHex(timestampSlot)
+	key := twapKey(chainId, contract, slot, stampSlot, blockA, blockB)
+	if v := twaps.Get(key); v != nil {
+		record := v.(*Twap)
 		return decimalToUint(record.Average), record.Seconds
 	}
 	record := &Twap{
-		ChainId:     chainId,
-		Contract:    contract,
-		Slot:        slot,
-		BlockA:      blockA,
-		BlockB:      blockB,
-		CumulativeA: cumulativeA.String(),
-		CumulativeB: cumulativeB.String(),
-		Seconds:     seconds,
-		Average:     average.String(),
-		Reader:      callerAddr(),
-		ComputedAt:  nowUnix(),
+		ChainId:       chainId,
+		Contract:      contract,
+		Slot:          slot,
+		TimestampSlot: stampSlot,
+		BlockA:        blockA,
+		BlockB:        blockB,
+		CumulativeA:   cumulativeA.String(),
+		CumulativeB:   cumulativeB.String(),
+		Seconds:       seconds,
+		Average:       average.String(),
+		Reader:        callerAddr(),
+		ComputedAt:    nowUnix(),
 	}
 	twaps.Set(key, record)
 	twapIndex = append(twapIndex, key)
 	chain.Emit("TwapVerified", "chainId", strconv.FormatUint(chainId, 10),
-		"contract", contract, "slot", slot,
+		"contract", contract, "slot", slot, "timestampSlot", stampSlot,
 		"blockA", strconv.FormatUint(blockA, 10), "blockB", strconv.FormatUint(blockB, 10),
 		"seconds", strconv.FormatInt(seconds, 10), "average", record.Average)
 	return average, seconds
@@ -116,8 +122,8 @@ func TwapPrice(average *uint256.Uint, decimals int64) *uint256.Uint {
 
 // TwapPriceOf reads a recorded average and decodes it into a price scaled by 1e18.
 // The second result is false when no average has been computed for that range.
-func TwapPriceOf(chainId, blockA, blockB uint64, contractAddr, cumulativeSlot string, decimals int64) (*uint256.Uint, bool) {
-	average, _, ok := TwapOf(chainId, blockA, blockB, contractAddr, cumulativeSlot)
+func TwapPriceOf(chainId, blockA, blockB uint64, contractAddr, cumulativeSlot, timestampSlot string, decimals int64) (*uint256.Uint, bool) {
+	average, _, ok := TwapOf(chainId, blockA, blockB, contractAddr, cumulativeSlot, timestampSlot)
 	if !ok {
 		return nil, false
 	}

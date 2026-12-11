@@ -60,17 +60,18 @@ type Slot struct {
 
 // Twap is one verified cumulative price average between two blocks.
 type Twap struct {
-	ChainId    uint64
-	Contract   string
-	Slot       string
-	BlockA     uint64
-	BlockB     uint64
-	CumulativeA string
-	CumulativeB string
-	Seconds    int64
-	Average    string
-	Reader     address
-	ComputedAt int64
+	ChainId       uint64
+	Contract      string
+	Slot          string
+	TimestampSlot string
+	BlockA        uint64
+	BlockB        uint64
+	CumulativeA   string
+	CumulativeB   string
+	Seconds       int64
+	Average       string
+	Reader        address
+	ComputedAt    int64
 }
 
 var (
@@ -79,7 +80,7 @@ var (
 	latest         *avl.Tree // "chain" -> uint64
 	slots          *avl.Tree // "chain:block:contract:slot" -> *Slot
 	slotIndex      []string
-	twaps          *avl.Tree // "chain:contract:slot:a:b" -> *Twap
+	twaps          *avl.Tree // "chain:contract:slot:timestampSlot:a:b" -> *Twap
 	twapIndex      []string
 	relayers        *avl.Tree // address -> ed25519 public key in hex
 	requireSig      bool
@@ -390,8 +391,8 @@ func VerifyHex(stateRoot, contractAddr, storageSlot string, accountProof, storag
 
 // VerifyAndStoreSlot verifies a storage proof and caches the value. The call is
 // permissionless, because the proof is what the caller brings and the header is
-// already committed. A later call for the same slot returns the cached value
-// without checking a proof again.
+// already committed. Every call checks its proof. A caller that only needs a value
+// that is already cached reads it with ReadSlot.
 func VerifyAndStoreSlot(cur realm, chainId, blockNumber uint64, contractAddr, storageSlot string, accountProof, storageProof []string) *uint256.Uint {
 	header, ok := HeaderOf(chainId, blockNumber)
 	if !ok {
@@ -474,11 +475,13 @@ func TwapAt(i int) (Twap, bool) {
 	return *v.(*Twap), true
 }
 
-// TwapOf returns the average that was computed for a pair of blocks. The second
-// result is the number of seconds the average covers, and the third is false when
-// no average has been computed for that range.
-func TwapOf(chainId, blockA, blockB uint64, contractAddr, storageSlot string) (*uint256.Uint, int64, bool) {
-	v := twaps.Get(twapKey(chainId, normalizeAddress(contractAddr), normalizeHex(storageSlot), blockA, blockB))
+// TwapOf returns the average that was computed for a pair of blocks from a
+// cumulative slot and a timestamp slot. The second result is the number of seconds
+// the average covers, and the third is false when no average has been computed for
+// that range.
+func TwapOf(chainId, blockA, blockB uint64, contractAddr, cumulativeSlot, timestampSlot string) (*uint256.Uint, int64, bool) {
+	v := twaps.Get(twapKey(chainId, normalizeAddress(contractAddr), normalizeHex(cumulativeSlot),
+		normalizeHex(timestampSlot), blockA, blockB))
 	if v == nil {
 		return nil, 0, false
 	}
@@ -530,6 +533,7 @@ func Render(path string) string {
 			continue
 		}
 		b.WriteString("\n### " + twap.Contract + " slot " + twap.Slot + "\n")
+		b.WriteString("- timestamp slot: " + twap.TimestampSlot + "\n")
 		b.WriteString("- blocks: " + strconv.FormatUint(twap.BlockA, 10) + " to " +
 			strconv.FormatUint(twap.BlockB, 10) + "\n")
 		b.WriteString("- seconds: " + strconv.FormatInt(twap.Seconds, 10) + "\n")
@@ -555,8 +559,8 @@ func slotKey(chainId, blockNumber uint64, contract, slot string) string {
 	return strconv.FormatUint(chainId, 10) + ":" + indexKey(blockNumber) + ":" + contract + ":" + slot
 }
 
-func twapKey(chainId uint64, contract, slot string, blockA, blockB uint64) string {
-	return strconv.FormatUint(chainId, 10) + ":" + contract + ":" + slot + ":" +
+func twapKey(chainId uint64, contract, cumulativeSlot, timestampSlot string, blockA, blockB uint64) string {
+	return strconv.FormatUint(chainId, 10) + ":" + contract + ":" + cumulativeSlot + ":" + timestampSlot + ":" +
 		indexKey(blockA) + ":" + indexKey(blockB)
 }
 

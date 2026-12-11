@@ -288,14 +288,38 @@ func ResolveTwapFromStateOracle(cur realm, marketId string,
 		condition.TimestampSlot,
 		accountProofA, cumulativeProofA, timestampProofA,
 		accountProofB, cumulativeProofB, timestampProofB)
+	return settleTwap(cur, condition, average, seconds)
+}
+
+// ResolveTwapFromVerifiedAverage settles an average bound market from an average
+// that the oracle realm already recorded for the same contract, slots, and blocks.
+// The first market on a range pays for the six proofs, and every later market on
+// that range settles without reading a proof.
+func ResolveTwapFromVerifiedAverage(cur realm, marketId string) bool {
+	condition, ok := twapConditionPtr(marketId)
+	if !ok {
+		errors.Fail(errors.NotFound, "market has no average binding")
+	}
+	if condition.Settled {
+		errors.Fail(errors.State, "market already settled")
+	}
+	average, seconds, found := stateoracle.TwapOf(condition.ChainId, condition.BlockA, condition.BlockB,
+		condition.Contract, condition.CumulativeSlot, condition.TimestampSlot)
+	if !found {
+		errors.Fail(errors.NotFound, "average is not recorded for that range")
+	}
+	return settleTwap(cur, condition, average, seconds)
+}
+
+func settleTwap(cur realm, condition *TwapCondition, average *uint256.Uint, seconds int64) bool {
 	price := stateoracle.TwapPrice(average, condition.Decimals)
 	outcome := evaluateValue(condition.Op, price, condition.Threshold, condition.Upper)
 	condition.Average = average.Clone()
 	condition.Price = price.Clone()
 	condition.Seconds = seconds
 	condition.Settled = true
-	settleMarket(cross(cur), marketId, outcome)
-	chain.Emit("TwapMarketResolved", "marketId", marketId, "average", average.String(),
+	settleMarket(cross(cur), condition.MarketId, outcome)
+	chain.Emit("TwapMarketResolved", "marketId", condition.MarketId, "average", average.String(),
 		"price", price.String(), "seconds", strconv.FormatInt(seconds, 10), "outcome", boolString(outcome))
 	return outcome
 }
