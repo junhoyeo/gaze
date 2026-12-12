@@ -18,13 +18,16 @@ This writes r/gauge/router/vaultside_model_test.gno (the small scenario set).
 For the full scenario set and the error statistics, write elsewhere:
     python3 tools/vault_side_model.py --full /tmp/vaultside_full_test.gno
 Copy the full output in place of the small test in a detached checkout to replay it.
-Run the independent claim-timing property with --timing.
+Run the independent claim-timing property with --timing. The --full run also
+compares each gain-only shortfall with the literal section 3.8 bound and exits
+nonzero on a violation, after printing the results for all seeds.
 """
 from fractions import Fraction as F
 import random, sys
 
 P0, PMIN, SF = 10**36, 10**27, 10**9
-FINE = 10**18
+FINE = 10**36
+MIN_OWNED = 10**18
 U256 = 2**256
 
 class Abort(Exception): pass
@@ -58,7 +61,7 @@ class IntSide:
         if v.P == 0: raise Abort("P zero")
         v.D -= Q
     def gain_only(v, E):
-        if v.n == 0 or not v.owned(): raise Abort("gain on a side without deposits")   # 3.3 as amended
+        if v.n == 0 or v.owned() < MIN_OWNED: raise Abort("gain on a side without deposits")   # 3.3 as amended
         v._gain_add(E, v.P * E * FINE // v.owned())
     def compounded(v, st): return v.fine(st) // FINE
     def fine(v, st):
@@ -109,10 +112,12 @@ class ExactSide:
             if e.rewards: e.y[i] += x * E / (D * FINE)
             e.x[i] *= f
     def gain(e, E):
-        if not e.rewards: return
         owned = sum(e.x)
-        for i, x in enumerate(e.x):
-            if x: e.y[i] += x * E / owned
+        if owned < MIN_OWNED: return False
+        if e.rewards:
+            for i, x in enumerate(e.x):
+                if x: e.y[i] += x * E / owned
+        return True
     def claim(e, i):
         # Exact accrued collateral needs no product snapshot or rebase.
         e.paid[i] += e.y[i]; e.y[i] = F(0)
@@ -125,7 +130,9 @@ def upd(stats, k, x, fn=max):
 def run(ops, nst, stats, emit):
     v = IntSide(); ex = ExactSide(nst, rewards=emit); st = [Stake() for _ in range(nst)]
     received = 0; paid_coll = [0] * nst; lines = []
+    events = sales = lifetime_sales = budgets = 0
     for op in ops:
+        was_active = v.n > 0
         kind = op[0]; out = 0; aborted = False; want_abort = op[-1] == 'abort'
         try:
             if kind == 'dep':
@@ -139,17 +146,47 @@ def run(ops, nst, stats, emit):
                 Dold = v.D; v.sale(op[1], op[2]); ex.sale(Dold, op[1], op[2])
                 assert PMIN <= v.P <= P0, v.P
             elif kind == 'gain':
-                v.gain_only(op[1]); ex.gain(op[1])
-                # Isolate the new event from gains carried before it. Integer
-                # payout floors can release prior sub-unit earnings as well.
-                ds = v.P * op[1] * FINE // v.owned()
-                allocated = sum(F(s.d * ds, s.Pt * FINE * SF**(v.k - s.kt))
-                                for s in st if s.d and v.k - s.kt <= 8)
-                assert allocated <= op[1], (op, allocated)
+                before = sum(v.gain_uncapped(s) for s in st)
+                E = op[1]; v.gain_only(E)
+                if not ex.gain(E):
+                    stats['ideal_ineligible'] = stats.get('ideal_ineligible', 0)+1
+                budgets += int(E > 0)
+                owned = v.owned(); ds = v.P * E * FINE // owned
+                stake_weight = sum(F(s.d, s.Pt * SF**(v.k-s.kt)) for s in st
+                                   if s.d and v.k-s.kt <= 8)
+                # Separate denominator dilution, the S increment floor, and
+                # whole collateral payable now (which includes older dust).
+                mass = stake_weight * v.P
+                gap = owned - mass
+                if gap > events + sales * mass / PMIN:
+                    stats['fine_gap_violations'] = stats.get('fine_gap_violations', 0)+1
+                expected = mass * E / owned
+                allocated = stake_weight * ds / FINE
+                paid = sum(v.gain_uncapped(s) for s in st) - before
+                limit = E * (F(events, 10**18) + F(sales, 10**27))
+                assert 0 <= allocated <= expected <= E
+                stats['gain_events'] = stats.get('gain_events', 0)+1
+                if v.U >= 10**9 * owned: stats['skewed_gains'] = stats.get('skewed_gains', 0)+1
+                upd(stats, 'max_ownerless_ratio', F(v.U, owned))
+                for label, value in [('denominator', expected), ('index', allocated), ('payable', paid)]:
+                    excess = E - value - limit
+                    if label+'_worst_excess' not in stats or excess > stats[label+'_worst_excess']:
+                        stats[label+'_worst_excess'] = excess
+                        stats[label+'_shortfall'] = E - value
+                        stats[label+'_bound'] = limit
+                    if excess > 0:
+                        key = label+'_violations'; stats[key] = stats.get(key, 0)+1
         except Abort:
             aborted = True
             if not want_abort: raise
         assert aborted == want_abort, op
+        if not aborted:
+            sales += int(kind == 'sale'); lifetime_sales += int(kind == 'sale')
+            events += int(kind in ('sale', 'dep', 'wd'))
+            if was_active and not v.n: events = sales = 0
+        assert budgets <= 1
+        assert max(v.S.values()) < 2**243 + lifetime_sales * 2**120
+        if not aborted and kind == 'sale': assert op[2] <= op[1]
         if not aborted and kind in ('sale', 'gain'): received += op[-1]
         assert received == v.coll + sum(s.pending for s in st) + sum(paid_coll), op
         comp = [v.compounded(s) for s in st]; gn = [v.gain_uncapped(s) for s in st]
@@ -183,24 +220,40 @@ def apply(v, st, op):
     elif k == 'sale': v.sale(op[1], op[2])
     elif k == 'gain': v.gain_only(op[1])
 
+def skewed_seq(seed, n):
+    """A floor-share side with a small continuing stake among ownerless dust.
+    Cycle an independent third depositor through trades before one close.
+    """
+    r = random.Random(seed); major = r.randrange(10**9, 10**11)
+    ops = [('dep', 0, 1), ('dep', 1, major), ('sale', major, major//2), ('wd', 1, 1)]
+    while len(ops)+3 < n:
+        refill = r.randrange(5_000, 20_000)
+        ops += [('dep', 2, refill), ('sale', 1, 1), ('wd', 2, refill)]
+    ops.append(('gain', r.randrange(10**15, 2**62)))
+    while len(ops) < n: ops.append(('wd', len(ops)%3, 1))
+    return ops
+
 def rnd_seq(seed, n, nst, big=False, with_claims=True):
+    if seed % 50 == 0 and n >= 1500:
+        return skewed_seq(seed, n)
     r = random.Random(seed); v = IntSide(); st = [Stake() for _ in range(nst)]; ops = []
+    budget_at = r.randrange(n//2, n) if n > 1 else 0
+    distributed = False
     while len(ops) < n:
         c = r.randrange(10); i = r.randrange(nst)
-        if c < 3:
+        if not distributed and len(ops) >= budget_at and v.n and v.owned() >= MIN_OWNED:
+            op = ('gain', r.choice([1, r.randrange(1, 10**12), r.randrange(1, 2**62)])); distributed = True
+        elif c < 3 and not distributed:
             a = r.choice([1, r.randrange(1, 1000), r.randrange(1, 10**12), r.randrange(1, 2**62 if big else 10**15)])
             if v.D + a >= 2**63: continue
             op = ('dep', i, a)
-        elif c < 5:
-            cp = v.compounded(st[i]); op = ('wd', i, r.choice([cp, cp // 2, cp + 7, 1, 0]))
+        elif c < 5 or distributed:
+            cp = v.compounded(st[i]); op = ('wd', i, r.choice([max(cp,1), max(cp//2,1), cp+7, 1]))
         elif c < 8:
             fs = v.for_sale()
             if fs == 0: continue
             q = max(1, min(fs, r.choice([fs, fs, 1, r.randrange(1, fs + 1), fs - fs // 1000])))
-            op = ('sale', q, r.choice([0, 1, r.randrange(10**9), r.randrange(2**62)]))
-        elif c < 9:
-            if v.D == 0 or v.n == 0: continue
-            op = ('gain', r.choice([1, r.randrange(10**12), r.randrange(2**62)]))
+            op = ('sale', q, r.choice([0, 1, q, r.randrange(q+1)]))
         else:
             if not with_claims or not (st[i].pending or v.gain(st[i])): continue
             op = ('claim', i)
@@ -219,18 +272,18 @@ def scenarios(small=False):
     nr = 5 if small else 400
     S = {'random_a': (rnd_seq(1, nr, 4), 4), 'random_big': (rnd_seq(2, nr, 4, big=True), 4)}
     D = 2**62 - 12345
-    S['large'] = ([('dep', 0, D - 3), ('dep', 1, 3), ('sale', D - 1, 2**62 - 1), ('gain', 2**62 - 1),
+    S['large'] = ([('dep', 0, D - 3), ('dep', 1, 3), ('sale', D - 1, D - 1), ('gain', 2**62 - 1),
                    ('wd', 1, 10), ('wd', 0, 2**62), ('claim', 0), ('dep', 2, 2**62 - 1), ('sale', 2**62 - 1, 5),
                    ('wd', 2, 2**62)], 3)
     def dust(v, do):
         for rd in range(4 if small else 34):
-            do(('sale', v.for_sale(), 1_000_003 + rd)); do(('dep', rd % 3, 1_000_000))
+            do(('sale', v.for_sale(), min(v.for_sale(), 1_000_003 + rd))); do(('dep', rd % 3, 1_000_000))
             if rd % (15 if small else 5) == 4: do(('claim', (rd + 1) % 3))
         for i in range(3): do(('wd', i, 2**62))
     S['dust_refill'] = (build([('dep', 0, 1_000_000), ('dep', 1, 1_000_000)], 3, dust), 3)
     def turn(v, do):
         for rd in range(3 if small else 40):
-            h = v.D // 2; do(('sale', h, 3 * h + rd)); do(('dep', rd % 2, h))
+            h = v.D // 2; do(('sale', h, h//2 + rd)); do(('dep', rd % 2, h))
             assert v.for_sale() == v.D - 1
         do(('wd', 0, 2**62)); do(('wd', 1, 2**62))
     S['turnover'] = (build([('dep', 0, 10**12), ('dep', 1, 777)], 2, turn), 2)
@@ -238,22 +291,26 @@ def scenarios(small=False):
         rd = 0
         while v.k < (9 if small else 12):
             fs = v.for_sale(); cut = fs + 1 if small else 3
-            do(('sale', fs - fs // cut if fs > cut else fs, 10**15 + rd)); do(('dep', 2, 2**60 if small else 2**40)); rd += 1
+            do(('sale', fs - fs // cut if fs > cut else fs, min(fs - fs // cut if fs > cut else fs, 10**15 + rd))); do(('dep', 2, 2**60 if small else 2**40)); rd += 1
         for o in [('claim', 0), ('claim', 1), ('wd', 2, 2**62), ('wd', 0, 1), ('wd', 1, 1)]: do(o)
     S['scales'] = (build([('dep', 0, 2**62), ('dep', 1, 1)], 3, scales), 3)
     # 3.4 as amended: one sale crosses three scales and the stake still holds shares, then a gain-only event
     S['old_stake_gain'] = ([('dep', 1, 10**12), ('sale', 10**12 - 1001, 5), ('dep', 0, 2**62),
                             ('sale', 2**62 + 1001 - 4, 10**6), ('gain', 10**12), ('claim', 0),
                             ('wd', 0, 2**62), ('wd', 1, 2**62)], 2)
-    S['one_share'] = ([('dep', i, 1) for i in range(4)] + [('sale', 3, 1000), ('wd', 0, 1), ('dep', 0, 1), ('sale', 1, 7),
+    S['one_share'] = ([('dep', i, 1) for i in range(4)] + [('sale', 3, 2), ('wd', 0, 1), ('dep', 0, 1), ('sale', 1, 1),
                       ('gain', 5), ('claim', 1), ('wd', 2, 1), ('wd', 3, 1), ('wd', 1, 1), ('wd', 0, 1)], 4)
     S['reset'] = ([('sale', 1, 1, 'abort'), ('gain', 1, 'abort'), ('dep', 0, 10), ('dep', 1, 7), ('sale', 17, 1, 'abort'),
-                   ('sale', 0, 1, 'abort'), ('sale', 8, 1000), ('wd', 0, 100), ('wd', 1, 100), ('sale', 1, 1, 'abort'),
+                   ('sale', 0, 1, 'abort'), ('sale', 8, 5), ('wd', 0, 100), ('wd', 1, 100), ('sale', 1, 1, 'abort'),
                    ('gain', 9, 'abort'), ('dep', 2, 50), ('sale', 49, 3), ('wd', 2, 1), ('wd', 2, 100), ('dep', 0, 5),
                    ('claim', 0), ('claim', 1)], 3)
-    S['claim_timing'] = ([('dep', 0, 1), ('dep', 1, 2), ('sale', 2, 9),
+    S['claim_timing'] = ([('dep', 0, 1), ('dep', 1, 2), ('sale', 2, 2),
                           ('claim', 0), ('claim', 0), ('gain', 300), ('claim', 0),
-                          ('claim', 0), ('wd', 1, 1), ('gain', 90), ('wd', 0, 1)], 2)
+                          ('claim', 0), ('wd', 1, 1), ('claim', 1), ('wd', 0, 1)], 2)
+    S['ownerless_majority'] = ([('dep', 0, 1), ('dep', 1, 10**10),
+        ('sale', 10**10, 10**9), ('wd', 1, 1), ('gain', 10**15), ('claim', 0)], 2)
+    S['below_gain_floor'] = ([('dep', 0, 1), ('dep', 1, 2*10**18-1),
+        ('sale', 2*10**18-1, 1), ('wd', 1, 1), ('gain', 1, 'abort')], 2)
     return S
 
 GNO_TAIL = """
@@ -407,6 +464,7 @@ def long_stats(nseeds=200, n=1500):
     stats = {}
     for seed in range(100, 100 + nseeds):
         run(rnd_seq(seed, n, 5, big=seed % 2 == 0), 5, stats, False)
+    if nseeds >= 50 and n >= 1500: assert stats['skewed_gains'] > 0
     return stats
 
 def show(name, s):
@@ -416,7 +474,12 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--timing']:
         s = timing_stats(); show('claim timing', s)
     elif len(sys.argv) > 2 and sys.argv[1] == '--full':
-        show('full scenarios', emit_gno(scenarios(), sys.argv[2]))
-        show('long random (200 x 1500 ops)', long_stats())
+        full = emit_gno(scenarios(), sys.argv[2]); show('full scenarios', full)
+        stats = long_stats(); show('long random (200 x 1500 ops)', stats)
+        skew = {}; run(skewed_seq(2563, 6005), 3, skew, False)
+        show('ownerless majority after 2000 sales and refills', skew)
+        if any(s.get('payable_violations') or s.get('index_violations') or
+               s.get('denominator_violations') for s in (full, stats, skew)):
+            sys.exit('VAULT-SPEC 3.8 gain-only shortfall bound exceeded')
     else:
         emit_gno(scenarios(small=True), 'r/gauge/router/vaultside_model_test.gno')
