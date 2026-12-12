@@ -29,9 +29,11 @@ func (p *Position) stake(isYes bool) *sideStake {
 	return p.no
 }
 
-// hasDeposit reports whether the position has a deposit on either side.
-func (p *Position) hasDeposit() bool {
-	return !p.yes.amount.IsZero() || !p.no.amount.IsZero()
+// hasPosition reports whether the position has a deposit or pending
+// collateral on either side.
+func (p *Position) hasPosition() bool {
+	return !p.yes.amount.IsZero() || !p.no.amount.IsZero() ||
+		!p.yes.pending.IsZero() || !p.no.pending.IsZero()
 }
 
 // claimable returns the stake's settled collateral plus the gain since its

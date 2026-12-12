@@ -340,7 +340,7 @@ func GetUserActivePositions(user address, limit int) []string {
 		if len(key) <= len(suffix) || key[len(key)-len(suffix):] != suffix {
 			return false
 		}
-		if !p.hasDeposit() && p.yes.pending.IsZero() && p.no.pending.IsZero() {
+		if !p.hasPosition() {
 			return false
 		}
 		out = append(out, key[:len(key)-len(suffix)])

@@ -376,8 +376,8 @@ func collateralForShares(sharesIn *uint256.Uint, priceBps int64) *uint256.Uint {
 // DepositToVault moves shares of one side into the vault as a deposit of the
 // receiver. It returns the shares added to the receiver's deposit; vault units
 // are compounded shares, so this equals shareAmount. A receiver other than the
-// caller must not hold a vault deposit yet, and the deposit starts its
-// withdrawal cooldown.
+// caller must not hold a vault deposit or pending collateral yet, and the
+// deposit starts its withdrawal cooldown.
 func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
 	return DepositToVaultWithDeadline(cur, marketId, isYes, shareAmount, receiver, 0)
 }
@@ -417,14 +417,15 @@ func pullShares(cur realm, owner address, marketId string, isYes bool, amount *u
 }
 
 // requireDepositReceiver lets a payer deposit for another receiver only while
-// the receiver has no deposit on either side. Otherwise the payer could restart
-// the cooldown of a deposit it does not own.
+// the receiver has no deposit and no pending collateral on either side.
+// Otherwise the payer could restart the cooldown that the receiver's
+// withdrawals and claims wait for.
 func requireDepositReceiver(marketId string, payer, receiver address) {
 	if receiver == payer {
 		return
 	}
-	if p := getPositionIfAny(marketId, receiver); p != nil && p.hasDeposit() {
-		errors.Fail(errors.Unauthorized, "receiver already has a vault deposit; only the receiver can add to it")
+	if p := getPositionIfAny(marketId, receiver); p != nil && p.hasPosition() {
+		errors.Fail(errors.Unauthorized, "receiver already has a vault position; only the receiver can add to it")
 	}
 }
 
@@ -1061,7 +1062,7 @@ func claimForCaller(cur realm, marketId string, to address) {
 // Every operation acts for the caller: shares come from the caller's balance
 // and withdrawals redeem the caller's vault position. A deposit credited to a
 // recipient other than the caller requires that the recipient holds no vault
-// deposit. The orderbook takes
+// deposit and no pending collateral. The orderbook takes
 // shares from the router, so the ask and sellBid operations move the caller's
 // shares to the router first.
 func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {

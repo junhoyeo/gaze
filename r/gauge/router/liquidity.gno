@@ -26,7 +26,7 @@ import (
 // AMM in one message. vaultYesShares and vaultNoShares become vault positions of
 // the recipient, and the shares left over become AMM liquidity, bounded by the
 // two minimums. A recipient other than the caller must not hold a vault
-// deposit yet.
+// deposit or pending collateral yet.
 func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaultYesShares,
 	vaultNoShares, ammLpShares, minAmount0, minAmount1 *uint256.Uint, to address,
 	deadline int64) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
@@ -100,7 +100,8 @@ func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaul
 
 // MintAndVault splits collateral, hands the kept side to the recipient, and
 // deposits the opposite side into the vault as a position of the recipient. A
-// recipient other than the caller must not hold a vault deposit yet.
+// recipient other than the caller must not hold a vault deposit or pending
+// collateral yet.
 func MintAndVault(cur realm, marketId string, collateralIn *uint256.Uint, keepYes bool,
 	to address) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
