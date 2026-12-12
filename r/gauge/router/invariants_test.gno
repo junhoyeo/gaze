@@ -85,9 +85,8 @@ func TestInvariantActivityIsMonotonic(cur realm, t *testing.T) {
 func TestInvariantBudgetNeverNegative(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Invariant budget market", 0)
-	if exc := revive(func() { FundBudget(cross(cur), marketId, math.I64(10_000)) }); exc != nil {
-		t.Fatalf("funding the budget aborted: %v", exc)
-	}
+	pay(cur, alice(), 10_000)
+	FundBudget(cross(cur), marketId, math.I64(10_000))
 	_, _, budget := VaultState(marketId)
 	if budget.String() != "10000" {
 		t.Fatalf("budget: %s", budget.String())

@@ -14,6 +14,7 @@ import (
 	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
+	"chain/runtime"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -34,6 +35,7 @@ func orderbookAddr() address {
 // number of price levels touched, and the venues that filled the order.
 func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint,
 	maxPriceBps int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint, int, string) {
+	requirePayment(cur, collateralIn)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if collateralIn.IsZero() {
@@ -82,11 +84,12 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	if !poolShares.IsZero() {
+		source = "orderbook"
 		if !restShares.IsZero() {
-			return total, poolShares, levels, "mult"
+			source = "mult"
 		}
-		return total, poolShares, levels, "orderbook"
 	}
+	runtime.AssertOriginCall()
 	return total, poolShares, levels, source
 }
 

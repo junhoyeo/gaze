@@ -43,6 +43,19 @@ func fundRouter(amount int64) {
 	testing.SetOriginSend(coins)
 }
 
+// pay sets up a MsgCall from a user that sends amount collateral: the user
+// calls directly, OriginSend carries the coins, and the router holds them, as
+// the chain credits them before execution. SetRealm acts through cur, so the
+// helper takes it.
+//
+// runtime.AssertOriginCall counts named call frames, so a paying entry point
+// must be called straight from the test function. Test helpers that make such a
+// call are function values: a closure of this realm adds no frame.
+func pay(cur realm, user address, amount int64) {
+	testing.SetRealm(testing.NewUserRealm(user))
+	fundRouter(amount)
+}
+
 func routerBalance() int64 {
 	return banker.NewReadonlyBanker().GetCoin(routerAddr(), "ugnot")
 }
@@ -64,7 +77,7 @@ func mustAbort(t *testing.T, label string, fn func()) {
 	}
 }
 
-func bootstrap(cur realm, t *testing.T, desc string, seed int64) string {
+var bootstrap = func(cur realm, t *testing.T, desc string, seed int64) string {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(seed)

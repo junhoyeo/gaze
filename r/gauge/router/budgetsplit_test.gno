@@ -10,7 +10,7 @@ import (
 
 // skewTwap buys YES through the pool and takes two idle observations, so the
 // TWAP is a YES price above even odds.
-func skewTwap(cur realm, t *testing.T, market string) int64 {
+var skewTwap = func(cur realm, t *testing.T, market string) int64 {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(80_000)

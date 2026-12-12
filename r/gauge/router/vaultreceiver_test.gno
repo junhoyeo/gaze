@@ -10,7 +10,7 @@ import (
 // leavePendingOnly gives the provider a deposit on one side, lets a buyer take
 // part of it, and withdraws the rest, so the provider ends with collateral
 // pending on that side and no deposit.
-func leavePendingOnly(cur realm, t *testing.T, market string, who address, isYes bool) {
+var leavePendingOnly = func(cur realm, t *testing.T, market string, who address, isYes bool) {
 	t.Helper()
 	depositSide(cur, who, market, isYes, 100_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -29,7 +29,7 @@ func leavePendingOnly(cur realm, t *testing.T, market string, who address, isYes
 // depositsForBobAbort checks that Carol cannot credit Bob with a deposit by any
 // of the entries that take a receiver. The mint fallback of Buy is checked
 // where the market would mint; the result reports whether it was.
-func depositsForBobAbort(cur realm, t *testing.T, market string) bool {
+var depositsForBobAbort = func(cur realm, t *testing.T, market string) bool {
 	t.Helper()
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))

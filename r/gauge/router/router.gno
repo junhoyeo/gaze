@@ -252,6 +252,9 @@ func BootstrapMarket(
 	cur realm, description string, resolver address, close int64, canClose bool,
 	feeId string, collateralForLP *uint256.Uint, to address,
 ) (string, string) {
+	if !collateralForLP.IsZero() {
+		requirePayment(cur, collateralForLP)
+	}
 	marketId, noId := pamm.CreateMarket(cross(cur), description, resolver, Denom, close, canClose)
 	if !collateralForLP.IsZero() {
 		fundPamm(cur, collateralForLP)
@@ -277,6 +280,9 @@ func BootstrapMarket(
 		CacheBlock: 0,
 	}
 	observations.Set(marketId, obs)
+	if !collateralForLP.IsZero() {
+		runtime.AssertOriginCall()
+	}
 	return marketId, noId
 }
 
@@ -583,7 +589,10 @@ func sellToVault(cur realm, marketId string, buyYes bool, collateralIn *uint256.
 // serves the order, the opposite side becomes a vault deposit of the
 // recipient, so a recipient other than the caller must not hold one yet.
 func Buy(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint, to address) (*uint256.Uint, string) {
-	return buyFor(cur, marketId, buyYes, collateralIn, minSharesOut, callerAddr(), to)
+	requirePayment(cur, collateralIn)
+	out, source := buyFor(cur, marketId, buyYes, collateralIn, minSharesOut, callerAddr(), to)
+	runtime.AssertOriginCall()
+	return out, source
 }
 
 // buyFor executes a buy order paid with collateral that the router holds for the
@@ -813,11 +822,13 @@ func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint,
 
 // FundBudget posts collateral that lets the router buy back the scarce side.
 func FundBudget(cur realm, marketId string, amount *uint256.Uint) {
+	requirePayment(cur, amount)
 	requireBootstrapped(marketId)
 	v := getVault(marketId)
 	v.Budget = math.Add(v.Budget, amount)
 	v.LastActivity = nowUnix()
 	chain.Emit("BudgetFunded", "marketId", marketId, "amount", amount.String())
+	runtime.AssertOriginCall()
 }
 
 // QuoteBuy quotes a buy order against vault and AMM without executing it.
@@ -1009,6 +1020,31 @@ func originSendOf(denom string) *uint256.Uint {
 	return zero()
 }
 
+// requirePayment checks that the caller paid the collateral an entry point is
+// about to spend. Only a direct user call can pay: in a MsgCall the chain
+// credits the sent coins to this realm before execution. A MsgRun script also
+// reports its coins in OriginSend, but they stay with the script's caller, so
+// IsUserCall is required rather than IsUser. The coins must be exactly the
+// collateral, in this denom only, so nothing is left stranded here.
+//
+// The entry point also calls runtime.AssertOriginCall in its own body, because
+// that assertion counts call frames and fails from inside a helper. It runs at
+// the end of the body: a message is atomic, so its failure reverts everything
+// the call did, and the checks before it still report their own errors.
+func requirePayment(cur realm, amount *uint256.Uint) {
+	if !cur.Previous().IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call")
+	}
+	for _, coin := range unsafe.OriginSend() {
+		if coin.Denom != Denom {
+			errors.Fail(errors.Transfer, "the call sent a coin other than the collateral")
+		}
+	}
+	if !originSendOf(Denom).Eq(amount) {
+		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
+	}
+}
+
 // fundOrderbook moves collateral from the router to the order book.
 func fundOrderbook(cur realm, amount *uint256.Uint) {
 	if amount.IsZero() {
@@ -1061,6 +1097,10 @@ func claimForCaller(cur realm, marketId string, to address) {
 // remainder is refunded to the caller at the end. Returning more than the
 // envelope is impossible, which is the overflow guard of MasterRouter.sol.
 //
+// Only a direct user call has an envelope: its coins reached this realm before
+// execution. For any other caller, such as a MsgRun script or a realm, the
+// envelope is zero, so collateral consuming operations fail.
+//
 // Every operation acts for the caller: shares come from the caller's balance
 // and withdrawals redeem the caller's vault position. A deposit credited to a
 // recipient other than the caller requires that the recipient holds no vault
@@ -1072,7 +1112,11 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 	if to == (address("")) {
 		to = caller
 	}
-	envelope := originSendOf(Denom)
+	paid := cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0
+	envelope := zero()
+	if paid {
+		envelope = originSendOf(Denom)
+	}
 	available := envelope.Clone()
 	totalShares := zero()
 	totalCollateral := zero()
@@ -1141,6 +1185,9 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 			errors.Fail(errors.Transfer, "refund exceeds the router balance")
 		}
 		sendCoins(cur, caller, available)
+	}
+	if paid {
+		runtime.AssertOriginCall()
 	}
 	return totalShares, totalCollateral
 }

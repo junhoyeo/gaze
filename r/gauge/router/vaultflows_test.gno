@@ -82,7 +82,7 @@ func stakeOf(market string, who address, isYes bool) *sideStake {
 
 // randomStep runs one public router operation chosen by r on an open market
 // and returns its name. Every operation is sized so that it does not abort.
-func randomStep(cur realm, market string, r *rng, actors []address) string {
+var randomStep = func(cur realm, market string, r *rng, actors []address) string {
 	who := actors[r.next(int64(len(actors)))]
 	isYes := r.next(2) == 0
 	v := getVault(market)
@@ -244,7 +244,7 @@ func TestTurnoverKeepsTheWholeSideForSale(cur realm, t *testing.T) {
 // buyFromVault has Alice pay enough for q shares of one side, so a vault with
 // q shares for sale sells all of them. It returns the collateral the vault
 // takes for them.
-func buyFromVault(cur realm, market string, isYes bool, q *uint256.Uint) int64 {
+var buyFromVault = func(cur realm, market string, isYes bool, q *uint256.Uint) int64 {
 	price := buyPrice(midPrice(market, isYes))
 	pay := math.MulDivUp(q, math.I64(price), math.I64(math.BPS))
 	testing.SetRealm(testing.NewUserRealm(alice()))

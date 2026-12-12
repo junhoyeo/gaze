@@ -123,7 +123,7 @@ func dave() address {
 }
 
 // buyNoLeaving buys NO from the vault so that only about dust NO remains.
-func buyNoLeaving(cur realm, market string, dust int64) {
+var buyNoLeaving = func(cur realm, market string, dust int64) {
 	v := getVault(market)
 	want := math.Sub(v.no.total, math.I64(dust))
 	c := collateralForShares(want, buyPrice(midPrice(market, false)))
@@ -133,7 +133,7 @@ func buyNoLeaving(cur realm, market string, dust int64) {
 	testing.SetOriginSend(chain.NewCoins())
 }
 
-func vaultIn(cur realm, who address, market string, amount int64) *uint256.Uint {
+var vaultIn = func(cur realm, who address, market string, amount int64) *uint256.Uint {
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundRouter(amount)
 	_, units := MintAndVault(cross(cur), market, math.I64(amount), true, who)
@@ -158,7 +158,7 @@ func exitAll(cur realm, who address, market string) (int64, int64) {
 	return coinBalanceOf(who) - coins, math.ToInt64(math.Sub(shares.BalanceOf(who, noId), held))
 }
 
-func dustRounds(cur realm, market string, rounds int, dust int64) {
+var dustRounds = func(cur realm, market string, rounds int, dust int64) {
 	vaultIn(cur, dave(), market, 1_000_000)
 	for i := 0; i < rounds; i++ {
 		buyNoLeaving(cur, market, dust)
@@ -166,7 +166,7 @@ func dustRounds(cur realm, market string, rounds int, dust int64) {
 	}
 }
 
-func exitOrderPayouts(cur realm, t *testing.T, bobFirst bool) (int64, int64, int64, int64) {
+var exitOrderPayouts = func(cur realm, t *testing.T, bobFirst bool) (int64, int64, int64, int64) {
 	resetRealm()
 	market := bootstrap(cur, t, "Exit order "+boolString(bobFirst), 0)
 	dustRounds(cur, market, 4, 2)

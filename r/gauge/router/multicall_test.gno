@@ -20,7 +20,7 @@ func sideOf(market string, isYes bool) string {
 
 // depositSide mints a pair for the provider and deposits one side into the
 // vault, so the router holds that side as vault inventory.
-func depositSide(cur realm, who address, market string, isYes bool, amount int64) {
+var depositSide = func(cur realm, who address, market string, isYes bool, amount int64) {
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundRouter(amount)
 	MintAndVault(cross(cur), market, math.I64(amount), !isYes, who)
@@ -28,7 +28,7 @@ func depositSide(cur realm, who address, market string, isYes bool, amount int64
 }
 
 // splitFor gives a user a pair of shares through a Multicall split.
-func splitFor(cur realm, who address, market string, amount int64) {
+var splitFor = func(cur realm, who address, market string, amount int64) {
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundRouter(amount)
 	Multicall(cross(cur), []Op{{Kind: "split", MarketId: market, Amount: math.I64(amount)}}, who)

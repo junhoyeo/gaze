@@ -13,6 +13,7 @@ package router
 import (
 	"gno.land/p/gauge/errors"
 	"chain"
+	"chain/runtime"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -30,6 +31,7 @@ import (
 func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaultYesShares,
 	vaultNoShares, ammLpShares, minAmount0, minAmount1 *uint256.Uint, to address,
 	deadline int64) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
+	requirePayment(cur, collateral)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if deadline != 0 && nowUnix() > deadline {
@@ -95,6 +97,7 @@ func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaul
 	chain.Emit("LiquidityProvided", "marketId", marketId, "user", to.String(),
 		"yesVault", vaultYesMinted.String(), "noVault", vaultNoMinted.String(),
 		"ammLiquidity", ammLiquidity.String())
+	runtime.AssertOriginCall()
 	return vaultYesMinted, vaultNoMinted, ammLiquidity
 }
 
@@ -104,6 +107,7 @@ func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaul
 // collateral yet.
 func MintAndVault(cur realm, marketId string, collateralIn *uint256.Uint, keepYes bool,
 	to address) (*uint256.Uint, *uint256.Uint) {
+	requirePayment(cur, collateralIn)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if collateralIn.IsZero() {
@@ -124,6 +128,7 @@ func MintAndVault(cur realm, marketId string, collateralIn *uint256.Uint, keepYe
 	chain.Emit("MintAndVault", "marketId", marketId, "user", to.String(),
 		"keepYes", boolString(keepYes), "shares", collateralIn.String(),
 		"vaultShares", vaultShares.String())
+	runtime.AssertOriginCall()
 	return collateralIn, vaultShares
 }
 
@@ -132,6 +137,7 @@ func MintAndVault(cur realm, marketId string, collateralIn *uint256.Uint, keepYe
 // Whatever the book does not take is sold through the AMM and the vault.
 func MintAndSellOther(cur realm, marketId string, collateralIn *uint256.Uint, keepYes bool,
 	minPriceBps int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	requirePayment(cur, collateralIn)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if deadline != 0 && nowUnix() > deadline {
@@ -169,6 +175,7 @@ func MintAndSellOther(cur realm, marketId string, collateralIn *uint256.Uint, ke
 	chain.Emit("MintAndSellOther", "marketId", marketId, "user", to.String(),
 		"keepYes", boolString(keepYes), "collateralIn", collateralIn.String(),
 		"collateralRecovered", recovered.String())
+	runtime.AssertOriginCall()
 	return collateralIn, recovered
 }
 

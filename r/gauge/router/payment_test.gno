@@ -1,0 +1,149 @@
+package router
+
+import (
+	"chain"
+	"chain/runtime"
+	"fmt"
+	"strings"
+	"testing"
+
+	"gno.land/p/gauge/math"
+	"gno.land/r/gauge/pamm"
+)
+
+// mustAbortWith checks that fn aborts with a message that contains want.
+func mustAbortWith(t *testing.T, label, want string, fn func()) {
+	t.Helper()
+	exc := revive(fn)
+	if exc == nil {
+		t.Fatalf("%s: expected abort", label)
+	}
+	if msg := fmt.Sprintf("%v", exc); !strings.Contains(msg, want) {
+		t.Fatalf("%s: aborted with %q, want %q", label, msg, want)
+	}
+}
+
+// runRealm is the realm a MsgRun script of the user runs in. OriginSend reports
+// the script's coins there, but they never leave the user.
+func runRealm(cur realm, user address) {
+	testing.SetRealm(runtime.NewRealm(user, "gno.land/e/"+user.String()+"/run"))
+}
+
+// fundedMarket bootstraps a market whose budget the router holds, so a call that
+// spends collateral without paying would take it.
+var fundedMarket = func(cur realm, t *testing.T, desc string, budget int64) string {
+	t.Helper()
+	market := bootstrapClosable(cur, t, desc, 1_000_000)
+	pay(cur, alice(), budget)
+	FundBudget(cross(cur), market, math.I64(budget))
+	testing.SetOriginSend(chain.NewCoins())
+	return market
+}
+
+// Every entry point that spends collateral refuses a user call that sends none,
+// and the collateral the router already holds stays put.
+func TestPaymentRequiredFromAUserCall(cur realm, t *testing.T) {
+	resetRealm()
+	market := fundedMarket(cur, t, "Unpaid calls", 500_000)
+	before := routerBalance()
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	testing.SetOriginSend(chain.NewCoins())
+	const want = "exactly the collateral"
+	c := math.I64(10_000)
+	mustAbortWith(t, "Buy", want, func() {
+		Buy(cross(cur), market, true, c, zero(), dave())
+	})
+	mustAbortWith(t, "BuyWithSweep", want, func() {
+		BuyWithSweep(cross(cur), market, true, c, zero(), 5000, dave(), 0)
+	})
+	mustAbortWith(t, "FundBudget", want, func() {
+		FundBudget(cross(cur), market, c)
+	})
+	mustAbortWith(t, "MintAndSellOther", want, func() {
+		MintAndSellOther(cross(cur), market, c, true, 0, dave(), 0)
+	})
+	mustAbortWith(t, "MintAndVault", want, func() {
+		MintAndVault(cross(cur), market, c, true, dave())
+	})
+	mustAbortWith(t, "ProvideLiquidity", want, func() {
+		ProvideLiquidity(cross(cur), market, c, zero(), zero(), zero(), zero(), zero(), dave(), 0)
+	})
+	mustAbortWith(t, "BootstrapMarket", want, func() {
+		BootstrapMarket(cross(cur), "Unpaid seed", dave(), nowUnix()+86400, false, "30", c, dave())
+	})
+	if after := routerBalance(); after != before {
+		t.Fatalf("router balance moved from %d to %d", before, after)
+	}
+	// Sending less, or more, than the collateral is refused as well.
+	pay(cur, dave(), 9_999)
+	mustAbortWith(t, "Buy paying less", want, func() {
+		Buy(cross(cur), market, true, c, zero(), dave())
+	})
+	pay(cur, dave(), 10_001)
+	mustAbortWith(t, "Buy paying more", want, func() {
+		Buy(cross(cur), market, true, c, zero(), dave())
+	})
+}
+
+// A MsgRun script's coins stay with its caller, so the router refuses them
+// even though OriginSend reports them.
+func TestPaymentRefusesAMsgRunScript(cur realm, t *testing.T) {
+	resetRealm()
+	market := fundedMarket(cur, t, "Script call", 500_000)
+	before := routerBalance()
+	runRealm(cur, dave())
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 10_000)))
+	mustAbortWith(t, "Buy from a script", "direct user call", func() {
+		Buy(cross(cur), market, true, math.I64(10_000), zero(), dave())
+	})
+	if after := routerBalance(); after != before {
+		t.Fatalf("router balance moved from %d to %d", before, after)
+	}
+	// A script's Multicall has no envelope.
+	runRealm(cur, dave())
+	mustAbortWith(t, "Multicall buy from a script", "exceeds the collateral envelope", func() {
+		Multicall(cross(cur), []Op{{Kind: "buy", MarketId: market, BuyYes: true,
+			Amount: math.I64(10_000), MinOut: zero()}}, dave())
+	})
+	testing.SetOriginSend(chain.NewCoins())
+}
+
+// The coins of a MsgCall reach only the realm the message names. A paid call
+// made from anywhere but the message's entry fails the origin check.
+func TestPaymentRequiresTheOriginCall(cur realm, t *testing.T) {
+	resetRealm()
+	market := fundedMarket(cur, t, "Nested call", 500_000)
+	pay(cur, bob(), 10_000)
+	mustAbortWith(t, "nested Buy", "invalid non-origin call", func() {
+		Buy(cross(cur), market, true, math.I64(10_000), zero(), bob())
+	})
+	testing.SetOriginSend(chain.NewCoins())
+}
+
+// The review's reproduction: Dave funds market B's budget without paying, and
+// the budget of market A would pay Bob at B's settlement.
+func TestUnpaidBudgetCannotTakeAnotherMarketsBudget(cur realm, t *testing.T) {
+	resetRealm()
+	fundedMarket(cur, t, "Market A", 500_000)
+	b := bootstrapClosable(cur, t, "Market B", 1_000_000)
+	depositSide(cur, bob(), b, true, 10_000)
+	if got := routerBalance(); got != 500_000 {
+		t.Fatalf("router balance: %d", got)
+	}
+
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	testing.SetOriginSend(chain.NewCoins())
+	mustAbortWith(t, "unpaid FundBudget", "exactly the collateral", func() {
+		FundBudget(cross(cur), b, math.I64(400_000))
+	})
+	eqUint(t, "budget of B", BudgetOf(b), 0)
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	pamm.CloseMarket(cross(cur), b)
+	SettleRebalanceBudget(cross(cur), b)
+	_, _, pending := PositionOf(b, bob())
+	eqUint(t, "Bob's collateral from B", pending, 0)
+	if got := routerBalance(); got != 500_000 {
+		t.Fatalf("router balance after B settled: %d", got)
+	}
+}

@@ -16,7 +16,7 @@ func coinBalanceOf(who address) int64 {
 
 // bootstrapClosable creates a market whose resolver may close it early, which is
 // what the settlement paths need.
-func bootstrapClosable(cur realm, t *testing.T, desc string, seed int64) string {
+var bootstrapClosable = func(cur realm, t *testing.T, desc string, seed int64) string {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(seed)
