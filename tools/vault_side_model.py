@@ -386,6 +386,44 @@ func TestVaultSideModel(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetChecksParticipationAfterMerge(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Merge crosses the gain participation floor", 0)
+	depositSide(cur, bob(), market, true, 1)
+	depositSide(cur, carol(), market, true, 999_999_999)
+	buyFromVault(cur, market, true, math.I64(999_999_999))
+	exitSide(cur, market, carol(), true)
+	// Keep two YES shares, almost all ownerless: each exiting provider has less than a share.
+	depositSide(cur, carol(), market, true, 500_000_001)
+	depositSide(cur, dave(), market, true, 500_000_000)
+	depositSide(cur, erin(), market, true, 500_000_000)
+	buyFromVault(cur, market, true, math.I64(1_500_000_000))
+	for _, who := range []address{carol(), dave(), erin()} {
+		exitSide(cur, market, who, true)
+	}
+	depositSide(cur, dave(), market, false, 2)
+	v := getVault(market)
+	eqUint(t, "YES before merge", v.yes.total, 2)
+	if !v.yes.takesGains() {
+		t.Fatalf("YES owned before merge: %s", v.yes.owned().String())
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(100_000)
+	FundBudget(cross(cur), market, math.I64(100_000))
+	testing.SetOriginSend(chain.NewCoins())
+	pamm.CloseMarket(cross(cur), market)
+	before := v.no.collateral.Clone()
+	distributed, merged := SettleRebalanceBudget(cross(cur), market)
+	eqUint(t, "pairs merged", merged, 1)
+	eqUint(t, "distributed", distributed, 100_001)
+	if v.yes.takesGains() {
+		t.Fatalf("YES owned after merge: %s", v.yes.owned().String())
+	}
+	if math.Sub(v.no.collateral, before).Lt(math.I64(100_000)) {
+		t.Fatal("NO did not receive all budget")
+	}
+}
 """
 
 def emit_gno(S, path):
@@ -393,8 +431,8 @@ def emit_gno(S, path):
            '// Regenerate with: python3 tools/vault_side_model.py',
            '// Replays deterministic operation sequences on one vault side and checks every',
            '// value against the independent integer model of docs/VAULT-SPEC.md sections 2 to 4.',
-           '', 'package router', '', 'import (', '\t"strconv"', '\t"strings"', '\t"testing"', '',
-           '\t"gno.land/p/gauge/math"', '\t"gno.land/p/onbloc/uint256/v0"', ')', '',
+           '', 'package router', '', 'import (', '\t"chain"', '\t"strconv"', '\t"strings"', '\t"testing"', '',
+           '\t"gno.land/p/gauge/math"', '\t"gno.land/p/onbloc/uint256/v0"', '\t"gno.land/r/gauge/pamm"', ')', '',
            'var vaultSideModelCases = map[string]struct {\n\tn     int\n\tlines []string\n}{']
     stats = {}
     for name, (ops, n) in S.items():
