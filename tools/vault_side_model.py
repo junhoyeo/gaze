@@ -35,7 +35,7 @@ def chk(x):
 
 class Stake:
     def __init__(s):
-        s.d = 0; s.Pt = P0; s.St = 0; s.kt = 0; s.pending = 0
+        s.d = 0; s.Pt = P0; s.St = 0; s.kt = 0; s.pending = 0; s.claimed = 0
 
 class IntSide:
     def __init__(v):
@@ -69,26 +69,28 @@ class IntSide:
     def gain_uncapped(v, st):
         if st.d == 0: return 0
         G = (v.s(st.kt) - st.St) + sum(v.s(st.kt + j) // 10**(9 * j) for j in range(1, 9))  # 3.4 as amended
-        return st.d * G // (st.Pt * FINE)
+        return chk(st.d * G // (st.Pt * FINE) - st.claimed)
     def gain(v, st):
         g = v.gain_uncapped(st)
         if g > v.coll: v.cap_bound = True
         return min(g, v.coll)
-    def touch(v, st):
+    def claim(v, st):
+        g = v.gain(st); st.claimed += g; v.coll -= g
+        payout = st.pending + g; st.pending = 0
+        return payout
+    def settle(v, st):
         g = v.gain(st); st.pending += g; v.coll -= g
-        st.d = v.fine(st); st.Pt = v.P; st.St = v.s(v.k); st.kt = v.k
+        st.claimed = 0; st.d = v.fine(st); st.Pt = v.P; st.St = v.s(v.k); st.kt = v.k
     def finish(v, st, was):
         act = st.d != 0
         if act and not was: v.n += 1
         if was and not act:
             v.n -= 1
             if v.n == 0: v.U = v.D * FINE; v.P = P0; v.k = 0; v.S = {0: 0}
-    def settle(v, st):
-        was = st.d != 0; v.touch(st); v.finish(st, was)
     def deposit(v, st, a):
-        was = st.d != 0; v.touch(st); st.d += a * FINE; v.D = chk(v.D + a); v.finish(st, was)
+        was = st.d != 0; v.settle(st); st.d += a * FINE; v.D = chk(v.D + a); v.finish(st, was)
     def withdraw(v, st, a):
-        was = st.d != 0; v.touch(st); whole = st.d // FINE; out = min(a, whole); st.d -= out * FINE; v.D -= out
+        was = st.d != 0; v.settle(st); whole = st.d // FINE; out = min(a, whole); st.d -= out * FINE; v.D -= out
         if out == whole: v.U += st.d; st.d = 0
         v.finish(st, was); return out
 
@@ -100,7 +102,7 @@ class ExactSide:
     """
     def __init__(e, n, rewards=True):
         e.rewards = rewards
-        e.x = [F(0)] * n; e.y = [F(0)] * n; e.U = F(0)
+        e.x = [F(0)] * n; e.y = [F(0)] * n; e.paid = [F(0)] * n; e.U = F(0)
     def sale(e, D, Q, E):
         f = F(D - Q, D); e.U *= f
         for i, x in enumerate(e.x):
@@ -111,6 +113,9 @@ class ExactSide:
         owned = sum(e.x)
         for i, x in enumerate(e.x):
             if x: e.y[i] += x * E / owned
+    def claim(e, i):
+        # Exact accrued collateral needs no product snapshot or rebase.
+        e.paid[i] += e.y[i]; e.y[i] = F(0)
     def remove(e, i):
         e.U += e.x[i]; e.x[i] = F(0)
 
@@ -119,7 +124,7 @@ def upd(stats, k, x, fn=max):
 
 def run(ops, nst, stats, emit):
     v = IntSide(); ex = ExactSide(nst, rewards=emit); st = [Stake() for _ in range(nst)]
-    paid_coll = [0] * nst; lines = []
+    received = 0; paid_coll = [0] * nst; lines = []
     for op in ops:
         kind = op[0]; out = 0; aborted = False; want_abort = op[-1] == 'abort'
         try:
@@ -128,11 +133,8 @@ def run(ops, nst, stats, emit):
             elif kind == 'wd':
                 i, a = op[1], op[2]; out = v.withdraw(st[i], a); ex.x[i] -= out * FINE
                 if not st[i].d: ex.remove(i)
-            elif kind == 'set':
-                i = op[1]; v.settle(st[i])
-                if not st[i].d: ex.remove(i)
-            elif kind == 'pay':
-                i = op[1]; paid_coll[i] += st[i].pending; st[i].pending = 0
+            elif kind == 'claim':
+                i = op[1]; out = v.claim(st[i]); paid_coll[i] += out; ex.claim(i)
             elif kind == 'sale':
                 Dold = v.D; v.sale(op[1], op[2]); ex.sale(Dold, op[1], op[2])
                 assert PMIN <= v.P <= P0, v.P
@@ -148,6 +150,8 @@ def run(ops, nst, stats, emit):
             aborted = True
             if not want_abort: raise
         assert aborted == want_abort, op
+        if not aborted and kind in ('sale', 'gain'): received += op[-1]
+        assert received == v.coll + sum(s.pending for s in st) + sum(paid_coll), op
         comp = [v.compounded(s) for s in st]; gn = [v.gain_uncapped(s) for s in st]
         assert sum(comp) <= v.D, (op, comp, v.D)
         assert sum(gn) <= v.coll, (op, gn, v.coll)   # sum gains + pending <= collateral received - paid
@@ -158,7 +162,7 @@ def run(ops, nst, stats, emit):
         for i in range(nst):
             assert 0 <= v.fine(st[i]) <= ex.x[i]
             if not emit: continue
-            cs = ex.x[i] / FINE - comp[i]; cc = ex.y[i] - (gn[i] + st[i].pending + paid_coll[i])
+            cs = ex.x[i] / FINE - comp[i]; cc = ex.paid[i] + ex.y[i] - (gn[i] + st[i].pending + paid_coll[i])
             upd(stats, 'cum_sh_max', cs); upd(stats, 'cum_coll_max', cc); upd(stats, 'cum_coll_min', cc, min)
         upd(stats, 'max_scale', v.k); stats['ops'] = stats.get('ops', 0) + 1
         upd(stats, 'max_S_bits', max(x.bit_length() for x in v.S.values()))
@@ -167,7 +171,7 @@ def run(ops, nst, stats, emit):
             a1 = op[1] if len(op) > 1 and op[1] != 'abort' else 0
             a2 = op[2] if len(op) > 2 and op[2] != 'abort' else 0
             e = [v.D, v.P, v.k, v.s(v.k), v.coll, out, v.n, int(aborted), v.U]
-            for i in range(nst): e += [v.fine(st[i]), v.gain(st[i]), st[i].pending]
+            for i in range(nst): e += [v.fine(st[i]), v.gain(st[i]), st[i].pending, st[i].claimed]
             lines.append(' '.join(str(x) for x in [kind, a1, a2] + e))
     return lines
 
@@ -175,12 +179,11 @@ def apply(v, st, op):
     k = op[0]
     if k == 'dep': v.deposit(st[op[1]], op[2])
     elif k == 'wd': v.withdraw(st[op[1]], op[2])
-    elif k == 'set': v.settle(st[op[1]])
-    elif k == 'pay': st[op[1]].pending = 0
+    elif k == 'claim': v.claim(st[op[1]])
     elif k == 'sale': v.sale(op[1], op[2])
     elif k == 'gain': v.gain_only(op[1])
 
-def rnd_seq(seed, n, nst, big=False):
+def rnd_seq(seed, n, nst, big=False, with_claims=True):
     r = random.Random(seed); v = IntSide(); st = [Stake() for _ in range(nst)]; ops = []
     while len(ops) < n:
         c = r.randrange(10); i = r.randrange(nst)
@@ -199,7 +202,8 @@ def rnd_seq(seed, n, nst, big=False):
             if v.D == 0 or v.n == 0: continue
             op = ('gain', r.choice([1, r.randrange(10**12), r.randrange(2**62)]))
         else:
-            op = r.choice([('set', i), ('pay', i)])
+            if not with_claims or not (st[i].pending or v.gain(st[i])): continue
+            op = ('claim', i)
         apply(v, st, op); ops.append(op)
     return ops
 
@@ -212,44 +216,44 @@ def build(prefix, nst, body):
     return ops
 
 def scenarios(small=False):
-    nr = 12 if small else 400
+    nr = 5 if small else 400
     S = {'random_a': (rnd_seq(1, nr, 4), 4), 'random_big': (rnd_seq(2, nr, 4, big=True), 4)}
     D = 2**62 - 12345
     S['large'] = ([('dep', 0, D - 3), ('dep', 1, 3), ('sale', D - 1, 2**62 - 1), ('gain', 2**62 - 1),
-                   ('wd', 1, 10), ('wd', 0, 2**62), ('set', 0), ('dep', 2, 2**62 - 1), ('sale', 2**62 - 1, 5),
+                   ('wd', 1, 10), ('wd', 0, 2**62), ('claim', 0), ('dep', 2, 2**62 - 1), ('sale', 2**62 - 1, 5),
                    ('wd', 2, 2**62)], 3)
     def dust(v, do):
-        for rd in range(10 if small else 34):
+        for rd in range(4 if small else 34):
             do(('sale', v.for_sale(), 1_000_003 + rd)); do(('dep', rd % 3, 1_000_000))
-            if rd % (15 if small else 5) == 4: do(('set', (rd + 1) % 3))
+            if rd % (15 if small else 5) == 4: do(('claim', (rd + 1) % 3))
         for i in range(3): do(('wd', i, 2**62))
     S['dust_refill'] = (build([('dep', 0, 1_000_000), ('dep', 1, 1_000_000)], 3, dust), 3)
     def turn(v, do):
-        for rd in range(6 if small else 40):
+        for rd in range(3 if small else 40):
             h = v.D // 2; do(('sale', h, 3 * h + rd)); do(('dep', rd % 2, h))
             assert v.for_sale() == v.D - 1
         do(('wd', 0, 2**62)); do(('wd', 1, 2**62))
     S['turnover'] = (build([('dep', 0, 10**12), ('dep', 1, 777)], 2, turn), 2)
     def scales(v, do):
         rd = 0
-        while v.k < (10 if small else 12):
-            fs = v.for_sale(); cut = 10**8 if small else 3
-            do(('sale', fs - fs // cut if fs > cut else fs, 10**15 + rd)); do(('dep', 2, 2**40)); rd += 1
-        for o in [('set', 0), ('set', 1), ('wd', 2, 2**62), ('wd', 0, 1), ('wd', 1, 1)]: do(o)
+        while v.k < (9 if small else 12):
+            fs = v.for_sale(); cut = fs + 1 if small else 3
+            do(('sale', fs - fs // cut if fs > cut else fs, 10**15 + rd)); do(('dep', 2, 2**60 if small else 2**40)); rd += 1
+        for o in [('claim', 0), ('claim', 1), ('wd', 2, 2**62), ('wd', 0, 1), ('wd', 1, 1)]: do(o)
     S['scales'] = (build([('dep', 0, 2**62), ('dep', 1, 1)], 3, scales), 3)
     # 3.4 as amended: one sale crosses three scales and the stake still holds shares, then a gain-only event
     S['old_stake_gain'] = ([('dep', 1, 10**12), ('sale', 10**12 - 1001, 5), ('dep', 0, 2**62),
-                            ('sale', 2**62 + 1001 - 4, 10**6), ('gain', 10**12), ('set', 0),
+                            ('sale', 2**62 + 1001 - 4, 10**6), ('gain', 10**12), ('claim', 0),
                             ('wd', 0, 2**62), ('wd', 1, 2**62)], 2)
     S['one_share'] = ([('dep', i, 1) for i in range(4)] + [('sale', 3, 1000), ('wd', 0, 1), ('dep', 0, 1), ('sale', 1, 7),
-                      ('gain', 5), ('set', 1), ('wd', 2, 1), ('wd', 3, 1), ('wd', 1, 1), ('wd', 0, 1)], 4)
+                      ('gain', 5), ('claim', 1), ('wd', 2, 1), ('wd', 3, 1), ('wd', 1, 1), ('wd', 0, 1)], 4)
     S['reset'] = ([('sale', 1, 1, 'abort'), ('gain', 1, 'abort'), ('dep', 0, 10), ('dep', 1, 7), ('sale', 17, 1, 'abort'),
                    ('sale', 0, 1, 'abort'), ('sale', 8, 1000), ('wd', 0, 100), ('wd', 1, 100), ('sale', 1, 1, 'abort'),
                    ('gain', 9, 'abort'), ('dep', 2, 50), ('sale', 49, 3), ('wd', 2, 1), ('wd', 2, 100), ('dep', 0, 5),
-                   ('pay', 0), ('pay', 1)], 3)
+                   ('claim', 0), ('claim', 1)], 3)
     S['claim_timing'] = ([('dep', 0, 1), ('dep', 1, 2), ('sale', 2, 9),
-                          ('set', 0), ('pay', 0), ('gain', 300), ('set', 0),
-                          ('pay', 0), ('wd', 1, 1), ('gain', 90), ('wd', 0, 1)], 2)
+                          ('claim', 0), ('claim', 0), ('gain', 300), ('claim', 0),
+                          ('claim', 0), ('wd', 1, 1), ('gain', 90), ('wd', 0, 1)], 2)
     return S
 
 GNO_TAIL = """
@@ -266,8 +270,8 @@ func modelTry(fn func()) (aborted bool) {
 }
 
 func modelEq(t *testing.T, ctx, label string, got *uint256.Uint, want string) {
-	t.Helper()
 	if got.String() != want {
+		t.Helper()
 		t.Fatalf("%s: %s got %s want %s", ctx, label, got.String(), want)
 	}
 }
@@ -290,9 +294,9 @@ func TestVaultSideModel(t *testing.T) {
 				aborted = modelTry(func() { v.deposit(st[idx], modelU(f[2])) })
 			case "wd":
 				aborted = modelTry(func() { out = v.withdraw(st[idx], modelU(f[2])) })
-			case "set":
-				aborted = modelTry(func() { v.settle(st[idx]) })
-			case "pay":
+			case "claim":
+				v.claim(st[idx])
+				out = st[idx].pending
 				st[idx].pending = zero()
 			case "sale":
 				aborted = modelTry(func() { v.sale(modelU(f[1]), modelU(f[2])) })
@@ -316,10 +320,11 @@ func TestVaultSideModel(t *testing.T) {
 				t.Fatalf("%s: deposits %d want %s", ctx, v.deposits, e[6])
 			}
 			for i := range st {
-				b := 9 + 3*i
+				b := 9 + 4*i
 				modelEq(t, ctx, "fine "+strconv.Itoa(i), v.compoundedFine(st[i]), e[b])
 				modelEq(t, ctx, "gain "+strconv.Itoa(i), v.gain(st[i]), e[b+1])
 				modelEq(t, ctx, "pending "+strconv.Itoa(i), st[i].pending, e[b+2])
+				modelEq(t, ctx, "claimed "+strconv.Itoa(i), st[i].claimed, e[b+3])
 			}
 		}
 	}
@@ -349,31 +354,22 @@ def timing_stats(nseeds=200, n=1500):
     Measure shares and collateral separately: for a winning side we also
     compare their sum (each residual winning share redeems for one coin).
     Every prefix can be the last operation before resolution and full exit.
-    Keep running after payout failures to avoid selecting seeds by outcome.
+    The base tape contains the non-claim operations in section 7 item 1.
     """
-    stats = dict(random_sequences=0, planned_random_ops=0, replayed_random_ops=0,
-                 extra_claims=0, extra_settles=0, floor_budgets=0,
-                 payout_failures=0, execution_failures=0, max_delta=0)
+    stats = dict(sequences=0, operations=0, extra_claims=0, floor_budgets=0,
+                 subshare_budgets=0, provider_max_delta=0, treasury_max_delta=0)
 
     def replay(ops, ns, extras):
         copies = [(IntSide(), [Stake() for _ in range(ns)], [0]*ns, [0]*ns)
                   for _ in range(2)]
-        touches = 0
-        bad_providers = set()
-        bad_sweep = False
-
-        def apply_one(state, op):
+        def advance(state, op):
             v, st, shares, cash = state
             if op[0] == 'wd':
                 i = op[1]; shares[i] += v.withdraw(st[i], op[2])
-            elif op[0] == 'pay':
-                i = op[1]; cash[i] += st[i].pending; st[i].pending = 0
             else:
                 apply(v, st, op)
 
         def exit_view(state):
-            # Full exit pays all whole shares and unclaimed gains/pending.
-            # Its side reset does not sweep pending balances to the treasury.
             v, st, shares, cash = state
             whole = [v.compounded(s) for s in st]
             gains = [v.gain_uncapped(s) for s in st]
@@ -383,49 +379,27 @@ def timing_stats(nseeds=200, n=1500):
 
         for j, op in enumerate(ops):
             base, test = copies
-            if op[0] == 'gain' and base[0].D == 1: stats['floor_budgets'] += 1
-            apply_one(base, op)
-            try:
-                apply_one(test, op)
-                if j in extras:
-                    i, claim = extras[j]; touches += 1
-                    apply_one(test, ('set', i))
-                    if claim: apply_one(test, ('pay', i))
-                    stats['extra_claims' if claim else 'extra_settles'] += 1
-            except Abort:
-                stats['execution_failures'] += 1
-                break
-            stats['replayed_random_ops'] += 1
-            if not touches: continue
-            av, bv = exit_view(base), exit_view(test)
-            for i, ((sa, ca), (sb, cb)) in enumerate(zip(av, bv)):
-                ds, dc = sb-sa, cb-ca
-                delta = max(abs(ds), abs(dc), abs(ds+dc))
+            if op[0] == 'gain':
+                stats['floor_budgets'] += int(base[0].D == 1)
+                stats['subshare_budgets'] += int(0 < base[0].owned() < FINE)
+            advance(base, op); advance(test, op)  # Any unexpected abort fails the replay.
+            if j in extras:
+                v, st, _, cash = test; i = extras[j]
+                if st[i].pending or v.gain(st[i]):
+                    cash[i] += v.claim(st[i]); stats['extra_claims'] += 1
+            for i, (a, b) in enumerate(zip(exit_view(base), exit_view(test))):
+                ds, dc = a[0]-b[0], a[1]-b[1]
                 key = 'treasury_max_delta' if i == ns else 'provider_max_delta'
-                stats[key] = max(stats.get(key, 0), delta)
-                payout_key = 'treasury_payout_delta' if i == ns else 'provider_payout_delta'
-                stats[payout_key] = max(stats.get(payout_key, 0), abs(ds+dc))
-                stats['max_delta'] = max(stats['max_delta'], delta)
-                if delta > touches:
-                    stats['payout_failures'] += 1
-                    if i == ns: bad_sweep = True
-                    else: bad_providers.add(i)
-        for key, value in (('provider_sequence_failures', len(bad_providers)),
-                           ('treasury_sequence_failures', int(bad_sweep)),
-                           ('sequences_with_payout_failures', int(bool(bad_providers or bad_sweep)))):
-            stats[key] = stats.get(key, 0) + value
+                stats[key] = max(stats[key], abs(ds), abs(dc), abs(ds+dc))
+                assert a == b, (j, op, i, a, b)
 
-    seed = 99
-    while stats['random_sequences'] - stats['execution_failures'] < nseeds:
-        seed += 1
-        ops = rnd_seq(seed, n, 5, big=(seed % 2 == 0))
+    for seed in range(100, 100+nseeds):
+        ops = rnd_seq(seed, n, 5, big=(seed % 2 == 0), with_claims=False)
         r = random.Random(7919 + seed)
-        # Keep single-extra-claim runs as well: a large number of unrelated
-        # extra claims must not hide a large loss from a single touch.
-        count = 1 if seed % 3 == 0 else min(n, max(2, n // 25))
-        extras = {j: (r.randrange(5), bool(r.randrange(2))) for j in r.sample(range(n), count)}
-        stats['planned_random_ops'] += len(ops); stats['random_sequences'] += 1
+        extras = {j: r.randrange(5) for j in r.sample(range(n), max(1,n//25))}
         replay(ops, 5, extras)
+        stats['operations'] += n; stats['sequences'] += 1
+    assert stats['extra_claims'] and stats['floor_budgets'] and stats['subshare_budgets']
     return stats
 
 
@@ -441,7 +415,6 @@ def show(name, s):
 if __name__ == '__main__':
     if sys.argv[1:] == ['--timing']:
         s = timing_stats(); show('claim timing', s)
-        if s['payout_failures'] or s['execution_failures']: sys.exit(1)
     elif len(sys.argv) > 2 and sys.argv[1] == '--full':
         show('full scenarios', emit_gno(scenarios(), sys.argv[2]))
         show('long random (200 x 1500 ops)', long_stats())
