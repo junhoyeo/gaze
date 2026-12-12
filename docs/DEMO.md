@@ -154,3 +154,93 @@ A refresh changes the block numbers and the values, so the expected values in
 `p/gauge/mpt/mpt_test.gno` and `r/gauge/stateoracle/stateoracle_test.gno` must be
 updated in the same commit. The assertions state exact numbers on purpose: a
 verifier that returns a plausible value has not been tested.
+
+## Node rollback check
+
+The paid router entry points (`Buy`, `MintAndVault`, `FundBudget` and the rest)
+run their effects first and call `runtime.AssertOriginCall` at the end of their
+body. They rely on the chain to revert the whole message, including its coins,
+when the call aborts. Unit tests cannot show this, because `revive` keeps the
+effects of the aborted call. `tools/node_rollback_check.sh` checks it on a real
+node:
+
+```
+export GNOROOT=/path/to/gnolang/gno
+tools/node_rollback_check.sh      # NODE_PORT=36657 to use another port
+```
+
+The script starts its own `gnodev` and refuses a port that is already in use. It
+recovers the gnodev deployer key into a temporary key home and sends real
+transactions on chain id `dev`. Failing transactions skip simulation, so they are
+included in a block and pay the flat fee of 1000000ugnot. After each failure the
+script compares the router's ugnot balance, the caller's balance less the fee, and
+the router's `Render` through `vm/qeval`. It exits non-zero on any mismatch.
+
+What one run proves:
+
+1. A MsgCall that sends 250000ugnot to the router and then aborts leaves no coins
+   in the router. The chain credits the send before execution and reverts it with
+   the message.
+2. A MsgRun script that bootstraps a market, sends 250000ugnot to the router and
+   then panics leaves the market count, the router balance and the caller balance
+   unchanged.
+3. A MsgRun script that calls `router.Buy` with `-send` is refused ("collateral can
+   only be paid by a direct user call"), and nothing changes.
+4. A successful bootstrap does change the market count, and a successful paid
+   MsgCall (`wugnot.Deposit`) moves exactly the send. These controls show that the
+   comparisons can detect a change.
+
+What it cannot prove yet: a paid router entry point cannot be called by MsgCall
+at all. Every one takes `*uint256.Uint` amounts, and the VM converts MsgCall
+arguments only into primitive types and byte slices or arrays, so the call fails
+before execution with "unexpected type in contract arg". A MsgRun script can build
+the amounts but cannot pay. So no one can pay the router on a real node, and the
+planned checks (a paid `Buy` that aborts on an unreachable `minSharesOut`, and its
+successful counterpart) cannot run until the entry points accept MsgCall
+arguments. Step 5 of the script records the failure.
+
+A passing run (gno a9d308e):
+
+```
+== starting gnodev on 127.0.0.1:36657
+   router address: g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53
+   caller address: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+
+== 1. setup: bootstrap a market through MsgRun
+   bootstrap: included at height 3, succeeded
+   market: 4dac1f4d636310e65e04ef4032c7ca11974bd7aeef0ea88ac8cf33dbef54b675
+   bootstrapped markets: 1 (expected 1) ok
+
+== 2. MsgCall that sends 250000ugnot to the router and aborts
+   UpdateTwap on an unknown market: included at height 5, failed with "market is not bootstrapped"
+   aborted MsgCall: router ugnot: 0 (expected 0) ok
+   aborted MsgCall: caller ugnot: 9999843001600 (expected 9999843001600) ok
+   aborted MsgCall: router Render unchanged ok
+
+== 3. MsgRun that bootstraps a market, pays the router and panics
+   bootstrap then panic: included at height 7, failed with "abort after the effects"
+   panicking MsgRun: router ugnot: 0 (expected 0) ok
+   panicking MsgRun: caller ugnot: 9999842001600 (expected 9999842001600) ok
+   panicking MsgRun: router Render unchanged ok
+
+== 4. MsgRun script that pays router.Buy with -send 250000ugnot
+   script payer: included at height 9, failed with "collateral can only be paid by a direct user call"
+   script payer: router ugnot: 0 (expected 0) ok
+   script payer: caller ugnot: 9999841001600 (expected 9999841001600) ok
+   script payer: router Render unchanged ok
+
+== 5. MsgCall of router.Buy with -send 250000ugnot
+   paid Buy: included at height 11, failed with "unexpected type in contract arg"
+   paid Buy: router ugnot: 0 (expected 0) ok
+   paid Buy: caller ugnot: 9999840001600 (expected 9999840001600) ok
+   paid Buy: router Render unchanged ok
+   no paid router entry point can take a MsgCall payment on this node, so the
+   paid Buy with an unreachable minSharesOut and its positive control cannot run
+
+== 6. positive control: MsgCall that pays wugnot.Deposit with 250000ugnot
+   wugnot Deposit: included at height 13, succeeded
+   wugnot ugnot: 250000 (expected 250000) ok
+   caller ugnot: 9999838647300 (expected 9999838647300) ok
+
+PASS: every failed transaction left the router and the caller unchanged apart from the fee
+```
