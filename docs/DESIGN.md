@@ -50,7 +50,10 @@ where a single call can observe them.
 
 1. Collateral backing. For every unresolved market, the sum of locked collateral
    never exceeds the collateral the market realm accounts for. A mint is rejected
-   before any share is created if the reserve cannot cover it.
+   before any share is created if the reserve cannot cover it. The reserve grows
+   only with paid coins: `Deposit` takes a direct user call that sends exactly
+   the amount, and `Credit` takes a listed deployment realm that sent the coins
+   first.
 2. Share conservation. A transferred balance moves between two accounts without
    changing total supply. Only the market realms and the escrow realm may mint or
    burn.
@@ -58,7 +61,10 @@ where a single call can observe them.
    that amount of collateral, so a holder can always exit at par.
 4. Pot conservation. In a parimutuel market the pot equals the sum of open
    positions until resolution, and the resolver fee is taken from the pot before
-   the payout per share is computed.
+   the payout per share is computed. After resolution the pot is what the market
+   still owes. A buy must be paid by a direct user call that sends exactly the
+   amount, and the realm balance must cover every pot, resolved or not, plus the
+   buy.
 5. Pool constant product. A swap never decreases the product of the reserves,
    because the fee is retained in the pool.
 6. Vault inventory. Each vault side holds only its own token, and its total D
@@ -84,6 +90,13 @@ where a single call can observe them.
    pools acquired and did not hand out. A message must deliver the collateral it
    spends: a direct user call carries it, and a deployment realm transfers it in
    first. A `MsgRun` script cannot pay, and the router applies the same rule.
+10. Payment. Every realm that spends collateral for its caller, or credits a
+    balance the caller can later withdraw, first checks that the coins reached it
+    in this call: a direct user call (`IsUserCall` and `runtime.AssertOriginCall`)
+    whose send carries them, or a listed deployment realm that transferred them
+    in. This covers the router, the orderbook, pmrouter, pamm `Deposit`, pm
+    buys, and the seeding constructors of the resolver and gaspm. README
+    section 2.5 lists each entry point, its payers, and the send it requires.
 
 ## Vault accounting
 

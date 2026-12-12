@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 385 test functions across 17 packages, all passing |
+| Test suite | 397 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -103,7 +103,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 385 test functions
+1. `gno test ./...` compiles every package and realm and runs 397 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -225,8 +225,9 @@ plus the new one. A trusted deployment realm credits the reserve with `Credit`
 after it sends coins, and a user credits it with `Deposit` in the same message
 that carries the coins.
 
-A realm that spends collateral for its caller first checks that the coins reached
-it in this call. The router, the orderbook and `r/gauge/pmrouter` accept two ways:
+A realm that spends collateral for its caller, or credits a balance that can
+later be withdrawn, first checks that the coins reached it in this call. It
+accepts two ways:
 
 - A direct user call. The previous realm is a user call (`IsUserCall`, not
   `IsUser`), `runtime.AssertOriginCall` passes, and the message's send carries
@@ -235,13 +236,27 @@ it in this call. The router, the orderbook and `r/gauge/pmrouter` accept two way
 - A listed deployment realm, which transfers the coins in before it calls.
 
 Every other caller aborts, including another realm and a user call without the
-coins. A `gnokey maketx run` script cannot pay these realms: `OriginSend`
-reports the script's coins, but they never leave its caller. The router's paying
-entry points (`Buy`, `BuyWithSweep`, `FundBudget`, `MintAndSellOther`,
-`MintAndVault`, `ProvideLiquidity`, and `BootstrapMarket` with a seed) require
-the send to equal the collateral argument exactly, so no excess is stranded.
-`Multicall` has an envelope only for a direct user call. The orderbook and
-`r/gauge/pmrouter` accept a send of at least the amount.
+coins. A `gnokey maketx run` script cannot pay any of these realms: `OriginSend`
+reports the script's coins, but they never leave its caller. The realms that
+take payments are:
+
+| Realm | Entry points | Payers | Send |
+| --- | --- | --- | --- |
+| `r/gauge/router` | `Buy`, `BuyWithSweep`, `FundBudget`, `MintAndSellOther`, `MintAndVault`, `ProvideLiquidity`, `BootstrapMarket` with a seed | direct user call | exactly the collateral argument, ugnot only |
+| `r/gauge/router` | `Multicall` | direct user call; any other caller has no envelope | the envelope; the remainder is refunded, ugnot only |
+| `r/gauge/orderbook` | `MintAndPool`, `FillAsk`, `CreateBidPool`, `SweepAsks` | direct user call, or the router, pamm or orderbook realm | at least the amount |
+| `r/gauge/pmrouter` | `MakeOrder` (buy), `FillOrder` (buy side), `FillOrdersThenSwap` (buy) | direct user call, or the router, pamm or pmrouter realm | at least the amount |
+| `r/gauge/pamm` | `Deposit` | direct user call | exactly the amount, ugnot only |
+| `r/gauge/pamm` | `Credit` | the router, gaspm, pamm, orderbook, pmrouter or resolver realm | none; the caller transferred the coins first |
+| `r/gauge/pm` | `BuyYes`, `BuyNo` | direct user call | exactly the amount, ugnot only |
+| `r/gauge/resolver` | `CreateNumericMarketAndSeed`, `CreateRatioMarketAndSeed`, `CreateNumericMarketSeedAndBuy`, `CreateRatioMarketSeedAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
+| `r/gauge/gaspm` | `CreateMarketAndBuy`, `CreateRangeMarketAndBuy`, `CreateWindowMarketAndBuy`, `CreateWindowRangeMarketAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
+
+An exact send leaves no excess stranded in the realm. The resolver and gaspm
+constructors need no payment when they spend nothing. `r/gauge/pm` also accepts
+a buy only when its balance covers the pot of every market, including what
+resolved markets still owe winners who have not claimed. The owner of
+`r/gauge/gaspm` withdraws the factory's reward reserve with `Withdraw`.
 
 The report path of the resolver accepts values only from registered Ed25519 keys
 and refuses to settle before the dispute window of the market has passed. The
@@ -731,7 +746,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 385 test functions is:
+The distribution of the 397 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -744,15 +759,15 @@ The distribution of the 385 test functions is:
 | `p/gauge/mpt` | 19 |
 | `r/gauge/shares` | 6 |
 | `r/gauge/amm` | 13 |
-| `r/gauge/pamm` | 34 |
-| `r/gauge/pm` | 10 |
-| `r/gauge/router` | 95 |
-| `r/gauge/orderbook` | 58 |
+| `r/gauge/pamm` | 37 |
+| `r/gauge/pm` | 13 |
+| `r/gauge/router` | 96 |
+| `r/gauge/orderbook` | 59 |
 | `r/gauge/pmrouter` | 21 |
-| `r/gauge/resolver` | 23 |
-| `r/gauge/gaspm` | 24 |
+| `r/gauge/resolver` | 25 |
+| `r/gauge/gaspm` | 26 |
 | `r/gauge/stateoracle` | 14 |
-| Total | 385 |
+| Total | 397 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier.

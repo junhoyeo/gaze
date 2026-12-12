@@ -87,7 +87,14 @@ inside the Solidity contracts were split out.
    must also cover the transfer, so a payout cannot leave the realm short.
    Trusted deployment realms credit the reserve with `Credit` after they send
    coins, and users credit it with `Deposit` in the same message that carries
-   their coins.
+   their coins. `Deposit` accepts only a direct user call (`IsUserCall` and
+   `runtime.AssertOriginCall`) whose send equals the amount exactly, in `ugnot`
+   only. Without that check any caller could raise the reserve to the realm's
+   whole balance and mint against collateral that other markets locked.
+4. `r/gauge/pm` holds its pots on its own account. `BuyYes` and `BuyNo` replace
+   `msg.value` with the same check as `Deposit`: a direct user call whose send
+   equals the amount exactly. A buy also needs the realm balance to cover every
+   pot, including what resolved markets still owe winners who have not claimed.
 
 Each entry point takes the acting account explicitly where an operation is
 serviced on behalf of a holder, because `PreviousRealm` identifies the calling
@@ -131,6 +138,8 @@ calldata, so the same capability is expressed as a typed operation list in
 - Every buy draws from the envelope and the router credits the market realm
   before it mints.
 - The unused remainder of the envelope is refunded to the caller.
+- A call that sends a coin other than `ugnot` is refused, as for the single
+  calls, so that coin is not stranded in the router.
 - An operation that would exceed the envelope aborts the transaction, which is
   the overflow guard of the Solidity implementation.
 - Every operation acts for the caller of `Multicall`: sells, deposits, asks
@@ -395,8 +404,12 @@ the comparison operators, and changes the input.
 
 The constructors of the source are present: `CreateNumericMarket`,
 `CreateRatioMarket`, `CreateNumericMarketAndSeed`, `CreateRatioMarketAndSeed`,
-`CreateNumericMarketSeedAndBuy`, and `CreateRatioMarketSeedAndBuy`. A condition
-can also be attached to a market that another realm created, through
+`CreateNumericMarketSeedAndBuy`, and `CreateRatioMarketSeedAndBuy`. The source
+pays the seed and the buy with `msg.value`. Here the constructors spend coins
+the resolver realm holds, so a constructor that spends anything accepts only a
+direct user call (`IsUserCall` and `runtime.AssertOriginCall`) whose send equals
+the seed plus the buy exactly, in `ugnot` only. No deployment realm calls them.
+A condition can also be attached to a market that another realm created, through
 `RegisterConditionForExistingMarket` and `RegisterRatioConditionForExistingMarket`,
 provided that the open market already names this realm as its resolver.
 
@@ -445,7 +458,11 @@ no qualifying samples settles false at its deadline.
 The create and buy helpers of the source are present as well:
 `CreateMarketAndBuy`, `CreateRangeMarketAndBuy`, `CreateWindowMarketAndBuy`, and
 `CreateWindowRangeMarketAndBuy` take a seed amount, seed the pool, and buy one
-side in the same message.
+side in the same message. The factory's balance also holds the owner's reward
+reserve, so a helper that spends anything accepts only a direct user call
+(`IsUserCall` and `runtime.AssertOriginCall`) whose send equals the seed plus the
+buy exactly, in `ugnot` only. No deployment realm calls them. Only the owner
+moves the reserve out, with `Withdraw`.
 
 The queries that the source exposes for the samples of a market are
 `AverageSince`, `MaxSince`, `MinSince`, `SpreadSince`, `InRangeSince`,
@@ -535,7 +552,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 385 test functions
+1. `gno test ./...` compiles every package and realm and runs 397 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
