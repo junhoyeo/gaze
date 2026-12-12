@@ -26,7 +26,7 @@ func mustAbortWith(t *testing.T, label, want string, fn func()) {
 // depositNested calls Deposit from a named function, so the call is not the
 // entry of the message.
 func depositNested(cur realm, amount int64) {
-	Deposit(cross(cur), math.I64(amount))
+	Deposit(cross(cur), amount)
 }
 
 // The review's reproduction: Bob deposits without paying to raise the reserve,
@@ -41,7 +41,7 @@ func TestUnpaidDepositCannotTakeLockedCollateral(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbortWith(t, "unpaid Deposit", "exactly the collateral", func() {
-		Deposit(cross(cur), math.I64(500_000))
+		Deposit(cross(cur), 500_000)
 	})
 	b, _ := CreateMarket(cross(cur), "Attacker market", bob(), CollateralUgnot, nowUnix()+7200, false)
 	mustFatal(t, "unbacked split", func() {
@@ -66,29 +66,29 @@ func TestDepositChecksThePayment(cur realm, t *testing.T) {
 	testing.SetRealm(runtime.NewRealm(bob(), "gno.land/e/"+bob().String()+"/run"))
 	testing.SetOriginSend(paid)
 	mustAbortWith(t, "Deposit from a script", "direct user call", func() {
-		Deposit(cross(cur), math.I64(1_000))
+		Deposit(cross(cur), 1_000)
 	})
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 999)))
 	mustAbortWith(t, "Deposit paying less", "exactly the collateral", func() {
-		Deposit(cross(cur), math.I64(1_000))
+		Deposit(cross(cur), 1_000)
 	})
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 1_001)))
 	mustAbortWith(t, "Deposit paying more", "exactly the collateral", func() {
-		Deposit(cross(cur), math.I64(1_000))
+		Deposit(cross(cur), 1_000)
 	})
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 1_000),
 		chain.NewCoin("uatom", 5)))
 	mustAbortWith(t, "Deposit with another coin", "other than the collateral", func() {
-		Deposit(cross(cur), math.I64(1_000))
+		Deposit(cross(cur), 1_000)
 	})
 	if got := ReserveOf(CollateralUgnot); got != 0 {
 		t.Fatalf("reserve after refused deposits: %d", got)
 	}
 
 	testing.SetOriginSend(paid)
-	Deposit(cross(cur), math.I64(1_000))
+	Deposit(cross(cur), 1_000)
 	if got := ReserveOf(CollateralUgnot); got != 1_000 {
 		t.Fatalf("reserve after a paid deposit: %d", got)
 	}
@@ -113,5 +113,18 @@ func TestCreditFromADeploymentRealm(cur realm, t *testing.T) {
 	Credit(cross(cur), math.I64(2_000))
 	if got := ReserveOf(CollateralUgnot); got != 2_000 {
 		t.Fatalf("reserve after a credit: %d", got)
+	}
+}
+
+// MsgCall passes the deposit as int64, and a negative one aborts.
+func TestDepositRejectsANegativeAmount(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	noFunds()
+	mustAbortWith(t, "negative Deposit", "VALIDATION amount is negative", func() {
+		Deposit(cross(cur), -1)
+	})
+	if got := ReserveOf(CollateralUgnot); got != 0 {
+		t.Fatalf("reserve: %d", got)
 	}
 }

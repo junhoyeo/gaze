@@ -49,7 +49,7 @@ var fund = func(cur realm, t *testing.T, amount int64) {
 	coins := chain.NewCoins(chain.NewCoin("ugnot", amount))
 	testing.IssueCoins(pammAddr(), coins)
 	testing.SetOriginSend(coins)
-	Deposit(cross(cur), math.I64(amount))
+	Deposit(cross(cur), amount)
 }
 
 func noFunds() {

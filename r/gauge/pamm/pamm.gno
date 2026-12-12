@@ -344,7 +344,8 @@ func setReserve(denom string, amount int64) {
 // to the realm before execution, and this bookkeeping makes them spendable.
 // Only a direct user call that sends exactly the amount can deposit. A
 // deployment realm that transferred coins in uses Credit instead.
-func Deposit(cur realm, amount *uint256.Uint) {
+func Deposit(cur realm, collateral int64) {
+	amount := math.Amount("amount", collateral)
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
