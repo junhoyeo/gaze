@@ -95,13 +95,18 @@ D3. Floor: as in 3.5, one share per side with deposits.
 
 D4. Dust: no new path. FinalizeMarket and RedeemVaultWinningShares run only when neither side has a
 deposit, and then sweep what the router still holds for the market (winning shares and budget) to the
-treasury, as today.
+treasury, as today. FinalizeMarket also sends each side's collateral remainder to the treasury: the
+collateral the side received and never moved to a depositor's pending collateral. With no deposits left,
+that remainder is rounding dust that nobody owns. Pending collateral is never swept; its owners can still
+claim it after finalization.
 
 D5. Deposits for someone else. A deposit credited to a receiver other than the paying caller (DepositToVault
 with a receiver, MintAndVault, ProvideLiquidity, the mint fallback of Buy, Multicall) is allowed only if the
-receiver has no deposit on either side; it then starts the receiver's withdrawal cooldown (LastDeposit) as a
-first deposit does. If the receiver has any deposit, the call aborts with a clear error. A deposit by the
-receiver itself keeps today's cooldown behavior.
+receiver has no position in the market's vault: no deposit on either side and no pending collateral on
+either side. It then starts the receiver's withdrawal cooldown (LastDeposit) as a first deposit does. If the
+receiver has a position, the call aborts with a clear error. Pending collateral counts because ClaimProceeds
+waits for the same cooldown: otherwise a third party could delay a claim by depositing for its owner. A
+deposit by the receiver itself keeps today's cooldown behavior.
 
 D6. Budget distribution at settlement is a gain-only event (3.3) on each side that has deposits, split by the
 clamped TWAP price as today (YES side gets amount * p / 10000, NO side the rest; if only one side has
@@ -135,8 +140,10 @@ amount), settle per 3.6, pay at most the compounded deposit in the side's token,
    working, P > 0.
 4. Turnover: 40 rounds of "sell half, refill half": the full D - 1 stays for sale every round.
 5. Large pool: D close to 2^62, a sale of D - 1 shares does not revert, and the remaining depositor can withdraw.
-6. D5: a third party cannot deposit for a receiver that holds a deposit; a deposit for a fresh receiver starts its
-   cooldown; a receiver's own deposit behaves as before.
+6. D5: a third party cannot deposit for a receiver that holds a deposit or pending collateral on either side; a
+   deposit for a fresh receiver starts its cooldown; a receiver's own deposit behaves as before.
+9. D4: after the last exit, FinalizeMarket sends the collateral remainder of both sides to the treasury, and a
+   depositor who exited without claiming can still claim the full pending collateral after finalization.
 7. Resolution, both outcomes: every depositor can exit after resolution; FinalizeMarket waits while deposits exist
    and sweeps only after the last exit; the router ends with no shares owed to depositors.
 8. Rebalance: a merge-only rebalance splits collateral by the TWAP price and conserves shares and collateral.
