@@ -33,8 +33,9 @@ func uncappedGain(v *vaultSide, st *sideStake) *uint256.Uint {
 		return zero()
 	}
 	g := math.Sub(v.sumAt(st.scale), st.sum)
-	g = math.Add(g, math.Div(v.sumAt(st.scale+1), pow10x9(1)))
-	g = math.Add(g, math.Div(v.sumAt(st.scale+2), pow10x9(2)))
+	for j := uint64(1); j <= 8; j++ {
+		g = math.Add(g, math.Div(v.sumAt(st.scale+j), pow10x9(j)))
+	}
 	return math.MulDiv(st.amount, g, st.product)
 }
 
@@ -141,7 +142,7 @@ func TestVaultSideOldDepositsAndScaleGains(t *testing.T) {
 	v.scale = 9
 	eqUint(t, "nine scales", v.compounded(st), 0)
 
-	// G = (S0 - S_t) + S1 / 10^9 + S2 / 10^18; S3 is not counted.
+	// G = (S0 - S_t) + S1 / 10^9 + S2 / 10^18 + S3 / 10^27.
 	st.amount = math.I64(1_000)
 	st.sum = dec("1000000000000000000000000000")
 	v.sums = []*uint256.Uint{
@@ -151,8 +152,8 @@ func TestVaultSideOldDepositsAndScaleGains(t *testing.T) {
 		dec("900000000000000000000000000000000000000000000000000000000"),
 	}
 	v.scale = 3
-	// G = 2e27 + 5e27 + 7e27 = 14e27; gain = 1000 * 14e27 / 1e27.
-	eqUint(t, "gain over two later scales", v.gain(st), 14_000)
+	// G = 2e27 + 5e27 + 7e27 + 9e29 = 914e27; gain = 1000 * 914e27 / 1e27.
+	eqUint(t, "gain over three later scales", v.gain(st), 914_000)
 }
 
 // orderRun runs a fixed sequence with two equal stakes. Mid-way it settles one
@@ -337,5 +338,35 @@ func TestVaultSideFloorAndReset(t *testing.T) {
 	eqUint(t, "fresh deposit", v.compounded(fresh), 50)
 	if !v.total.Eq(math.Add(dust, math.I64(50))) {
 		t.Fatal("dust lost on a new deposit")
+	}
+}
+
+// A deposit three scales old still holds shares when D is near 2^62. It must
+// earn its part of a later gain-only event (VAULT-SPEC 3.4, section 7 item 10).
+func TestVaultSideOldDepositEarnsLaterScaleGains(t *testing.T) {
+	v := newVaultSide()
+	a, b := newSideStake(), newSideStake()
+	d := new(uint256.Uint).Lsh(uint256.One(), 62)
+	v.deposit(a, d)
+	// Leave P just above 10^27 at scale 0, then take b's snapshot there.
+	keep := math.Add(math.MulDivUp(d, uint256.One(), pow10x9(1)), uint256.One())
+	v.sale(math.Sub(d, keep), zero())
+	v.deposit(b, d)
+	// Three sales that each just cross into the next scale.
+	for i := 0; i < 3; i++ {
+		rest := math.Sub(math.Div(math.Mul(sideMinP(), v.total), v.product), uint256.One())
+		rest = math.Max(rest, uint256.One())
+		v.sale(math.Sub(v.total, rest), zero())
+	}
+	if v.scale != 3 || b.scale != 0 {
+		t.Fatalf("scale %d, snapshot scale %d", v.scale, b.scale)
+	}
+	eqUint(t, "D", v.total, 3)
+	eqUint(t, "b compounded", v.compounded(b), 2)
+	// b holds 2.999999997 of the 3 shares, so it earns 2,999,999.997 of 3,000,000.
+	v.gainOnly(math.I64(3_000_000))
+	eqUint(t, "b gain", v.gain(b), 2_999_999)
+	if uncappedGain(v, b).Gt(v.collateral) {
+		t.Fatal("the gain cap binds")
 	}
 }

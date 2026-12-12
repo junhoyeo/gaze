@@ -139,16 +139,24 @@ func (v *vaultSide) compounded(st *sideStake) *uint256.Uint {
 	return math.Div(math.MulDiv(st.amount, v.product, st.product), pow10x9(k))
 }
 
+// gainSum returns G of the stake: the growth of S at its snapshot scale plus
+// S of each of the next sideMaxScaleGap scales, divided by 10^9 per scale. It
+// covers every scale in which the deposit can still hold shares.
+func (v *vaultSide) gainSum(st *sideStake) *uint256.Uint {
+	g := math.Sub(v.sumAt(st.scale), st.sum)
+	for j := uint64(1); j <= sideMaxScaleGap; j++ {
+		g = math.Add(g, math.Div(v.sumAt(st.scale+j), pow10x9(j)))
+	}
+	return g
+}
+
 // gain returns the collateral the stake earned since its snapshot, capped at
 // the collateral the side holds for depositors.
 func (v *vaultSide) gain(st *sideStake) *uint256.Uint {
 	if st.amount.IsZero() {
 		return zero()
 	}
-	g := math.Sub(v.sumAt(st.scale), st.sum)
-	g = math.Add(g, math.Div(v.sumAt(st.scale+1), pow10x9(1)))
-	g = math.Add(g, math.Div(v.sumAt(st.scale+2), pow10x9(2)))
-	return math.Min(math.MulDiv(st.amount, g, st.product), v.collateral)
+	return math.Min(math.MulDiv(st.amount, v.gainSum(st), st.product), v.collateral)
 }
 
 // touch moves the stake's gain to pending, sets its deposit to the compounded
