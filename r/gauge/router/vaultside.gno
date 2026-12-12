@@ -1,0 +1,215 @@
+// Product-sum accounting for one side of a bootstrap vault.
+//
+// The product-sum method follows "Scalable Reward Distribution with
+// Compounding Stakes" (Liquity, 2020) and Liquity v1 StabilityPool.sol (MIT
+// License, https://github.com/liquity/dev). The parameters (P starting at
+// 10^36, rescaling by 10^9, and a floor of one share per side with deposits)
+// are our design choices; Liquity v2 also uses them. This code was written from
+// docs/VAULT-SPEC.md without reference to the Liquity v2 source. The process is
+// recorded in docs/CLEAN-ROOM.md.
+
+package router
+
+import (
+	"gno.land/p/gauge/errors"
+	"gno.land/p/gauge/math"
+	"gno.land/p/onbloc/uint256/v0"
+)
+
+// sideMaxScaleGap is the largest scale difference at which a deposit still
+// reads a compounded value; older deposits read zero.
+const sideMaxScaleGap = 8
+
+// sidePrecision is the starting value of P, 10^36.
+func sidePrecision() *uint256.Uint {
+	return math.ParseDecimal("1000000000000000000000000000000000000")
+}
+
+// sideMinP is the value below which a sale rescales P, 10^27.
+func sideMinP() *uint256.Uint {
+	return math.ParseDecimal("1000000000000000000000000000")
+}
+
+// sideScaleFactor is the factor of one rescaling, 10^9.
+func sideScaleFactor() *uint256.Uint {
+	return math.I64(1_000_000_000)
+}
+
+// pow10x9 returns 10^(9k).
+func pow10x9(k uint64) *uint256.Uint {
+	out := uint256.One()
+	for i := uint64(0); i < k; i++ {
+		out = math.Mul(out, sideScaleFactor())
+	}
+	return out
+}
+
+// vaultSide is one side (YES or NO) of a vault: a pool of one share token whose
+// depositors lose shares to sales and earn the collateral paid for them.
+type vaultSide struct {
+	total      *uint256.Uint   // D, the shares the side holds
+	product    *uint256.Uint   // P
+	scale      uint64          // current scale
+	sums       []*uint256.Uint // S per scale, indexed by scale
+	collateral *uint256.Uint   // collateral received and not yet moved to a depositor's pending
+	deposits   int             // stakes with a nonzero recorded deposit
+}
+
+// sideStake is one depositor's position on a side.
+type sideStake struct {
+	amount  *uint256.Uint // d, the deposit when the snapshots were taken
+	product *uint256.Uint // P_t
+	sum     *uint256.Uint // S_t, S[scale_t] at the snapshot
+	scale   uint64        // scale_t
+	pending *uint256.Uint // settled collateral not yet paid out
+}
+
+func newVaultSide() *vaultSide {
+	return &vaultSide{total: zero(), product: sidePrecision(), sums: []*uint256.Uint{zero()},
+		collateral: zero()}
+}
+
+func newSideStake() *sideStake {
+	return &sideStake{amount: zero(), product: sidePrecision(), sum: zero(), pending: zero()}
+}
+
+// sumAt returns S for scale k, zero for a scale the side has not reached.
+func (v *vaultSide) sumAt(k uint64) *uint256.Uint {
+	if k >= uint64(len(v.sums)) {
+		return zero()
+	}
+	return v.sums[k]
+}
+
+// forSale returns the shares a sale may take: all but one while the side has a
+// deposit, none otherwise.
+func (v *vaultSide) forSale() *uint256.Uint {
+	if v.deposits == 0 || v.total.IsZero() {
+		return zero()
+	}
+	return math.Sub(v.total, uint256.One())
+}
+
+// addGain adds floor(P * E / D) to S of the current scale and holds E for the
+// depositors.
+func (v *vaultSide) addGain(e *uint256.Uint) {
+	v.sums[v.scale] = math.Add(v.sums[v.scale], math.MulDiv(v.product, e, v.total))
+	v.collateral = math.Add(v.collateral, e)
+}
+
+// sale records q shares leaving the side and e collateral arriving for them.
+func (v *vaultSide) sale(q, e *uint256.Uint) {
+	if q.IsZero() {
+		errors.Fail(errors.Validation, "vault sale of zero shares")
+	}
+	if q.Gt(v.forSale()) {
+		errors.Fail(errors.Validation, "vault sale exceeds the shares for sale")
+	}
+	v.addGain(e)
+	num := math.Mul(v.product, math.Sub(v.total, q))
+	for math.Div(num, v.total).Lt(sideMinP()) {
+		num = math.Mul(num, sideScaleFactor())
+		v.scale++
+		v.sums = append(v.sums, zero())
+	}
+	v.product = math.Div(num, v.total)
+	if v.product.IsZero() {
+		errors.Fail(errors.State, "vault product reached zero")
+	}
+	v.total = math.Sub(v.total, q)
+}
+
+// gainOnly records e collateral arriving with no shares leaving.
+func (v *vaultSide) gainOnly(e *uint256.Uint) {
+	if v.total.IsZero() {
+		errors.Fail(errors.Validation, "vault gain on an empty side")
+	}
+	v.addGain(e)
+}
+
+// compounded returns the stake's current deposit in shares.
+func (v *vaultSide) compounded(st *sideStake) *uint256.Uint {
+	if st.amount.IsZero() {
+		return zero()
+	}
+	k := v.scale - st.scale
+	if k > sideMaxScaleGap {
+		return zero()
+	}
+	return math.Div(math.MulDiv(st.amount, v.product, st.product), pow10x9(k))
+}
+
+// gain returns the collateral the stake earned since its snapshot, capped at
+// the collateral the side holds for depositors.
+func (v *vaultSide) gain(st *sideStake) *uint256.Uint {
+	if st.amount.IsZero() {
+		return zero()
+	}
+	g := math.Sub(v.sumAt(st.scale), st.sum)
+	g = math.Add(g, math.Div(v.sumAt(st.scale+1), pow10x9(1)))
+	g = math.Add(g, math.Div(v.sumAt(st.scale+2), pow10x9(2)))
+	return math.Min(math.MulDiv(st.amount, g, st.product), v.collateral)
+}
+
+// touch moves the stake's gain to pending, sets its deposit to the compounded
+// value and takes fresh snapshots.
+func (v *vaultSide) touch(st *sideStake) {
+	g := v.gain(st)
+	st.pending = math.Add(st.pending, g)
+	v.collateral = math.Sub(v.collateral, g)
+	st.amount = v.compounded(st)
+	st.product = v.product.Clone()
+	st.sum = v.sums[v.scale].Clone()
+	st.scale = v.scale
+}
+
+// finish updates the deposit count after a touch and a change of the stake,
+// and resets the side when its last deposit leaves.
+func (v *vaultSide) finish(st *sideStake, wasActive bool) {
+	active := !st.amount.IsZero()
+	if active && !wasActive {
+		v.deposits++
+	}
+	if wasActive && !active {
+		v.deposits--
+		if v.deposits == 0 {
+			v.reset()
+		}
+	}
+}
+
+// reset restarts P, the scale and S. Shares left in D and collateral left in
+// the side are rounding dust that nobody owns.
+func (v *vaultSide) reset() {
+	v.product = sidePrecision()
+	v.scale = 0
+	v.sums = []*uint256.Uint{zero()}
+}
+
+// settle touches the stake without changing its deposit, as a claim does.
+func (v *vaultSide) settle(st *sideStake) {
+	wasActive := !st.amount.IsZero()
+	v.touch(st)
+	v.finish(st, wasActive)
+}
+
+// deposit settles the stake and adds amount shares to it and to the side.
+func (v *vaultSide) deposit(st *sideStake, amount *uint256.Uint) {
+	wasActive := !st.amount.IsZero()
+	v.touch(st)
+	st.amount = math.Add(st.amount, amount)
+	v.total = math.Add(v.total, amount)
+	v.finish(st, wasActive)
+}
+
+// withdraw settles the stake and removes up to amount shares from it and from
+// the side. It returns the shares removed, at most the compounded deposit.
+func (v *vaultSide) withdraw(st *sideStake, amount *uint256.Uint) *uint256.Uint {
+	wasActive := !st.amount.IsZero()
+	v.touch(st)
+	out := math.Min(amount, st.amount)
+	st.amount = math.Sub(st.amount, out)
+	v.total = math.Sub(v.total, out)
+	v.finish(st, wasActive)
+	return out
+}
