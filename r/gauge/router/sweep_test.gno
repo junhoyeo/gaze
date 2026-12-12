@@ -32,7 +32,7 @@ func bookBalance() int64 {
 
 // placeAsk creates an ask level that sells YES shares at priceBps. The caller
 // keeps the NO side, so a buyer of YES fills this level.
-func placeAsk(cur realm, t *testing.T, marketId string, who address, amount int64, priceBps int64) {
+var placeAsk = func(cur realm, t *testing.T, marketId string, who address, amount int64, priceBps int64) {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundBook(amount)
@@ -40,7 +40,7 @@ func placeAsk(cur realm, t *testing.T, marketId string, who address, amount int6
 }
 
 // placeBid creates a bid level for YES shares.
-func placeBid(cur realm, t *testing.T, marketId string, who address, amount int64, priceBps int64) {
+var placeBid = func(cur realm, t *testing.T, marketId string, who address, amount int64, priceBps int64) {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundBook(amount)

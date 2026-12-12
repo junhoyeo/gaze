@@ -18,6 +18,7 @@ import (
 	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
+	"chain/runtime"
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
 	"encoding/hex"
@@ -369,21 +370,33 @@ func trustedVenue() bool {
 }
 
 // requireCollateral verifies that a message delivered the collateral it is about
-// to spend. A user call must carry the coins itself, and a deployment realm must
-// have transferred them in before the call.
-func requireCollateral(amount *uint256.Uint) {
+// to spend. A deployment realm must have transferred the coins in before the
+// call. Otherwise the caller must be a direct user call that carries the coins:
+// in a MsgCall the chain credits them to this realm before execution. A MsgRun
+// script also reports its coins in OriginSend, but they stay with the script's
+// caller, so IsUserCall is required rather than IsUser.
+//
+// It reports whether a user paid. The entry point then calls
+// runtime.AssertOriginCall in its own body, because that assertion counts call
+// frames and fails from inside a helper. It runs at the end of the body: a
+// message is atomic, so its failure reverts everything the call did.
+func requireCollateral(amount *uint256.Uint) bool {
 	if amount.IsZero() {
-		return
+		return false
 	}
 	if selfCoin() < math.ToInt64(amount) {
 		errors.Fail(errors.Transfer, "orderbook balance below the order size")
 	}
 	if trustedVenue() {
-		return
+		return false
+	}
+	if !unsafe.PreviousRealm().IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call or a deployment realm")
 	}
 	if originSendOf(Denom).Lt(amount) {
 		errors.Fail(errors.Transfer, "collateral was not sent with the call")
 	}
+	return true
 }
 
 // sendCoins pays collateral out of the realm.
@@ -611,7 +624,7 @@ func MintAndPool(cur realm, marketId string, collateralIn *uint256.Uint, keepYes
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	requirePrice(priceBps)
-	requireCollateral(collateralIn)
+	userPaid := requireCollateral(collateralIn)
 	fundPamm(cur, collateralIn)
 	pamm.Split(cross(cur), marketId, collateralIn, thisAddr())
 
@@ -632,6 +645,9 @@ func MintAndPool(cur realm, marketId string, collateralIn *uint256.Uint, keepYes
 	chain.Emit("MintAndPool", "marketId", marketId, "user", to.String(),
 		"poolId", poolId, "collateral", collateralIn.String(),
 		"keepYes", boolString(keepYes), "priceBps", math.FormatI64(priceBps))
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return poolId
 }
 
@@ -692,7 +708,7 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	if !maxCollateral.IsZero() && collateralPaid.Gt(maxCollateral) {
 		errors.Fail(errors.Transfer, "collateral exceeds the slippage limit")
 	}
-	requireCollateral(collateralPaid)
+	userPaid := requireCollateral(collateralPaid)
 
 	fillAsk(p, sharesWanted, collateralPaid)
 	adjustOwed(marketId, collateralPaid, false)
@@ -704,6 +720,9 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	chain.Emit("AskFilled", "marketId", marketId, "user", callerAddr().String(),
 		"priceBps", math.FormatI64(priceBps), "shares", sharesWanted.String(),
 		"collateral", collateralPaid.String())
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return sharesWanted, collateralPaid
 }
 
@@ -871,7 +890,7 @@ func CreateBidPool(cur realm, marketId string, collateralIn *uint256.Uint, buyYe
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	requirePrice(priceBps)
-	requireCollateral(collateralIn)
+	userPaid := requireCollateral(collateralIn)
 
 	poolId := BidPoolId(marketId, buyYes, priceBps)
 	p := existingBidPool(marketId, buyYes, priceBps)
@@ -886,6 +905,9 @@ func CreateBidPool(cur realm, marketId string, collateralIn *uint256.Uint, buyYe
 	chain.Emit("BidPoolCreated", "marketId", marketId, "user", callerAddr().String(),
 		"bidPoolId", poolId, "collateral", collateralIn.String(),
 		"buyYes", boolString(buyYes), "priceBps", math.FormatI64(priceBps))
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return poolId
 }
 

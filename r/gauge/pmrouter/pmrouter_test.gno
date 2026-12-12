@@ -3,6 +3,9 @@ package pmrouter
 import (
 	"chain"
 	"chain/banker"
+	"chain/runtime"
+	"fmt"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -87,6 +90,18 @@ func mustAbort(t *testing.T, label string, fn func()) {
 	t.Helper()
 	if exc := revive(fn); exc == nil {
 		t.Fatalf("%s: expected abort", label)
+	}
+}
+
+// mustAbortWith checks that fn aborts with a message that contains want.
+func mustAbortWith(t *testing.T, label, want string, fn func()) {
+	t.Helper()
+	exc := revive(fn)
+	if exc == nil {
+		t.Fatalf("%s: expected abort", label)
+	}
+	if msg := fmt.Sprintf("%v", exc); !strings.Contains(msg, want) {
+		t.Fatalf("%s: aborted with %q, want %q", label, msg, want)
 	}
 }
 
@@ -289,6 +304,30 @@ func TestGuards(cur realm, t *testing.T) {
 		MakeOrder(cross(cur), unregistered, true, true, math.I64(10), math.I64(5),
 			nowUnix()+3600, true, alice())
 	})
+}
+
+// TestScriptCannotPayAnOrder proves that a MsgRun script cannot fund a buy
+// order. OriginSend reports the script's coins, but they stay with its caller,
+// so the order would escrow collateral that belongs to another maker.
+func TestScriptCannotPayAnOrder(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orders script market", 0)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundLayer(40)
+	MakeOrder(cross(cur), marketId, true, true, math.I64(100), math.I64(40), nowUnix()+3600,
+		true, alice())
+
+	dave := address("g1dave00000000000000000000000000000000000")
+	testing.SetRealm(runtime.NewRealm(dave, "gno.land/e/"+dave.String()+"/run"))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 40)))
+	mustAbortWith(t, "buy order from a script", "direct user call", func() {
+		MakeOrder(cross(cur), marketId, true, true, math.I64(100), math.I64(40), nowUnix()+3600,
+			true, dave)
+	})
+	testing.SetOriginSend(chain.NewCoins())
+	if got := GetUserOrderCount(dave); got != 0 {
+		t.Fatalf("the script placed %d orders", got)
+	}
 }
 
 // TestOrderViews covers the discovery views of the order layer.

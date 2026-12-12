@@ -10,7 +10,9 @@ import (
 
 // askLevels places n shares on sale at each price, funded by alice, and returns
 // the market. The caller keeps the YES side, so every level offers NO shares.
-func bookWithAsks(cur realm, t *testing.T, desc string, prices []int64, amounts []int64) string {
+// It is a function value: runtime.AssertOriginCall counts named call frames,
+// and a closure of this realm adds none.
+var bookWithAsks = func(cur realm, t *testing.T, desc string, prices []int64, amounts []int64) string {
 	t.Helper()
 	marketId := newMarket(cur, t, desc)
 	testing.SetRealm(testing.NewUserRealm(alice()))

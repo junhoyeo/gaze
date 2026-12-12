@@ -9,6 +9,7 @@ import (
 
 	"gno.land/p/gauge/math"
 	"gno.land/r/gauge/pamm"
+	"gno.land/r/gauge/shares"
 )
 
 // mustAbortWith checks that fn aborts with a message that contains want.
@@ -145,5 +146,29 @@ func TestUnpaidBudgetCannotTakeAnotherMarketsBudget(cur realm, t *testing.T) {
 	eqUint(t, "Bob's collateral from B", pending, 0)
 	if got := routerBalance(); got != 500_000 {
 		t.Fatalf("router balance after B settled: %d", got)
+	}
+}
+
+// The router pays the book as a deployment realm: it moves the user's coins in
+// before each call, and the book accepts them without an origin check. The
+// BuyWithSweep tests in sweep_test.gno cover the sweep path.
+func TestMulticallPaysTheBookAsADeploymentRealm(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "Multicall book payment", 1_000_000)
+	placeAsk(cur, t, market, alice(), 10, 4000)
+	testing.SetOriginSend(chain.NewCoins())
+	book := bookBalance()
+	pay(cur, bob(), 1_004)
+	Multicall(cross(cur), []Op{
+		{Kind: "bid", MarketId: market, BuyYes: true, Amount: math.I64(1_000), PriceBps: 3000},
+		{Kind: "fillAsk", MarketId: market, BuyYes: true, Amount: math.I64(10), PriceBps: 4000},
+	}, bob())
+	testing.SetOriginSend(chain.NewCoins())
+	if got := bookBalance() - book; got != 1_004 {
+		t.Fatalf("the book received %d", got)
+	}
+	eqUint(t, "Bob's YES shares", shares.BalanceOf(bob(), market), 10)
+	if got := routerBalance(); got != 0 {
+		t.Fatalf("router retained %d", got)
 	}
 }

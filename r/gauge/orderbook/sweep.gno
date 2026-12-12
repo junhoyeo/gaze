@@ -3,6 +3,7 @@ package orderbook
 import (
 	"gno.land/p/gauge/errors"
 	"chain"
+	"chain/runtime"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -30,7 +31,7 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uin
 	if collateralIn.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
-	requireCollateral(collateralIn)
+	userPaid := requireCollateral(collateralIn)
 
 	remaining := collateralIn.Clone()
 	sharesOut := zero()
@@ -93,6 +94,9 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uin
 		errors.Fail(errors.State, "insufficient shares from the book")
 	}
 	requireBacked(marketId)
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return sharesOut, math.Sub(collateralIn, remaining), levelsFilled
 }
 

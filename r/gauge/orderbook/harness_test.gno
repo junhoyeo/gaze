@@ -3,6 +3,8 @@ package orderbook
 import (
 	"chain"
 	"chain/banker"
+	"fmt"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -100,6 +102,18 @@ func mustAbort(t *testing.T, label string, fn func()) {
 	t.Helper()
 	if exc := revive(fn); exc == nil {
 		t.Fatalf("%s: expected abort", label)
+	}
+}
+
+// mustAbortWith checks that fn aborts with a message that contains want.
+func mustAbortWith(t *testing.T, label, want string, fn func()) {
+	t.Helper()
+	exc := revive(fn)
+	if exc == nil {
+		t.Fatalf("%s: expected abort", label)
+	}
+	if msg := fmt.Sprintf("%v", exc); !strings.Contains(msg, want) {
+		t.Fatalf("%s: aborted with %q, want %q", label, msg, want)
 	}
 }
 

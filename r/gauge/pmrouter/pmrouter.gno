@@ -253,14 +253,13 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		ClaimableColl:    zero(),
 	}
 
+	userPaid := false
 	if isBuy {
 		// The message must carry the collateral of a buy order.
 		if selfCoin() < math.ToInt64(collateralIn) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
-		if !trustedCaller() && originSendOf(Denom).Lt(collateralIn) {
-			errors.Fail(errors.Transfer, "collateral was not sent with the call")
-		}
+		userPaid = requirePaid(collateralIn)
 		order.EscrowCollateral = collateralIn.Clone()
 	} else {
 		shares.Move(cross(cur), owner, thisAddr(), tokenId(marketId, isYes), sharesIn)
@@ -273,6 +272,9 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		"isYes", boolString(isYes), "isBuy", boolString(isBuy), "shares", sharesIn.String(),
 		"collateral", collateralIn.String(), "deadline", math.FormatI64(deadline),
 		"partialFill", boolString(partialFill))
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return hash
 }
 
@@ -298,6 +300,17 @@ func padIndex(i int) string {
 // shares from it. A zero amount fills everything that is available.
 func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 	to address) (*uint256.Uint, *uint256.Uint) {
+	movedShares, movedCollateral, userPaid := fillOrder(cur, orderHash, sharesToFill, to)
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
+	return movedShares, movedCollateral
+}
+
+// fillOrder fills an order for the caller of the entry point. It reports
+// whether the caller is a user who paid collateral with the message.
+func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
+	to address) (*uint256.Uint, *uint256.Uint, bool) {
 	taker := callerAddr()
 	if to == (address("")) {
 		to = taker
@@ -328,6 +341,7 @@ func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 
 	var movedShares *uint256.Uint
 	var movedCollateral *uint256.Uint
+	userPaid := false
 
 	if order.IsBuy {
 		// The taker sells shares and receives collateral from the escrow.
@@ -362,9 +376,7 @@ func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 		if selfCoin() < math.ToInt64(movedCollateral) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
-		if !trustedCaller() && originSendOf(Denom).Lt(movedCollateral) {
-			errors.Fail(errors.Transfer, "collateral was not sent with the call")
-		}
+		userPaid = requirePaid(movedCollateral)
 		if order.EscrowShares.Lt(movedShares) {
 			movedShares = order.EscrowShares.Clone()
 		}
@@ -382,7 +394,7 @@ func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 	chain.Emit("OrderFilled", "orderHash", orderHash, "taker", taker.String(),
 		"shares", movedShares.String(), "collateral", movedCollateral.String(),
 		"to", to.String())
-	return movedShares, movedCollateral
+	return movedShares, movedCollateral, userPaid
 }
 
 // CancelOrder returns the escrow that is left and pays any proceeds that have
@@ -461,6 +473,30 @@ func originSendOf(denom string) *uint256.Uint {
 func trustedCaller() bool {
 	prev := unsafe.PreviousRealm().PkgPath()
 	return prev == shares.RouterPath || prev == shares.PammPath || prev == shares.PmRouterPath
+}
+
+// requirePaid verifies that a message delivered the collateral it is about to
+// spend. A trusted deployment realm must have transferred the coins in before
+// the call. Otherwise the caller must be a direct user call that carries the
+// coins: in a MsgCall the chain credits them to this realm before execution. A
+// MsgRun script also reports its coins in OriginSend, but they stay with the
+// script's caller, so IsUserCall is required rather than IsUser.
+//
+// It reports whether a user paid. The entry point then calls
+// runtime.AssertOriginCall in its own body, because that assertion counts call
+// frames and fails from inside a helper. It runs at the end of the body: a
+// message is atomic, so its failure reverts everything the call did.
+func requirePaid(amount *uint256.Uint) bool {
+	if trustedCaller() {
+		return false
+	}
+	if !unsafe.PreviousRealm().IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call or a deployment realm")
+	}
+	if originSendOf(Denom).Lt(amount) {
+		errors.Fail(errors.Transfer, "collateral was not sent with the call")
+	}
+	return true
 }
 
 func sendCoins(cur realm, to address, amount *uint256.Uint) {
@@ -790,8 +826,12 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 	}
 
 	// Check the entire budget before using any part for a fill or the AMM.
-	if isBuy && (selfCoin() < math.ToInt64(amount) || (!trustedCaller() && originSendOf(Denom).Lt(amount))) {
-		errors.Fail(errors.Transfer, "collateral was not sent with the call")
+	userPaid := false
+	if isBuy {
+		if selfCoin() < math.ToInt64(amount) {
+			errors.Fail(errors.Transfer, "collateral was not sent with the call")
+		}
+		userPaid = requirePaid(amount)
 	}
 
 	filledShares := zero()
@@ -831,7 +871,7 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 		if q.IsZero() {
 			continue
 		}
-		movedShares, movedCollateral := FillOrder(cur, o.Hash, q, to)
+		movedShares, movedCollateral, _ := fillOrder(cur, o.Hash, q, to)
 		filledShares = math.Add(filledShares, movedShares)
 		filledCollateral = math.Add(filledCollateral, movedCollateral)
 		if isBuy {
@@ -850,7 +890,7 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 			if !filledShares.IsZero() && buyRemainderIsDust(marketId, isYes, remaining) {
 				sendCoins(cur, callerAddr(), remaining)
 			} else {
-				swapped = SwapWithCollateral(cur, marketId, isYes, remaining, to)
+				swapped = swapWithCollateral(cur, marketId, isYes, remaining, to)
 			}
 		}
 	} else if !remaining.IsZero() {
@@ -863,6 +903,9 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 		total := math.Add(filledShares, swapped)
 		if !minOut.IsZero() && total.Lt(minOut) {
 			errors.Fail(errors.Slippage, "insufficient output")
+		}
+		if userPaid {
+			runtime.AssertOriginCall()
 		}
 		return total, filledShares
 	}
@@ -964,9 +1007,10 @@ func fundPamm(cur realm, amount *uint256.Uint) {
 	pamm.Credit(cross(cur), amount)
 }
 
-// SwapWithCollateral buys shares with collateral by splitting inside the market
-// realm and swapping the opposite leg, which is the AMM route of a buy.
-func SwapWithCollateral(cur realm, marketId string, buyYes bool, collateral *uint256.Uint,
+// swapWithCollateral buys shares with collateral by splitting inside the market
+// realm and swapping the opposite leg, which is the AMM route of a buy. It
+// spends collateral this realm holds, so only a paid entry point may call it.
+func swapWithCollateral(cur realm, marketId string, buyYes bool, collateral *uint256.Uint,
 	to address) *uint256.Uint {
 	before := zero()
 	id := pamm.GetMarket(marketId).NoId

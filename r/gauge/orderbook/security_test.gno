@@ -2,6 +2,7 @@ package orderbook
 
 import (
 	"chain"
+	"chain/runtime"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -169,6 +170,29 @@ func TestCollateralMustComeFromTheCaller(cur realm, t *testing.T) {
 	})
 	if bookBalance() != 100 {
 		t.Fatalf("the free float moved: %d", bookBalance())
+	}
+	checkInvariants(t, marketA)
+}
+
+// TestCollateralFromAScriptIsRefused proves that a MsgRun script cannot pay the
+// book. OriginSend reports the script's coins, but they stay with its caller,
+// so a bid funded that way would draw on the collateral of other users.
+func TestCollateralFromAScriptIsRefused(cur realm, t *testing.T) {
+	resetRealm()
+	marketA := newMarket(cur, t, "Orderbook script source")
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundBook(100)
+	CreateBidPool(cross(cur), marketA, math.I64(100), true, 5000, alice())
+
+	marketB := newMarket(cur, t, "Orderbook script target")
+	testing.SetRealm(runtime.NewRealm(dave(), "gno.land/e/"+dave().String()+"/run"))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 100)))
+	mustAbortWith(t, "bid from a script", "direct user call", func() {
+		CreateBidPool(cross(cur), marketB, math.I64(100), true, 5000, dave())
+	})
+	testing.SetOriginSend(chain.NewCoins())
+	if bookBalance() != 100 {
+		t.Fatalf("the book's collateral moved: %d", bookBalance())
 	}
 	checkInvariants(t, marketA)
 }
