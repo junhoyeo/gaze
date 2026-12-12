@@ -262,8 +262,8 @@ func TestCreateMarketAndBuy(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundFactory(51_000)
 
-	marketId, bought := CreateMarketAndBuy(cross(cur), "Create and buy", GTE, math.I64(10),
-		uint256.Zero(), 2, nowUnix()+3600, math.I64(50_000), true, math.I64(1_000), "30")
+	marketId, bought := CreateMarketAndBuy(cross(cur), "Create and buy", GTE, "10",
+		"0", 2, nowUnix()+3600, 50_000, true, 1_000, "30")
 	if bought.IsZero() {
 		t.Fatal("no shares were bought")
 	}
