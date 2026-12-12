@@ -370,3 +370,18 @@ func TestVaultSideOldDepositEarnsLaterScaleGains(t *testing.T) {
 		t.Fatal("the gain cap binds")
 	}
 }
+
+// A side that holds only unowned dust takes no gains (VAULT-SPEC 3.3, section
+// 7 item 12).
+func TestVaultSideGainOnlyNeedsADeposit(t *testing.T) {
+	v := newVaultSide()
+	mustPanic(t, "gain on an empty side", func() { v.gainOnly(math.I64(10)) })
+	a, b := newSideStake(), newSideStake()
+	v.deposit(a, math.I64(10))
+	v.deposit(b, math.I64(7))
+	v.sale(math.I64(8), math.I64(100))
+	v.withdraw(a, math.I64(100))
+	v.withdraw(b, math.I64(100))
+	eqUint(t, "dust", v.total, 1)
+	mustPanic(t, "gain on a side with only dust", func() { v.gainOnly(math.I64(10)) })
+}

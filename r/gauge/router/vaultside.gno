@@ -119,10 +119,11 @@ func (v *vaultSide) sale(q, e *uint256.Uint) {
 	v.total = math.Sub(v.total, q)
 }
 
-// gainOnly records e collateral arriving with no shares leaving.
+// gainOnly records e collateral arriving with no shares leaving. A side
+// without deposits holds at most unowned dust and takes no gains.
 func (v *vaultSide) gainOnly(e *uint256.Uint) {
-	if v.total.IsZero() {
-		errors.Fail(errors.Validation, "vault gain on an empty side")
+	if v.deposits == 0 || v.total.IsZero() {
+		errors.Fail(errors.Validation, "vault gain on a side without deposits")
 	}
 	v.addGain(e)
 }
