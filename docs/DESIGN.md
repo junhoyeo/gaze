@@ -61,10 +61,13 @@ where a single call can observe them.
    the payout per share is computed.
 5. Pool constant product. A swap never decreases the product of the reserves,
    because the fee is retained in the pool.
-6. Vault inventory. The two deposit baskets together account for all YES and
-   NO inventory. A rebalance credits the output to the baskets that supplied
-   the input. Fills convert inventory to collateral for the same providers.
-   Units redeem pro rata, including both sides when a basket is mixed.
+6. Vault inventory. Each vault side holds only its own token, and its total D
+   equals the router's balance of that token for the market. The compounded
+   deposits of a side add up to at most D, and the collateral that providers can
+   claim (pending plus earned) never exceeds what the router holds for them.
+   Every division rounds down, so what is left over belongs to nobody: shares
+   stay in D and collateral stays in the side until `FinalizeMarket` sends both
+   to the treasury. The section on vault accounting below explains the rules.
 7. Envelope accounting. A multicast can never spend more collateral than the
    message carried, and the unused remainder returns to the caller.
 8. Proof settlement. A storage market resolves on a value that the verifier
@@ -76,6 +79,56 @@ where a single call can observe them.
    the shares it holds equal the ask inventory it offers plus the shares its bid
    pools acquired and did not hand out. A message must deliver the collateral it
    spends: a user call carries it, and a deployment realm transfers it in first.
+
+## Vault accounting
+
+The vault of a market has a YES side and a NO side. A side is a pool of one
+token. Providers deposit shares of that token, and the vault sells them to
+buyers. The method is the product-sum method of "Scalable Reward Distribution
+with Compounding Stakes" (Liquity, 2020), also used by Liquity v1 (MIT), and
+`docs/VAULT-SPEC.md` gives the exact integer rules.
+
+How value moves on one side:
+
+1. A deposit adds d shares to the side total D and records two snapshots: the
+   running product P and the running sum S.
+2. A sale takes Q shares and brings E collateral. Three things sell vault
+   shares: a buyer filled from the vault, a seller whose order is merged against
+   the opposite side with budget collateral, and a rebalance that merges pairs
+   held by both sides. Every deposit on the side shrinks by the factor
+   (D - Q) / D and earns E * d / D. The router records this once per sale: S
+   grows by P * E / D and P is multiplied by (D - Q) / D.
+3. A gain without a sale (the settled budget) only grows S.
+4. A provider's current deposit is d * P / P_t and its earned collateral is
+   d * (S - S_t) / P_t, where P_t and S_t are its snapshots. A deposit, a
+   withdrawal, or a claim first moves the earned collateral to the provider's
+   pending collateral and takes fresh snapshots.
+
+Small numbers stay safe in three ways.
+
+- P starts at 10^36. When a sale would push it below 10^27, P is multiplied by
+  10^9 and a scale counter goes up. S keeps one entry per scale, so it gains one
+  entry per rescale until the side resets. A deposit reads its earnings from
+  its snapshot scale and the next eight scales, and a deposit more than eight
+  scales old reads zero shares, because by then it holds less than one.
+- While a side has a deposit, a sale never takes its last share, so D and P
+  stay above zero. A withdrawal is never limited by this floor.
+- When the last deposit of a side leaves, P, the scale, and S restart. Rounding
+  dust stays in D, owned by nobody.
+
+At settlement the vault first merges the pairs both sides have for sale, then
+splits the budget between the sides that have a deposit and hold shares. The
+split follows each side's inventory value, D times its price at the clamped
+TWAP, measured before the merge. After resolution providers withdraw their
+shares and claim their collateral as before. `FinalizeMarket` runs only after
+the last deposit has left. It sends the winning shares the vault still holds,
+the budget, and the collateral that no provider earned to the treasury. Pending
+collateral stays claimable.
+
+A deposit credited to another account is allowed only while that account has no
+deposit and no pending collateral in the market's vault. Withdrawals and claims
+wait for a cooldown after the last deposit, so a deposit by a third party could
+otherwise delay them.
 
 ## Pricing
 
