@@ -134,8 +134,8 @@ func TestShouldUseVaultMintRules(cur realm, t *testing.T) {
 	}
 
 	v := getVault(marketId)
-	v.YesShares = math.I64(100)
-	v.NoShares = math.I64(0)
+	v.yes.total = math.I64(100)
+	v.no.total = math.I64(0)
 	if shouldUseVaultMint(marketId, false) {
 		t.Fatal("a buy of the abundant side was allowed into an empty side")
 	}
@@ -143,16 +143,16 @@ func TestShouldUseVaultMintRules(cur realm, t *testing.T) {
 		t.Fatal("a buy of the scarce side was refused")
 	}
 
-	v.YesShares = math.I64(100)
-	v.NoShares = math.I64(100)
+	v.yes.total = math.I64(100)
+	v.no.total = math.I64(100)
 	if !shouldUseVaultMint(marketId, true) || !shouldUseVaultMint(marketId, false) {
 		t.Fatal("a balanced vault refused a mint")
 	}
 
 	// YES is the abundant side, and a YES buy deposits NO, which narrows the
 	// imbalance, so it is allowed at exactly twice the smaller side.
-	v.YesShares = math.I64(200)
-	v.NoShares = math.I64(100)
+	v.yes.total = math.I64(200)
+	v.no.total = math.I64(100)
 	if !shouldUseVaultMint(marketId, true) {
 		t.Fatal("a buy of the abundant side was refused at the ratio boundary")
 	}
@@ -160,8 +160,8 @@ func TestShouldUseVaultMintRules(cur realm, t *testing.T) {
 		t.Fatal("a buy of the scarce side was allowed")
 	}
 
-	v.YesShares = math.I64(201)
-	v.NoShares = math.I64(100)
+	v.yes.total = math.I64(201)
+	v.no.total = math.I64(100)
 	if shouldUseVaultMint(marketId, true) {
 		t.Fatal("a mint was allowed past twice the smaller side")
 	}

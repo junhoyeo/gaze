@@ -63,25 +63,25 @@ func requireTreasury() address {
 	return treasury
 }
 
-// distributeBudget hands a settled pot to the liquidity providers of a market.
-// The pot is split between the two sides by the time weighted probability, which
-// is the weighting the source router uses when it snapshots the vault, and a
-// side without providers is skipped so that nothing is stranded.
+// distributeBudget hands a settled pot to the depositors of a market as a gain
+// with no shares leaving. The pot is split between the two sides by the time
+// weighted probability, which is the weighting the source router uses when it
+// snapshots the vault, and a side without deposits is skipped so that nothing
+// is stranded. The caller ensures that at least one side has a deposit.
 func distributeBudget(marketId string, amount *uint256.Uint) {
 	v := getVault(marketId)
-	if v.no.units.IsZero() {
-		v.yes.accrue(amount)
+	if v.no.deposits == 0 {
+		v.yes.gainOnly(amount)
 		return
 	}
-	if v.yes.units.IsZero() {
-		v.no.accrue(amount)
+	if v.yes.deposits == 0 {
+		v.no.gainOnly(amount)
 		return
 	}
 	twap := ClampPrice(TwapPriceBps(marketId))
 	yesAmount := math.MulDiv(amount, math.I64(twap), math.I64(math.BPS))
-	noAmount := math.Sub(amount, yesAmount)
-	v.yes.accrue(yesAmount)
-	v.no.accrue(noAmount)
+	v.yes.gainOnly(yesAmount)
+	v.no.gainOnly(math.Sub(amount, yesAmount))
 }
 
 // ClampPrice bounds a probability into the valid price range.
@@ -89,9 +89,11 @@ func ClampPrice(bps int64) int64 {
 	return math.ClampInt64(bps, 1, math.BPS-1)
 }
 
-// SettleRebalanceBudget closes the books of a market that stopped trading: the
-// merged tokens pay their owners and the separate budget pays providers.
-// It returns the total collateral distributed and the shares merged.
+// SettleRebalanceBudget closes the books of a market that stopped trading.
+// Before resolution it merges the pairs both vault sides have for sale, as
+// RebalanceBootstrapVault does, and then it distributes the budget to the sides
+// with deposits. It returns the total collateral distributed (merged collateral
+// plus budget) and the pairs merged.
 func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	if pamm.TradingOpen(marketId) {
@@ -102,19 +104,11 @@ func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.
 
 	resolved, _ := pamm.ResolvedOf(marketId)
 	if !resolved {
-		merged = math.Min(v.YesShares, v.NoShares)
-		if !merged.IsZero() {
-			// Allocate each leg of the pair to its actual owners, including any
-			// inventory acquired in a rebalance of the opposite basket.
-			yesValue := collateralForShares(merged, ClampPrice(TwapPriceBps(marketId)))
-			v.sell(true, merged, yesValue)
-			v.sell(false, merged, math.Sub(merged, yesValue))
-			mergePair(cur, marketId, merged, thisAddr())
-		}
+		merged, _ = mergeVaultPairs(cur, marketId)
 	}
 
 	distributed := merged.Clone()
-	if !v.Budget.IsZero() && (!v.yes.units.IsZero() || !v.no.units.IsZero()) {
+	if !v.Budget.IsZero() && v.hasDeposits() {
 		distributeBudget(marketId, v.Budget)
 		distributed = math.Add(distributed, v.Budget)
 		v.Budget = zero()
@@ -126,7 +120,9 @@ func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.
 }
 
 // clearVaultWinningShares claims the winning shares that the router holds to the
-// treasury and clears the vault inventory of the market.
+// treasury and clears the vault inventory of the market. Callers run it only
+// when neither side has a deposit, so every share left is rounding dust that
+// nobody owns.
 func clearVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 	m := pamm.GetMarket(marketId)
 	if !m.Resolved {
@@ -137,26 +133,22 @@ func clearVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 	if m.Outcome {
 		winId = m.Id
 	}
-	owed := v.closedNo
-	if m.Outcome {
-		owed = v.closedYes
-	}
-	held := math.Sub(shares.BalanceOf(thisAddr(), winId), owed)
+	held := shares.BalanceOf(thisAddr(), winId)
 	payout := zero()
 	if !held.IsZero() {
 		// The claim burns the winning shares of the router and pays the treasury.
 		_, payout = pamm.ClaimAmount(cross(cur), marketId, held, requireTreasury())
 	}
-	v.YesShares = zero()
-	v.NoShares = zero()
+	v.yes.total = zero()
+	v.no.total = zero()
 	chain.Emit("VaultWinningSharesRedeemed", "marketId", marketId, "outcome", boolString(m.Outcome),
 		"shares", held.String(), "payout", payout.String())
 	return payout
 }
 
 // RedeemVaultWinningShares sends the vault value of a resolved market to the
-// treasury. It is allowed only when no user liquidity provider remains, because
-// their positions have to be served first.
+// treasury. It is allowed only when neither vault side has a deposit, because
+// depositors have to be served first.
 func RedeemVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 	requireBootstrapped(marketId)
 	resolved, _ := pamm.ResolvedOf(marketId)
@@ -164,7 +156,7 @@ func RedeemVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 		errors.Fail(errors.State, "STATE market is not resolved")
 	}
 	v := getVault(marketId)
-	if !v.yes.units.IsZero() || !v.no.units.IsZero() {
+	if v.hasDeposits() {
 		errors.Fail(errors.Liquidity, "STATE circulating liquidity providers remain")
 	}
 	return clearVaultWinningShares(cur, marketId)
@@ -172,8 +164,8 @@ func RedeemVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 
 // FinalizeMarket extracts every remaining unit of value of a resolved market to
 // the treasury: the winning shares of the vault and the rebalance budget. A
-// market that still has liquidity providers returns zero instead of aborting, so
-// a batch of markets can be finalized in one pass.
+// market with a deposit on either vault side returns zero instead of aborting,
+// so a batch of markets can be finalized in one pass.
 func FinalizeMarket(cur realm, marketId string) *uint256.Uint {
 	requireBootstrapped(marketId)
 	resolved, _ := pamm.ResolvedOf(marketId)
@@ -181,7 +173,7 @@ func FinalizeMarket(cur realm, marketId string) *uint256.Uint {
 		errors.Fail(errors.State, "STATE market is not resolved")
 	}
 	v := getVault(marketId)
-	if !v.yes.units.IsZero() || !v.no.units.IsZero() {
+	if v.hasDeposits() {
 		return zero()
 	}
 	to := requireTreasury()

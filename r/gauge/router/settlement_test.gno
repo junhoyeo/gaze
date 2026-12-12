@@ -82,8 +82,9 @@ func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 	ageDeposit(marketId, bob())
 	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, math.I64(50_000), bob())
 	noOut, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
-	eqUint(t, "merged YES position closed", yesOut, 0)
-	eqUint(t, "remaining NO inventory", noOut, 50_000)
+	// Each side kept its floor share, so 49,999 pairs merged.
+	eqUint(t, "merged YES position", yesOut, 1)
+	eqUint(t, "remaining NO inventory", noOut, 50_001)
 	claimed := ClaimProceeds(cross(cur), marketId, bob())
 	if !claimed.Eq(distributed) || !invariantOk(marketId) {
 		t.Fatal("the provider did not receive the merged collateral and budget")

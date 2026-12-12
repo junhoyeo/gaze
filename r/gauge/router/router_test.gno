@@ -286,12 +286,13 @@ func TestMergeByMintWithBudget(cur realm, t *testing.T) {
 	fundRouter(100_000)
 	FundBudget(cross(cur), marketId, math.I64(100_000))
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	out, source := Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
+	// The NO side keeps its last share, so the merge can take all but one.
+	out, source := Sell(cross(cur), marketId, true, math.Sub(bought, uint256.One()), uint256.Zero(), bob())
 	if out.IsZero() || source != "mint" {
 		t.Fatalf("expected mint merge, got %s %s", source, out.String())
 	}
-	eqUint(t, "budget after purchasing NO", BudgetOf(marketId), 49_500)
-	eqUint(t, "NO provider proceeds", GetUserFullPosition(marketId, bob()).Claimable, 50_500)
+	eqUint(t, "budget after purchasing NO", BudgetOf(marketId), 49_501)
+	eqUint(t, "NO provider proceeds", GetUserFullPosition(marketId, bob()).Claimable, 50_499)
 }
 
 func TestPammViewOfRouterMarket(cur realm, t *testing.T) {

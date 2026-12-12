@@ -183,58 +183,48 @@ func TestMintAndSellOther(cur realm, t *testing.T) {
 	eqUint(t, "bid level left", orderbook.BidDepth(marketId, false, 3000), 0)
 }
 
-// TestRebalanceBootstrapVault covers the vault rebalance.
+// TestRebalanceBootstrapVault covers the merge-only rebalance: the pairs both
+// sides have for sale become collateral, split by the TWAP price.
 func TestRebalanceBootstrapVault(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Rebalance vault market", 1_000_000)
 
-	// A mint leaves the vault with one side only, so it rebalances by swapping.
+	// Bob deposits NO and Carol deposits YES.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
 	MintAndVault(cross(cur), marketId, math.I64(100_000), true, bob())
-	_, vNo, _ := VaultState(marketId)
-	if vNo.IsZero() {
-		t.Fatal("the vault has no inventory")
-	}
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	fundRouter(40_000)
+	MintAndVault(cross(cur), marketId, math.I64(40_000), false, carol())
 
-	swappedIn, swappedOut := RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
-	if swappedIn.IsZero() || swappedOut.IsZero() {
-		t.Fatalf("rebalance moved %s in and %s out", swappedIn.String(), swappedOut.String())
-	}
+	// Each side keeps one share, so 39,999 pairs merge. At even odds the YES side
+	// earns the floor of half the collateral and the NO side the rest.
+	merged, yesValue := RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
+	eqUint(t, "pairs merged", merged, 39_999)
+	eqUint(t, "YES side collateral", yesValue, 19_999)
 	vYes, vNo, _ := VaultState(marketId)
-	if vYes.IsZero() {
-		t.Fatal("the vault still holds no YES inventory")
-	}
-	if !vYes.Lt(vNo) {
-		t.Fatalf("the inventance did not move toward balance: %s %s", vYes.String(), vNo.String())
-	}
+	eqUint(t, "vault YES", vYes, 1)
+	eqUint(t, "vault NO", vNo, 60_001)
 	if !invariantOk(marketId) {
 		t.Fatal("vault invariant broken after the rebalance")
 	}
+	// Nothing is left to merge.
+	merged, _ = RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
+	eqUint(t, "second rebalance", merged, 0)
 
-	// A new deposit equal to the remaining NO buys less than half of this
-	// basket, because the earlier provider also owns the swap's YES output.
-	testing.SetRealm(testing.NewUserRealm(carol()))
-	fundRouter(50_000)
-	_, units := MintAndVault(cross(cur), marketId, math.I64(50_000), true, carol())
-	if units.IsZero() || !units.Lt(math.I64(100_000)) {
-		t.Fatal("new units ignored the value of the rebalanced YES")
-	}
-	ageDeposit(marketId, carol())
-	WithdrawFromVault(cross(cur), marketId, false, units, alice())
-	noId := pamm.GetMarket(marketId).NoId
-	aliceYes := shares.BalanceOf(alice(), marketId)
-	aliceNo := shares.BalanceOf(alice(), noId)
-	if aliceYes.IsZero() || aliceNo.IsZero() {
-		t.Fatal("mixed basket did not return both assets")
-	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
-	WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), alice())
-	if !shares.BalanceOf(alice(), marketId).Eq(vYes) ||
-		!shares.BalanceOf(alice(), noId).Eq(math.Add(vNo, math.I64(50_000))) {
-		t.Fatal("mixed basket lost assets on the final redemption")
-	}
+	noOut, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
+	eqUint(t, "NO returned", noOut, 60_001)
+	eqUint(t, "NO side proceeds", ClaimProceeds(cross(cur), marketId, bob()), 20_000)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	ageDeposit(marketId, carol())
+	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, math.I64(40_000), carol())
+	eqUint(t, "YES returned", yesOut, 1)
+	eqUint(t, "YES side proceeds", ClaimProceeds(cross(cur), marketId, carol()), 19_999)
+	noId := pamm.GetMarket(marketId).NoId
+	eqUint(t, "router YES", shares.BalanceOf(routerAddr(), marketId), 0)
+	eqUint(t, "router NO", shares.BalanceOf(routerAddr(), noId), 0)
 }
 
 // TestWithdrawalCooldown covers the cooldown that keeps a late deposit from

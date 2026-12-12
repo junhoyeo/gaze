@@ -3,7 +3,8 @@
 // PMHookRouter.sol can put liquidity into the vault and the AMM in one message,
 // mint a position and hand the opposite side to the vault, mint and sell the
 // opposite side into the order book, and rebalance a vault whose inventory has
-// drifted to one side. This file ports those entries.
+// drifted to one side. This file ports those entries; the rebalance here merges
+// pairs instead of swapping on the AMM.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). See docs/PORTING.md for the adaptation.
@@ -12,7 +13,6 @@ package router
 import (
 	"gno.land/p/gauge/errors"
 	"chain"
-	"chain/runtime"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -51,10 +51,10 @@ func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaul
 	vaultYesMinted := zero()
 	vaultNoMinted := zero()
 	if !vaultYesShares.IsZero() {
-		vaultYesMinted = depositHeld(cur, marketId, true, vaultYesShares, to)
+		vaultYesMinted = depositHeld(marketId, true, vaultYesShares, to)
 	}
 	if !vaultNoShares.IsZero() {
-		vaultNoMinted = depositHeld(cur, marketId, false, vaultNoShares, to)
+		vaultNoMinted = depositHeld(marketId, false, vaultNoShares, to)
 	}
 
 	// Offer the same cap on both sides. A skewed pool may use less of either.
@@ -113,7 +113,7 @@ func MintAndVault(cur realm, marketId string, collateralIn *uint256.Uint, keepYe
 		keepId = pamm.GetMarket(marketId).NoId
 	}
 	shares.Move(cross(cur), thisAddr(), to, keepId, collateralIn)
-	vaultShares := depositHeld(cur, marketId, !keepYes, collateralIn, to)
+	vaultShares := depositHeld(marketId, !keepYes, collateralIn, to)
 	chain.Emit("MintAndVault", "marketId", marketId, "user", to.String(),
 		"keepYes", boolString(keepYes), "shares", collateralIn.String(),
 		"vaultShares", vaultShares.String())
@@ -165,9 +165,13 @@ func MintAndSellOther(cur realm, marketId string, collateralIn *uint256.Uint, ke
 	return collateralIn, recovered
 }
 
-// RebalanceBootstrapVault moves a vault that drifted to one side back toward
-// balance by swapping half of the excess into the scarce side on the AMM. It
-// returns the shares swapped out and the shares received.
+// RebalanceBootstrapVault merges the YES and NO shares that both vault sides
+// have for sale into collateral. It takes the smaller of the two quantities for
+// sale, burns that many pairs, and records a sale of them on each side. The YES
+// side earns the merged collateral times the clamped TWAP YES price and the NO
+// side earns the rest. It returns the pairs merged and the collateral the YES
+// side earned; the NO side earned the pairs merged minus that amount. It aborts
+// when fewer than minOut pairs can be merged.
 func RebalanceBootstrapVault(cur realm, marketId string, minOut *uint256.Uint,
 	deadline int64) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
@@ -175,33 +179,32 @@ func RebalanceBootstrapVault(cur realm, marketId string, minOut *uint256.Uint,
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
-	v := getVault(marketId)
-	if v.YesShares.Eq(v.NoShares) {
+	merged, yesValue := mergeVaultPairs(cur, marketId)
+	if merged.Lt(minOut) {
+		errors.Fail(errors.Slippage, "rebalance merged fewer pairs than the minimum")
+	}
+	if merged.IsZero() {
 		return zero(), zero()
 	}
-	diff := math.AbsDiff(v.YesShares, v.NoShares)
-	amount := math.Div(diff, math.I64(2))
-	if amount.IsZero() {
-		return zero(), zero()
-	}
-	poolId, yesIsId0 := poolFor(marketId)
-	sellYes := v.YesShares.Gt(v.NoShares)
-	zeroForOne := sellYes == yesIsId0
-	quote := amm.QuoteExactIn(poolId, amount, zeroForOne, nowUnix())
-	if quote.IsZero() {
-		errors.Fail(errors.State, "STATE pool cannot serve the rebalance")
-	}
+	getVault(marketId).LastActivity = nowUnix()
+	chain.Emit("VaultRebalanced", "marketId", marketId, "merged", merged.String(),
+		"yesCollateral", yesValue.String(), "noCollateral", math.Sub(merged, yesValue).String())
+	return merged, yesValue
+}
 
-	out := amm.SwapExactIn(cross(cur), thisAddr(), poolId, amount, minOut, zeroForOne,
-		thisAddr(), nowUnix(), runtime.ChainHeight())
-	v.rebalance(sellYes, amount, out)
-	v.LastActivity = nowUnix()
-	if sellYes {
-		chain.Emit("VaultRebalanced", "marketId", marketId, "soldYes", amount.String(),
-			"boughtNo", out.String())
-	} else {
-		chain.Emit("VaultRebalanced", "marketId", marketId, "soldNo", amount.String(),
-			"boughtYes", out.String())
+// mergeVaultPairs burns the pairs that both vault sides have for sale and
+// records the merge as a sale on each side, splitting the collateral by the
+// clamped TWAP YES price. It returns the pairs merged and the YES side's share
+// of the collateral, which the router keeps for the depositors.
+func mergeVaultPairs(cur realm, marketId string) (*uint256.Uint, *uint256.Uint) {
+	v := getVault(marketId)
+	merged := math.Min(v.yes.forSale(), v.no.forSale())
+	if merged.IsZero() {
+		return zero(), zero()
 	}
-	return amount, out
+	yesValue := collateralForShares(merged, ClampPrice(TwapPriceBps(marketId)))
+	mergePair(cur, marketId, merged, thisAddr())
+	v.yes.sale(merged, yesValue)
+	v.no.sale(merged, math.Sub(merged, yesValue))
+	return merged, yesValue
 }

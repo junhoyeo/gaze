@@ -28,21 +28,23 @@ func TestVaultDepositAfterPartialSale(cur realm, t *testing.T) {
 		t.Fatal("NO vault quotes disagreed with the fill")
 	}
 
-	// A second deposit equal to the remaining inventory buys half the units.
+	// A second deposit adds its shares one to one. Bob's proceeds and deposit
+	// lose at most one unit each to the floor.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundRouter(50_001)
 	_, second := MintAndVault(cross(cur), market, math.I64(50_001), true, carol())
-	eqUint(t, "new units", second, 100_001)
-	eqUint(t, "first provider proceeds", GetUserFullPosition(market, bob()).Claimable, 25_250)
+	eqUint(t, "new units", second, 50_001)
+	eqUint(t, "first provider units", GetUserFullPosition(market, bob()).NoVaultUnits, 50_000)
+	eqUint(t, "first provider proceeds", GetUserFullPosition(market, bob()).Claimable, 25_249)
 	eqUint(t, "new provider proceeds", GetUserFullPosition(market, carol()).Claimable, 0)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
 	WithdrawFromVault(cross(cur), market, false, first, bob())
-	eqUint(t, "first provider NO", shares.BalanceOf(bob(), noId), 50_001)
+	eqUint(t, "first provider NO", shares.BalanceOf(bob(), noId), 50_000)
 	before := coinBalanceOf(bob())
 	ClaimProceeds(cross(cur), market, bob())
-	if coinBalanceOf(bob())-before != 25_250 || !invariantOk(market) {
+	if coinBalanceOf(bob())-before != 25_249 || !invariantOk(market) {
 		t.Fatal("old proceeds or remaining inventory were misallocated")
 	}
 	testing.SetRealm(testing.NewUserRealm(carol()))
@@ -71,9 +73,10 @@ func TestDepletedVaultReopensBeforeOldHolderExits(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
 	out, _ := WithdrawFromVault(cross(cur), market, false, old, bob())
-	eqUint(t, "old units closed", out, 0)
-	eqUint(t, "old provider NO", shares.BalanceOf(bob(), noId), 0)
-	eqUint(t, "old proceeds", ClaimProceeds(cross(cur), market, bob()), 50_500)
+	// The sale took all but the floor share, which stays Bob's.
+	eqUint(t, "old provider's last share", out, 1)
+	eqUint(t, "old provider NO", shares.BalanceOf(bob(), noId), 1)
+	eqUint(t, "old proceeds", ClaimProceeds(cross(cur), market, bob()), 50_499)
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	ageDeposit(market, carol())
 	WithdrawFromVault(cross(cur), market, false, fresh, carol())
@@ -97,73 +100,23 @@ func TestMintFallbackRetainsSaleProceeds(cur realm, t *testing.T) {
 	if source != "mint" || WithdrawCooldownRemaining(market, bob()) <= 0 {
 		t.Fatal("expected a fresh mint deposit with the normal cooldown")
 	}
+	// The floor share stays in Bob's deposit, and the mint adds to it.
 	_, units, pending := PositionOf(market, bob())
-	eqUint(t, "reopened units", units, 20_000)
-	eqUint(t, "earned before mint", pending, 50_500)
+	eqUint(t, "reopened units", units, 20_001)
+	eqUint(t, "earned before mint", pending, 50_499)
 	ageDeposit(market, bob())
 	before := coinBalanceOf(bob())
 	ClaimProceeds(cross(cur), market, bob())
-	if coinBalanceOf(bob())-before != 50_500 {
+	if coinBalanceOf(bob())-before != 50_499 {
 		t.Fatal("mint lost the existing proceeds")
 	}
 	eqUint(t, "claimed once", GetUserFullPosition(market, bob()).Claimable, 0)
 }
 
-func TestRebalancedInventoryRemainsWithItsProviders(cur realm, t *testing.T) {
-	resetRealm()
-	market := bootstrap(cur, t, "Rebalance ownership", 1_000_000)
-	noId := pamm.GetMarket(market).NoId
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundRouter(100_000)
-	_, bobUnits := MintAndVault(cross(cur), market, math.I64(100_000), true, bob())
-	testing.SetRealm(testing.NewUserRealm(carol()))
-	fundRouter(20_000)
-	_, carolUnits := MintAndVault(cross(cur), market, math.I64(20_000), false, carol())
-	sold, received := RebalanceBootstrapVault(cross(cur), market, zero(), 0)
-	eqUint(t, "NO swapped", sold, 40_000)
-	yes, no := PreviewVaultWithdrawal(market, bob(), false, bobUnits)
-	if !yes.Eq(received) || !no.Eq(math.I64(60_000)) {
-		t.Fatal("the NO provider must own the swap output")
-	}
-
-	// Both baskets now supply YES. The buyer spends exactly one quoted lot.
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	price := buyPrice(TwapPriceBps(market))
-	fundRouter(price)
-	out, _ := Buy(cross(cur), market, true, math.I64(price), zero(), alice())
-	eqUint(t, "YES sold", out, 10_000)
-	yes, no = PreviewVaultWithdrawal(market, bob(), false, bobUnits)
-	if yes.IsZero() || !yes.Lt(received) {
-		t.Fatal("the sale did not consume rebalanced YES")
-	}
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	ageDeposit(market, bob())
-	WithdrawFromVault(cross(cur), market, false, bobUnits, bob())
-	if !shares.BalanceOf(bob(), market).Eq(math.Add(math.I64(100_000), yes)) ||
-		!shares.BalanceOf(bob(), noId).Eq(no) {
-		t.Fatal("in-kind redemption did not match the preview")
-	}
-	bobPaid := ClaimProceeds(cross(cur), market, bob())
-	testing.SetRealm(testing.NewUserRealm(carol()))
-	ageDeposit(market, carol())
-	WithdrawFromVault(cross(cur), market, true, carolUnits, carol())
-	carolPaid := ClaimProceeds(cross(cur), market, carol())
-	eqUint(t, "total sale payouts", math.Add(bobPaid, carolPaid), price)
-	if !math.Add(shares.BalanceOf(carol(), market), yes).Eq(math.Add(received, math.I64(10_000))) {
-		t.Fatal("remaining YES was not fully redeemed")
-	}
-	eqUint(t, "remaining router YES", shares.BalanceOf(routerAddr(), market), 0)
-	eqUint(t, "remaining router NO", shares.BalanceOf(routerAddr(), noId), 0)
-	if !invariantOk(market) {
-		t.Fatal("orphaned inventory after all exits")
-	}
-}
-
-
-// The tests below drive a basket down to a few tokens and refill it, again and
-// again. Before baskets closed, every refill multiplied the units by about the
-// refill over the remainder, until a whole sale added nothing to the proceeds
-// index and the last holder to leave collected every holder's proceeds.
+// The tests below drive a vault side down to a few shares and refill it, again
+// and again. Pro-rata units once grew by about the refill over the remainder on
+// every refill, until a whole sale added nothing to the proceeds index. The
+// product-sum side rescales P instead.
 
 func dave() address {
 	return address("g1dave00000000000000000000000000000000000")
@@ -172,7 +125,7 @@ func dave() address {
 // buyNoLeaving buys NO from the vault so that only about dust NO remains.
 func buyNoLeaving(cur realm, market string, dust int64) {
 	v := getVault(market)
-	want := math.Sub(v.NoShares, math.I64(dust))
+	want := math.Sub(v.no.total, math.I64(dust))
 	c := collateralForShares(want, buyPrice(midPrice(market, false)))
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(math.ToInt64(c))
@@ -252,57 +205,17 @@ func TestPayoutsDoNotDependOnExitOrder(cur realm, t *testing.T) {
 	}
 }
 
-func TestDustRefillsDoNotOverflowTheBasket(cur realm, t *testing.T) {
+func TestDustRefillsDoNotOverflowTheVault(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrap(cur, t, "Dust refills", 0)
 	dustRounds(cur, market, 30, 1)
-	b := getVault(market).no
-	if b.units.Gt(math.Mul(math.Add(b.yes, b.no), math.I64(maxUnitsPerToken))) {
-		t.Fatalf("an open basket kept %s units for %s tokens", b.units.String(), b.no.String())
-	}
-	// Dave held units in each closed basket and moved to the open one on every
-	// refill, so his dust came back to him and nothing is stranded.
-	v := getVault(market)
-	if !v.closedYes.IsZero() || !v.closedNo.IsZero() {
-		t.Fatalf("closed baskets still hold %s YES and %s NO", v.closedYes.String(), v.closedNo.String())
+	if !invariantOk(market) {
+		t.Fatal("vault books broke during the refills")
 	}
 	exitAll(cur, dave(), market)
-	eqUint(t, "router NO after every exit", shares.BalanceOf(routerAddr(), pamm.GetMarket(market).NoId), 0)
-}
-
-// A provider who stays in a closed basket keeps its remaining tokens and its
-// proceeds, and the settlement sweep after resolution does not take them.
-func TestClosedBasketTokensStayWithTheirHolder(cur realm, t *testing.T) {
-	resetRealm()
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitTreasury(cross(cur), alice())
-	market := bootstrapClosable(cur, t, "Closed basket holder", 0)
-	noId := pamm.GetMarket(market).NoId
-	// Ten million units on three tokens is above the sold-out rate, so Carol's
-	// deposit closes Bob's basket and opens a new one.
-	vaultIn(cur, bob(), market, 10_000_000)
-	buyNoLeaving(cur, market, 3)
-	left := getVault(market).NoShares.Clone()
-	vaultIn(cur, carol(), market, 1_000_000)
-	v := getVault(market)
-	if left.IsZero() || !v.closedNo.Eq(left) {
-		t.Fatalf("the closed basket holds %s NO of %s left", v.closedNo.String(), left.String())
+	// What stays is rounding dust that nobody owns, at most one share per sale.
+	_, dust, _ := VaultState(market)
+	if !shares.BalanceOf(routerAddr(), pamm.GetMarket(market).NoId).Eq(dust) || dust.Gt(math.I64(30)) {
+		t.Fatalf("router NO after every exit: %s", dust.String())
 	}
-	eqUint(t, "open NO", v.no.no, 1_000_000)
-
-	// NO wins. Once Carol leaves, the open baskets are empty and the sweep claims
-	// the router's winning shares, but it must leave Bob's three NO in place.
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	pamm.CloseMarket(cross(cur), market)
-	pamm.Resolve(cross(cur), market, false)
-	exitAll(cur, carol(), market)
-	FinalizeMarket(cross(cur), market)
-	if !shares.BalanceOf(routerAddr(), noId).Eq(left) {
-		t.Fatal("the sweep took the NO of the closed basket")
-	}
-	paid, no := exitAll(cur, bob(), market)
-	if !math.I64(no).Eq(left) || paid <= 0 {
-		t.Fatalf("the closed basket paid %d and %d NO", paid, no)
-	}
-	eqUint(t, "router NO after every exit", shares.BalanceOf(routerAddr(), noId), 0)
 }

@@ -186,8 +186,8 @@ type MarketSummary struct {
 	VaultYes      *uint256.Uint
 	VaultNo       *uint256.Uint
 	Budget        *uint256.Uint
-	TotalYesUnits *uint256.Uint
-	TotalNoUnits  *uint256.Uint
+	TotalYesUnits *uint256.Uint // units are shares: D of the YES side, rounding dust included
+	TotalNoUnits  *uint256.Uint // D of the NO side, rounding dust included
 	Close         int64
 	Resolved      bool
 	Open          bool
@@ -223,11 +223,11 @@ func GetMarketSummary(marketId string) MarketSummary {
 		PriceBps:      yesSpotPrice(poolId, yesIsId0),
 		FeeBps:        fee,
 		TwapBps:       TwapPriceBps(marketId),
-		VaultYes:      v.YesShares.Clone(),
-		VaultNo:       v.NoShares.Clone(),
+		VaultYes:      v.yes.total.Clone(),
+		VaultNo:       v.no.total.Clone(),
 		Budget:        v.Budget.Clone(),
-		TotalYesUnits: v.yes.units.Clone(),
-		TotalNoUnits:  v.no.units.Clone(),
+		TotalYesUnits: v.yes.total.Clone(),
+		TotalNoUnits:  v.no.total.Clone(),
 		Close:         m.Close,
 		Resolved:      resolved,
 		Open:          pamm.TradingOpen(marketId),
@@ -265,11 +265,7 @@ type LevelView struct {
 // GetLiquidityBreakdown returns the depth a buy of one side would meet.
 func GetLiquidityBreakdown(marketId string, buyYes bool) LiquidityBreakdown {
 	requireBootstrapped(marketId)
-	v := getVault(marketId)
-	depth := v.NoShares
-	if buyYes {
-		depth = v.YesShares
-	}
+	depth := getVault(marketId).side(buyYes).forSale()
 	book := orderbook.GetOrderbook(marketId, buyYes)
 	asks := []LevelView{}
 	for i := 0; i < len(book.Asks) && i < 5; i++ {
@@ -308,8 +304,8 @@ type UserPositionView struct {
 	Claimable     *uint256.Uint
 }
 
-// GetUserFullPosition returns the share balances, the vault units, and the
-// pending rewards of a user in one market.
+// GetUserFullPosition returns the share balances, the vault units (compounded
+// deposits, in shares), and the claimable collateral of a user in one market.
 func GetUserFullPosition(marketId string, user address) UserPositionView {
 	m := pamm.GetMarket(marketId)
 	p := getPositionIfAny(marketId, user)
@@ -324,17 +320,18 @@ func GetUserFullPosition(marketId string, user address) UserPositionView {
 		Claimable:     zero(),
 	}
 	if p != nil {
-		out.YesVaultUnits = p.yes.units.Clone()
-		out.NoVaultUnits = p.no.units.Clone()
-		out.PendingYes = p.yes.claimable()
-		out.PendingNo = p.no.claimable()
+		v := getVault(marketId)
+		out.YesVaultUnits = v.yes.compounded(p.yes)
+		out.NoVaultUnits = v.no.compounded(p.no)
+		out.PendingYes = v.yes.claimable(p.yes)
+		out.PendingNo = v.no.claimable(p.no)
 		out.Claimable = math.Add(out.PendingYes, out.PendingNo)
 	}
 	return out
 }
 
-// GetUserActivePositions returns the markets in which a user holds vault units,
-// pending rewards, or a share balance, up to the supplied limit.
+// GetUserActivePositions returns the markets in which a user holds a vault
+// deposit or claimable collateral, up to the supplied limit.
 func GetUserActivePositions(user address, limit int) []string {
 	out := []string{}
 	suffix := "/" + user.String()
@@ -343,8 +340,7 @@ func GetUserActivePositions(user address, limit int) []string {
 		if len(key) <= len(suffix) || key[len(key)-len(suffix):] != suffix {
 			return false
 		}
-		if p.yes.units.IsZero() && p.no.units.IsZero() &&
-			p.yes.pending.IsZero() && p.no.pending.IsZero() {
+		if !p.hasDeposit() && p.yes.pending.IsZero() && p.no.pending.IsZero() {
 			return false
 		}
 		out = append(out, key[:len(key)-len(suffix)])

@@ -4,7 +4,8 @@
 // The invariants are checked after sequences of deposits, withdrawals, buys,
 // and sells. Each case asserts one property of the vault accounting:
 //
-//  1. no orphaned shares: each token belongs to a basket with outstanding units
+//  1. consistent vault books: P stays in range and no side owes more shares
+//     than it holds
 //  2. the activity timestamp never moves backwards
 //  3. the rebalance budget never goes negative
 //  4. a withdrawal never returns more than the position held
@@ -116,16 +117,16 @@ func TestInvariantWithdrawNeverExceedsPosition(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	DepositToVault(cross(cur), marketId, true, bought, bob())
 
-	// Withdrawing one unit more than the position must abort.
+	// A request one unit above the position pays exactly the position.
 	over := math.Add(bought, uint256.One())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	if exc := revive(func() {
-		WithdrawFromVault(cross(cur), marketId, true, over, bob())
-	}); exc == nil {
-		t.Fatal("withdrawal above the position should abort")
+	ageDeposit(marketId, bob())
+	out, _ := WithdrawFromVault(cross(cur), marketId, true, over, bob())
+	if !out.Eq(bought) {
+		t.Fatalf("withdrew %s of a %s position", out.String(), bought.String())
 	}
 	if !invariantOk(marketId) {
-		t.Fatal("failed withdrawal broke the vault invariant")
+		t.Fatal("withdrawal broke the vault invariant")
 	}
 }
 
