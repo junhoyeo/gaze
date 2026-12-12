@@ -15,7 +15,7 @@ var leavePendingOnly = func(cur realm, t *testing.T, market string, who address,
 	depositSide(cur, who, market, isYes, 100_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(20_000)
-	Buy(cross(cur), market, isYes, math.I64(20_000), zero(), alice())
+	Buy(cross(cur), market, isYes, 20_000, 0, alice())
 	testing.SetOriginSend(chain.NewCoins())
 	testing.SetRealm(testing.NewUserRealm(who))
 	ageDeposit(market, who)
@@ -42,11 +42,11 @@ var depositsForBobAbort = func(cur realm, t *testing.T, market string) bool {
 	})
 	fundRouter(1_000)
 	mustAbort(t, "MintAndVault for Bob", func() {
-		MintAndVault(cross(cur), market, math.I64(1_000), true, bob())
+		MintAndVault(cross(cur), market, 1_000, true, bob())
 	})
 	mustAbort(t, "ProvideLiquidity for Bob", func() {
-		ProvideLiquidity(cross(cur), market, math.I64(1_000), zero(), math.I64(1_000), zero(),
-			zero(), zero(), bob(), 0)
+		ProvideLiquidity(cross(cur), market, 1_000, 0, 1_000, 0,
+			0, 0, bob(), 0)
 	})
 	minted := false
 	for _, buyYes := range []bool{true, false} {
@@ -56,7 +56,7 @@ var depositsForBobAbort = func(cur realm, t *testing.T, market string) bool {
 		minted = true
 		fundRouter(1_000)
 		mustAbort(t, "Buy through the mint fallback for Bob", func() {
-			Buy(cross(cur), market, buyYes, math.I64(1_000), zero(), bob())
+			Buy(cross(cur), market, buyYes, 1_000, 0, bob())
 		})
 	}
 	testing.SetOriginSend(chain.NewCoins())

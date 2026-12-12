@@ -33,12 +33,14 @@ func orderbookAddr() address {
 //
 // It returns the total shares bought, the shares that came from the book, the
 // number of price levels touched, and the venues that filled the order.
-func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint,
+func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut int64,
 	maxPriceBps int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint, int, string) {
-	requirePayment(cur, collateralIn)
+	collateral := math.Amount("collateralIn", collateralIn)
+	minShares := math.Amount("minSharesOut", minSharesOut)
+	requirePayment(cur, collateral)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
-	if collateralIn.IsZero() {
+	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
 	if to == (address("")) {
@@ -50,14 +52,14 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 
 	poolShares := zero()
 	levels := 0
-	remaining := collateralIn.Clone()
+	remaining := collateral.Clone()
 	bookRouted := false
 
 	if maxPriceBps > 0 && maxPriceBps < math.BPS {
 		// The book takes the collateral envelope and returns what the levels did
 		// not use. A ceiling of zero or of the full price scale skips the book,
 		// which is the same convention as buyWithSweep in the source contract.
-		n := math.ToInt64(collateralIn)
+		n := math.ToInt64(collateral)
 		if selfCoin() < n {
 			errors.Fail(errors.Transfer, "router balance below the sweep size")
 		}
@@ -67,7 +69,7 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 			maxPriceBps, 0, to, thisAddr(), deadline)
 		poolShares = filled
 		levels = touched
-		remaining = math.Sub(collateralIn, used)
+		remaining = math.Sub(collateral, used)
 		bookRouted = true
 	}
 
@@ -80,7 +82,7 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 	}
 
 	total := math.Add(poolShares, restShares)
-	if total.Lt(minSharesOut) {
+	if total.Lt(minShares) {
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	if !poolShares.IsZero() {

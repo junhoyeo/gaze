@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/orderbook"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
@@ -23,7 +22,7 @@ func sideOf(market string, isYes bool) string {
 var depositSide = func(cur realm, who address, market string, isYes bool, amount int64) {
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundRouter(amount)
-	MintAndVault(cross(cur), market, math.I64(amount), !isYes, who)
+	MintAndVault(cross(cur), market, amount, !isYes, who)
 	testing.SetOriginSend(chain.NewCoins())
 }
 
@@ -202,7 +201,7 @@ func TestMulticallBuyRefundsTheCaller(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	market, _ := BootstrapMarket(cross(cur), "Multicall refund", alice(), nowUnix()+7200,
-		false, "30", uint256.Zero(), alice())
+		false, "30", 0, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)

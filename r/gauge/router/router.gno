@@ -250,15 +250,16 @@ func selfCoin() int64 {
 // registers the vault and the TWAP observation of the market.
 func BootstrapMarket(
 	cur realm, description string, resolver address, close int64, canClose bool,
-	feeId string, collateralForLP *uint256.Uint, to address,
+	feeId string, collateralForLP int64, to address,
 ) (string, string) {
-	if !collateralForLP.IsZero() {
-		requirePayment(cur, collateralForLP)
+	seed := math.Amount("collateralForLP", collateralForLP)
+	if !seed.IsZero() {
+		requirePayment(cur, seed)
 	}
 	marketId, noId := pamm.CreateMarket(cross(cur), description, resolver, Denom, close, canClose)
-	if !collateralForLP.IsZero() {
-		fundPamm(cur, collateralForLP)
-		pamm.SplitAndAddLiquidity(cross(cur), marketId, collateralForLP, feeId,
+	if !seed.IsZero() {
+		fundPamm(cur, seed)
+		pamm.SplitAndAddLiquidity(cross(cur), marketId, seed, feeId,
 			uint256.Zero(), uint256.Zero(), uint256.Zero(), to, 0)
 	} else {
 		pamm.EnsurePool(cross(cur), marketId, feeId)
@@ -280,7 +281,7 @@ func BootstrapMarket(
 		CacheBlock: 0,
 	}
 	observations.Set(marketId, obs)
-	if !collateralForLP.IsZero() {
+	if !seed.IsZero() {
 		runtime.AssertOriginCall()
 	}
 	return marketId, noId
@@ -591,9 +592,11 @@ func sellToVault(cur realm, marketId string, buyYes bool, collateralIn *uint256.
 // Buy executes a buy order with vault first ordering. When the mint fallback
 // serves the order, the opposite side becomes a vault deposit of the
 // recipient, so a recipient other than the caller must not hold one yet.
-func Buy(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint, to address) (*uint256.Uint, string) {
-	requirePayment(cur, collateralIn)
-	out, source := buyFor(cur, marketId, buyYes, collateralIn, minSharesOut, callerAddr(), to)
+func Buy(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut int64, to address) (*uint256.Uint, string) {
+	collateral := math.Amount("collateralIn", collateralIn)
+	minShares := math.Amount("minSharesOut", minSharesOut)
+	requirePayment(cur, collateral)
+	out, source := buyFor(cur, marketId, buyYes, collateral, minShares, callerAddr(), to)
 	runtime.AssertOriginCall()
 	return out, source
 }
@@ -826,14 +829,15 @@ func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint,
 // FundBudget posts collateral that lets the router buy back the scarce side.
 // It is allowed only while the market trades, so settlement distributes the
 // budget once.
-func FundBudget(cur realm, marketId string, amount *uint256.Uint) {
-	requirePayment(cur, amount)
+func FundBudget(cur realm, marketId string, amount int64) {
+	budget := math.Amount("amount", amount)
+	requirePayment(cur, budget)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	v := getVault(marketId)
-	v.Budget = math.Add(v.Budget, amount)
+	v.Budget = math.Add(v.Budget, budget)
 	v.LastActivity = nowUnix()
-	chain.Emit("BudgetFunded", "marketId", marketId, "amount", amount.String())
+	chain.Emit("BudgetFunded", "marketId", marketId, "amount", budget.String())
 	runtime.AssertOriginCall()
 }
 

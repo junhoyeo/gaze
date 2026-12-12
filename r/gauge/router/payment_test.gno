@@ -36,7 +36,7 @@ var fundedMarket = func(cur realm, t *testing.T, desc string, budget int64) stri
 	t.Helper()
 	market := bootstrapClosable(cur, t, desc, 1_000_000)
 	pay(cur, alice(), budget)
-	FundBudget(cross(cur), market, math.I64(budget))
+	FundBudget(cross(cur), market, budget)
 	testing.SetOriginSend(chain.NewCoins())
 	return market
 }
@@ -50,12 +50,12 @@ func TestPaymentRequiredFromAUserCall(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	testing.SetOriginSend(chain.NewCoins())
 	const want = "exactly the collateral"
-	c := math.I64(10_000)
+	c := int64(10_000)
 	mustAbortWith(t, "Buy", want, func() {
-		Buy(cross(cur), market, true, c, zero(), dave())
+		Buy(cross(cur), market, true, c, 0, dave())
 	})
 	mustAbortWith(t, "BuyWithSweep", want, func() {
-		BuyWithSweep(cross(cur), market, true, c, zero(), 5000, dave(), 0)
+		BuyWithSweep(cross(cur), market, true, c, 0, 5000, dave(), 0)
 	})
 	mustAbortWith(t, "FundBudget", want, func() {
 		FundBudget(cross(cur), market, c)
@@ -67,7 +67,7 @@ func TestPaymentRequiredFromAUserCall(cur realm, t *testing.T) {
 		MintAndVault(cross(cur), market, c, true, dave())
 	})
 	mustAbortWith(t, "ProvideLiquidity", want, func() {
-		ProvideLiquidity(cross(cur), market, c, zero(), zero(), zero(), zero(), zero(), dave(), 0)
+		ProvideLiquidity(cross(cur), market, c, 0, 0, 0, 0, 0, dave(), 0)
 	})
 	mustAbortWith(t, "BootstrapMarket", want, func() {
 		BootstrapMarket(cross(cur), "Unpaid seed", dave(), nowUnix()+86400, false, "30", c, dave())
@@ -78,11 +78,11 @@ func TestPaymentRequiredFromAUserCall(cur realm, t *testing.T) {
 	// Sending less, or more, than the collateral is refused as well.
 	pay(cur, dave(), 9_999)
 	mustAbortWith(t, "Buy paying less", want, func() {
-		Buy(cross(cur), market, true, c, zero(), dave())
+		Buy(cross(cur), market, true, c, 0, dave())
 	})
 	pay(cur, dave(), 10_001)
 	mustAbortWith(t, "Buy paying more", want, func() {
-		Buy(cross(cur), market, true, c, zero(), dave())
+		Buy(cross(cur), market, true, c, 0, dave())
 	})
 }
 
@@ -95,7 +95,7 @@ func TestPaymentRefusesAMsgRunScript(cur realm, t *testing.T) {
 	runRealm(cur, dave())
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 10_000)))
 	mustAbortWith(t, "Buy from a script", "direct user call", func() {
-		Buy(cross(cur), market, true, math.I64(10_000), zero(), dave())
+		Buy(cross(cur), market, true, 10_000, 0, dave())
 	})
 	if after := routerBalance(); after != before {
 		t.Fatalf("router balance moved from %d to %d", before, after)
@@ -116,7 +116,7 @@ func TestPaymentRequiresTheOriginCall(cur realm, t *testing.T) {
 	market := fundedMarket(cur, t, "Nested call", 500_000)
 	pay(cur, bob(), 10_000)
 	mustAbortWith(t, "nested Buy", "invalid non-origin call", func() {
-		Buy(cross(cur), market, true, math.I64(10_000), zero(), bob())
+		Buy(cross(cur), market, true, 10_000, 0, bob())
 	})
 	testing.SetOriginSend(chain.NewCoins())
 }
@@ -135,7 +135,7 @@ func TestUnpaidBudgetCannotTakeAnotherMarketsBudget(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	testing.SetOriginSend(chain.NewCoins())
 	mustAbortWith(t, "unpaid FundBudget", "exactly the collateral", func() {
-		FundBudget(cross(cur), b, math.I64(400_000))
+		FundBudget(cross(cur), b, 400_000)
 	})
 	eqUint(t, "budget of B", BudgetOf(b), 0)
 
@@ -189,6 +189,47 @@ func TestMulticallRefusesAnotherCoin(cur realm, t *testing.T) {
 		Multicall(cross(cur), []Op{{Kind: "split", MarketId: market, Amount: math.I64(10_000)}}, dave())
 	})
 	testing.SetOriginSend(chain.NewCoins())
+	if after := routerBalance(); after != before {
+		t.Fatalf("router balance moved from %d to %d", before, after)
+	}
+}
+
+// MsgCall passes amounts as int64, and every paid entry point refuses a
+// negative one before it checks the payment.
+func TestPaidEntryPointsRejectNegativeAmounts(cur realm, t *testing.T) {
+	resetRealm()
+	market := fundedMarket(cur, t, "Negative amounts", 500_000)
+	before := routerBalance()
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	testing.SetOriginSend(chain.NewCoins())
+	const want = "VALIDATION collateralIn is negative"
+	mustAbortWith(t, "Buy", want, func() {
+		Buy(cross(cur), market, true, -1, 0, dave())
+	})
+	mustAbortWith(t, "Buy minimum", "VALIDATION minSharesOut is negative", func() {
+		Buy(cross(cur), market, true, 10_000, -1, dave())
+	})
+	mustAbortWith(t, "BuyWithSweep", want, func() {
+		BuyWithSweep(cross(cur), market, true, -10_000, 0, 5000, dave(), 0)
+	})
+	mustAbortWith(t, "FundBudget", "VALIDATION amount is negative", func() {
+		FundBudget(cross(cur), market, -10_000)
+	})
+	mustAbortWith(t, "MintAndSellOther", want, func() {
+		MintAndSellOther(cross(cur), market, -10_000, true, 0, dave(), 0)
+	})
+	mustAbortWith(t, "MintAndVault", want, func() {
+		MintAndVault(cross(cur), market, -10_000, true, dave())
+	})
+	mustAbortWith(t, "ProvideLiquidity", "VALIDATION collateral is negative", func() {
+		ProvideLiquidity(cross(cur), market, -10_000, 0, 0, 0, 0, 0, dave(), 0)
+	})
+	mustAbortWith(t, "ProvideLiquidity minimum", "VALIDATION minAmount1 is negative", func() {
+		ProvideLiquidity(cross(cur), market, 10_000, 0, 0, 0, 0, -1, dave(), 0)
+	})
+	mustAbortWith(t, "BootstrapMarket", "VALIDATION collateralForLP is negative", func() {
+		BootstrapMarket(cross(cur), "Negative seed", dave(), nowUnix()+86400, false, "30", -1, dave())
+	})
 	if after := routerBalance(); after != before {
 		t.Fatalf("router balance moved from %d to %d", before, after)
 	}

@@ -27,7 +27,7 @@ func TestInvariantNoOrphanedShares(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(300_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(300_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 300_000, 0, bob())
 	if !invariantOk(marketId) {
 		t.Fatal("mint path broke the vault invariant")
 	}
@@ -50,7 +50,7 @@ func TestInvariantNoOrphanedShares(cur realm, t *testing.T) {
 	// A vault fill reduces inventory without burning the provider's units.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(50_000)
-	Buy(cross(cur), marketId, true, math.I64(50_000), uint256.Zero(), alice())
+	Buy(cross(cur), marketId, true, 50_000, 0, alice())
 	if !invariantOk(marketId) {
 		t.Fatal("vault fill broke the vault invariant")
 	}
@@ -63,7 +63,7 @@ func TestInvariantActivityIsMonotonic(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SkipHeights(4)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	DepositToVault(cross(cur), marketId, true, bought, bob())
@@ -86,7 +86,7 @@ func TestInvariantBudgetNeverNegative(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Invariant budget market", 0)
 	pay(cur, alice(), 10_000)
-	FundBudget(cross(cur), marketId, math.I64(10_000))
+	FundBudget(cross(cur), marketId, 10_000)
 	_, _, budget := VaultState(marketId)
 	if budget.String() != "10000" {
 		t.Fatalf("budget: %s", budget.String())
@@ -94,7 +94,7 @@ func TestInvariantBudgetNeverNegative(cur realm, t *testing.T) {
 	// Spending more than the budget must abort and leave the budget unchanged.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	if exc := revive(func() {
 		Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
@@ -112,7 +112,7 @@ func TestInvariantWithdrawNeverExceedsPosition(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Invariant withdraw market", 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	DepositToVault(cross(cur), marketId, true, bought, bob())
 
@@ -134,7 +134,7 @@ func TestInvariantProceedsOnlyAfterFill(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Invariant proceeds market", 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	DepositToVault(cross(cur), marketId, true, bought, bob())
 
@@ -148,7 +148,7 @@ func TestInvariantProceedsOnlyAfterFill(cur realm, t *testing.T) {
 	// A vault sale creates proceeds for the LP.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(30_000)
-	Buy(cross(cur), marketId, true, math.I64(30_000), uint256.Zero(), alice())
+	Buy(cross(cur), marketId, true, 30_000, 0, alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
 	claimed := ClaimProceeds(cross(cur), marketId, bob())
@@ -166,7 +166,7 @@ func TestInvariantShareConservation(cur realm, t *testing.T) {
 	before := shares.TotalSupply(marketId)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	after := shares.TotalSupply(marketId)
 	if after.Lt(before) {
 		t.Fatal("a buy reduced the share supply")

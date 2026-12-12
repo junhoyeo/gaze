@@ -14,7 +14,7 @@ var skewTwap = func(cur realm, t *testing.T, market string) int64 {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(80_000)
-	if _, source := Buy(cross(cur), market, true, math.I64(80_000), zero(), alice()); source != "amm" {
+	if _, source := Buy(cross(cur), market, true, 80_000, 0, alice()); source != "amm" {
 		t.Fatalf("source: %s", source)
 	}
 	testing.SetOriginSend(chain.NewCoins())
@@ -40,7 +40,7 @@ func TestBudgetSplitFollowsInventoryValueBeforeTheMerge(cur realm, t *testing.T)
 	depositSide(cur, carol(), market, false, 90_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
-	FundBudget(cross(cur), market, math.I64(100_000))
+	FundBudget(cross(cur), market, 100_000)
 	testing.SetOriginSend(chain.NewCoins())
 	pamm.CloseMarket(cross(cur), market)
 
@@ -84,7 +84,7 @@ func TestSettlementSkipsASideThatCannotTakeGains(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(40_000)
-	FundBudget(cross(cur), market, math.I64(40_000))
+	FundBudget(cross(cur), market, 40_000)
 	testing.SetOriginSend(chain.NewCoins())
 	pamm.CloseMarket(cross(cur), market)
 	noCollateral := getVault(market).no.collateral.Clone()
@@ -129,7 +129,7 @@ func TestBudgetSplitExcludesAbandonedFractions(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
-	FundBudget(cross(cur), market, math.I64(100_000))
+	FundBudget(cross(cur), market, 100_000)
 	testing.SetOriginSend(chain.NewCoins())
 	pamm.CloseMarket(cross(cur), market)
 	p := ClampPrice(TwapPriceBps(market))
@@ -167,7 +167,7 @@ func TestBudgetSkipsASideBelowTheParticipationFloor(cur realm, t *testing.T) {
 		}
 		testing.SetRealm(testing.NewUserRealm(alice()))
 		fundRouter(100_000)
-		FundBudget(cross(cur), market, math.I64(100_000))
+		FundBudget(cross(cur), market, 100_000)
 		testing.SetOriginSend(chain.NewCoins())
 		return market
 	}
@@ -210,12 +210,12 @@ func TestBudgetIsFundedOnlyWhileTheMarketTrades(cur realm, t *testing.T) {
 	depositSide(cur, bob(), market, true, 10_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(50_000)
-	FundBudget(cross(cur), market, math.I64(50_000))
+	FundBudget(cross(cur), market, 50_000)
 	testing.SetOriginSend(chain.NewCoins())
 	pamm.CloseMarket(cross(cur), market)
 	fundRouter(70_000)
 	mustAbortWith(t, "budget after trading stops", "market closed", func() {
-		FundBudget(cross(cur), market, math.I64(70_000))
+		FundBudget(cross(cur), market, 70_000)
 	})
 	testing.SetOriginSend(chain.NewCoins())
 

@@ -120,7 +120,7 @@ var floorRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) 
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(80_500)
-	FundBudget(cross(cur), market, math.I64(80_500))
+	FundBudget(cross(cur), market, 80_500)
 	testing.SetOriginSend(chain.NewCoins())
 	n, out, swept := closeAndExit(cur, t, market, actors, extra, start)
 	return claims + n, out, swept
@@ -186,7 +186,7 @@ var lowOwnedRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int6
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(1_000_000_000_000_000)
-	FundBudget(cross(cur), market, math.I64(1_000_000_000_000_000))
+	FundBudget(cross(cur), market, 1_000_000_000_000_000)
 	testing.SetOriginSend(chain.NewCoins())
 	n, out, swept := closeAndExit(cur, t, market, actors, extra, start)
 	return claims + n, out, swept
@@ -219,20 +219,20 @@ var playClaimOp = func(cur realm, market string, op claimOp) {
 	switch op.kind {
 	case 0:
 		fundRouter(op.amount)
-		MintAndVault(cross(cur), market, math.I64(op.amount), !op.isYes, op.who)
+		MintAndVault(cross(cur), market, op.amount, !op.isYes, op.who)
 	case 1:
 		ageDeposit(market, op.who)
 		WithdrawFromVault(cross(cur), market, op.isYes, math.I64(op.amount), op.who)
 	case 2:
 		fundRouter(op.amount)
-		Buy(cross(cur), market, op.isYes, math.I64(op.amount), zero(), op.who)
+		Buy(cross(cur), market, op.isYes, op.amount, 0, op.who)
 	case 3:
 		Sell(cross(cur), market, op.isYes, math.I64(op.amount), zero(), op.who)
 	case 4:
 		RebalanceBootstrapVault(cross(cur), market, zero(), 0)
 	case 5:
 		fundRouter(op.amount)
-		FundBudget(cross(cur), market, math.I64(op.amount))
+		FundBudget(cross(cur), market, op.amount)
 	default:
 		claimIfAny(cur, market, op.who)
 	}

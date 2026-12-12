@@ -21,7 +21,7 @@ func TestMulticallClaimPreservesVaultInventory(cur realm, t *testing.T) {
 		// Bob provides the winning side. Carol holds a separate pair.
 		testing.SetRealm(testing.NewUserRealm(bob()))
 		fundRouter(30_000)
-		_, units := MintAndVault(cross(cur), market, math.I64(30_000), !yesWins, bob())
+		_, units := MintAndVault(cross(cur), market, 30_000, !yesWins, bob())
 		testing.SetRealm(testing.NewUserRealm(carol()))
 		fundRouter(10_000)
 		Multicall(cross(cur), []Op{{Kind: "split", MarketId: market, Amount: math.I64(10_000)}}, carol())

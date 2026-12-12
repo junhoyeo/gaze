@@ -37,9 +37,9 @@ func TestFinalizeSendsCollateralDustAndKeepsPendingClaimable(cur realm, t *testi
 	depositSide(cur, bob(), market, true, 1_234)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(25_253)
-	Buy(cross(cur), market, false, math.I64(25_253), zero(), alice())
+	Buy(cross(cur), market, false, 25_253, 0, alice())
 	fundRouter(13_331)
-	Buy(cross(cur), market, true, math.I64(13_331), zero(), alice())
+	Buy(cross(cur), market, true, 13_331, 0, alice())
 
 	// The buyer may have minted the remainder, which makes it a provider too.
 	providers := []address{alice(), bob(), carol(), dave()}
@@ -117,7 +117,7 @@ var clearedMarket = func(cur realm, t *testing.T, desc string) string {
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(1_000)
-	FundBudget(cross(cur), market, math.I64(1_000))
+	FundBudget(cross(cur), market, 1_000)
 	testing.SetOriginSend(chain.NewCoins())
 	pamm.CloseMarket(cross(cur), market)
 	pamm.Resolve(cross(cur), market, true)

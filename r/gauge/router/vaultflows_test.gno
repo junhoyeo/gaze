@@ -92,7 +92,7 @@ var randomStep = func(cur realm, market string, r *rng, actors []address) string
 	case 0:
 		amount := 1 + r.next(200_000)
 		fundRouter(amount)
-		MintAndVault(cross(cur), market, math.I64(amount), !isYes, who)
+		MintAndVault(cross(cur), market, amount, !isYes, who)
 		return "MintAndVault"
 	case 1:
 		held := shares.BalanceOf(who, sideOf(market, isYes))
@@ -123,7 +123,7 @@ var randomStep = func(cur realm, market string, r *rng, actors []address) string
 			return "skip"
 		}
 		fundRouter(c)
-		Buy(cross(cur), market, isYes, math.I64(c), zero(), who)
+		Buy(cross(cur), market, isYes, c, 0, who)
 		return "Buy"
 	case 4:
 		// With no pool liquidity a sale merges against the opposite vault side,
@@ -146,7 +146,7 @@ var randomStep = func(cur realm, market string, r *rng, actors []address) string
 	case 6:
 		amount := 1 + r.next(50_000)
 		fundRouter(amount)
-		FundBudget(cross(cur), market, math.I64(amount))
+		FundBudget(cross(cur), market, amount)
 		return "FundBudget"
 	default:
 		ageDeposit(market, who)
@@ -249,7 +249,7 @@ var buyFromVault = func(cur realm, market string, isYes bool, q *uint256.Uint) i
 	pay := math.MulDivUp(q, math.I64(price), math.I64(math.BPS))
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(math.ToInt64(pay))
-	Buy(cross(cur), market, isYes, pay, zero(), alice())
+	Buy(cross(cur), market, isYes, math.ToInt64(pay), 0, alice())
 	testing.SetOriginSend(chain.NewCoins())
 	return math.ToInt64(collateralForShares(q, price))
 }
@@ -299,9 +299,9 @@ func TestEveryProviderExitsAfterResolution(cur realm, t *testing.T) {
 		depositSide(cur, dave(), market, false, 12_345)
 		testing.SetRealm(testing.NewUserRealm(erin()))
 		fundRouter(20_000)
-		Buy(cross(cur), market, true, math.I64(20_000), zero(), erin())
+		Buy(cross(cur), market, true, 20_000, 0, erin())
 		fundRouter(9_999)
-		Buy(cross(cur), market, false, math.I64(9_999), zero(), erin())
+		Buy(cross(cur), market, false, 9_999, 0, erin())
 		testing.SetOriginSend(chain.NewCoins())
 
 		testing.SetRealm(testing.NewUserRealm(alice()))
@@ -356,7 +356,7 @@ func TestRebalanceSplitsByTwapAndConservesValue(cur realm, t *testing.T) {
 	// Move the pool price towards YES before the vault holds anything.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(80_000)
-	if _, source := Buy(cross(cur), market, true, math.I64(80_000), zero(), alice()); source != "amm" {
+	if _, source := Buy(cross(cur), market, true, 80_000, 0, alice()); source != "amm" {
 		t.Fatalf("source: %s", source)
 	}
 	testing.SetOriginSend(chain.NewCoins())
@@ -425,7 +425,7 @@ func TestVaultSideKeepsOneShareFromSale(cur realm, t *testing.T) {
 	eqUint(t, "NO for sale", v.no.forSale(), 0)
 
 	pay(cur, alice(), 50_000)
-	Buy(cross(cur), market, true, math.I64(50_000), zero(), alice())
+	Buy(cross(cur), market, true, 50_000, 0, alice())
 	testing.SetOriginSend(chain.NewCoins())
 	eqUint(t, "YES left in the vault", v.yes.total, 1)
 	eqUint(t, "YES for sale after the buy", v.yes.forSale(), 0)

@@ -83,7 +83,7 @@ var bootstrap = func(cur realm, t *testing.T, desc string, seed int64) string {
 	fundRouter(seed)
 	// A close a day out keeps the bootstrap mint window open, which the source
 	// router closes four hours before the close time.
-	marketId, _ := BootstrapMarket(cross(cur), desc, alice(), nowUnix()+86400, false, "30", math.I64(seed), alice())
+	marketId, _ := BootstrapMarket(cross(cur), desc, alice(), nowUnix()+86400, false, "30", seed, alice())
 	if !IsBootstrapped(marketId) {
 		t.Fatal("market not bootstrapped")
 	}
@@ -111,7 +111,7 @@ func TestBuyMintsWhenVaultAndPoolEmpty(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Mint fallback", 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	out, source := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	out, source := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	if out.String() != "100000" {
 		t.Fatalf("mint fallback output: %s", out.String())
 	}
@@ -136,7 +136,7 @@ func TestVaultDepositAndWithdraw(cur realm, t *testing.T) {
 	// Alice holds liquidity; buy a position with bob and deposit it.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(200_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(200_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 200_000, 0, bob())
 	if bought.IsZero() {
 		t.Fatal("no shares bought")
 	}
@@ -171,13 +171,13 @@ func TestBuyFillsFromVaultFirst(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Vault first", 2_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(200_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(200_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 200_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	DepositToVault(cross(cur), marketId, true, bought, bob())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
-	out, source := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), alice())
+	out, source := Buy(cross(cur), marketId, true, 100_000, 0, alice())
 	if source != "otc" && source != "mult" {
 		t.Fatalf("expected a vault fill, got %s", source)
 	}
@@ -202,7 +202,7 @@ func TestSellUsesAmmAndMerge(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Sell merge", 2_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(300_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(300_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 300_000, 0, bob())
 
 	before := shares.BalanceOf(bob(), marketId)
 	out, source := Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
@@ -226,7 +226,7 @@ func TestQuoteSellMatchesExecutionInterval(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Quote sell", 2_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(200_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(200_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 200_000, 0, bob())
 	quote := QuoteSell(marketId, true, bought)
 	if quote.IsZero() {
 		t.Fatal("quote is zero")
@@ -280,7 +280,7 @@ func TestBudgetRequiredForScarceSideMerge(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Budget abort market", 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	// With no pool the sell path needs the rebalance budget.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "sell without budget", func() {
@@ -293,11 +293,11 @@ func TestMergeByMintWithBudget(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Budget merge market", 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
-	FundBudget(cross(cur), marketId, math.I64(100_000))
+	FundBudget(cross(cur), marketId, 100_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	// The NO side keeps its last share, so the merge can take all but one.
 	out, source := Sell(cross(cur), marketId, true, math.Sub(bought, uint256.One()), uint256.Zero(), bob())
@@ -387,7 +387,7 @@ func TestBuyRespectsPriceImpactLimit(cur realm, t *testing.T) {
 	if impact <= limit {
 		t.Fatalf("test needs an oversized order: impact %d limit %d", impact, limit)
 	}
-	out, source := Buy(cross(cur), marketId, true, math.I64(400_000), uint256.Zero(), bob())
+	out, source := Buy(cross(cur), marketId, true, 400_000, 0, bob())
 	if out.IsZero() {
 		t.Fatal("no shares delivered")
 	}

@@ -17,12 +17,12 @@ func TestVaultDepositAfterPartialSale(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	// Choose a supply that does not divide the scaled sale proceeds.
 	fundRouter(100_001)
-	_, first := MintAndVault(cross(cur), market, math.I64(100_001), true, bob())
+	_, first := MintAndVault(cross(cur), market, 100_001, true, bob())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(25_250)
 	quote, _ := QuoteBuy(market, false, math.I64(25_250))
 	full := QuoteBootstrapBuy(market, false, math.I64(25_250))
-	bought, _ := Buy(cross(cur), market, false, math.I64(25_250), zero(), alice())
+	bought, _ := Buy(cross(cur), market, false, 25_250, 0, alice())
 	eqUint(t, "NO bought", bought, 50_000)
 	if !quote.Eq(bought) || !full.VaultShares.Eq(bought) {
 		t.Fatal("NO vault quotes disagreed with the fill")
@@ -32,7 +32,7 @@ func TestVaultDepositAfterPartialSale(cur realm, t *testing.T) {
 	// lose at most one unit each to the floor.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundRouter(50_001)
-	_, second := MintAndVault(cross(cur), market, math.I64(50_001), true, carol())
+	_, second := MintAndVault(cross(cur), market, 50_001, true, carol())
 	eqUint(t, "new units", second, 50_001)
 	eqUint(t, "first provider units", GetUserFullPosition(market, bob()).NoVaultUnits, 50_000)
 	eqUint(t, "first provider proceeds", GetUserFullPosition(market, bob()).Claimable, 25_249)
@@ -60,15 +60,15 @@ func TestDepletedVaultReopensBeforeOldHolderExits(cur realm, t *testing.T) {
 	noId := pamm.GetMarket(market).NoId
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	_, old := MintAndVault(cross(cur), market, math.I64(100_000), true, bob())
+	_, old := MintAndVault(cross(cur), market, 100_000, true, bob())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(50_500)
-	Buy(cross(cur), market, false, math.I64(50_500), zero(), alice())
+	Buy(cross(cur), market, false, 50_500, 0, alice())
 	eqUint(t, "sold inventory", shares.BalanceOf(alice(), noId), 100_000)
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundRouter(40_000)
-	_, fresh := MintAndVault(cross(cur), market, math.I64(40_000), true, carol())
+	_, fresh := MintAndVault(cross(cur), market, 40_000, true, carol())
 	eqUint(t, "fresh units", fresh, 40_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
@@ -89,14 +89,14 @@ func TestMintFallbackRetainsSaleProceeds(cur realm, t *testing.T) {
 	market := bootstrap(cur, t, "Returning mint buyer", 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	Buy(cross(cur), market, true, math.I64(100_000), zero(), bob())
+	Buy(cross(cur), market, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(50_500)
-	Buy(cross(cur), market, false, math.I64(50_500), zero(), alice())
+	Buy(cross(cur), market, false, 50_500, 0, alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
 	fundRouter(20_000)
-	_, source := Buy(cross(cur), market, true, math.I64(20_000), zero(), bob())
+	_, source := Buy(cross(cur), market, true, 20_000, 0, bob())
 	if source != "mint" || WithdrawCooldownRemaining(market, bob()) <= 0 {
 		t.Fatal("expected a fresh mint deposit with the normal cooldown")
 	}
@@ -129,14 +129,14 @@ var buyNoLeaving = func(cur realm, market string, dust int64) {
 	c := collateralForShares(want, buyPrice(midPrice(market, false)))
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(math.ToInt64(c))
-	Buy(cross(cur), market, false, c, zero(), alice())
+	Buy(cross(cur), market, false, math.ToInt64(c), 0, alice())
 	testing.SetOriginSend(chain.NewCoins())
 }
 
 var vaultIn = func(cur realm, who address, market string, amount int64) *uint256.Uint {
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundRouter(amount)
-	_, units := MintAndVault(cross(cur), market, math.I64(amount), true, who)
+	_, units := MintAndVault(cross(cur), market, amount, true, who)
 	testing.SetOriginSend(chain.NewCoins())
 	return units
 }

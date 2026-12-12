@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 )
 
 // TestMintClosedNearTheCloseTime covers BOOTSTRAP_WINDOW: inside the last four
@@ -16,12 +15,12 @@ func TestMintClosedNearTheCloseTime(cur realm, t *testing.T) {
 	// A market that closes in two hours, which is inside the window, and a pool
 	// without liquidity, so the mint is the only venue.
 	marketId, _ := BootstrapMarket(cross(cur), "Mint window market", alice(), nowUnix()+7200,
-		false, "30", uint256.Zero(), alice())
+		false, "30", 0, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
 	before := coinBalanceOf(bob())
-	out, source := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	out, source := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	if !out.IsZero() {
 		t.Fatalf("a mint served the order inside the window: %s", out.String())
 	}
@@ -46,7 +45,7 @@ func TestMintOpenOutsideTheWindow(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	out, source := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	out, source := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	if out.IsZero() || source != "mint" {
 		t.Fatalf("source %s output %s", source, out.String())
 	}
@@ -61,7 +60,7 @@ func TestMintBlockedByVaultImbalance(cur realm, t *testing.T) {
 	// The first buy mints and leaves the NO side in the vault.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	if _, source := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob()); source != "mint" {
+	if _, source := Buy(cross(cur), marketId, true, 100_000, 0, bob()); source != "mint" {
 		t.Fatalf("first buy source: %s", source)
 	}
 	_, no, _ := VaultState(marketId)
@@ -73,7 +72,7 @@ func TestMintBlockedByVaultImbalance(cur realm, t *testing.T) {
 	// mint is refused and the collateral returns.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(300_000)
-	out, source := Buy(cross(cur), marketId, true, math.I64(300_000), uint256.Zero(), bob())
+	out, source := Buy(cross(cur), marketId, true, 300_000, 0, bob())
 	if !out.IsZero() {
 		t.Fatalf("a mint deepened the imbalance: %s", out.String())
 	}
@@ -95,7 +94,7 @@ func TestMintReplenishesTheScarceSide(cur realm, t *testing.T) {
 	// The first buy mints YES and leaves NO in the vault, so YES is scarce.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	yes, no, _ := VaultState(marketId)
 	if !yes.IsZero() || no.IsZero() {
 		t.Fatalf("vault: %s %s", yes.String(), no.String())
@@ -105,7 +104,7 @@ func TestMintReplenishesTheScarceSide(cur realm, t *testing.T) {
 	// rule refuses once the ratio passes two to one.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(300_000)
-	if out, _ := Buy(cross(cur), marketId, true, math.I64(300_000), uint256.Zero(), bob()); !out.IsZero() {
+	if out, _ := Buy(cross(cur), marketId, true, 300_000, 0, bob()); !out.IsZero() {
 		t.Fatalf("a mint deepened the empty side: %s", out.String())
 	}
 
@@ -113,7 +112,7 @@ func TestMintReplenishesTheScarceSide(cur realm, t *testing.T) {
 	// intended way to serve that side.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundRouter(100_000)
-	out, source := Buy(cross(cur), marketId, false, math.I64(100_000), uint256.Zero(), carol())
+	out, source := Buy(cross(cur), marketId, false, 100_000, 0, carol())
 	if out.IsZero() {
 		t.Fatal("the vault could not serve the scarce side")
 	}
