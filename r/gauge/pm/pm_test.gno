@@ -54,10 +54,10 @@ func TestParimutuelSplitPot(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 3600
 	marketId, noId := CreateMarket(cross(cur), "Split pot market", alice(), closeAt, true)
 
-	fund(300_000)
+	fund(200_000)
 	BuyYes(cross(cur), marketId, math.I64(200_000), alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fund(200_000)
+	fund(100_000)
 	BuyNo(cross(cur), marketId, math.I64(100_000), bob())
 
 	if GetMarket(marketId).Pot.String() != "300000" {
@@ -98,7 +98,7 @@ func TestResolverFeeTakenFromPot(cur realm, t *testing.T) {
 	marketId, _ := CreateMarket(cross(cur), "Fee market", alice(), closeAt, false)
 	SetResolverFeeBps(cross(cur), 300)
 
-	fund(400_000)
+	fund(300_000)
 	BuyYes(cross(cur), marketId, math.I64(300_000), bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fund(100_000)
@@ -232,10 +232,10 @@ func TestLosingSideCannotClaim(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 3600
 	marketId, _ := CreateMarket(cross(cur), "Loser claim market", alice(), closeAt, false)
-	fund(100_000)
+	fund(50_000)
 	BuyYes(cross(cur), marketId, math.I64(50_000), alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fund(100_000)
+	fund(50_000)
 	BuyNo(cross(cur), marketId, math.I64(50_000), bob())
 
 	testing.SkipHeights(800)
@@ -254,9 +254,9 @@ func TestImpliedOdds(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 3600
 	marketId, _ := CreateMarket(cross(cur), "Odds market", alice(), closeAt, false)
-	fund(300_000)
+	fund(100_000)
 	BuyYes(cross(cur), marketId, math.I64(100_000), alice())
-	fund(300_000)
+	fund(200_000)
 	BuyNo(cross(cur), marketId, math.I64(200_000), alice())
 	// YES probability is the NO share of supply: 200000 / 300000.
 	if ImpliedYesOdds(marketId) != 6666 {
