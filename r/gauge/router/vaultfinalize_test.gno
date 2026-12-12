@@ -1,0 +1,92 @@
+package router
+
+import (
+	"testing"
+
+	"gno.land/p/gauge/math"
+	"gno.land/r/gauge/pamm"
+)
+
+func treasuryAddr() address {
+	return address("g1treasury000000000000000000000000000000")
+}
+
+// exitSide withdraws a provider's whole deposit on one side without claiming.
+func exitSide(cur realm, market string, who address, isYes bool) {
+	testing.SetRealm(testing.NewUserRealm(who))
+	ageDeposit(market, who)
+	WithdrawFromVault(cross(cur), market, isYes, math.I64(1<<62), who)
+}
+
+func TestFinalizeSendsCollateralDustAndKeepsPendingClaimable(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Finalize collateral dust", 0)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	InitTreasury(cross(cur), treasuryAddr())
+
+	// Three providers with sizes that do not divide the sale proceeds.
+	depositSide(cur, bob(), market, false, 100_001)
+	depositSide(cur, carol(), market, false, 33_333)
+	depositSide(cur, dave(), market, true, 77_777)
+	depositSide(cur, bob(), market, true, 1_234)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(25_253)
+	Buy(cross(cur), market, false, math.I64(25_253), zero(), alice())
+	fundRouter(13_331)
+	Buy(cross(cur), market, true, math.I64(13_331), zero(), alice())
+
+	// The buyer may have minted the remainder, which makes it a provider too.
+	providers := []address{alice(), bob(), carol(), dave()}
+	for _, who := range providers {
+		for _, isYes := range []bool{true, false} {
+			if p := getPositionIfAny(market, who); p != nil && !p.stake(isYes).amount.IsZero() {
+				exitSide(cur, market, who, isYes)
+			}
+		}
+	}
+	pending := []int64{}
+	owed := int64(0)
+	for _, who := range providers {
+		_, _, p := PositionOf(market, who)
+		pending = append(pending, math.ToInt64(p))
+		owed += math.ToInt64(p)
+	}
+	v := getVault(market)
+	dust := math.ToInt64(math.Add(v.yes.collateral, v.no.collateral))
+	if dust == 0 {
+		t.Fatal("the sequence left no collateral dust to sweep")
+	}
+	if routerBalance() != owed+dust {
+		t.Fatalf("router holds %d, owes %d plus %d dust", routerBalance(), owed, dust)
+	}
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	pamm.CloseMarket(cross(cur), market)
+	pamm.Resolve(cross(cur), market, true)
+	before := coinBalanceOf(treasuryAddr())
+	total := FinalizeMarket(cross(cur), market)
+	got := coinBalanceOf(treasuryAddr()) - before
+	if got != math.ToInt64(total) || got < dust {
+		t.Fatalf("treasury received %d of finalized %s, dust %d", got, total.String(), dust)
+	}
+	if routerBalance() != owed {
+		t.Fatalf("router holds %d after finalize, owes %d", routerBalance(), owed)
+	}
+
+	// Pending collateral is never swept: every provider claims all of it.
+	for i, who := range providers {
+		if pending[i] == 0 {
+			continue
+		}
+		testing.SetRealm(testing.NewUserRealm(who))
+		if claimed := ClaimProceeds(cross(cur), market, who); math.ToInt64(claimed) != pending[i] {
+			t.Fatalf("provider %d claimed %s of %d", i, claimed.String(), pending[i])
+		}
+	}
+	if routerBalance() != 0 {
+		t.Fatalf("router kept %d", routerBalance())
+	}
+	if !FinalizeMarket(cross(cur), market).IsZero() {
+		t.Fatal("a second finalize paid again")
+	}
+}

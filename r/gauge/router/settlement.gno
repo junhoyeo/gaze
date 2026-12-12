@@ -163,9 +163,12 @@ func RedeemVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 }
 
 // FinalizeMarket extracts every remaining unit of value of a resolved market to
-// the treasury: the winning shares of the vault and the rebalance budget. A
-// market with a deposit on either vault side returns zero instead of aborting,
-// so a batch of markets can be finalized in one pass.
+// the treasury: the winning shares of the vault, the rebalance budget, and the
+// collateral each vault side received but never moved to a depositor's
+// pending collateral. With no deposits left that collateral is rounding dust
+// that nobody owns. Pending collateral stays claimable. A market with a deposit
+// on either vault side returns zero instead of aborting, so a batch of markets
+// can be finalized in one pass.
 func FinalizeMarket(cur realm, marketId string) *uint256.Uint {
 	requireBootstrapped(marketId)
 	resolved, _ := pamm.ResolvedOf(marketId)
@@ -178,11 +181,13 @@ func FinalizeMarket(cur realm, marketId string) *uint256.Uint {
 	}
 	to := requireTreasury()
 	total := clearVaultWinningShares(cur, marketId)
-	budget := v.Budget.Clone()
-	if !budget.IsZero() {
+	unowned := math.Add(v.Budget, math.Add(v.yes.collateral, v.no.collateral))
+	if !unowned.IsZero() {
 		v.Budget = zero()
-		sendCoins(cur, to, budget)
-		total = math.Add(total, budget)
+		v.yes.collateral = zero()
+		v.no.collateral = zero()
+		sendCoins(cur, to, unowned)
+		total = math.Add(total, unowned)
 	}
 	v.LastActivity = nowUnix()
 	chain.Emit("MarketFinalized", "marketId", marketId, "toDAO", total.String())
