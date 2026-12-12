@@ -172,3 +172,24 @@ func TestMulticallPaysTheBookAsADeploymentRealm(cur realm, t *testing.T) {
 		t.Fatalf("router retained %d", got)
 	}
 }
+
+// Multicall refuses a coin other than the collateral, as the single calls do,
+// so that coin is not stranded in the router, with or without collateral.
+func TestMulticallRefusesAnotherCoin(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "Multicall other coin", 1_000_000)
+	before := routerBalance()
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("uatom", 5)))
+	mustAbortWith(t, "Multicall with only another coin", "other than the collateral", func() {
+		Multicall(cross(cur), []Op{}, dave())
+	})
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 10_000), chain.NewCoin("uatom", 5)))
+	mustAbortWith(t, "Multicall with collateral and another coin", "other than the collateral", func() {
+		Multicall(cross(cur), []Op{{Kind: "split", MarketId: market, Amount: math.I64(10_000)}}, dave())
+	})
+	testing.SetOriginSend(chain.NewCoins())
+	if after := routerBalance(); after != before {
+		t.Fatalf("router balance moved from %d to %d", before, after)
+	}
+}

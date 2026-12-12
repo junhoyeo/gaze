@@ -1099,7 +1099,9 @@ func claimForCaller(cur realm, marketId string, to address) {
 //
 // Only a direct user call has an envelope: its coins reached this realm before
 // execution. For any other caller, such as a MsgRun script or a realm, the
-// envelope is zero, so collateral consuming operations fail.
+// envelope is zero, so collateral consuming operations fail. A user call that
+// sends a coin other than the collateral is refused, as for single calls, so
+// that coin is not stranded here.
 //
 // Every operation acts for the caller: shares come from the caller's balance
 // and withdrawals redeem the caller's vault position. A deposit credited to a
@@ -1115,6 +1117,11 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 	paid := cur.Previous().IsUserCall() && len(unsafe.OriginSend()) > 0
 	envelope := zero()
 	if paid {
+		for _, coin := range unsafe.OriginSend() {
+			if coin.Denom != Denom {
+				errors.Fail(errors.Transfer, "the call sent a coin other than the collateral")
+			}
+		}
 		envelope = originSendOf(Denom)
 	}
 	available := envelope.Clone()
