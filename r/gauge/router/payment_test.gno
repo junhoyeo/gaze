@@ -7,9 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"gno.land/p/gauge/math"
 	"gno.land/r/gauge/pamm"
-	"gno.land/r/gauge/shares"
 )
 
 // mustAbortWith checks that fn aborts with a message that contains want.
@@ -100,12 +98,6 @@ func TestPaymentRefusesAMsgRunScript(cur realm, t *testing.T) {
 	if after := routerBalance(); after != before {
 		t.Fatalf("router balance moved from %d to %d", before, after)
 	}
-	// A script's Multicall has no envelope.
-	runRealm(cur, dave())
-	mustAbortWith(t, "Multicall buy from a script", "exceeds the collateral envelope", func() {
-		Multicall(cross(cur), []Op{{Kind: "buy", MarketId: market, BuyYes: true,
-			Amount: math.I64(10_000), MinOut: zero()}}, dave())
-	})
 	testing.SetOriginSend(chain.NewCoins())
 }
 
@@ -146,51 +138,6 @@ func TestUnpaidBudgetCannotTakeAnotherMarketsBudget(cur realm, t *testing.T) {
 	eqUint(t, "Bob's collateral from B", pending, 0)
 	if got := routerBalance(); got != 500_000 {
 		t.Fatalf("router balance after B settled: %d", got)
-	}
-}
-
-// The router pays the book as a deployment realm: it moves the user's coins in
-// before each call, and the book accepts them without an origin check. The
-// BuyWithSweep tests in sweep_test.gno cover the sweep path.
-func TestMulticallPaysTheBookAsADeploymentRealm(cur realm, t *testing.T) {
-	resetRealm()
-	market := bootstrap(cur, t, "Multicall book payment", 1_000_000)
-	placeAsk(cur, t, market, alice(), 10, 4000)
-	testing.SetOriginSend(chain.NewCoins())
-	book := bookBalance()
-	pay(cur, bob(), 1_004)
-	Multicall(cross(cur), []Op{
-		{Kind: "bid", MarketId: market, BuyYes: true, Amount: math.I64(1_000), PriceBps: 3000},
-		{Kind: "fillAsk", MarketId: market, BuyYes: true, Amount: math.I64(10), PriceBps: 4000},
-	}, bob())
-	testing.SetOriginSend(chain.NewCoins())
-	if got := bookBalance() - book; got != 1_004 {
-		t.Fatalf("the book received %d", got)
-	}
-	eqUint(t, "Bob's YES shares", shares.BalanceOf(bob(), market), 10)
-	if got := routerBalance(); got != 0 {
-		t.Fatalf("router retained %d", got)
-	}
-}
-
-// Multicall refuses a coin other than the collateral, as the single calls do,
-// so that coin is not stranded in the router, with or without collateral.
-func TestMulticallRefusesAnotherCoin(cur realm, t *testing.T) {
-	resetRealm()
-	market := bootstrap(cur, t, "Multicall other coin", 1_000_000)
-	before := routerBalance()
-	testing.SetRealm(testing.NewUserRealm(dave()))
-	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("uatom", 5)))
-	mustAbortWith(t, "Multicall with only another coin", "other than the collateral", func() {
-		Multicall(cross(cur), []Op{}, dave())
-	})
-	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 10_000), chain.NewCoin("uatom", 5)))
-	mustAbortWith(t, "Multicall with collateral and another coin", "other than the collateral", func() {
-		Multicall(cross(cur), []Op{{Kind: "split", MarketId: market, Amount: math.I64(10_000)}}, dave())
-	})
-	testing.SetOriginSend(chain.NewCoins())
-	if after := routerBalance(); after != before {
-		t.Fatalf("router balance moved from %d to %d", before, after)
 	}
 }
 

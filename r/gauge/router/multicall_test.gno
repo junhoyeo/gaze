@@ -26,12 +26,16 @@ var depositSide = func(cur realm, who address, market string, isYes bool, amount
 	testing.SetOriginSend(chain.NewCoins())
 }
 
-// splitFor gives a user a pair of shares through a Multicall split.
+// splitFor gives a user a pair of shares as two MsgCalls would: a paid deposit
+// into the market realm, then the split.
 var splitFor = func(cur realm, who address, market string, amount int64) {
 	testing.SetRealm(testing.NewUserRealm(who))
-	fundRouter(amount)
-	Multicall(cross(cur), []Op{{Kind: "split", MarketId: market, Amount: math.I64(amount)}}, who)
+	coins := chain.NewCoins(chain.NewCoin(Denom, amount))
+	testing.IssueCoins(pammAddr(), coins)
+	testing.SetOriginSend(coins)
+	pamm.Deposit(cross(cur), amount)
 	testing.SetOriginSend(chain.NewCoins())
+	pamm.Split(cross(cur), market, math.I64(amount), who)
 }
 
 // checkProvider verifies Bob's units on one side and the vault inventory and
@@ -195,25 +199,23 @@ func TestMulticallSellBidTakesTheCallersShares(cur realm, t *testing.T) {
 	providerExits(cur, t, market, true, 100_000)
 }
 
-// TestMulticallBuyRefundsTheCaller covers a buy that no venue fills: inside the
-// mint window with an empty pool, the collateral returns to the caller.
-func TestMulticallBuyRefundsTheCaller(cur realm, t *testing.T) {
+// TestMulticallRefusesPaidOperations checks that Multicall takes no payment:
+// the buy, split, bid, and fillAsk operations abort as unknown operations, even
+// when the message reports coins, and the router keeps its balance.
+func TestMulticallRefusesPaidOperations(cur realm, t *testing.T) {
 	resetRealm()
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	market, _ := BootstrapMarket(cross(cur), "Multicall refund", alice(), nowUnix()+7200,
-		false, "30", 0, alice())
-
+	market := bootstrap(cur, t, "Multicall paid kinds", 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	sharesOut, _ := Multicall(cross(cur), []Op{
-		{Kind: "buy", MarketId: market, BuyYes: true, Amount: math.I64(100_000), MinOut: zero()},
-	}, bob())
-	testing.SetOriginSend(chain.NewCoins())
-	eqUint(t, "shares bought", sharesOut, 0)
-	if coinBalanceOf(bob()) != 100_000 {
-		t.Fatalf("refund: %d", coinBalanceOf(bob()))
+	before := routerBalance()
+	for _, kind := range []string{"buy", "split", "bid", "fillAsk"} {
+		mustAbortWith(t, "Multicall "+kind, "NOT_FOUND unknown multicast operation", func() {
+			Multicall(cross(cur), []Op{{Kind: kind, MarketId: market, BuyYes: true,
+				Amount: math.I64(10_000), MinOut: zero(), PriceBps: 4000}}, bob())
+		})
 	}
-	if routerBalance() != 0 {
-		t.Fatalf("router retained %d", routerBalance())
+	testing.SetOriginSend(chain.NewCoins())
+	if after := routerBalance(); after != before {
+		t.Fatalf("router balance moved from %d to %d", before, after)
 	}
 }

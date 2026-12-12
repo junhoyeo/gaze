@@ -320,48 +320,6 @@ func TestPammViewOfRouterMarket(cur realm, t *testing.T) {
 	}
 }
 
-func TestMulticallBatchesAndRefunds(cur realm, t *testing.T) {
-	resetRealm()
-	marketId := bootstrap(cur, t, "Multicall market", 1_000_000)
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundRouter(400_000)
-	before := routerBalance()
-	ops := []Op{
-		{Kind: "buy", MarketId: marketId, BuyYes: true, Amount: math.I64(100_000), MinOut: uint256.Zero()},
-		{Kind: "buy", MarketId: marketId, BuyYes: true, Amount: math.I64(100_000), MinOut: uint256.Zero()},
-		{Kind: "buy", MarketId: marketId, BuyYes: false, Amount: math.I64(100_000), MinOut: uint256.Zero()},
-	}
-	sharesOut, _ := Multicall(cross(cur), ops, bob())
-	if sharesOut.IsZero() {
-		t.Fatal("no shares from the batch")
-	}
-	// 300k of the 400k envelope was used and 100k was refunded to the caller, so
-	// the router must hold nothing beyond the envelope it started with.
-	after := routerBalance()
-	if before-after != 400_000 {
-		t.Fatalf("router outflow %d", before-after)
-	}
-	if after != 0 {
-		t.Fatalf("router retained %d", after)
-	}
-	refunded := banker.NewReadonlyBanker().GetCoin(bob(), "ugnot")
-	if refunded != 100_000 {
-		t.Fatalf("refund: %d", refunded)
-	}
-}
-
-func TestMulticallRejectsOversizedEnvelope(cur realm, t *testing.T) {
-	resetRealm()
-	marketId := bootstrap(cur, t, "Multicall guard market", 1_000_000)
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundRouter(50_000)
-	mustAbort(t, "envelope exceeded", func() {
-		Multicall(cross(cur), []Op{
-			{Kind: "buy", MarketId: marketId, BuyYes: true, Amount: math.I64(100_000), MinOut: uint256.Zero()},
-		}, bob())
-	})
-}
-
 func TestMulticallUnknownOp(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(bob()))
