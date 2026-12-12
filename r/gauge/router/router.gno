@@ -824,9 +824,12 @@ func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint,
 }
 
 // FundBudget posts collateral that lets the router buy back the scarce side.
+// It is allowed only while the market trades, so settlement distributes the
+// budget once.
 func FundBudget(cur realm, marketId string, amount *uint256.Uint) {
 	requirePayment(cur, amount)
 	requireBootstrapped(marketId)
+	requireOpen(marketId)
 	v := getVault(marketId)
 	v.Budget = math.Add(v.Budget, amount)
 	v.LastActivity = nowUnix()

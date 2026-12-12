@@ -199,3 +199,33 @@ func TestBudgetSkipsASideBelowTheParticipationFloor(cur realm, t *testing.T) {
 	}
 	eqUint(t, "budget left for the treasury", v.Budget, 100_000)
 }
+
+
+// The budget cannot grow after trading stops, so settlement distributes it
+// once: a second settlement distributes nothing (VAULT-SPEC 6.3, section 7
+// item 19).
+func TestBudgetIsFundedOnlyWhileTheMarketTrades(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Budget after trading", 0)
+	depositSide(cur, bob(), market, true, 10_000)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(50_000)
+	FundBudget(cross(cur), market, math.I64(50_000))
+	testing.SetOriginSend(chain.NewCoins())
+	pamm.CloseMarket(cross(cur), market)
+	fundRouter(70_000)
+	mustAbortWith(t, "budget after trading stops", "market closed", func() {
+		FundBudget(cross(cur), market, math.I64(70_000))
+	})
+	testing.SetOriginSend(chain.NewCoins())
+
+	distributed, _ := SettleRebalanceBudget(cross(cur), market)
+	eqUint(t, "first settlement", distributed, 50_000)
+	collateral := getVault(market).yes.collateral.Clone()
+	distributed, merged := SettleRebalanceBudget(cross(cur), market)
+	eqUint(t, "second settlement", distributed, 0)
+	eqUint(t, "second merge", merged, 0)
+	if !getVault(market).yes.collateral.Eq(collateral) {
+		t.Fatal("the second settlement changed the side's collateral")
+	}
+}
