@@ -514,7 +514,10 @@ func moveOut(cur realm, marketId string, to address, yesOut, noOut *uint256.Uint
 }
 
 // ClaimProceeds pays the collateral a position earned from vault sales and
-// budget distributions on both sides.
+// budget distributions on both sides. It settles both deposits and leaves them
+// as they are: a deposit that holds a fraction of a share keeps earning, so the
+// time of a claim does not change what a provider earns later. Only a deposit
+// that settles to zero is removed.
 func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	requireBootstrapped(marketId)
 	caller := callerAddr()

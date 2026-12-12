@@ -213,7 +213,8 @@ func (v *vaultSide) reset() {
 	v.sums = []*uint256.Uint{zero()}
 }
 
-// settle touches the stake without changing its deposit, as a claim does.
+// settle touches the stake without changing its deposit, as a claim does. It
+// removes the stake only when its deposit settles to zero.
 func (v *vaultSide) settle(st *sideStake) {
 	wasActive := !st.amount.IsZero()
 	v.touch(st)
