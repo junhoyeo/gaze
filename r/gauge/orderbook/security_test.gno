@@ -23,7 +23,7 @@ func TestDeadlineEnforced(cur realm, t *testing.T) {
 
 	expired := nowUnix() - 1
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundBook(5)
+	fundBook(1)
 	mustAbort(t, "expired ask fill", func() {
 		FillAsk(cross(cur), marketId, false, 5000, math.I64(2), uint256.Zero(), bob(), expired)
 	})
@@ -47,7 +47,7 @@ func TestDeadlineEnforced(cur realm, t *testing.T) {
 
 	// A zero deadline means no deadline, and a future one is accepted.
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundBook(5)
+	fundBook(1)
 	FillAsk(cross(cur), marketId, false, 5000, math.I64(2), uint256.Zero(), bob(), nowUnix()+60)
 	checkInvariants(t, marketId)
 }
@@ -298,11 +298,12 @@ func TestInterleavedBookKeepsInvariants(cur realm, t *testing.T) {
 
 	// A buyer fills both ask levels.
 	testing.SetRealm(testing.NewUserRealm(dave()))
-	fundBook(33)
+	fundBook(24)
 	_, paid := FillAsk(cross(cur), marketId, false, 4000, math.I64(60), uint256.Zero(), dave(), 0)
 	eqUint(t, "collateral at 4000", paid, 24)
 	checkInvariants(t, marketId)
 
+	fundBook(9)
 	_, paid = FillAsk(cross(cur), marketId, false, 4500, math.I64(20), uint256.Zero(), dave(), 0)
 	eqUint(t, "collateral at 4500", paid, 9)
 	checkInvariants(t, marketId)

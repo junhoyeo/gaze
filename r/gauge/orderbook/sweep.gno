@@ -11,8 +11,10 @@ import (
 )
 
 // SweepAsks fills a buy order by walking the ask levels from the cheapest price
-// upward, up to the price ceiling of the caller. The caller sends the collateral
-// before the call; whatever the levels do not consume is returned to refundTo.
+// upward, up to the price ceiling of the caller. collateralIn is the spending
+// ceiling: a user sends exactly that amount with the call, and a deployment
+// realm transfers it in first. Whatever the levels do not consume is returned
+// to refundTo, which defaults to the caller.
 //
 // It returns the shares bought, the collateral spent, and the number of levels
 // that were touched, which is the pool part of buyWithSweep in the source
