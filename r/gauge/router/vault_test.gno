@@ -219,3 +219,31 @@ func TestDustRefillsDoNotOverflowTheVault(cur realm, t *testing.T) {
 		t.Fatalf("router NO after every exit: %s", dust.String())
 	}
 }
+
+// A deposit can compound to zero shares, for example one share in a side that
+// sells all but a few. Its owner must still be able to remove it, or the side
+// keeps a deposit forever and the market can never be finalized.
+func TestWithdrawRemovesADepositThatCompoundedToZero(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "Zero compounded deposit", 0)
+	vaultIn(cur, bob(), market, 1)
+	vaultIn(cur, carol(), market, 1_000_000)
+	buyNoLeaving(cur, market, 3)
+	_, units, _ := PositionOf(market, bob())
+	eqUint(t, "Bob's compounded deposit", units, 0)
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(market, bob())
+	out, _ := WithdrawFromVault(cross(cur), market, false, math.I64(1), bob())
+	eqUint(t, "shares paid", out, 0)
+	if getVault(market).no.deposits != 1 || !invariantOk(market) {
+		t.Fatal("the zero deposit was not removed")
+	}
+	mustAbort(t, "withdraw with no deposit", func() {
+		WithdrawFromVault(cross(cur), market, false, math.I64(1), bob())
+	})
+	exitAll(cur, carol(), market)
+	if getVault(market).no.deposits != 0 {
+		t.Fatal("a NO deposit remains after every provider left")
+	}
+}

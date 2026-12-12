@@ -478,11 +478,13 @@ func withdrawFor(cur realm, marketId string, isYes bool, vaultShares *uint256.Ui
 	}
 	v := getVault(marketId)
 	st := p.stake(isYes)
-	before := st.pending.Clone()
-	out := v.side(isYes).withdraw(st, vaultShares)
-	if out.IsZero() {
+	if st.amount.IsZero() {
 		errors.Fail(errors.State, "no vault deposit on this side")
 	}
+	// A deposit that compounded to zero pays no shares, but the withdrawal still
+	// settles its collateral and removes it from the side.
+	before := st.pending.Clone()
+	out := v.side(isYes).withdraw(st, vaultShares)
 	earned := math.Sub(st.pending, before)
 	v.LastActivity = nowUnix()
 	if isYes {
