@@ -11,6 +11,12 @@ func treasuryAddr() address {
 	return address("g1treasury000000000000000000000000000000")
 }
 
+// useTestTreasury points the treasury at treasuryAddr. Realm storage outlives
+// a test function, so an earlier test may already have configured it.
+func useTestTreasury() {
+	treasury = treasuryAddr()
+}
+
 // exitSide withdraws a provider's whole deposit on one side without claiming.
 func exitSide(cur realm, market string, who address, isYes bool) {
 	testing.SetRealm(testing.NewUserRealm(who))
@@ -21,8 +27,7 @@ func exitSide(cur realm, market string, who address, isYes bool) {
 func TestFinalizeSendsCollateralDustAndKeepsPendingClaimable(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrapClosable(cur, t, "Finalize collateral dust", 0)
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitTreasury(cross(cur), treasuryAddr())
+	useTestTreasury()
 
 	// Three providers with sizes that do not divide the sale proceeds.
 	depositSide(cur, bob(), market, false, 100_001)
