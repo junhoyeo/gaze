@@ -157,12 +157,13 @@ verifier that returns a plausible value has not been tested.
 
 ## Node rollback check
 
-The paid router entry points (`Buy`, `MintAndVault`, `FundBudget` and the rest)
-run their effects first and call `runtime.AssertOriginCall` at the end of their
-body. They rely on the chain to revert the whole message, including its coins,
-when the call aborts. Unit tests cannot show this, because `revive` keeps the
-effects of the aborted call. `tools/node_rollback_check.sh` checks it on a real
-node:
+Every paid entry point takes only MsgCall arguments, so a user pays with one
+MsgCall that sends exactly the amount. The paid router entry points (`Buy`,
+`MintAndVault`, `FundBudget` and the rest) run their effects first and call
+`runtime.AssertOriginCall` at the end of their body. They rely on the chain to
+revert the whole message, including its coins, when the call aborts. Unit tests
+cannot show this, because `revive` keeps the effects of the aborted call.
+`tools/node_rollback_check.sh` checks it on a real node:
 
 ```
 export GNOROOT=/path/to/gnolang/gno
@@ -174,30 +175,37 @@ recovers the gnodev deployer key into a temporary key home and sends real
 transactions on chain id `dev`. Failing transactions skip simulation, so they are
 included in a block and pay the flat fee of 1000000ugnot. After each failure the
 script compares the router's ugnot balance, the caller's balance less the fee, and
-the router's `Render` through `vm/qeval`. It exits non-zero on any mismatch.
+the router's `Render`, which shows both vault sides, through `vm/qeval`. After
+each paid call it compares the balance of the realm that holds the coins and the
+position the call creates. The caller's balance after a successful call is checked
+against the send plus the flat fee plus the storage fee the transaction reports.
+It exits non-zero on any mismatch.
 
 What one run proves:
 
-1. A MsgCall that sends 250000ugnot to the router and then aborts leaves no coins
+1. A MsgCall of `router.BootstrapMarket` with `-send 1000000ugnot` and the same
+   seed as its argument bootstraps a market, and the market realm receives the
+   seed.
+2. A MsgCall that sends 250000ugnot to the router and then aborts leaves no coins
    in the router. The chain credits the send before execution and reverts it with
    the message.
-2. A MsgRun script that bootstraps a market, sends 250000ugnot to the router and
+3. A MsgRun script that bootstraps a market, sends 250000ugnot to the router and
    then panics leaves the market count, the router balance and the caller balance
    unchanged.
-3. A MsgRun script that calls `router.Buy` with `-send` is refused ("collateral can
+4. A MsgRun script that calls `router.Buy` with `-send` is refused ("collateral can
    only be paid by a direct user call"), and nothing changes.
-4. A successful bootstrap does change the market count, and a successful paid
-   MsgCall (`wugnot.Deposit`) moves exactly the send. These controls show that the
-   comparisons can detect a change.
-
-What it cannot prove yet: a paid router entry point cannot be called by MsgCall
-at all. Every one takes `*uint256.Uint` amounts, and the VM converts MsgCall
-arguments only into primitive types and byte slices or arrays, so the call fails
-before execution with "unexpected type in contract arg". A MsgRun script can build
-the amounts but cannot pay. So no one can pay the router on a real node, and the
-planned checks (a paid `Buy` that aborts on an unreachable `minSharesOut`, and its
-successful counterpart) cannot run until the entry points accept MsgCall
-arguments. Step 5 of the script records the failure.
+5. Two paid MsgCalls of `router.MintAndVault` add 100000 shares to each vault side.
+6. A paid MsgCall of `router.Buy` whose `minSharesOut` is one share more than the
+   buy delivers fails with "insufficient output". The router's balance, the
+   caller's balance apart from the fee, and the vault view are unchanged. A
+   simulation of the same call (`-simulate only`, not committed) gives the amount.
+7. The same Buy with `minSharesOut` equal to that amount succeeds and delivers
+   exactly it.
+8. One paid MsgCall per realm moves exactly its send: `orderbook.CreateBidPool`,
+   `pmrouter.MakeOrder`, `pamm.Deposit`, `pm.BuyYes`,
+   `resolver.CreateNumericMarketAndSeed` (threshold `"100"` as a decimal string)
+   and `gaspm.CreateMarketAndBuy`. The coins the resolver and gaspm constructors
+   receive reach the market realm, and neither keeps any.
 
 A passing run (gno a9d308e):
 
@@ -206,41 +214,75 @@ A passing run (gno a9d308e):
    router address: g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53
    caller address: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
 
-== 1. setup: bootstrap a market through MsgRun
-   bootstrap: included at height 3, succeeded
+== 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot
+   seeded bootstrap: included at height 3, succeeded
    market: 4dac1f4d636310e65e04ef4032c7ca11974bd7aeef0ea88ac8cf33dbef54b675
    bootstrapped markets: 1 (expected 1) ok
+   pamm ugnot: 1000000 (expected 1000000) ok
+   caller ugnot: 9999871328000 (expected 9999871328000) ok
 
 == 2. MsgCall that sends 250000ugnot to the router and aborts
    UpdateTwap on an unknown market: included at height 5, failed with "market is not bootstrapped"
    aborted MsgCall: router ugnot: 0 (expected 0) ok
-   aborted MsgCall: caller ugnot: 9999843001600 (expected 9999843001600) ok
+   aborted MsgCall: caller ugnot: 9999870328000 (expected 9999870328000) ok
    aborted MsgCall: router Render unchanged ok
 
 == 3. MsgRun that bootstraps a market, pays the router and panics
    bootstrap then panic: included at height 7, failed with "abort after the effects"
    panicking MsgRun: router ugnot: 0 (expected 0) ok
-   panicking MsgRun: caller ugnot: 9999842001600 (expected 9999842001600) ok
+   panicking MsgRun: caller ugnot: 9999869328000 (expected 9999869328000) ok
    panicking MsgRun: router Render unchanged ok
 
 == 4. MsgRun script that pays router.Buy with -send 250000ugnot
    script payer: included at height 9, failed with "collateral can only be paid by a direct user call"
    script payer: router ugnot: 0 (expected 0) ok
-   script payer: caller ugnot: 9999841001600 (expected 9999841001600) ok
+   script payer: caller ugnot: 9999868328000 (expected 9999868328000) ok
    script payer: router Render unchanged ok
 
-== 5. MsgCall of router.Buy with -send 250000ugnot
-   paid Buy: included at height 11, failed with "unexpected type in contract arg"
-   paid Buy: router ugnot: 0 (expected 0) ok
-   paid Buy: caller ugnot: 9999840001600 (expected 9999840001600) ok
-   paid Buy: router Render unchanged ok
-   no paid router entry point can take a MsgCall payment on this node, so the
-   paid Buy with an unreachable minSharesOut and its positive control cannot run
+== 5. MsgCalls of router.MintAndVault that deposit 100000 shares on each vault side
+   MintAndVault keeping YES: included at height 11, succeeded
+   MintAndVault keeping NO: included at height 13, succeeded
+   vault yes: 100000 (expected 100000) ok
+   vault no: 100000 (expected 100000) ok
+   pamm ugnot: 1200000 (expected 1200000) ok
 
-== 6. positive control: MsgCall that pays wugnot.Deposit with 250000ugnot
-   wugnot Deposit: included at height 13, succeeded
-   wugnot ugnot: 250000 (expected 250000) ok
-   caller ugnot: 9999838647300 (expected 9999838647300) ok
+== 6. paid MsgCall of router.Buy with 250000ugnot and an unreachable minSharesOut
+   simulated Buy: included at height 0, succeeded
+   the Buy delivers 464778 YES shares
+   Buy with minSharesOut 464779: included at height 15, failed with "insufficient output"
+   unreachable Buy: router ugnot: 0 (expected 0) ok
+   unreachable Buy: caller ugnot: 9999862032100 (expected 9999862032100) ok
+   unreachable Buy: router Render unchanged ok
 
-PASS: every failed transaction left the router and the caller unchanged apart from the fee
+== 7. the same Buy with minSharesOut 464778
+   Buy with minSharesOut 464778: included at height 17, succeeded
+   Buy output: 464778 (expected 464778) ok
+   caller YES shares: 564778 (expected 564778) ok
+   caller ugnot: 9999860772500 (expected 9999860772500) ok
+
+== 8. one paid MsgCall per realm with the exact -send
+   orderbook.CreateBidPool: included at height 19, succeeded
+   orderbook ugnot: 50000 (expected 50000) ok
+   bid depth at 3000 bps: 50000 (expected 50000) ok
+   pmrouter.Register: included at height 21, succeeded
+   pmrouter.MakeOrder: included at height 23, succeeded
+   pmrouter ugnot: 40000 (expected 40000) ok
+   caller orders: 1 (expected 1) ok
+   pamm.Deposit: included at height 25, succeeded
+   pamm ugnot: 1469501 (expected 1469501) ok
+   pamm reserve: 1469501 (expected 1469501) ok
+   pm.CreateMarket: included at height 27, succeeded
+   pm.BuyYes: included at height 29, succeeded
+   pm ugnot: 30000 (expected 30000) ok
+   caller pm YES shares: 30000 (expected 30000) ok
+   resolver.CreateNumericMarketAndSeed: included at height 31, succeeded
+   pamm ugnot: 1529501 (expected 1529501) ok
+   resolver ugnot: 0 (expected 0) ok
+   resolver markets: 1 (expected 1) ok
+   gaspm.CreateMarketAndBuy: included at height 33, succeeded
+   pamm ugnot: 1629501 (expected 1629501) ok
+   gaspm ugnot: 0 (expected 0) ok
+   caller gaspm YES shares: 35903 (expected 35903) ok
+
+PASS: every paid MsgCall moved exactly its send, and every failed transaction left the router and the caller unchanged apart from the fee
 ```

@@ -1,34 +1,37 @@
 #!/usr/bin/env bash
 #
-# Node level rollback check for the router.
+# Node level check of the paid entry points.
 #
-# The paid router entry points run their effects first and call
-# runtime.AssertOriginCall at the end of their body. They rely on the chain to
-# revert the whole message, including the coins it sent, when the call aborts.
-# Unit tests cannot show this, because revive keeps the effects of the aborted
-# call, so this script asks a real node.
+# Every paid entry point takes only MsgCall arguments: amounts are int64 and
+# market bounds are decimal strings. A user pays with one MsgCall that sends
+# exactly the amount. The router's paid entry points run their effects first
+# and call runtime.AssertOriginCall at the end of their body, so they rely on
+# the chain to revert the whole message, including the coins it sent, when the
+# call aborts. Unit tests cannot show this, because revive keeps the effects of
+# the aborted call, so this script asks a real node.
 #
 # It starts its own gnodev, recovers the gnodev deployer key into a temporary key
 # home, and sends real transactions on chain id dev. Every failing transaction is
 # broadcast without simulation, so it is included in a block and pays its fee.
 #
-#   1. Setup: a MsgRun script bootstraps a router market with no seed. This is
-#      also the positive control for realm state: the market count goes up.
-#   2. A MsgCall that sends coins to a router entry point and then aborts (the
-#      router credits the send before execution) leaves the router balance, the
-#      caller balance apart from the fee, and the router Render unchanged.
+#   1. A MsgCall of router.BootstrapMarket seeds a market with the exact -send:
+#      the market count goes up and the market realm receives the seed.
+#   2. A MsgCall that sends coins to a router entry point and then aborts leaves
+#      the router balance, the caller balance apart from the fee, and the
+#      router Render unchanged.
 #   3. A MsgRun script that bootstraps a second market, sends coins on, and then
 #      panics leaves the same three values unchanged.
 #   4. A MsgRun script that calls router.Buy with -send is refused, with the same
-#      three values unchanged.
-#   5. A MsgCall of router.Buy with -send fails before execution, because the
-#      VM cannot pass a *uint256.Uint argument from a MsgCall. This step records
-#      that limit: no paid router entry point can be paid on a real node yet, so
-#      the paid Buy with an unreachable minSharesOut and its positive control
-#      cannot run.
-#   6. Positive control for coins: a MsgCall that pays wugnot.Deposit moves
-#      exactly the send into that realm. No router entry point both reads a
-#      MsgCall send and takes only primitive arguments.
+#      three values unchanged: a script's coins never leave its caller.
+#   5. Two MsgCalls of router.MintAndVault deposit into both vault sides.
+#   6. A paid MsgCall of router.Buy whose minSharesOut is one share more than
+#      the buy delivers fails, with the same three values unchanged.
+#   7. The same Buy with a minSharesOut equal to what it delivers succeeds.
+#   8. One paid entry point of every other realm is called by MsgCall with the
+#      exact -send, and the realm's balance or position changes by exactly the
+#      amount: orderbook.CreateBidPool, pmrouter.MakeOrder, pamm.Deposit,
+#      pm.BuyYes, resolver.CreateNumericMarketAndSeed and
+#      gaspm.CreateMarketAndBuy.
 #
 # The script exits non-zero on any mismatch.
 #
@@ -60,6 +63,9 @@ DEPLOYER="g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
 MNEMONIC="source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
 FEE=1000000
 SEND=250000
+SEED=1000000
+DEPOSIT=100000
+CLOSE=9999999999
 
 if python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)' "$NODE_PORT"; then
 	echo "port $NODE_PORT is already in use; set NODE_PORT to a free port" >&2
@@ -78,9 +84,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "== starting gnodev on $NODE_ADDR"
-# wugnot is preloaded: a lazy load during the run is a deployer transaction that
-# would race the sequence numbers of the check's own transactions.
-gnodev local --no-web --no-watch -node-rpc-listener "$NODE_ADDR" -paths gno.land/r/gnoland/wugnot . >"$WORK/gnodev.log" 2>&1 &
+gnodev local --no-web --no-watch -node-rpc-listener "$NODE_ADDR" . >"$WORK/gnodev.log" 2>&1 &
 NODE_PID=$!
 for _ in $(seq 1 60); do
 	curl -sf -m 2 "http://$NODE_ADDR/status" >/dev/null && break
@@ -99,7 +103,7 @@ curl -sf -m 2 "http://$NODE_ADDR/status" >/dev/null || {
 KEYS="$WORK/keys"
 printf '%s\n\n\n' "$MNEMONIC" | gnokey add --recover --insecure-password-stdin -home "$KEYS" deployer >/dev/null 2>&1
 TX_FLAGS=(-home "$KEYS" -remote "$NODE_ADDR" -chainid "$CHAIN_ID" -gas-fee "${FEE}ugnot"
-	-gas-wanted 50000000 -broadcast -insecure-password-stdin)
+	-gas-wanted 100000000 -broadcast -insecure-password-stdin)
 
 FAILURES=0
 
@@ -218,35 +222,76 @@ PY
 }
 
 ROUTER="$(pkgaddr gno.land/r/gauge/router)"
-WUGNOT="$(pkgaddr gno.land/r/gnoland/wugnot)"
+PAMM="$(pkgaddr gno.land/r/gauge/pamm)"
+ORDERBOOK="$(pkgaddr gno.land/r/gauge/orderbook)"
+PMROUTER="$(pkgaddr gno.land/r/gauge/pmrouter)"
+PM="$(pkgaddr gno.land/r/gauge/pm)"
+RESOLVER="$(pkgaddr gno.land/r/gauge/resolver)"
+GASPM="$(pkgaddr gno.land/r/gauge/gaspm)"
 echo "   router address: $ROUTER"
 echo "   caller address: $DEPLOYER"
 
-mkdir -p "$WORK/boot" "$WORK/panic" "$WORK/buy"
-cat >"$WORK/boot/boot.gno" <<EOF
-package main
-
-import (
-	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gauge/router"
-)
-
-func main(cur realm) {
-	id, _ := router.BootstrapMarket(cross(cur), "Rollback check", address("$DEPLOYER"), 9999999999, false, "30", uint256.Zero(), address(""))
-	println(id)
+# paidcall LABEL AMOUNT PKG FUNC ARGS... sends a MsgCall of gno.land/r/gauge/PKG
+# with -send AMOUNT that must succeed.
+paidcall() {
+	local label="$1" amount="$2" pkg="$3" fn="$4"
+	shift 4
+	local -a args=(call -pkgpath "gno.land/r/gauge/$pkg" -func "$fn")
+	for arg in "$@"; do
+		args+=(-args "$arg")
+	done
+	tx "$label" ok "${args[@]}" -send "${amount}ugnot" "${TX_FLAGS[@]}" deployer
 }
-EOF
+
+# cost prints what the last successful transaction cost its caller apart from
+# the coins it sent: the flat fee plus the storage fee.
+cost() {
+	local storage
+	storage="$(sed -n 's/^STORAGE FEE: *\([0-9]*\)ugnot.*/\1/p' "$WORK/last.out")"
+	echo $((FEE + ${storage:-0}))
+}
+
+# result N prints the N-th return value of the last transaction: a string, an
+# integer, or a *uint256.Uint.
+result() {
+	python3 - "$1" "$WORK/last.out" <<'PY'
+import re, sys
+
+lines = [l for l in open(sys.argv[2]) if l.startswith("(")]
+line = lines[int(sys.argv[1])]
+limbs = re.findall(r"\((\d+) uint64\)", line)
+if "uint256" in line and len(limbs) == 4:
+    print(sum(int(v) << (64 * i) for i, v in enumerate(limbs)))
+else:
+    m = re.match(r'\("?(.*?)"? [\w.*/]+\)$', line.strip())
+    print(m.group(1))
+PY
+}
+
+uqeval() {
+	qeval "$1" | sed -n 's/^("\{0,1\}\([0-9]*\)"\{0,1\} [a-z0-9]*)$/\1/p'
+}
+
+shares_of() {
+	uqeval "gno.land/r/gauge/shares.BalanceOf(address(\"$DEPLOYER\"), \"$1\").String()"
+}
 
 echo
-echo "== 1. setup: bootstrap a market through MsgRun"
+echo "== 1. MsgCall of router.BootstrapMarket seeded with ${SEED}ugnot"
 snapshot
 markets_before="$(printf '%s' "$VIEW" | sed -n 's/.*bootstrapped markets: \([0-9]*\).*/\1/p')"
-tx "bootstrap" ok run "${TX_FLAGS[@]}" deployer "$WORK/boot/boot.gno"
-MARKET="$(grep -Eo '^[0-9a-f]{64}$' "$WORK/last.out" | head -1)"
+pamm_before="$(balance "$PAMM")"
+caller_before="$CALLER_BAL"
+paidcall "seeded bootstrap" "$SEED" router BootstrapMarket "Rollback check" "$DEPLOYER" "$CLOSE" false 30 "$SEED" "$DEPLOYER"
+MARKET="$(result 0)"
+NO_ID="$(result 1)"
 echo "   market: $MARKET"
+paid_cost="$(cost)"
 snapshot
 compare "bootstrapped markets" "$((markets_before + 1))" \
 	"$(printf '%s' "$VIEW" | sed -n 's/.*bootstrapped markets: \([0-9]*\).*/\1/p')"
+compare "pamm ugnot" "$((pamm_before + SEED))" "$(balance "$PAMM")"
+compare "caller ugnot" "$((caller_before - SEED - paid_cost))" "$CALLER_BAL"
 
 echo
 echo "== 2. MsgCall that sends ${SEND}ugnot to the router and aborts"
@@ -255,6 +300,7 @@ tx "UpdateTwap on an unknown market" "market is not bootstrapped" \
 	-send "${SEND}ugnot" -simulate skip "${TX_FLAGS[@]}" deployer
 unchanged "aborted MsgCall"
 
+mkdir -p "$WORK/panic" "$WORK/buy"
 cat >"$WORK/panic/panic.gno" <<EOF
 package main
 
@@ -262,12 +308,11 @@ import (
 	"chain"
 	"chain/banker"
 
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/router"
 )
 
 func main(cur realm) {
-	router.BootstrapMarket(cross(cur), "Rolled back", address("$DEPLOYER"), 9999999999, false, "30", uint256.Zero(), address(""))
+	router.BootstrapMarket(cross(cur), "Rolled back", address("$DEPLOYER"), $CLOSE, false, "30", 0, address(""))
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(cur.Address(),
 		address("$ROUTER"), chain.NewCoins(chain.NewCoin("ugnot", $SEND)))
 	panic("abort after the effects")
@@ -283,13 +328,10 @@ unchanged "panicking MsgRun"
 cat >"$WORK/buy/buy.gno" <<EOF
 package main
 
-import (
-	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gauge/router"
-)
+import "gno.land/r/gauge/router"
 
 func main(cur realm) {
-	out, source := router.Buy(cross(cur), "$MARKET", true, uint256.NewUint($SEND), uint256.Zero(), address(""))
+	out, source := router.Buy(cross(cur), "$MARKET", true, $SEND, 0, address(""))
 	println(out.String(), source)
 }
 EOF
@@ -301,32 +343,105 @@ tx "script payer" "collateral can only be paid by a direct user call" \
 unchanged "script payer"
 
 echo
-echo "== 5. MsgCall of router.Buy with -send ${SEND}ugnot"
-tx "paid Buy" "unexpected type in contract arg" \
-	call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" -args true \
-	-args "$SEND" -args 0 -args "$DEPLOYER" \
-	-send "${SEND}ugnot" -simulate skip "${TX_FLAGS[@]}" deployer
-unchanged "paid Buy"
-echo "   no paid router entry point can take a MsgCall payment on this node, so the"
-echo "   paid Buy with an unreachable minSharesOut and its positive control cannot run"
+echo "== 5. MsgCalls of router.MintAndVault that deposit ${DEPOSIT} shares on each vault side"
+vault_side() {
+	qeval "gno.land/r/gauge/router.Render(\"$MARKET\")" | sed -n "s/.*- vault $1: \([0-9]*\).*/\1/p"
+}
+yes_before="$(vault_side yes)"
+no_before="$(vault_side no)"
+pamm_before="$(balance "$PAMM")"
+paidcall "MintAndVault keeping YES" "$DEPOSIT" router MintAndVault "$MARKET" "$DEPOSIT" true "$DEPLOYER"
+paidcall "MintAndVault keeping NO" "$DEPOSIT" router MintAndVault "$MARKET" "$DEPOSIT" false "$DEPLOYER"
+compare "vault yes" "$((yes_before + DEPOSIT))" "$(vault_side yes)"
+compare "vault no" "$((no_before + DEPOSIT))" "$(vault_side no)"
+compare "pamm ugnot" "$((pamm_before + 2 * DEPOSIT))" "$(balance "$PAMM")"
 
 echo
-echo "== 6. positive control: MsgCall that pays wugnot.Deposit with ${SEND}ugnot"
-# No router entry point both reads a MsgCall send and takes only primitive
-# arguments, and the VM refuses a send that the called function never reads, so
-# the coin control uses the wugnot realm of the examples.
-wugnot_before="$(balance "$WUGNOT")"
+echo "== 6. paid MsgCall of router.Buy with ${SEND}ugnot and an unreachable minSharesOut"
+# A simulation of the same Buy reports what it delivers without committing it.
+tx "simulated Buy" ok call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" \
+	-args true -args "$SEND" -args 0 -args "$DEPLOYER" -send "${SEND}ugnot" \
+	-simulate only "${TX_FLAGS[@]}" deployer
+QUOTE="$(result 0)"
+echo "   the Buy delivers $QUOTE YES shares"
+snapshot
+tx "Buy with minSharesOut $((QUOTE + 1))" "insufficient output" \
+	call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" -args true \
+	-args "$SEND" -args "$((QUOTE + 1))" -args "$DEPLOYER" \
+	-send "${SEND}ugnot" -simulate skip "${TX_FLAGS[@]}" deployer
+unchanged "unreachable Buy"
+
+echo
+echo "== 7. the same Buy with minSharesOut $QUOTE"
+yes_before="$(shares_of "$MARKET")"
 caller_before="$(balance "$DEPLOYER")"
-tx "wugnot Deposit" ok \
-	call -pkgpath gno.land/r/gnoland/wugnot -func Deposit \
-	-send "${SEND}ugnot" "${TX_FLAGS[@]}" deployer
-storage_fee="$(sed -n 's/^STORAGE FEE: *\([0-9]*\)ugnot.*/\1/p' "$WORK/last.out")"
-compare "wugnot ugnot" "$((wugnot_before + SEND))" "$(balance "$WUGNOT")"
-compare "caller ugnot" "$((caller_before - SEND - FEE - ${storage_fee:-0}))" "$(balance "$DEPLOYER")"
+paidcall "Buy with minSharesOut $QUOTE" "$SEND" router Buy "$MARKET" true "$SEND" "$QUOTE" "$DEPLOYER"
+compare "Buy output" "$QUOTE" "$(result 0)"
+compare "caller YES shares" "$((yes_before + QUOTE))" "$(shares_of "$MARKET")"
+compare "caller ugnot" "$((caller_before - SEND - $(cost)))" "$(balance "$DEPLOYER")"
+
+echo
+echo "== 8. one paid MsgCall per realm with the exact -send"
+BID=50000
+before="$(balance "$ORDERBOOK")"
+paidcall "orderbook.CreateBidPool" "$BID" orderbook CreateBidPool "$MARKET" "$BID" true 3000 "$DEPLOYER"
+compare "orderbook ugnot" "$((before + BID))" "$(balance "$ORDERBOOK")"
+compare "bid depth at 3000 bps" "$BID" \
+	"$(uqeval "gno.land/r/gauge/orderbook.BidDepth(\"$MARKET\", true, 3000).String()")"
+
+ORDER=40000
+tx "pmrouter.Register" ok call -pkgpath gno.land/r/gauge/pmrouter -func Register \
+	-args "$MARKET" -args 30 "${TX_FLAGS[@]}" deployer
+before="$(balance "$PMROUTER")"
+orders_before="$(uqeval "gno.land/r/gauge/pmrouter.GetUserOrderCount(address(\"$DEPLOYER\"))")"
+paidcall "pmrouter.MakeOrder" "$ORDER" pmrouter MakeOrder "$MARKET" true true 100000 "$ORDER" \
+	$((CLOSE - 1)) true "$DEPLOYER"
+compare "pmrouter ugnot" "$((before + ORDER))" "$(balance "$PMROUTER")"
+compare "caller orders" "$((orders_before + 1))" \
+	"$(uqeval "gno.land/r/gauge/pmrouter.GetUserOrderCount(address(\"$DEPLOYER\"))")"
+
+CREDIT=70000
+before="$(balance "$PAMM")"
+reserve_before="$(uqeval 'gno.land/r/gauge/pamm.ReserveOf("ugnot")')"
+paidcall "pamm.Deposit" "$CREDIT" pamm Deposit "$CREDIT"
+compare "pamm ugnot" "$((before + CREDIT))" "$(balance "$PAMM")"
+compare "pamm reserve" "$((reserve_before + CREDIT))" "$(uqeval 'gno.land/r/gauge/pamm.ReserveOf("ugnot")')"
+
+PAR=30000
+tx "pm.CreateMarket" ok call -pkgpath gno.land/r/gauge/pm -func CreateMarket \
+	-args "Node check par market" -args "$DEPLOYER" -args "$CLOSE" -args true "${TX_FLAGS[@]}" deployer
+PM_MARKET="$(result 0)"
+before="$(balance "$PM")"
+paidcall "pm.BuyYes" "$PAR" pm BuyYes "$PM_MARKET" "$PAR" "$DEPLOYER"
+compare "pm ugnot" "$((before + PAR))" "$(balance "$PM")"
+compare "caller pm YES shares" "$PAR" "$(shares_of "$PM_MARKET")"
+
+RSEED=60000
+before="$(balance "$PAMM")"
+resolver_before="$(balance "$RESOLVER")"
+count_before="$(uqeval 'gno.land/r/gauge/resolver.MarketCount()')"
+# Op 3 is GTE.
+paidcall "resolver.CreateNumericMarketAndSeed" "$RSEED" resolver CreateNumericMarketAndSeed \
+	"Node check numeric" 3 100 "$CLOSE" 0 false "$RSEED" 30
+compare "pamm ugnot" "$((before + RSEED))" "$(balance "$PAMM")"
+compare "resolver ugnot" "$resolver_before" "$(balance "$RESOLVER")"
+compare "resolver markets" "$((count_before + 1))" "$(uqeval 'gno.land/r/gauge/resolver.MarketCount()')"
+
+GSEED=80000
+GBUY=20000
+before="$(balance "$PAMM")"
+gaspm_before="$(balance "$GASPM")"
+# Kind 0 is GTE.
+paidcall "gaspm.CreateMarketAndBuy" "$((GSEED + GBUY))" gaspm CreateMarketAndBuy \
+	"Node check gas" 0 10 0 1 "$CLOSE" "$GSEED" true "$GBUY" 30
+GAS_MARKET="$(result 0)"
+compare "pamm ugnot" "$((before + GSEED + GBUY))" "$(balance "$PAMM")"
+compare "gaspm ugnot" "$gaspm_before" "$(balance "$GASPM")"
+compare "caller gaspm YES shares" "$(result 1)" "$(shares_of "$GAS_MARKET")"
 
 echo
 if [ "$FAILURES" -ne 0 ]; then
 	echo "FAIL: $FAILURES mismatches" >&2
 	exit 1
 fi
-echo "PASS: every failed transaction left the router and the caller unchanged apart from the fee"
+echo "PASS: every paid MsgCall moved exactly its send, and every failed transaction left the router and the caller unchanged apart from the fee"
