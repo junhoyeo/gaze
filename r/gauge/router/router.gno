@@ -900,7 +900,7 @@ func VaultState(marketId string) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 }
 
 // PositionOf returns a user's compounded deposits on the YES and the NO side,
-// in shares, and the collateral the user can claim.
+// in whole shares, and the collateral the user can claim.
 func PositionOf(marketId string, user address) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	p := getPositionIfAny(marketId, user)
 	if p == nil {
@@ -909,6 +909,25 @@ func PositionOf(marketId string, user address) (*uint256.Uint, *uint256.Uint, *u
 	v := getVault(marketId)
 	return v.yes.compounded(p.yes), v.no.compounded(p.no),
 		math.Add(v.yes.claimable(p.yes), v.no.claimable(p.no))
+}
+
+// HasYesDeposit reports whether the user has a deposit recorded on the YES
+// side, including one whose whole shares read zero. Such a deposit keeps
+// FinalizeMarket waiting until its owner withdraws it.
+func HasYesDeposit(marketId string, user address) bool {
+	return hasDeposit(marketId, user, true)
+}
+
+// HasNoDeposit reports whether the user has a deposit recorded on the NO side,
+// including one whose whole shares read zero.
+func HasNoDeposit(marketId string, user address) bool {
+	return hasDeposit(marketId, user, false)
+}
+
+func hasDeposit(marketId string, user address, isYes bool) bool {
+	requireBootstrapped(marketId)
+	p := getPositionIfAny(marketId, user)
+	return p != nil && !p.stake(isYes).amount.IsZero()
 }
 
 // BootstrapWindow is the window before the close time in which the mint path is
