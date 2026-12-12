@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Independent model of one vault side (docs/VAULT-SPEC.md sections 2 to 4) and
+the generator of r/gauge/router/vaultside_model_test.gno.
+
+The clean-room reviewer wrote this model from the specification text only. It
+has two forms:
+  IntSide   - the integer rules of section 3, with every floor as written.
+  ExactSide - the ideal values with fractions.Fraction (section 2), on the real
+              integer D (unowned dust shrinks like a stake that nobody holds).
+While generating, it checks after every operation that integer values never
+exceed exact ones, that compounded deposits sum to at most D, that gains fit in
+the collateral held, that P stays in [10^27, 10^36], and that the gain cap never
+binds.
+
+Regenerate the repository test from the repository root:
+    python3 tools/vault_side_model.py
+This writes r/gauge/router/vaultside_model_test.gno (the small scenario set).
+For the full scenario set and the error statistics, write elsewhere:
+    python3 tools/vault_side_model.py --full /tmp/vaultside_full_test.gno
+Then run: gno test ./r/gauge/router -run TestVaultSideModel
+"""
+from fractions import Fraction as F
+import random, sys
+
+P0, PMIN, SF = 10**36, 10**27, 10**9
+U256 = 2**256
+
+class Abort(Exception): pass
+
+def chk(x):
+    if not (0 <= x < U256): raise Abort("overflow")
+    return x
+
+class Stake:
+    def __init__(s):
+        s.d = 0; s.Pt = P0; s.St = 0; s.kt = 0; s.pending = 0
+
+class IntSide:
+    def __init__(v):
+        v.D = 0; v.P = P0; v.k = 0; v.S = {0: 0}; v.coll = 0; v.n = 0; v.cap_bound = False
+    def s(v, k): return v.S.get(k, 0)
+    def for_sale(v): return v.D - 1 if (v.n > 0 and v.D > 0) else 0
+    def _gain_add(v, E):
+        if v.D == 0: raise Abort("gain on empty side")
+        v.S[v.k] = chk(v.s(v.k) + v.P * E // v.D)
+        v.coll = chk(v.coll + E)
+    def sale(v, Q, E):
+        if not (0 < Q <= v.for_sale()): raise Abort("bad Q")
+        v._gain_add(E)
+        num = chk(v.P * (v.D - Q))
+        while num // v.D < PMIN:
+            num = chk(num * SF); v.k += 1; v.S.setdefault(v.k, 0)
+        v.P = num // v.D
+        if v.P == 0: raise Abort("P zero")
+        v.D -= Q
+    def gain_only(v, E):
+        if v.n == 0: raise Abort("gain on a side without deposits")   # 3.3 as amended
+        v._gain_add(E)
+    def compounded(v, st):
+        if st.d == 0: return 0
+        k = v.k - st.kt
+        if k > 8: return 0
+        return (st.d * v.P // st.Pt) // 10**(9 * k)
+    def gain_uncapped(v, st):
+        if st.d == 0: return 0
+        G = (v.s(st.kt) - st.St) + sum(v.s(st.kt + j) // 10**(9 * j) for j in range(1, 9))  # 3.4 as amended
+        return st.d * G // st.Pt
+    def gain(v, st):
+        g = v.gain_uncapped(st)
+        if g > v.coll: v.cap_bound = True
+        return min(g, v.coll)
+    def touch(v, st):
+        g = v.gain(st); st.pending += g; v.coll -= g
+        st.d = v.compounded(st); st.Pt = v.P; st.St = v.s(v.k); st.kt = v.k
+    def finish(v, st, was):
+        act = st.d != 0
+        if act and not was: v.n += 1
+        if was and not act:
+            v.n -= 1
+            if v.n == 0: v.P = P0; v.k = 0; v.S = {0: 0}
+    def settle(v, st):
+        was = st.d != 0; v.touch(st); v.finish(st, was)
+    def deposit(v, st, a):
+        was = st.d != 0; v.touch(st); st.d += a; v.D = chk(v.D + a); v.finish(st, was)
+    def withdraw(v, st, a):
+        was = st.d != 0; v.touch(st); out = min(a, st.d); st.d -= out; v.D -= out
+        v.finish(st, was); return out
+
+class ExactSide:
+    """x/y: exact deposit and cumulative exact collateral earned per depositor.
+    sx/sy: exact values since the last snapshot, started from the integer d."""
+    def __init__(e, n):
+        e.x = [F(0)] * n; e.y = [F(0)] * n; e.sx = [F(0)] * n; e.sy = [F(0)] * n
+    def sale(e, D, Q, E):
+        f = F(D - Q, D)
+        for i in range(len(e.x)):
+            e.y[i] += e.x[i] * E / D; e.sy[i] += e.sx[i] * E / D
+            e.x[i] *= f; e.sx[i] *= f
+    def gain(e, D, E):
+        for i in range(len(e.x)):
+            e.y[i] += e.x[i] * E / D; e.sy[i] += e.sx[i] * E / D
+    def snap(e, i, d): e.sx[i] = F(d); e.sy[i] = F(0)
+
+def upd(stats, k, x, fn=max):
+    stats[k] = fn(stats.get(k, x), x)
+
+def run(ops, nst, stats, emit):
+    v = IntSide(); ex = ExactSide(nst); st = [Stake() for _ in range(nst)]
+    paid_coll = [0] * nst; lines = []
+    for op in ops:
+        kind = op[0]; out = 0; aborted = False; want_abort = op[-1] == 'abort'
+        try:
+            if kind == 'dep':
+                i, a = op[1], op[2]; v.deposit(st[i], a); ex.x[i] += a; ex.snap(i, st[i].d)
+            elif kind == 'wd':
+                i, a = op[1], op[2]; out = v.withdraw(st[i], a); ex.x[i] -= out; ex.snap(i, st[i].d)
+            elif kind == 'set':
+                i = op[1]; v.settle(st[i]); ex.snap(i, st[i].d)
+            elif kind == 'pay':
+                i = op[1]; paid_coll[i] += st[i].pending; st[i].pending = 0
+            elif kind == 'sale':
+                Dold = v.D; v.sale(op[1], op[2]); ex.sale(Dold, op[1], op[2])
+                assert PMIN <= v.P <= P0, v.P
+            elif kind == 'gain':
+                Dold = v.D; v.gain_only(op[1]); ex.gain(Dold, op[1])
+        except Abort:
+            aborted = True
+            if not want_abort: raise
+        assert aborted == want_abort, op
+        comp = [v.compounded(s) for s in st]; gn = [v.gain_uncapped(s) for s in st]
+        assert sum(comp) <= v.D, (op, comp, v.D)
+        assert sum(gn) <= v.coll, (op, gn, v.coll)   # sum gains + pending <= collateral received - paid
+        assert not v.cap_bound
+        for i in range(nst):
+            assert comp[i] <= ex.sx[i] and gn[i] <= ex.sy[i], (op, i)
+            upd(stats, 'snap_sh', ex.sx[i] - comp[i]); upd(stats, 'snap_coll', ex.sy[i] - gn[i])
+            cs = ex.x[i] - comp[i]; cc = ex.y[i] - (gn[i] + st[i].pending + paid_coll[i])
+            upd(stats, 'cum_sh_max', cs); upd(stats, 'cum_sh_min', cs, min)
+            upd(stats, 'cum_coll_max', cc); upd(stats, 'cum_coll_min', cc, min)
+        upd(stats, 'max_scale', v.k); stats['ops'] = stats.get('ops', 0) + 1
+        upd(stats, 'max_S_bits', max(x.bit_length() for x in v.S.values()))
+        upd(stats, 'min_P', v.P, min)
+        if emit:
+            a1 = op[1] if len(op) > 1 and op[1] != 'abort' else 0
+            a2 = op[2] if len(op) > 2 and op[2] != 'abort' else 0
+            e = [v.D, v.P, v.k, v.s(v.k), v.coll, out, v.n, int(aborted)]
+            for i in range(nst): e += [comp[i], v.gain(st[i]), st[i].pending]
+            lines.append(' '.join(str(x) for x in [kind, a1, a2] + e))
+    return lines
+
+def apply(v, st, op):
+    k = op[0]
+    if k == 'dep': v.deposit(st[op[1]], op[2])
+    elif k == 'wd': v.withdraw(st[op[1]], op[2])
+    elif k == 'set': v.settle(st[op[1]])
+    elif k == 'pay': st[op[1]].pending = 0
+    elif k == 'sale': v.sale(op[1], op[2])
+    elif k == 'gain': v.gain_only(op[1])
+
+def rnd_seq(seed, n, nst, big=False):
+    r = random.Random(seed); v = IntSide(); st = [Stake() for _ in range(nst)]; ops = []
+    while len(ops) < n:
+        c = r.randrange(10); i = r.randrange(nst)
+        if c < 3:
+            a = r.choice([1, r.randrange(1, 1000), r.randrange(1, 10**12), r.randrange(1, 2**62 if big else 10**15)])
+            if v.D + a >= 2**63: continue
+            op = ('dep', i, a)
+        elif c < 5:
+            cp = v.compounded(st[i]); op = ('wd', i, r.choice([cp, cp // 2, cp + 7, 1, 0]))
+        elif c < 8:
+            fs = v.for_sale()
+            if fs == 0: continue
+            q = max(1, min(fs, r.choice([fs, fs, 1, r.randrange(1, fs + 1), fs - fs // 1000])))
+            op = ('sale', q, r.choice([0, 1, r.randrange(10**9), r.randrange(2**62)]))
+        elif c < 9:
+            if v.D == 0 or v.n == 0: continue
+            op = ('gain', r.choice([1, r.randrange(10**12), r.randrange(2**62)]))
+        else:
+            op = r.choice([('set', i), ('pay', i)])
+        apply(v, st, op); ops.append(op)
+    return ops
+
+def build(prefix, nst, body):
+    v = IntSide(); st = [Stake() for _ in range(nst)]; ops = []
+    def do(o):
+        apply(v, st, o); ops.append(o)
+    for o in prefix: do(o)
+    body(v, do)
+    return ops
+
+def scenarios(small=False):
+    nr = 24 if small else 400
+    S = {'random_a': (rnd_seq(1, nr, 4), 4), 'random_big': (rnd_seq(2, nr, 4, big=True), 4)}
+    D = 2**62 - 12345
+    S['large'] = ([('dep', 0, D - 3), ('dep', 1, 3), ('sale', D - 1, 2**62 - 1), ('gain', 2**62 - 1),
+                   ('wd', 1, 10), ('wd', 0, 2**62), ('set', 0), ('dep', 2, 2**62 - 1), ('sale', 2**62 - 1, 5),
+                   ('wd', 2, 2**62)], 3)
+    def dust(v, do):
+        for rd in range(30 if small else 34):
+            do(('sale', v.for_sale(), 1_000_003 + rd)); do(('dep', rd % 3, 1_000_000))
+            if rd % (15 if small else 5) == 4: do(('set', (rd + 1) % 3))
+        for i in range(3): do(('wd', i, 2**62))
+    S['dust_refill'] = (build([('dep', 0, 1_000_000), ('dep', 1, 1_000_000)], 3, dust), 3)
+    def turn(v, do):
+        for rd in range(16 if small else 40):
+            h = v.D // 2; do(('sale', h, 3 * h + rd)); do(('dep', rd % 2, h))
+            assert v.for_sale() == v.D - 1
+        do(('wd', 0, 2**62)); do(('wd', 1, 2**62))
+    S['turnover'] = (build([('dep', 0, 10**12), ('dep', 1, 777)], 2, turn), 2)
+    def scales(v, do):
+        rd = 0
+        while v.k < (10 if small else 12):
+            fs = v.for_sale(); cut = 10**8 if small else 3
+            do(('sale', fs - fs // cut if fs > cut else fs, 10**15 + rd)); do(('dep', 2, 2**40)); rd += 1
+        for o in [('set', 0), ('set', 1), ('wd', 2, 2**62), ('wd', 0, 1), ('wd', 1, 1)]: do(o)
+    S['scales'] = (build([('dep', 0, 2**62), ('dep', 1, 1)], 3, scales), 3)
+    # 3.4 as amended: one sale crosses three scales and the stake still holds shares, then a gain-only event
+    S['old_stake_gain'] = ([('dep', 1, 10**12), ('sale', 10**12 - 1001, 5), ('dep', 0, 2**62),
+                            ('sale', 2**62 + 1001 - 4, 10**6), ('gain', 10**12), ('set', 0),
+                            ('wd', 0, 2**62), ('wd', 1, 2**62)], 2)
+    S['one_share'] = ([('dep', i, 1) for i in range(4)] + [('sale', 3, 1000), ('wd', 0, 1), ('dep', 0, 1), ('sale', 1, 7),
+                      ('gain', 5), ('set', 1), ('wd', 2, 1), ('wd', 3, 1), ('wd', 1, 1), ('wd', 0, 1)], 4)
+    S['reset'] = ([('sale', 1, 1, 'abort'), ('gain', 1, 'abort'), ('dep', 0, 10), ('dep', 1, 7), ('sale', 17, 1, 'abort'),
+                   ('sale', 0, 1, 'abort'), ('sale', 8, 1000), ('wd', 0, 100), ('wd', 1, 100), ('sale', 1, 1, 'abort'),
+                   ('gain', 9, 'abort'), ('dep', 2, 50), ('sale', 49, 3), ('wd', 2, 1), ('wd', 2, 100), ('dep', 0, 5),
+                   ('pay', 0), ('pay', 1)], 3)
+    return S
+
+GNO_TAIL = """
+func modelU(s string) *uint256.Uint { return math.ParseDecimal(s) }
+
+func modelTry(fn func()) (aborted bool) {
+	defer func() {
+		if recover() != nil {
+			aborted = true
+		}
+	}()
+	fn()
+	return false
+}
+
+func modelEq(t *testing.T, ctx, label string, got *uint256.Uint, want string) {
+	t.Helper()
+	if got.String() != want {
+		t.Fatalf("%s: %s got %s want %s", ctx, label, got.String(), want)
+	}
+}
+
+func TestVaultSideModel(t *testing.T) {
+	for name, c := range vaultSideModelCases {
+		v := newVaultSide()
+		st := make([]*sideStake, c.n)
+		for i := range st {
+			st[i] = newSideStake()
+		}
+		for li, line := range c.lines {
+			f := strings.Split(line, " ")
+			ctx := name + " op " + strconv.Itoa(li) + " " + line
+			idx, _ := strconv.Atoi(f[1])
+			out := zero()
+			aborted := false
+			switch f[0] {
+			case "dep":
+				aborted = modelTry(func() { v.deposit(st[idx], modelU(f[2])) })
+			case "wd":
+				aborted = modelTry(func() { out = v.withdraw(st[idx], modelU(f[2])) })
+			case "set":
+				aborted = modelTry(func() { v.settle(st[idx]) })
+			case "pay":
+				st[idx].pending = zero()
+			case "sale":
+				aborted = modelTry(func() { v.sale(modelU(f[1]), modelU(f[2])) })
+			case "gain":
+				aborted = modelTry(func() { v.gainOnly(modelU(f[1])) })
+			}
+			e := f[3:]
+			if aborted != (e[7] == "1") {
+				t.Fatalf("%s: aborted %v", ctx, aborted)
+			}
+			modelEq(t, ctx, "D", v.total, e[0])
+			modelEq(t, ctx, "P", v.product, e[1])
+			if strconv.FormatUint(v.scale, 10) != e[2] {
+				t.Fatalf("%s: scale %d want %s", ctx, v.scale, e[2])
+			}
+			modelEq(t, ctx, "S", v.sumAt(v.scale), e[3])
+			modelEq(t, ctx, "collateral", v.collateral, e[4])
+			modelEq(t, ctx, "out", out, e[5])
+			if strconv.Itoa(v.deposits) != e[6] {
+				t.Fatalf("%s: deposits %d want %s", ctx, v.deposits, e[6])
+			}
+			for i := range st {
+				b := 8 + 3*i
+				modelEq(t, ctx, "compounded "+strconv.Itoa(i), v.compounded(st[i]), e[b])
+				modelEq(t, ctx, "gain "+strconv.Itoa(i), v.gain(st[i]), e[b+1])
+				modelEq(t, ctx, "pending "+strconv.Itoa(i), st[i].pending, e[b+2])
+			}
+		}
+	}
+}
+"""
+
+def emit_gno(S, path):
+    out = ['// Code generated by tools/vault_side_model.py. DO NOT EDIT.',
+           '// Regenerate with: python3 tools/vault_side_model.py',
+           '// Replays deterministic operation sequences on one vault side and checks every',
+           '// value against the independent integer model of docs/VAULT-SPEC.md sections 2 to 4.',
+           '', 'package router', '', 'import (', '\t"strconv"', '\t"strings"', '\t"testing"', '',
+           '\t"gno.land/p/gauge/math"', '\t"gno.land/p/onbloc/uint256/v0"', ')', '',
+           'var vaultSideModelCases = map[string]struct {\n\tn     int\n\tlines []string\n}{']
+    stats = {}
+    for name, (ops, n) in S.items():
+        out.append('\t"%s": {%d, []string{' % (name, n))
+        out += ['\t\t"%s",' % l for l in run(ops, n, stats, True)]
+        out.append('\t}},')
+    out.append('}')
+    open(path, 'w').write('\n'.join(out) + GNO_TAIL)
+    return stats
+
+def long_stats(nseeds=40, n=1500):
+    stats = {}
+    for seed in range(100, 100 + nseeds):
+        run(rnd_seq(seed, n, 5, big=seed % 2 == 0), 5, stats, False)
+    return stats
+
+def show(name, s):
+    print(name, {k: (float(x) if isinstance(x, F) else x) for k, x in s.items()})
+
+if __name__ == '__main__':
+    if len(sys.argv) > 2 and sys.argv[1] == '--full':
+        show('full scenarios', emit_gno(scenarios(), sys.argv[2]))
+        show('long random (40 x 1500 ops)', long_stats())
+    else:
+        emit_gno(scenarios(small=True), 'r/gauge/router/vaultside_model_test.gno')
