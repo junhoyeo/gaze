@@ -25,7 +25,8 @@ import (
 // ProvideLiquidity splits collateral and distributes it between the vault and the
 // AMM in one message. vaultYesShares and vaultNoShares become vault positions of
 // the recipient, and the shares left over become AMM liquidity, bounded by the
-// two minimums.
+// two minimums. A recipient other than the caller must not hold a vault
+// deposit yet.
 func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaultYesShares,
 	vaultNoShares, ammLpShares, minAmount0, minAmount1 *uint256.Uint, to address,
 	deadline int64) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
@@ -42,6 +43,9 @@ func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaul
 	}
 	if vaultYesShares.Gt(collateral) || vaultNoShares.Gt(collateral) {
 		errors.Fail(errors.Transfer, "vault deposit exceeds the collateral")
+	}
+	if !vaultYesShares.IsZero() || !vaultNoShares.IsZero() {
+		requireDepositReceiver(marketId, callerAddr(), to)
 	}
 
 	// Split the collateral inside the market realm, then hand each part on.
@@ -95,7 +99,8 @@ func ProvideLiquidity(cur realm, marketId string, collateral *uint256.Uint, vaul
 }
 
 // MintAndVault splits collateral, hands the kept side to the recipient, and
-// deposits the opposite side into the vault as a position of the recipient.
+// deposits the opposite side into the vault as a position of the recipient. A
+// recipient other than the caller must not hold a vault deposit yet.
 func MintAndVault(cur realm, marketId string, collateralIn *uint256.Uint, keepYes bool,
 	to address) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
@@ -106,6 +111,7 @@ func MintAndVault(cur realm, marketId string, collateralIn *uint256.Uint, keepYe
 	if to == (address("")) {
 		to = callerAddr()
 	}
+	requireDepositReceiver(marketId, callerAddr(), to)
 	fundPamm(cur, collateralIn)
 	pamm.Split(cross(cur), marketId, collateralIn, thisAddr())
 	keepId := marketId

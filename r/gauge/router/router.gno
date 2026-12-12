@@ -375,7 +375,9 @@ func collateralForShares(sharesIn *uint256.Uint, priceBps int64) *uint256.Uint {
 
 // DepositToVault moves shares of one side into the vault as a deposit of the
 // receiver. It returns the shares added to the receiver's deposit; vault units
-// are compounded shares, so this equals shareAmount.
+// are compounded shares, so this equals shareAmount. A receiver other than the
+// caller must not hold a vault deposit yet, and the deposit starts its
+// withdrawal cooldown.
 func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
 	return DepositToVaultWithDeadline(cur, marketId, isYes, shareAmount, receiver, 0)
 }
@@ -400,6 +402,7 @@ func depositFrom(cur realm, marketId string, isYes bool, shareAmount *uint256.Ui
 	if receiver == (address("")) {
 		receiver = owner
 	}
+	requireDepositReceiver(marketId, owner, receiver)
 	pullShares(cur, owner, marketId, isYes, shareAmount)
 	return depositHeld(marketId, isYes, shareAmount, receiver)
 }
@@ -413,9 +416,21 @@ func pullShares(cur realm, owner address, marketId string, isYes bool, amount *u
 	shares.Move(cross(cur), owner, thisAddr(), id, amount)
 }
 
+// requireDepositReceiver lets a payer deposit for another receiver only while
+// the receiver has no deposit on either side. Otherwise the payer could restart
+// the cooldown of a deposit it does not own.
+func requireDepositReceiver(marketId string, payer, receiver address) {
+	if receiver == payer {
+		return
+	}
+	if p := getPositionIfAny(marketId, receiver); p != nil && p.hasDeposit() {
+		errors.Fail(errors.Unauthorized, "receiver already has a vault deposit; only the receiver can add to it")
+	}
+}
+
 // depositHeld credits a deposit whose shares the router already holds, which is
 // the case when the router splits collateral itself. The deposit starts the
-// receiver's withdrawal cooldown.
+// receiver's withdrawal cooldown. Callers check requireDepositReceiver first.
 func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
 	v := getVault(marketId)
 	p := getPosition(marketId, receiver)
@@ -561,7 +576,9 @@ func sellToVault(cur realm, marketId string, buyYes bool, collateralIn *uint256.
 	return fillShares, usedCollateral
 }
 
-// Buy executes a buy order with vault first ordering.
+// Buy executes a buy order with vault first ordering. When the mint fallback
+// serves the order, the opposite side becomes a vault deposit of the
+// recipient, so a recipient other than the caller must not hold one yet.
 func Buy(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint, to address) (*uint256.Uint, string) {
 	return buyFor(cur, marketId, buyYes, collateralIn, minSharesOut, callerAddr(), to)
 }
@@ -614,7 +631,7 @@ func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, mi
 	// mint is closed near the close time and while the vault runs a large
 	// imbalance, so the remainder returns to the payer instead.
 	if !remaining.IsZero() && shouldUseVaultMint(marketId, buyYes) {
-		minted := mintDirect(cur, marketId, buyYes, remaining, to)
+		minted := mintDirect(cur, marketId, buyYes, remaining, payer, to)
 		total = math.Add(total, minted)
 		if source == "" {
 			source = "mint"
@@ -649,8 +666,9 @@ func mintAndSwap(cur realm, marketId string, buyYes bool, collateral *uint256.Ui
 }
 
 // mintDirect splits collateral and hands the desired shares to the buyer while
-// depositing the opposite shares into the vault.
-func mintDirect(cur realm, marketId string, buyYes bool, collateral *uint256.Uint, to address) *uint256.Uint {
+// depositing the opposite shares into the vault for the buyer.
+func mintDirect(cur realm, marketId string, buyYes bool, collateral *uint256.Uint, payer, to address) *uint256.Uint {
+	requireDepositReceiver(marketId, payer, to)
 	// The market realm takes the collateral and mints to the router.
 	fundPamm(cur, collateral)
 	pamm.Split(cross(cur), marketId, collateral, thisAddr())
@@ -1041,7 +1059,9 @@ func claimForCaller(cur realm, marketId string, to address) {
 // envelope is impossible, which is the overflow guard of MasterRouter.sol.
 //
 // Every operation acts for the caller: shares come from the caller's balance
-// and withdrawals redeem the caller's vault position. The orderbook takes
+// and withdrawals redeem the caller's vault position. A deposit credited to a
+// recipient other than the caller requires that the recipient holds no vault
+// deposit. The orderbook takes
 // shares from the router, so the ask and sellBid operations move the caller's
 // shares to the router first.
 func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
