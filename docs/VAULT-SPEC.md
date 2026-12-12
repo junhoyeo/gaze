@@ -74,24 +74,28 @@ takes no gains.
 shares are for sale. A side with no deposits offers nothing for sale. Withdrawals are never limited by
 the floor (a withdrawal takes at most the depositor's own whole shares).
 
-3.6 Touching a deposit. Deposit, withdrawal and claim all first settle the depositor: add the gain to the
-depositor's pending collateral, set d to the compounded value in fine units, and take fresh snapshots
-(P, S[scale], scale). Settling loses less than one fine unit, so it never cuts a deposit to whole shares.
-Then:
+3.6 Settling and claiming. A deposit also records claimed: the collateral already paid out of the gain of
+its current snapshot (0 when the snapshot is taken).
+Deposits and withdrawals change d, so they first settle the depositor: add gain - claimed to the
+depositor's pending collateral, set d to the compounded value in fine units, take fresh snapshots (P,
+S[scale], scale) and set claimed to 0. Settling loses less than one fine unit, so it never cuts a deposit to
+whole shares. Then:
 - a deposit of q shares adds q * F to d;
 - a withdrawal of w shares pays paid = min(w, floor(d / F)) shares and subtracts paid * F from d. A
   withdrawal that pays every whole share of the deposit (paid = floor(d / F)) removes the deposit, and
-  the remaining fraction of a share is added to U;
-- a claim pays the pending collateral and leaves d as it is.
-A deposit whose d is 0 after settling is removed. A claim never removes a deposit that still holds a
-fraction of a share: that deposit keeps earning its part of later sales and gain-only events.
-Claim timing: settling or claiming at any moment must not change what a deposit earns later. Each claim
-may change a depositor's lifetime payout (shares plus collateral) by at most one base unit, and it may
-change no other depositor's payout by more than that.
-
+  the remaining fraction of a share is added to U.
+A deposit whose d is 0 after settling is removed.
+A claim does not settle. It pays pending + (gain - claimed), sets pending to 0 and claimed to gain, and
+leaves d, the snapshots and the side's state (D, P, the scale, S and U) unchanged. A claim never removes a
+deposit.
+Claim timing: because a claim changes nothing but the collateral already earned, claiming at any moment
+leaves every later payout of every depositor, and of the treasury, exactly as it would have been. The sum of
+a depositor's claims equals the gain it would have claimed once at the end.
 3.7 Empty side. When the last deposit of a side is removed, reset P to 10^36, the scale to 0 and the S
 values, and set U to D * F: every share left is rounding dust that nobody owns. These shares stay in D and
 are swept by the treasury at finalization (6.4). Rounding dust is never given to the last depositor.
+When FinalizeMarket or RedeemVaultWinningShares clears a side's D, U is set to 0 as well, so U never
+exceeds D * F.
 
 3.8 Rounding direction. Every division floors, so the sum of compounded deposits never exceeds D and
 the sum of gains never exceeds the collateral received. Remainders stay in the side, owned by nobody.
@@ -99,6 +103,12 @@ A sale also sets U = floor(U * (D - Q) / D) with the D before the sale. U is rou
 grows only by the exact fractions that removed deposits leave behind, while settling rounds deposits
 down. So U never exceeds the inventory that truly has no owner, and owned is at least the sum of the
 deposits' compounded values. A gain-only event therefore never pays out more than E.
+The loss of less than one fine unit at each settle (deposits and withdrawals only, never claims) is not
+added to U, because U must stay a lower bound. owned can therefore exceed the deposits' value by less than
+one fine unit per settle since the last reset, and a gain-only event leaves that part of E unallocated, for
+the treasury at finalization. Each such fine unit costs the depositors at most E / owned. That is below one
+collateral unit whenever owned holds at least E fine units, which any budget within the ugnot supply
+(about 10^15) satisfies once owned exceeds 0.001 share.
 
 ## 4. Bounds (why these numbers are safe here)
 
@@ -164,7 +174,8 @@ keeps FinalizeMarket waiting until its owner withdraws it.
 6.6 Withdraw (WithdrawFromVault and the Multicall withdraw op): unchanged checks (deadline, cooldown, zero
 amount), settle per 3.6, pay at most the deposit's whole shares in the side's token, update D. A withdrawal
 that pays every whole share removes the deposit (3.6).
-6.7 ClaimProceeds: settle both sides per 3.6 and pay pending collateral. The deposits stay as they are.
+6.7 ClaimProceeds: claim on both sides per 3.6. It does not settle, and the deposits stay as they are. Views
+report a depositor's unclaimed collateral as pending + (gain - claimed).
 
 ## 7. Tests the implementation must add (r/gauge/router)
 
@@ -192,14 +203,17 @@ that pays every whole share removes the deposit (3.6).
 12. A gain-only event on a side with no deposits aborts in the core, and settlement never sends budget to such a side.
 13. Claim timing: run the same deposits, fills, merges and budget settlements twice, once with extra ClaimProceeds
     calls at several points before and after settlement and once without. Each provider's lifetime payout (shares
-    and collateral) differs by at most one base unit per extra claim, and the treasury's sweep by at most the sum of
-    those units. Include a case where the settlement merge leaves a side at its one-share floor before the budget
-    arrives, with deposits that hold fractions of that share.
+    and collateral) and the treasury's sweep are exactly equal in both runs. Include a case where the settlement
+    merge leaves a side at its one-share floor before the budget arrives, with deposits that hold fractions of that
+    share, and a case with little owned inventory and a large budget.
 14. Ownerless inventory: after a full withdrawal leaves a fraction of a share behind, a later gain-only event pays the
     remaining deposits all of E, up to rounding. After a reset, U equals D * F.
 15. HasYesDeposit and HasNoDeposit report a deposit whose whole shares read 0, and FinalizeMarket waits for it.
-16. The randomized sequence of item 1 also inserts claims at random points in a copy of the sequence. No provider's
-    lifetime payout changes beyond the item 13 tolerance.
+16. The randomized sequence of item 1 also inserts claims at random points in a copy of the sequence. Every operation
+    of the original stays executable in the copy, and every provider's lifetime payout and the treasury's sweep are
+    exactly equal.
+17. After FinalizeMarket or RedeemVaultWinningShares clears a side, U is 0, and a later budget settlement on that
+    market does not abort.
 Keep or adapt all existing tests. Delete only tests whose premise no longer exists (closed baskets, units minted at
 a price), and list them in the commit message.
 
