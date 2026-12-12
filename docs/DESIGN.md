@@ -88,13 +88,17 @@ where a single call can observe them.
    unclaimed ask proceeds never exceeds the balance of the orderbook realm, and
    the shares it holds equal the ask inventory it offers plus the shares its bid
    pools acquired and did not hand out. A message must deliver the collateral it
-   spends: a direct user call carries it, and a deployment realm transfers it in
-   first. A `MsgRun` script cannot pay, and the router applies the same rule.
+   spends: a direct user call carries exactly that amount, and a deployment
+   realm transfers it in first. `SweepAsks` takes exactly its ceiling and refunds
+   the unused part. A `MsgRun` script cannot pay, and the router applies the
+   same rule.
 10. Payment. Every realm that spends collateral for its caller, or credits a
     balance the caller can later withdraw, first checks that the coins reached it
     in this call: a direct user call (`IsUserCall` and `runtime.AssertOriginCall`)
-    whose send carries them, or a listed deployment realm that transferred them
-    in. This covers the router, the orderbook, pmrouter, pamm `Deposit`, pm
+    whose send carries exactly the amount spent, in ugnot only, or a listed
+    deployment realm that transferred them in. An entry point that takes a
+    spending ceiling requires exactly the ceiling and refunds the unused part
+    before it returns, so no excess stays in the realm. This covers the router, the orderbook, pmrouter, pamm `Deposit`, pm
     buys, and the seeding constructors of the resolver and gaspm. README
     section 2.5 lists each entry point, its payers, and the send it requires.
 

@@ -250,15 +250,19 @@ take payments are:
 | --- | --- | --- | --- |
 | `r/gauge/router` | `Buy`, `BuyWithSweep`, `FundBudget`, `MintAndSellOther`, `MintAndVault`, `ProvideLiquidity`, `BootstrapMarket` with a seed | direct user call | exactly the collateral argument, ugnot only |
 | `r/gauge/router` | `Multicall` | direct user call; any other caller has no envelope | the envelope; the remainder is refunded, ugnot only |
-| `r/gauge/orderbook` | `MintAndPool`, `FillAsk`, `CreateBidPool`, `SweepAsks` | direct user call, or the router, pamm or orderbook realm | at least the amount |
-| `r/gauge/pmrouter` | `MakeOrder` (buy), `FillOrder` (buy side), `FillOrdersThenSwap` (buy) | direct user call, or the router, pamm or pmrouter realm | at least the amount |
+| `r/gauge/orderbook` | `MintAndPool`, `FillAsk`, `CreateBidPool` | direct user call, or the router, pamm or orderbook realm | exactly the amount spent, ugnot only |
+| `r/gauge/orderbook` | `SweepAsks` | direct user call, or the router, pamm or orderbook realm | exactly the `collateralIn` ceiling, ugnot only; the unused part is refunded to `refundTo`, the caller by default |
+| `r/gauge/pmrouter` | `MakeOrder` (buy), `FillOrder` (buy side) | direct user call, or the router, pamm or pmrouter realm | exactly the amount spent, ugnot only |
+| `r/gauge/pmrouter` | `FillOrdersThenSwap` (buy) | direct user call, or the router, pamm or pmrouter realm | exactly the `amount` budget, ugnot only; dust the AMM cannot use is refunded to the caller |
 | `r/gauge/pamm` | `Deposit` | direct user call | exactly the amount, ugnot only |
 | `r/gauge/pamm` | `Credit` | the router, gaspm, pamm, orderbook, pmrouter or resolver realm | none; the caller transferred the coins first |
 | `r/gauge/pm` | `BuyYes`, `BuyNo` | direct user call | exactly the amount, ugnot only |
 | `r/gauge/resolver` | `CreateNumericMarketAndSeed`, `CreateRatioMarketAndSeed`, `CreateNumericMarketSeedAndBuy`, `CreateRatioMarketSeedAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
 | `r/gauge/gaspm` | `CreateMarketAndBuy`, `CreateRangeMarketAndBuy`, `CreateWindowMarketAndBuy`, `CreateWindowRangeMarketAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
 
-An exact send leaves no excess stranded in the realm. The resolver and gaspm
+An exact send leaves no excess stranded in the realm. An entry point that takes
+a spending ceiling requires exactly the ceiling and refunds the unused part
+before it returns. The resolver and gaspm
 constructors need no payment when they spend nothing. `r/gauge/pm` also accepts
 a buy only when its balance covers the pot of every market, including what
 resolved markets still owe winners who have not claimed. The owner of

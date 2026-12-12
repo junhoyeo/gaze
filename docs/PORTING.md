@@ -267,9 +267,11 @@ Three pieces are adapted to Gno.
 2. The source contract holds the collateral of a message with `msg.value` and
    accounts for it with transient storage. A Gno realm holds coins on its own
    account, so the book verifies that a message delivered what it spends: a
-   direct user call (`IsUserCall` and `runtime.AssertOriginCall`) must carry the
-   collateral in the origin send, and a deployment realm must have transferred
-   it in before the call. A `MsgRun` script cannot pay the book, because its
+   direct user call (`IsUserCall` and `runtime.AssertOriginCall`) must carry
+   exactly the collateral it spends in the origin send, in ugnot only, and a
+   deployment realm must have transferred it in before the call. `SweepAsks`
+   takes a ceiling: a user sends exactly `collateralIn`, and the part the levels
+   do not consume is refunded to `refundTo`, the caller by default. A `MsgRun` script cannot pay the book, because its
    coins stay with its caller even though `OriginSend` reports them. The running obligation of each market
    is kept beside the pools and must never exceed the balance of the realm.
 3. The router reaches the book through `SweepAsks` and `SweepBids`, which walk the
@@ -325,9 +327,11 @@ The entry points follow the source:
   the AMM, which is the `fillOrdersThenSwap` entry of the source.
 
 The collateral of a buy order or of a taker's buy comes with the message, under
-the same rule as the orderbook: a direct user call carries at least the amount,
-or a listed deployment realm has transferred it in. A `MsgRun` script cannot
-pay. The AMM leg of a buy is internal; no entry point spends the layer's
+the same rule as the orderbook: a direct user call carries exactly the amount
+spent, in ugnot only, or a listed deployment realm has transferred it in. The
+buy side of `FillOrdersThenSwap` takes `amount` as a ceiling: a user sends
+exactly that budget, and dust the AMM cannot use is refunded to the caller. A
+`MsgRun` script cannot pay. The AMM leg of a buy is internal; no entry point spends the layer's
 collateral without that check.
 
 A buy order pays `mulDiv(shares, collateral, totalShares)` rounded down, with
