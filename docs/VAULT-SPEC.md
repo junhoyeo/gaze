@@ -48,13 +48,16 @@ num / D >= 10^27 * 1 / 2^63 > 0 before rescaling, and rescaling only raises it).
 update P and the scale as in 3.1; then D -= Q. All divisions floor. Nothing is carried to the next sale
 (no error-correction terms).
 
-3.3 Gain-only event (E). S[scale] += floor(P * E / D). P, the scale and D do not change. Requires D > 0.
+3.3 Gain-only event (E). S[scale] += floor(P * E / D). P, the scale and D do not change. Requires at least
+one deposit on the side and D > 0: a side that holds only unowned dust takes no gains.
 
 3.4 Reading a deposit (d, P_t, S_t, scale_t), with k = scale - scale_t:
 - compounded = 0 if k > 8, else floor(floor(d * P / P_t) / 10^(9k)).
-- gain = floor(d * G / P_t) where G = (S[scale_t] - S_t) + floor(S[scale_t + 1] / 10^9)
-  + floor(S[scale_t + 2] / 10^18). Gains from scales more than two after the snapshot are not
-  counted; by then the deposit is at most 10^-18 of its value at the snapshot.
+- gain = floor(d * G / P_t) where G = (S[scale_t] - S_t) plus, for j = 1 to 8, floor(S[scale_t + j] / 10^(9j)).
+  A scale that does not exist yet reads 0. This covers every scale in which the deposit can still hold
+  shares (the same 8-scale limit as the compounded value), so a deposit that still holds shares always
+  earns its part of later sales and gain-only events. Each floor loses less than one unit of S, which
+  costs the depositor less than d / P_t < 2^63 / 10^27 < 10^-8 collateral units.
 - Cap the gain at the collateral the side still holds for depositors (a backstop that tests must show
   never binds).
 
@@ -108,9 +111,13 @@ receiver has a position, the call aborts with a clear error. Pending collateral 
 waits for the same cooldown: otherwise a third party could delay a claim by depositing for its owner. A
 deposit by the receiver itself keeps today's cooldown behavior.
 
-D6. Budget distribution at settlement is a gain-only event (3.3) on each side that has deposits, split by the
-clamped TWAP price as today (YES side gets amount * p / 10000, NO side the rest; if only one side has
-deposits it gets all). With no deposits on either side, the budget stays for the treasury.
+D6. Budget distribution at settlement is a gain-only event (3.3). A side takes part if it has at least one
+deposit and D > 0. When both sides take part, the budget is split by the value of each side's inventory, as
+the source router does: with p the clamped TWAP YES price in basis points and D_yes, D_no the side totals
+before the settlement merge of 6.3 (the current totals when no merge happens), the YES side gets
+floor(amount * D_yes * p / (D_yes * p + D_no * (10000 - p))) and the NO side the rest. When one side takes
+part, it gets all. When neither does, the budget stays for the treasury. The earlier port split by p alone,
+which gave a side holding almost no shares a full price-weighted part of the budget.
 
 ## 6. Call sites in r/gauge/router (current names)
 
@@ -142,11 +149,16 @@ amount), settle per 3.6, pay at most the compounded deposit in the side's token,
 5. Large pool: D close to 2^62, a sale of D - 1 shares does not revert, and the remaining depositor can withdraw.
 6. D5: a third party cannot deposit for a receiver that holds a deposit or pending collateral on either side; a
    deposit for a fresh receiver starts its cooldown; a receiver's own deposit behaves as before.
-9. D4: after the last exit, FinalizeMarket sends the collateral remainder of both sides to the treasury, and a
-   depositor who exited without claiming can still claim the full pending collateral after finalization.
 7. Resolution, both outcomes: every depositor can exit after resolution; FinalizeMarket waits while deposits exist
    and sweeps only after the last exit; the router ends with no shares owed to depositors.
 8. Rebalance: a merge-only rebalance splits collateral by the TWAP price and conserves shares and collateral.
+9. D4: after the last exit, FinalizeMarket sends the collateral remainder of both sides to the treasury, and a
+   depositor who exited without claiming can still claim the full pending collateral after finalization.
+10. Scale range (core unit test): a deposit three scales old that still holds shares (reachable with D near 2^62)
+    receives its part of a later gain-only event, within one base unit of the exact value.
+11. Budget split (D6): with deposits on both sides, each side's part follows D * price, measured before the
+    settlement merge; a side with a small inventory gets a correspondingly small part.
+12. A gain-only event on a side with no deposits aborts in the core, and settlement never sends budget to such a side.
 Keep or adapt all existing tests. Delete only tests whose premise no longer exists (closed baskets, units minted at
 a price), and list them in the commit message.
 
