@@ -14,6 +14,7 @@ import (
 	"chain"
 	"chain/banker"
 	"chain/runtime"
+	"chain/runtime/unsafe"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -246,13 +247,49 @@ func seedAndBuy(cur realm, marketId string, seed *uint256.Uint, buyYes bool,
 	return sharesOut
 }
 
+// requirePayment checks that the caller paid the collateral a create-and-buy
+// constructor is about to spend from the factory, whose balance also holds the
+// owner's reward reserve. Only a direct user call can pay: in a MsgCall the
+// chain credits the sent coins to this realm before execution. A MsgRun script
+// also reports its coins in OriginSend, but they stay with the script's caller,
+// so IsUserCall is required rather than IsUser. The coins must be exactly the
+// amount, in the collateral denom only, so nothing is left here.
+//
+// It reports whether a payment was due. The entry point then calls
+// runtime.AssertOriginCall in its own body, because that assertion counts call
+// frames and fails from inside a helper. It runs at the end of the body: a
+// message is atomic, so its failure reverts everything the call did.
+func requirePayment(cur realm, amount *uint256.Uint) bool {
+	if amount.IsZero() {
+		return false
+	}
+	if !cur.Previous().IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call")
+	}
+	sent := zero()
+	for _, coin := range unsafe.OriginSend() {
+		if coin.Denom != Denom {
+			errors.Fail(errors.Transfer, "the call sent a coin other than the collateral")
+		}
+		sent = math.Add(sent, uint256.NewUint(uint64(coin.Amount)))
+	}
+	if !sent.Eq(amount) {
+		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
+	}
+	return true
+}
+
 // CreateMarketAndBuy opens a metric market, seeds its pool, and buys one side of
-// it in the same call.
+// it in the same call. The call sends the seed plus the collateral of the buy.
 func CreateMarketAndBuy(cur realm, description string, kind Kind, threshold, upper *uint256.Uint,
 	window int, close int64, seed *uint256.Uint, buyYes bool, collateral *uint256.Uint,
 	feeId string) (string, *uint256.Uint) {
+	paid := requirePayment(cur, math.Add(seed, collateral))
 	marketId, _ := createMetric(cur, description, kind, threshold, upper, window, close, false)
 	sharesOut := seedAndBuy(cur, marketId, seed, buyYes, collateral, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
 	return marketId, sharesOut
 }
 
@@ -261,8 +298,12 @@ func CreateMarketAndBuy(cur realm, description string, kind Kind, threshold, upp
 func CreateRangeMarketAndBuy(cur realm, description string, lower, upper *uint256.Uint, window int,
 	close int64, seed *uint256.Uint, buyYes bool, collateral *uint256.Uint,
 	feeId string) (string, *uint256.Uint) {
+	paid := requirePayment(cur, math.Add(seed, collateral))
 	marketId, _ := createMetric(cur, description, RangeMarket, lower, upper, window, close, false)
 	sharesOut := seedAndBuy(cur, marketId, seed, buyYes, collateral, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
 	return marketId, sharesOut
 }
 
@@ -271,11 +312,15 @@ func CreateRangeMarketAndBuy(cur realm, description string, lower, upper *uint25
 func CreateWindowMarketAndBuy(cur realm, description string, op Kind, threshold *uint256.Uint,
 	window int, close int64, seed *uint256.Uint, buyYes bool, collateral *uint256.Uint,
 	feeId string) (string, *uint256.Uint) {
+	paid := requirePayment(cur, math.Add(seed, collateral))
 	if op != GTE && op != LTE {
 		errors.Fail(errors.State, "a window market takes GTE or LTE")
 	}
 	marketId, _ := createMetric(cur, description, op, threshold, zero(), window, close, true)
 	sharesOut := seedAndBuy(cur, marketId, seed, buyYes, collateral, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
 	return marketId, sharesOut
 }
 
@@ -284,8 +329,12 @@ func CreateWindowMarketAndBuy(cur realm, description string, op Kind, threshold 
 func CreateWindowRangeMarketAndBuy(cur realm, description string, lower, upper *uint256.Uint,
 	window int, close int64, seed *uint256.Uint, buyYes bool, collateral *uint256.Uint,
 	feeId string) (string, *uint256.Uint) {
+	paid := requirePayment(cur, math.Add(seed, collateral))
 	marketId, _ := createMetric(cur, description, RangeMarket, lower, upper, window, close, true)
 	sharesOut := seedAndBuy(cur, marketId, seed, buyYes, collateral, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
 	return marketId, sharesOut
 }
 

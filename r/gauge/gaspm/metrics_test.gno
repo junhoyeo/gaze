@@ -260,7 +260,7 @@ func TestBatchMarketViews(cur realm, t *testing.T) {
 func TestCreateMarketAndBuy(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{100})
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	fundFactory(100_000)
+	fundFactory(51_000)
 
 	marketId, bought := CreateMarketAndBuy(cross(cur), "Create and buy", GTE, math.I64(10),
 		uint256.Zero(), 2, nowUnix()+3600, math.I64(50_000), true, math.I64(1_000), "30")
