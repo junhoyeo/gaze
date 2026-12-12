@@ -20,6 +20,12 @@ Notation for one side:
 - A deposit: an amount d recorded for a depositor together with snapshots taken when d was last set.
 - A sale: Q shares leave the side and E units of collateral arrive for it, 0 < Q < D.
 - A gain-only event: E collateral arrives with no shares leaving (budget distribution).
+- F = 10^18. A deposit's d is recorded in fine units, 1/F of a share, so settling a deposit never cuts it
+  to whole shares. Shares move only in whole units.
+- U: the ownerless inventory of the side, in fine units. It counts shares in D that no deposit owns: the
+  fraction of a share that a removed deposit leaves behind, and every share left when the side resets.
+  The side keeps U as a lower bound of the true ownerless inventory (3.8).
+- owned = D * F - U, the inventory that deposits own, in fine units.
 
 ## 2. The method (from the paper)
 
@@ -48,40 +54,61 @@ num / D >= 10^27 * 1 / 2^63 > 0 before rescaling, and rescaling only raises it).
 update P and the scale as in 3.1; then D -= Q. All divisions floor. Nothing is carried to the next sale
 (no error-correction terms).
 
-3.3 Gain-only event (E). S[scale] += floor(P * E / D). P, the scale and D do not change. Requires at least
-one deposit on the side and D > 0: a side that holds only unowned dust takes no gains.
+3.3 Gain-only event (E). S[scale] += floor(P * E * F / owned). P, the scale, D and U do not change. Requires at
+least one deposit on the side and owned > 0. Ownerless inventory takes no part: the whole E goes to the
+deposits in proportion to their compounded values, up to rounding. A side that holds only unowned dust
+takes no gains.
 
-3.4 Reading a deposit (d, P_t, S_t, scale_t), with k = scale - scale_t:
-- compounded = 0 if k > 8, else floor(floor(d * P / P_t) / 10^(9k)).
-- gain = floor(d * G / P_t) where G = (S[scale_t] - S_t) plus, for j = 1 to 8, floor(S[scale_t + j] / 10^(9j)).
+3.4 Reading a deposit (d in fine units, P_t, S_t, scale_t), with k = scale - scale_t:
+- compounded = 0 if k > 8, else floor(floor(d * P / P_t) / 10^(9k)), in fine units. The deposit's whole
+  shares are floor(compounded / F).
+- gain = floor(d * G / (P_t * F)) where G = (S[scale_t] - S_t) plus, for j = 1 to 8, floor(S[scale_t + j] / 10^(9j)).
   A scale that does not exist yet reads 0. This covers every scale in which the deposit can still hold
   shares (the same 8-scale limit as the compounded value), so a deposit that still holds shares always
   earns its part of later sales and gain-only events. Each floor loses less than one unit of S, which
-  costs the depositor less than d / P_t < 2^63 / 10^27 < 10^-8 collateral units.
+  costs the depositor less than d / (P_t * F) < 2^63 / 10^27 < 10^-8 collateral units.
 - Cap the gain at the collateral the side still holds for depositors (a backstop that tests must show
   never binds).
 
 3.5 Floor. While a side has at least one deposit, sales never take its last share: at most D - 1
 shares are for sale. A side with no deposits offers nothing for sale. Withdrawals are never limited by
-the floor (a withdrawal takes at most the depositor's own compounded deposit).
+the floor (a withdrawal takes at most the depositor's own whole shares).
 
 3.6 Touching a deposit. Deposit, withdrawal and claim all first settle the depositor: add the gain to the
-depositor's pending collateral, set d to the compounded value, and take fresh snapshots (P, S[scale],
-scale). Then apply the deposit or withdrawal to d. A deposit of zero d after this is removed.
+depositor's pending collateral, set d to the compounded value in fine units, and take fresh snapshots
+(P, S[scale], scale). Settling loses less than one fine unit, so it never cuts a deposit to whole shares.
+Then:
+- a deposit of q shares adds q * F to d;
+- a withdrawal of w shares pays paid = min(w, floor(d / F)) shares and subtracts paid * F from d. A
+  withdrawal that pays every whole share of the deposit (paid = floor(d / F)) removes the deposit, and
+  the remaining fraction of a share is added to U;
+- a claim pays the pending collateral and leaves d as it is.
+A deposit whose d is 0 after settling is removed. A claim never removes a deposit that still holds a
+fraction of a share: that deposit keeps earning its part of later sales and gain-only events.
+Claim timing: settling or claiming at any moment must not change what a deposit earns later. Each claim
+may change a depositor's lifetime payout (shares plus collateral) by at most one base unit, and it may
+change no other depositor's payout by more than that.
 
 3.7 Empty side. When the last deposit of a side is removed, reset P to 10^36, the scale to 0 and the S
-values. D may still hold a few shares of rounding dust that nobody owns; they stay in D and are swept by
-the treasury at finalization (6.4). Rounding dust is never given to the last depositor.
+values, and set U to D * F: every share left is rounding dust that nobody owns. These shares stay in D and
+are swept by the treasury at finalization (6.4). Rounding dust is never given to the last depositor.
 
 3.8 Rounding direction. Every division floors, so the sum of compounded deposits never exceeds D and
 the sum of gains never exceeds the collateral received. Remainders stay in the side, owned by nobody.
+A sale also sets U = floor(U * (D - Q) / D) with the D before the sale. U is rounded down at every sale and
+grows only by the exact fractions that removed deposits leave behind, while settling rounds deposits
+down. So U never exceeds the inventory that truly has no owner, and owned is at least the sum of the
+deposits' compounded values. A gain-only event therefore never pays out more than E.
 
 ## 4. Bounds (why these numbers are safe here)
 
 Shares are minted one to one against int64 coin amounts, so D < 2^63 and every Q and E < 2^63.
 P <= 10^36 < 2^120. P * (D - Q) < 2^183, and the rescaling loop keeps num / D < 10^27 before each
 multiplication, so num stays below 2^183 as well. d * P / P_t and d * G / P_t go through MulDiv.
-S per scale grows by at most P * E / D per event; with E < 2^63 that is below 2^183 per event.
+S per scale grows by at most P * E / D per sale; with E < 2^63 that is below 2^183 per sale.
+Deposits in fine units stay below 2^63 * 10^18 < 2^123, and so does U. d * P / P_t, d * G / (P_t * F),
+U * (D - Q) / D and P * E * F / owned go through MulDiv. A gain-only event adds at most P * E * F < 2^243 to S,
+because owned >= 1. Budget distribution runs once per settlement, so S stays far below 2^256.
 
 ## 5. Decisions D1 to D6 (owner-approved)
 
@@ -112,12 +139,13 @@ waits for the same cooldown: otherwise a third party could delay a claim by depo
 deposit by the receiver itself keeps today's cooldown behavior.
 
 D6. Budget distribution at settlement is a gain-only event (3.3). A side takes part if it has at least one
-deposit and D > 0. When both sides take part, the budget is split by the value of each side's inventory, as
-the source router does: with p the clamped TWAP YES price in basis points and D_yes, D_no the side totals
-before the settlement merge of 6.3 (the current totals when no merge happens), the YES side gets
-floor(amount * D_yes * p / (D_yes * p + D_no * (10000 - p))) and the NO side the rest. When one side takes
-part, it gets all. When neither does, the budget stays for the treasury. The earlier port split by p alone,
-which gave a side holding almost no shares a full price-weighted part of the budget.
+deposit and owned > 0. When both sides take part, the budget is split by the value of each side's owned
+inventory, as the source router splits by inventory value: with p the clamped TWAP YES price in basis
+points and owned_yes, owned_no measured before the settlement merge of 6.3 (the current values when no
+merge happens), the YES side gets floor(amount * owned_yes * p / (owned_yes * p + owned_no * (10000 - p)))
+and the NO side the rest. When one side takes part, it gets all. When neither does, the budget stays for
+the treasury. Ownerless inventory counts neither in the split nor within a side. The earlier port split by p
+alone, which gave a side holding almost no shares a full price-weighted part of the budget.
 
 ## 6. Call sites in r/gauge/router (current names)
 
@@ -129,18 +157,21 @@ collateral it is paid as E.
 budget as in D6.
 6.4 FinalizeMarket / RedeemVaultWinningShares: as in D4.
 6.5 Views (VaultState, PositionOf, GetUserFullPosition, PreviewVaultWithdrawal, quotes): keep the names and
-signatures; report compounded deposits and per-side D. PreviewVaultWithdrawal returns the side's own token
-amount and 0 for the other token.
+signatures; report whole-share compounded deposits and per-side D. PreviewVaultWithdrawal returns the side's
+own token amount and 0 for the other token. HasYesDeposit(marketId, user) and HasNoDeposit(marketId, user)
+report whether a deposit is recorded on that side, including one whose whole shares read 0. Such a deposit
+keeps FinalizeMarket waiting until its owner withdraws it.
 6.6 Withdraw (WithdrawFromVault and the Multicall withdraw op): unchanged checks (deadline, cooldown, zero
-amount), settle per 3.6, pay at most the compounded deposit in the side's token, update D.
-6.7 ClaimProceeds: settle both sides per 3.6 and pay pending collateral, as today.
+amount), settle per 3.6, pay at most the deposit's whole shares in the side's token, update D. A withdrawal
+that pays every whole share removes the deposit (3.6).
+6.7 ClaimProceeds: settle both sides per 3.6 and pay pending collateral. The deposits stay as they are.
 
 ## 7. Tests the implementation must add (r/gauge/router)
 
 1. Property checks after every operation in a randomized sequence of deposits, withdrawals, fills, merges,
-   rebalances and budget settlements on both sides: sum of compounded deposits <= D per side; sum of gains plus
-   pending <= collateral received minus collateral paid out; P in [10^27, 10^36] after every sale; the gain cap
-   never binds.
+   rebalances and budget settlements on both sides: sum of compounded deposits <= owned <= D * F per side; sum of
+   gains plus pending <= collateral received minus collateral paid out; P in [10^27, 10^36] after every sale; the
+   gain cap never binds.
 2. Exit order: two equal depositors through a sequence with several sales, exiting in both orders, get payouts
    (shares and collateral) within one base unit per sale of each other.
 3. Dust refills: 30 rounds of "sell all but one share, refill 1,000,000": no overflow, no revert, deposits keep
@@ -159,6 +190,16 @@ amount), settle per 3.6, pay at most the compounded deposit in the side's token,
 11. Budget split (D6): with deposits on both sides, each side's part follows D * price, measured before the
     settlement merge; a side with a small inventory gets a correspondingly small part.
 12. A gain-only event on a side with no deposits aborts in the core, and settlement never sends budget to such a side.
+13. Claim timing: run the same deposits, fills, merges and budget settlements twice, once with extra ClaimProceeds
+    calls at several points before and after settlement and once without. Each provider's lifetime payout (shares
+    and collateral) differs by at most one base unit per extra claim, and the treasury's sweep by at most the sum of
+    those units. Include a case where the settlement merge leaves a side at its one-share floor before the budget
+    arrives, with deposits that hold fractions of that share.
+14. Ownerless inventory: after a full withdrawal leaves a fraction of a share behind, a later gain-only event pays the
+    remaining deposits all of E, up to rounding. After a reset, U equals D * F.
+15. HasYesDeposit and HasNoDeposit report a deposit whose whole shares read 0, and FinalizeMarket waits for it.
+16. The randomized sequence of item 1 also inserts claims at random points in a copy of the sequence. No provider's
+    lifetime payout changes beyond the item 13 tolerance.
 Keep or adapt all existing tests. Delete only tests whose premise no longer exists (closed baskets, units minted at
 a price), and list them in the commit message.
 
