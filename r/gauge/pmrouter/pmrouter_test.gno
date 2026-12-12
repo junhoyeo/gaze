@@ -342,7 +342,7 @@ func TestOrderViews(cur realm, t *testing.T) {
 		nowUnix()+3600, true, alice())
 	hashAsk2 := MakeOrder(cross(cur), marketId, true, false, math.I64(10), math.I64(6),
 		nowUnix()+3600, true, alice())
-	fundLayer(50)
+	fundLayer(3)
 	hashBid := MakeOrder(cross(cur), marketId, true, true, math.I64(10), math.I64(3),
 		nowUnix()+3600, true, alice())
 

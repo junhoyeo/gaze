@@ -300,17 +300,19 @@ func padIndex(i int) string {
 // shares from it. A zero amount fills everything that is available.
 func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 	to address) (*uint256.Uint, *uint256.Uint) {
-	movedShares, movedCollateral, userPaid := fillOrder(cur, orderHash, sharesToFill, to)
+	movedShares, movedCollateral, userPaid := fillOrder(cur, orderHash, sharesToFill, to, true)
 	if userPaid {
 		runtime.AssertOriginCall()
 	}
 	return movedShares, movedCollateral
 }
 
-// fillOrder fills an order for the caller of the entry point. It reports
-// whether the caller is a user who paid collateral with the message.
+// fillOrder fills an order for the caller of the entry point. With
+// checkPayment it checks that the message paid exactly this fill and reports
+// whether a user paid. FillOrdersThenSwap checks its whole budget itself,
+// because one payment covers several fills there.
 func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
-	to address) (*uint256.Uint, *uint256.Uint, bool) {
+	to address, checkPayment bool) (*uint256.Uint, *uint256.Uint, bool) {
 	taker := callerAddr()
 	if to == (address("")) {
 		to = taker
@@ -376,7 +378,9 @@ func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 		if selfCoin() < math.ToInt64(movedCollateral) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
-		userPaid = requirePaid(movedCollateral)
+		if checkPayment {
+			userPaid = requirePaid(movedCollateral)
+		}
 		if order.EscrowShares.Lt(movedShares) {
 			movedShares = order.EscrowShares.Clone()
 		}
@@ -480,7 +484,10 @@ func trustedCaller() bool {
 // the call. Otherwise the caller must be a direct user call that carries the
 // coins: in a MsgCall the chain credits them to this realm before execution. A
 // MsgRun script also reports its coins in OriginSend, but they stay with the
-// script's caller, so IsUserCall is required rather than IsUser.
+// script's caller, so IsUserCall is required rather than IsUser. The user must
+// send exactly the amount, in this denom only, so nothing is left stranded
+// here. An entry point with a spending ceiling passes the ceiling and refunds
+// the part it does not spend.
 //
 // It reports whether a user paid. The entry point then calls
 // runtime.AssertOriginCall in its own body, because that assertion counts call
@@ -493,8 +500,13 @@ func requirePaid(amount *uint256.Uint) bool {
 	if !unsafe.PreviousRealm().IsUserCall() {
 		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call or a deployment realm")
 	}
-	if originSendOf(Denom).Lt(amount) {
-		errors.Fail(errors.Transfer, "collateral was not sent with the call")
+	for _, coin := range unsafe.OriginSend() {
+		if coin.Denom != Denom {
+			errors.Fail(errors.Transfer, "the call sent a coin other than the collateral")
+		}
+	}
+	if !originSendOf(Denom).Eq(amount) {
+		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
 	}
 	return true
 }
@@ -871,7 +883,7 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 		if q.IsZero() {
 			continue
 		}
-		movedShares, movedCollateral, _ := fillOrder(cur, o.Hash, q, to)
+		movedShares, movedCollateral, _ := fillOrder(cur, o.Hash, q, to, false)
 		filledShares = math.Add(filledShares, movedShares)
 		filledCollateral = math.Add(filledCollateral, movedCollateral)
 		if isBuy {
