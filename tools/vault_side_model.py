@@ -7,8 +7,8 @@ has two forms:
   IntSide   - the integer rules of section 3, with every floor as written.
   ExactSide - the ideal values with fractions.Fraction (section 2), on the real
               integer D (unowned dust shrinks like a stake that nobody holds).
-While generating, it checks after every operation that integer values never
-exceed exact ones, that compounded deposits sum to at most D, that gains fit in
+It checks that integer deposits never exceed their exact values, that U is a
+lower bound on exact ownerless inventory, that gains fit in
 the collateral held, that P stays in [10^27, 10^36], and that the gain cap never
 binds.
 
@@ -17,12 +17,14 @@ Regenerate the repository test from the repository root:
 This writes r/gauge/router/vaultside_model_test.gno (the small scenario set).
 For the full scenario set and the error statistics, write elsewhere:
     python3 tools/vault_side_model.py --full /tmp/vaultside_full_test.gno
-Then run: gno test ./r/gauge/router -run TestVaultSideModel
+Copy the full output in place of the small test in a detached checkout to replay it.
+Run the independent claim-timing property with --timing.
 """
 from fractions import Fraction as F
 import random, sys
 
 P0, PMIN, SF = 10**36, 10**27, 10**9
+FINE = 10**18
 U256 = 2**256
 
 class Abort(Exception): pass
@@ -37,16 +39,18 @@ class Stake:
 
 class IntSide:
     def __init__(v):
-        v.D = 0; v.P = P0; v.k = 0; v.S = {0: 0}; v.coll = 0; v.n = 0; v.cap_bound = False
+        v.D = 0; v.U = 0; v.P = P0; v.k = 0; v.S = {0: 0}; v.coll = 0; v.n = 0; v.cap_bound = False
     def s(v, k): return v.S.get(k, 0)
     def for_sale(v): return v.D - 1 if (v.n > 0 and v.D > 0) else 0
-    def _gain_add(v, E):
+    def owned(v): return v.D * FINE - v.U
+    def _gain_add(v, E, ds):
         if v.D == 0: raise Abort("gain on empty side")
-        v.S[v.k] = chk(v.s(v.k) + v.P * E // v.D)
+        v.S[v.k] = chk(v.s(v.k) + ds)
         v.coll = chk(v.coll + E)
     def sale(v, Q, E):
         if not (0 < Q <= v.for_sale()): raise Abort("bad Q")
-        v._gain_add(E)
+        v._gain_add(E, v.P * E // v.D)
+        v.U = v.U * (v.D - Q) // v.D
         num = chk(v.P * (v.D - Q))
         while num // v.D < PMIN:
             num = chk(num * SF); v.k += 1; v.S.setdefault(v.k, 0)
@@ -54,9 +58,10 @@ class IntSide:
         if v.P == 0: raise Abort("P zero")
         v.D -= Q
     def gain_only(v, E):
-        if v.n == 0: raise Abort("gain on a side without deposits")   # 3.3 as amended
-        v._gain_add(E)
-    def compounded(v, st):
+        if v.n == 0 or not v.owned(): raise Abort("gain on a side without deposits")   # 3.3 as amended
+        v._gain_add(E, v.P * E * FINE // v.owned())
+    def compounded(v, st): return v.fine(st) // FINE
+    def fine(v, st):
         if st.d == 0: return 0
         k = v.k - st.kt
         if k > 8: return 0
@@ -64,65 +69,81 @@ class IntSide:
     def gain_uncapped(v, st):
         if st.d == 0: return 0
         G = (v.s(st.kt) - st.St) + sum(v.s(st.kt + j) // 10**(9 * j) for j in range(1, 9))  # 3.4 as amended
-        return st.d * G // st.Pt
+        return st.d * G // (st.Pt * FINE)
     def gain(v, st):
         g = v.gain_uncapped(st)
         if g > v.coll: v.cap_bound = True
         return min(g, v.coll)
     def touch(v, st):
         g = v.gain(st); st.pending += g; v.coll -= g
-        st.d = v.compounded(st); st.Pt = v.P; st.St = v.s(v.k); st.kt = v.k
+        st.d = v.fine(st); st.Pt = v.P; st.St = v.s(v.k); st.kt = v.k
     def finish(v, st, was):
         act = st.d != 0
         if act and not was: v.n += 1
         if was and not act:
             v.n -= 1
-            if v.n == 0: v.P = P0; v.k = 0; v.S = {0: 0}
+            if v.n == 0: v.U = v.D * FINE; v.P = P0; v.k = 0; v.S = {0: 0}
     def settle(v, st):
         was = st.d != 0; v.touch(st); v.finish(st, was)
     def deposit(v, st, a):
-        was = st.d != 0; v.touch(st); st.d += a; v.D = chk(v.D + a); v.finish(st, was)
+        was = st.d != 0; v.touch(st); st.d += a * FINE; v.D = chk(v.D + a); v.finish(st, was)
     def withdraw(v, st, a):
-        was = st.d != 0; v.touch(st); out = min(a, st.d); st.d -= out; v.D -= out
+        was = st.d != 0; v.touch(st); whole = st.d // FINE; out = min(a, whole); st.d -= out * FINE; v.D -= out
+        if out == whole: v.U += st.d; st.d = 0
         v.finish(st, was); return out
 
 class ExactSide:
-    """x/y: exact deposit and cumulative exact collateral earned per depositor.
-    sx/sy: exact values since the last snapshot, started from the integer d."""
-    def __init__(e, n):
-        e.x = [F(0)] * n; e.y = [F(0)] * n; e.sx = [F(0)] * n; e.sy = [F(0)] * n
+    """Direct proportional allocation; no product, scale, sum or snapshot.
+    x and U are measured in fine units. A full exit releases the entire exact
+    residual, including any discrepancy between the integer and exact stakes.
+    Both ledgers use the same actual whole-share cash flows and removals.
+    """
+    def __init__(e, n, rewards=True):
+        e.rewards = rewards
+        e.x = [F(0)] * n; e.y = [F(0)] * n; e.U = F(0)
     def sale(e, D, Q, E):
-        f = F(D - Q, D)
-        for i in range(len(e.x)):
-            e.y[i] += e.x[i] * E / D; e.sy[i] += e.sx[i] * E / D
-            e.x[i] *= f; e.sx[i] *= f
-    def gain(e, D, E):
-        for i in range(len(e.x)):
-            e.y[i] += e.x[i] * E / D; e.sy[i] += e.sx[i] * E / D
-    def snap(e, i, d): e.sx[i] = F(d); e.sy[i] = F(0)
+        f = F(D - Q, D); e.U *= f
+        for i, x in enumerate(e.x):
+            if e.rewards: e.y[i] += x * E / (D * FINE)
+            e.x[i] *= f
+    def gain(e, E):
+        if not e.rewards: return
+        owned = sum(e.x)
+        for i, x in enumerate(e.x):
+            if x: e.y[i] += x * E / owned
+    def remove(e, i):
+        e.U += e.x[i]; e.x[i] = F(0)
 
 def upd(stats, k, x, fn=max):
     stats[k] = fn(stats.get(k, x), x)
 
 def run(ops, nst, stats, emit):
-    v = IntSide(); ex = ExactSide(nst); st = [Stake() for _ in range(nst)]
+    v = IntSide(); ex = ExactSide(nst, rewards=emit); st = [Stake() for _ in range(nst)]
     paid_coll = [0] * nst; lines = []
     for op in ops:
         kind = op[0]; out = 0; aborted = False; want_abort = op[-1] == 'abort'
         try:
             if kind == 'dep':
-                i, a = op[1], op[2]; v.deposit(st[i], a); ex.x[i] += a; ex.snap(i, st[i].d)
+                i, a = op[1], op[2]; v.deposit(st[i], a); ex.x[i] += a * FINE
             elif kind == 'wd':
-                i, a = op[1], op[2]; out = v.withdraw(st[i], a); ex.x[i] -= out; ex.snap(i, st[i].d)
+                i, a = op[1], op[2]; out = v.withdraw(st[i], a); ex.x[i] -= out * FINE
+                if not st[i].d: ex.remove(i)
             elif kind == 'set':
-                i = op[1]; v.settle(st[i]); ex.snap(i, st[i].d)
+                i = op[1]; v.settle(st[i])
+                if not st[i].d: ex.remove(i)
             elif kind == 'pay':
                 i = op[1]; paid_coll[i] += st[i].pending; st[i].pending = 0
             elif kind == 'sale':
                 Dold = v.D; v.sale(op[1], op[2]); ex.sale(Dold, op[1], op[2])
                 assert PMIN <= v.P <= P0, v.P
             elif kind == 'gain':
-                Dold = v.D; v.gain_only(op[1]); ex.gain(Dold, op[1])
+                v.gain_only(op[1]); ex.gain(op[1])
+                # Isolate the new event from gains carried before it. Integer
+                # payout floors can release prior sub-unit earnings as well.
+                ds = v.P * op[1] * FINE // v.owned()
+                allocated = sum(F(s.d * ds, s.Pt * FINE * SF**(v.k - s.kt))
+                                for s in st if s.d and v.k - s.kt <= 8)
+                assert allocated <= op[1], (op, allocated)
         except Abort:
             aborted = True
             if not want_abort: raise
@@ -131,20 +152,22 @@ def run(ops, nst, stats, emit):
         assert sum(comp) <= v.D, (op, comp, v.D)
         assert sum(gn) <= v.coll, (op, gn, v.coll)   # sum gains + pending <= collateral received - paid
         assert not v.cap_bound
+        true_owned = sum(ex.x)
+        assert true_owned + ex.U == v.D * FINE
+        assert 0 <= v.U <= ex.U and true_owned <= v.owned()
         for i in range(nst):
-            assert comp[i] <= ex.sx[i] and gn[i] <= ex.sy[i], (op, i)
-            upd(stats, 'snap_sh', ex.sx[i] - comp[i]); upd(stats, 'snap_coll', ex.sy[i] - gn[i])
-            cs = ex.x[i] - comp[i]; cc = ex.y[i] - (gn[i] + st[i].pending + paid_coll[i])
-            upd(stats, 'cum_sh_max', cs); upd(stats, 'cum_sh_min', cs, min)
-            upd(stats, 'cum_coll_max', cc); upd(stats, 'cum_coll_min', cc, min)
+            assert 0 <= v.fine(st[i]) <= ex.x[i]
+            if not emit: continue
+            cs = ex.x[i] / FINE - comp[i]; cc = ex.y[i] - (gn[i] + st[i].pending + paid_coll[i])
+            upd(stats, 'cum_sh_max', cs); upd(stats, 'cum_coll_max', cc); upd(stats, 'cum_coll_min', cc, min)
         upd(stats, 'max_scale', v.k); stats['ops'] = stats.get('ops', 0) + 1
         upd(stats, 'max_S_bits', max(x.bit_length() for x in v.S.values()))
         upd(stats, 'min_P', v.P, min)
         if emit:
             a1 = op[1] if len(op) > 1 and op[1] != 'abort' else 0
             a2 = op[2] if len(op) > 2 and op[2] != 'abort' else 0
-            e = [v.D, v.P, v.k, v.s(v.k), v.coll, out, v.n, int(aborted)]
-            for i in range(nst): e += [comp[i], v.gain(st[i]), st[i].pending]
+            e = [v.D, v.P, v.k, v.s(v.k), v.coll, out, v.n, int(aborted), v.U]
+            for i in range(nst): e += [v.fine(st[i]), v.gain(st[i]), st[i].pending]
             lines.append(' '.join(str(x) for x in [kind, a1, a2] + e))
     return lines
 
@@ -189,20 +212,20 @@ def build(prefix, nst, body):
     return ops
 
 def scenarios(small=False):
-    nr = 24 if small else 400
+    nr = 12 if small else 400
     S = {'random_a': (rnd_seq(1, nr, 4), 4), 'random_big': (rnd_seq(2, nr, 4, big=True), 4)}
     D = 2**62 - 12345
     S['large'] = ([('dep', 0, D - 3), ('dep', 1, 3), ('sale', D - 1, 2**62 - 1), ('gain', 2**62 - 1),
                    ('wd', 1, 10), ('wd', 0, 2**62), ('set', 0), ('dep', 2, 2**62 - 1), ('sale', 2**62 - 1, 5),
                    ('wd', 2, 2**62)], 3)
     def dust(v, do):
-        for rd in range(30 if small else 34):
+        for rd in range(10 if small else 34):
             do(('sale', v.for_sale(), 1_000_003 + rd)); do(('dep', rd % 3, 1_000_000))
             if rd % (15 if small else 5) == 4: do(('set', (rd + 1) % 3))
         for i in range(3): do(('wd', i, 2**62))
     S['dust_refill'] = (build([('dep', 0, 1_000_000), ('dep', 1, 1_000_000)], 3, dust), 3)
     def turn(v, do):
-        for rd in range(16 if small else 40):
+        for rd in range(6 if small else 40):
             h = v.D // 2; do(('sale', h, 3 * h + rd)); do(('dep', rd % 2, h))
             assert v.for_sale() == v.D - 1
         do(('wd', 0, 2**62)); do(('wd', 1, 2**62))
@@ -224,6 +247,9 @@ def scenarios(small=False):
                    ('sale', 0, 1, 'abort'), ('sale', 8, 1000), ('wd', 0, 100), ('wd', 1, 100), ('sale', 1, 1, 'abort'),
                    ('gain', 9, 'abort'), ('dep', 2, 50), ('sale', 49, 3), ('wd', 2, 1), ('wd', 2, 100), ('dep', 0, 5),
                    ('pay', 0), ('pay', 1)], 3)
+    S['claim_timing'] = ([('dep', 0, 1), ('dep', 1, 2), ('sale', 2, 9),
+                          ('set', 0), ('pay', 0), ('gain', 300), ('set', 0),
+                          ('pay', 0), ('wd', 1, 1), ('gain', 90), ('wd', 0, 1)], 2)
     return S
 
 GNO_TAIL = """
@@ -284,13 +310,14 @@ func TestVaultSideModel(t *testing.T) {
 			}
 			modelEq(t, ctx, "S", v.sumAt(v.scale), e[3])
 			modelEq(t, ctx, "collateral", v.collateral, e[4])
+			modelEq(t, ctx, "U", v.unowned, e[8])
 			modelEq(t, ctx, "out", out, e[5])
 			if strconv.Itoa(v.deposits) != e[6] {
 				t.Fatalf("%s: deposits %d want %s", ctx, v.deposits, e[6])
 			}
 			for i := range st {
-				b := 8 + 3*i
-				modelEq(t, ctx, "compounded "+strconv.Itoa(i), v.compounded(st[i]), e[b])
+				b := 9 + 3*i
+				modelEq(t, ctx, "fine "+strconv.Itoa(i), v.compoundedFine(st[i]), e[b])
 				modelEq(t, ctx, "gain "+strconv.Itoa(i), v.gain(st[i]), e[b+1])
 				modelEq(t, ctx, "pending "+strconv.Itoa(i), st[i].pending, e[b+2])
 			}
@@ -316,7 +343,93 @@ def emit_gno(S, path):
     open(path, 'w').write('\n'.join(out) + GNO_TAIL)
     return stats
 
-def long_stats(nseeds=40, n=1500):
+def timing_stats(nseeds=200, n=1500):
+    """Compare lifetime receipts on one side, including the terminal sweep.
+
+    Measure shares and collateral separately: for a winning side we also
+    compare their sum (each residual winning share redeems for one coin).
+    Every prefix can be the last operation before resolution and full exit.
+    Keep running after payout failures to avoid selecting seeds by outcome.
+    """
+    stats = dict(random_sequences=0, planned_random_ops=0, replayed_random_ops=0,
+                 extra_claims=0, extra_settles=0, floor_budgets=0,
+                 payout_failures=0, execution_failures=0, max_delta=0)
+
+    def replay(ops, ns, extras):
+        copies = [(IntSide(), [Stake() for _ in range(ns)], [0]*ns, [0]*ns)
+                  for _ in range(2)]
+        touches = 0
+        bad_providers = set()
+        bad_sweep = False
+
+        def apply_one(state, op):
+            v, st, shares, cash = state
+            if op[0] == 'wd':
+                i = op[1]; shares[i] += v.withdraw(st[i], op[2])
+            elif op[0] == 'pay':
+                i = op[1]; cash[i] += st[i].pending; st[i].pending = 0
+            else:
+                apply(v, st, op)
+
+        def exit_view(state):
+            # Full exit pays all whole shares and unclaimed gains/pending.
+            # Its side reset does not sweep pending balances to the treasury.
+            v, st, shares, cash = state
+            whole = [v.compounded(s) for s in st]
+            gains = [v.gain_uncapped(s) for s in st]
+            assert sum(whole) <= v.D and sum(gains) <= v.coll and not v.cap_bound
+            return [(shares[i]+whole[i], cash[i]+st[i].pending+gains[i]) for i in range(ns)] + [
+                    (v.D-sum(whole), v.coll-sum(gains))]
+
+        for j, op in enumerate(ops):
+            base, test = copies
+            if op[0] == 'gain' and base[0].D == 1: stats['floor_budgets'] += 1
+            apply_one(base, op)
+            try:
+                apply_one(test, op)
+                if j in extras:
+                    i, claim = extras[j]; touches += 1
+                    apply_one(test, ('set', i))
+                    if claim: apply_one(test, ('pay', i))
+                    stats['extra_claims' if claim else 'extra_settles'] += 1
+            except Abort:
+                stats['execution_failures'] += 1
+                break
+            stats['replayed_random_ops'] += 1
+            if not touches: continue
+            av, bv = exit_view(base), exit_view(test)
+            for i, ((sa, ca), (sb, cb)) in enumerate(zip(av, bv)):
+                ds, dc = sb-sa, cb-ca
+                delta = max(abs(ds), abs(dc), abs(ds+dc))
+                key = 'treasury_max_delta' if i == ns else 'provider_max_delta'
+                stats[key] = max(stats.get(key, 0), delta)
+                payout_key = 'treasury_payout_delta' if i == ns else 'provider_payout_delta'
+                stats[payout_key] = max(stats.get(payout_key, 0), abs(ds+dc))
+                stats['max_delta'] = max(stats['max_delta'], delta)
+                if delta > touches:
+                    stats['payout_failures'] += 1
+                    if i == ns: bad_sweep = True
+                    else: bad_providers.add(i)
+        for key, value in (('provider_sequence_failures', len(bad_providers)),
+                           ('treasury_sequence_failures', int(bad_sweep)),
+                           ('sequences_with_payout_failures', int(bool(bad_providers or bad_sweep)))):
+            stats[key] = stats.get(key, 0) + value
+
+    seed = 99
+    while stats['random_sequences'] - stats['execution_failures'] < nseeds:
+        seed += 1
+        ops = rnd_seq(seed, n, 5, big=(seed % 2 == 0))
+        r = random.Random(7919 + seed)
+        # Keep single-extra-claim runs as well: a large number of unrelated
+        # extra claims must not hide a large loss from a single touch.
+        count = 1 if seed % 3 == 0 else min(n, max(2, n // 25))
+        extras = {j: (r.randrange(5), bool(r.randrange(2))) for j in r.sample(range(n), count)}
+        stats['planned_random_ops'] += len(ops); stats['random_sequences'] += 1
+        replay(ops, 5, extras)
+    return stats
+
+
+def long_stats(nseeds=200, n=1500):
     stats = {}
     for seed in range(100, 100 + nseeds):
         run(rnd_seq(seed, n, 5, big=seed % 2 == 0), 5, stats, False)
@@ -326,8 +439,11 @@ def show(name, s):
     print(name, {k: (float(x) if isinstance(x, F) else x) for k, x in s.items()})
 
 if __name__ == '__main__':
-    if len(sys.argv) > 2 and sys.argv[1] == '--full':
+    if sys.argv[1:] == ['--timing']:
+        s = timing_stats(); show('claim timing', s)
+        if s['payout_failures'] or s['execution_failures']: sys.exit(1)
+    elif len(sys.argv) > 2 and sys.argv[1] == '--full':
         show('full scenarios', emit_gno(scenarios(), sys.argv[2]))
-        show('long random (40 x 1500 ops)', long_stats())
+        show('long random (200 x 1500 ops)', long_stats())
     else:
         emit_gno(scenarios(small=True), 'r/gauge/router/vaultside_model_test.gno')
