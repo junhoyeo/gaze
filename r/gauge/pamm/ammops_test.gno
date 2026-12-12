@@ -8,7 +8,7 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-func seedLiquidity(cur realm, t *testing.T, marketId string, amount int64, feeId string) {
+var seedLiquidity = func(cur realm, t *testing.T, marketId string, amount int64, feeId string) {
 	t.Helper()
 	fund(cur, t, amount)
 	mustFatalFree(t, func() {

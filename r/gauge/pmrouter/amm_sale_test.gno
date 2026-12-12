@@ -10,7 +10,7 @@ import (
 
 // skewedMarket seeds 10,000 shares per side and swaps 600 NO into the pool,
 // leaving reserves of 9,439 YES and 10,600 NO.
-func skewedMarket(cur realm, t *testing.T, desc string) string {
+var skewedMarket = func(cur realm, t *testing.T, desc string) string {
 	t.Helper()
 	marketId := newMarket(cur, t, desc, 10_000)
 	mintShares(cur, t, marketId, 600, carol())

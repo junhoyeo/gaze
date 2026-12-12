@@ -342,16 +342,45 @@ func setReserve(denom string, amount int64) {
 
 // Deposit credits the collateral sent with the call. The chain credits the coins
 // to the realm before execution, and this bookkeeping makes them spendable.
+// Only a direct user call that sends exactly the amount can deposit. A
+// deployment realm that transferred coins in uses Credit instead.
 func Deposit(cur realm, amount *uint256.Uint) {
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
+	requirePayment(cur, amount)
 	held := uint256.NewUint(uint64(selfCoin(cur, CollateralUgnot)))
 	if amount.Gt(held) {
 		errors.Fail(errors.Transfer, "deposit exceeds the balance of the realm")
 	}
 	setReserve(CollateralUgnot, reserveOf(CollateralUgnot)+math.ToInt64(amount))
 	chain.Emit("Deposit", "amount", amount.String())
+	runtime.AssertOriginCall()
+}
+
+// requirePayment checks that the caller paid the collateral Deposit credits.
+// Only a direct user call can pay: in a MsgCall the chain credits the sent
+// coins to this realm before execution. A MsgRun script also reports its coins
+// in OriginSend, but they stay with the script's caller, so IsUserCall is
+// required rather than IsUser. The coins must be exactly the amount, in the
+// collateral denom only, so nothing is left here without a reserve entry.
+//
+// The entry point also calls runtime.AssertOriginCall in its own body, because
+// that assertion counts call frames and fails from inside a helper.
+func requirePayment(cur realm, amount *uint256.Uint) {
+	if !cur.Previous().IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call")
+	}
+	sent := uint256.Zero()
+	for _, coin := range unsafe.OriginSend() {
+		if coin.Denom != CollateralUgnot {
+			errors.Fail(errors.Transfer, "the call sent a coin other than the collateral")
+		}
+		sent = math.Add(sent, uint256.NewUint(uint64(coin.Amount)))
+	}
+	if !sent.Eq(amount) {
+		errors.Fail(errors.Transfer, "the call must send exactly the collateral it deposits")
+	}
 }
 
 // Credit credits collateral that a deployment realm transferred into custody.

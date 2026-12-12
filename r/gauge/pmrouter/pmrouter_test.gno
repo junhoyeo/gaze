@@ -58,7 +58,7 @@ func fundLayer(amount int64) {
 
 // newMarket creates a market, registers it for orders, and seeds the pool so
 // that the AMM legs have liquidity.
-func newMarket(cur realm, t *testing.T, desc string, seed int64) string {
+var newMarket = func(cur realm, t *testing.T, desc string, seed int64) string {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	marketId, _ := pamm.CreateMarket(cross(cur), desc, alice(), Denom, nowUnix()+86400, false)
@@ -77,7 +77,7 @@ func newMarket(cur realm, t *testing.T, desc string, seed int64) string {
 }
 
 // mintShares gives a holder both sides of a market.
-func mintShares(cur realm, t *testing.T, marketId string, amount int64, to address) {
+var mintShares = func(cur realm, t *testing.T, marketId string, amount int64, to address) {
 	t.Helper()
 	coins := chain.NewCoins(chain.NewCoin(Denom, amount))
 	testing.IssueCoins(collateralAddr(), coins)
