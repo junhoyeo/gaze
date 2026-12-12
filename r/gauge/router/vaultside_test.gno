@@ -411,3 +411,27 @@ func TestVaultSideSettlingKeepsFractions(t *testing.T) {
 		t.Fatal("the withdrawal of every whole share did not remove the deposit")
 	}
 }
+
+// U is rounded down at every sale and becomes D * F when the side resets
+// (VAULT-SPEC 3.7, 3.8, section 7 item 14).
+func TestVaultSideOwnerlessInventory(t *testing.T) {
+	v := newVaultSide()
+	a, b := newSideStake(), newSideStake()
+	v.deposit(a, math.I64(10))
+	v.deposit(b, math.I64(7))
+	// P = 10^36 * 9 / 17: a holds 90/17 and b 63/17 shares.
+	v.sale(math.I64(8), math.I64(1_000))
+	eqUint(t, "a withdrawn", v.withdraw(a, math.I64(100)), 5)
+	// a leaves 5/17 of a share behind, floored in fine units.
+	eqDec(t, "U after a leaves", v.unowned, "294117647058823529")
+	// U shrinks with the side: floor(U * 2 / 4).
+	v.sale(math.I64(2), math.I64(100))
+	eqDec(t, "U after a sale", v.unowned, "147058823529411764")
+	if v.owned().Lt(v.compoundedFine(b)) {
+		t.Fatal("owned is below the remaining deposit")
+	}
+	eqUint(t, "b withdrawn", v.withdraw(b, math.I64(100)), 1)
+	eqUint(t, "dust", v.total, 1)
+	eqDec(t, "U after the reset", v.unowned, "1000000000000000000")
+	eqUint(t, "owned after the reset", v.owned(), 0)
+}

@@ -123,6 +123,7 @@ func (v *vaultSide) sale(q, e *uint256.Uint) {
 	if v.product.IsZero() {
 		errors.Fail(errors.State, "vault product reached zero")
 	}
+	v.unowned = math.MulDiv(v.unowned, math.Sub(v.total, q), v.total)
 	v.total = math.Sub(v.total, q)
 }
 
@@ -206,11 +207,18 @@ func (v *vaultSide) finish(st *sideStake, wasActive bool) {
 }
 
 // reset restarts P, the scale and S. Shares left in D and collateral left in
-// the side are rounding dust that nobody owns.
+// the side are rounding dust that nobody owns, so U becomes D in fine units.
 func (v *vaultSide) reset() {
 	v.product = sidePrecision()
 	v.scale = 0
 	v.sums = []*uint256.Uint{zero()}
+	v.unowned = math.Mul(v.total, sideFine())
+}
+
+// owned returns D * F - U, the inventory that deposits own, in fine units. It is
+// at least the sum of the deposits' compounded values.
+func (v *vaultSide) owned() *uint256.Uint {
+	return math.Sub(math.Mul(v.total, sideFine()), v.unowned)
 }
 
 // settle touches the stake without changing its deposit, as a claim does. It

@@ -60,7 +60,8 @@ func PreviewVaultWithdrawal(marketId string, user address, isYes bool, units *ui
 
 // invariantOk checks the vault books of a market. On each side P is in
 // [10^27, 10^36], the deposit count matches the stakes with a recorded
-// deposit, and the compounded deposits sum to at most D (in fine units).
+// deposit, and the compounded deposits sum to at most owned = D * F - U, which
+// is at most D * F.
 func invariantOk(marketId string) bool {
 	v := getVault(marketId)
 	return sideOk(marketId, v.yes, true) && sideOk(marketId, v.no, false)
@@ -81,5 +82,5 @@ func sideOk(marketId string, s *vaultSide, isYes bool) bool {
 		sum = math.Add(sum, s.compoundedFine(st))
 		return false
 	})
-	return n == s.deposits && sum.Lte(math.Mul(s.total, sideFine()))
+	return n == s.deposits && s.unowned.Lte(math.Mul(s.total, sideFine())) && sum.Lte(s.owned())
 }
