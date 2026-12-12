@@ -74,6 +74,10 @@ func TestDepositChecksThePayment(cur realm, t *testing.T) {
 	mustAbortWith(t, "Deposit paying less", "exactly the collateral", func() {
 		Deposit(cross(cur), math.I64(1_000))
 	})
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 1_001)))
+	mustAbortWith(t, "Deposit paying more", "exactly the collateral", func() {
+		Deposit(cross(cur), math.I64(1_000))
+	})
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 1_000),
 		chain.NewCoin("uatom", 5)))
 	mustAbortWith(t, "Deposit with another coin", "other than the collateral", func() {

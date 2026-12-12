@@ -67,6 +67,11 @@ func TestSeedChecksThePayment(cur realm, t *testing.T) {
 		CreateNumericMarketSeedAndBuy(cross(cur), "Seed only", GTE, math.I64(1), nowUnix()+7200, 0,
 			false, math.I64(10_000), true, math.I64(1_000), "30")
 	})
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 10_001)))
+	mustAbortWith(t, "seed paying more", "exactly the collateral", func() {
+		CreateRatioMarketAndSeed(cross(cur), "Overpaid seed", GT, math.I64(2), nowUnix()+7200, 0,
+			false, math.I64(10_000), "30")
+	})
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 10_000), chain.NewCoin("uatom", 1)))
 	mustAbortWith(t, "seed with another coin", "other than the collateral", func() {
 		CreateRatioMarketAndSeed(cross(cur), "Other coin", GT, math.I64(2), nowUnix()+7200, 0,

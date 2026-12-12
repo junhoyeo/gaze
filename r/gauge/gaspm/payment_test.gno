@@ -83,6 +83,11 @@ func TestCreateAndBuyChecksThePayment(cur realm, t *testing.T) {
 		CreateRangeMarketAndBuy(cross(cur), "Seed only", math.I64(5), math.I64(500), 2,
 			nowUnix()+3600, math.I64(10_000), true, math.I64(1_000), "30")
 	})
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 11_001)))
+	mustAbortWith(t, "paying more than the seed and the buy", "exactly the collateral", func() {
+		CreateRangeMarketAndBuy(cross(cur), "Overpaid", math.I64(5), math.I64(500), 2,
+			nowUnix()+3600, math.I64(10_000), true, math.I64(1_000), "30")
+	})
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 11_000), chain.NewCoin("uatom", 1)))
 	mustAbortWith(t, "paying with another coin", "other than the collateral", func() {
 		CreateRangeMarketAndBuy(cross(cur), "Other coin", math.I64(5), math.I64(500), 2,
