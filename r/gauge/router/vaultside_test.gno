@@ -435,3 +435,25 @@ func TestVaultSideOwnerlessInventory(t *testing.T) {
 	eqDec(t, "U after the reset", v.unowned, "1000000000000000000")
 	eqUint(t, "owned after the reset", v.owned(), 0)
 }
+
+// After a full withdrawal leaves a fraction of a share behind, a gain-only
+// event pays the remaining deposits all of E up to rounding (VAULT-SPEC 3.3,
+// section 7 item 14).
+func TestVaultSideGainSkipsOwnerlessInventory(t *testing.T) {
+	v := newVaultSide()
+	a, b := newSideStake(), newSideStake()
+	v.deposit(a, math.I64(2))
+	v.deposit(b, math.I64(1))
+	// One of three shares sold: a holds 4/3 and b 2/3 of the two left.
+	v.sale(math.I64(1), math.I64(30))
+	// a takes its one whole share and leaves 1/3 of a share to nobody.
+	eqUint(t, "a withdrawn", v.withdraw(a, math.I64(5)), 1)
+	eqUint(t, "D", v.total, 1)
+	before := v.gain(b)
+	v.gainOnly(math.I64(9_000))
+	// Dividing by D would pay b only 2/3 of the gain.
+	near(t, "b's part of the gain", math.ToInt64(math.Sub(v.gain(b), before)), 9_000, 1)
+	if uncappedGain(v, b).Gt(v.collateral) {
+		t.Fatal("the gain cap binds")
+	}
+}

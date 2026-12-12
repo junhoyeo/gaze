@@ -97,10 +97,9 @@ func (v *vaultSide) forSale() *uint256.Uint {
 	return math.Sub(v.total, uint256.One())
 }
 
-// addGain adds floor(P * E / D) to S of the current scale and holds E for the
-// depositors.
-func (v *vaultSide) addGain(e *uint256.Uint) {
-	v.sums[v.scale] = math.Add(v.sums[v.scale], math.MulDiv(v.product, e, v.total))
+// addGain adds ds to S of the current scale and holds e for the depositors.
+func (v *vaultSide) addGain(e, ds *uint256.Uint) {
+	v.sums[v.scale] = math.Add(v.sums[v.scale], ds)
 	v.collateral = math.Add(v.collateral, e)
 }
 
@@ -112,7 +111,7 @@ func (v *vaultSide) sale(q, e *uint256.Uint) {
 	if q.Gt(v.forSale()) {
 		errors.Fail(errors.Validation, "vault sale exceeds the shares for sale")
 	}
-	v.addGain(e)
+	v.addGain(e, math.MulDiv(v.product, e, v.total))
 	num := math.Mul(v.product, math.Sub(v.total, q))
 	for math.Div(num, v.total).Lt(sideMinP()) {
 		num = math.Mul(num, sideScaleFactor())
@@ -128,18 +127,19 @@ func (v *vaultSide) sale(q, e *uint256.Uint) {
 }
 
 // takesGains reports whether the side can take a gain-only event: it has a
-// deposit and holds shares.
+// deposit and its deposits own some inventory.
 func (v *vaultSide) takesGains() bool {
-	return v.deposits > 0 && !v.total.IsZero()
+	return v.deposits > 0 && !v.owned().IsZero()
 }
 
-// gainOnly records e collateral arriving with no shares leaving. A side
-// without deposits holds at most unowned dust and takes no gains.
+// gainOnly records e collateral arriving with no shares leaving. It divides by
+// the owned inventory, so the whole of e goes to the deposits up to rounding.
+// A side without deposits holds at most unowned dust and takes no gains.
 func (v *vaultSide) gainOnly(e *uint256.Uint) {
 	if !v.takesGains() {
 		errors.Fail(errors.Validation, "vault gain on a side without deposits")
 	}
-	v.addGain(e)
+	v.addGain(e, math.MulDiv(math.Mul(v.product, e), sideFine(), v.owned()))
 }
 
 // compounded returns the stake's current deposit in whole shares.

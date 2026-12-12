@@ -29,8 +29,9 @@ var skewTwap = func(cur realm, t *testing.T, market string) int64 {
 	return p
 }
 
-// The budget is split by each side's inventory value, D times its price,
-// measured before the settlement merge (VAULT-SPEC D6, section 7 item 11).
+// The budget is split by each side's owned inventory value, measured before
+// the settlement merge; with no ownerless inventory that is D times the price
+// (VAULT-SPEC D6, section 7 item 11).
 func TestBudgetSplitFollowsInventoryValueBeforeTheMerge(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrapClosable(cur, t, "Budget split by value", 1_000_000)
@@ -96,10 +97,11 @@ func TestSettlementSkipsASideThatCannotTakeGains(cur realm, t *testing.T) {
 	}
 	checkVaultBooks(t, market, "settlement")
 
-	// A side whose deposit remains while D is zero takes no gains either.
+	// A side whose deposit remains while it owns nothing takes no gains either.
 	v := getVault(market)
 	v.no.deposits = 1
 	v.no.total = zero()
+	v.no.unowned = zero()
 	before = v.yes.collateral.Clone()
 	distributeBudget(market, math.I64(1_000), math.I64(1), zero())
 	if !math.Sub(v.yes.collateral, before).Eq(math.I64(1_000)) {
