@@ -62,7 +62,10 @@ where a single call can observe them.
 5. Pool constant product. A swap never decreases the product of the reserves,
    because the fee is retained in the pool.
 6. Vault inventory. Each vault side holds only its own token, and its total D
-   equals the router's balance of that token for the market. The compounded
+   equals the router's balance of that token for the market until the market's
+   vault is cleared. `FinalizeMarket` (and `RedeemVaultWinningShares`) claims the
+   winning shares to the treasury and sets D to zero on both sides, while the
+   losing shares, now worthless, stay in the router. The compounded
    deposits of a side add up to at most D, and the collateral that providers can
    claim (pending plus earned) never exceeds what the router holds for them.
    Every division rounds down, so what is left over belongs to nobody: shares
@@ -121,9 +124,18 @@ splits the budget between the sides that have a deposit and hold shares. The
 split follows each side's inventory value, D times its price at the clamped
 TWAP, measured before the merge. After resolution providers withdraw their
 shares and claim their collateral as before. `FinalizeMarket` runs only after
-the last deposit has left. It sends the winning shares the vault still holds,
+the last deposit has left. A deposit that compounded to zero shares, or one more
+than eight scales old, still counts: `FinalizeMarket` waits until its owner
+withdraws it. That withdrawal delivers no shares, settles the deposit's
+collateral and removes the deposit from the side. `FinalizeMarket` then sends the winning shares the vault still holds,
 the budget, and the collateral that no provider earned to the treasury. Pending
 collateral stays claimable.
+
+`RebalanceBootstrapVault` is permissionless. It merges the pairs both sides have
+for sale and splits the merged collateral at the clamped TWAP YES price
+(VAULT-SPEC D2). The split is only as good as the TWAP: if the TWAP is off by
+dP, then dP times the merged collateral moves from one side's depositors to the
+other's. The settlement merge splits at the same price.
 
 A deposit credited to another account is allowed only while that account has no
 deposit and no pending collateral in the market's vault. Withdrawals and claims

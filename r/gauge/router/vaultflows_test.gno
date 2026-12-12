@@ -413,3 +413,21 @@ func exitAllSide(cur realm, market string, who address, isYes bool) (int64, int6
 	ClaimProceeds(cross(cur), market, who)
 	return coinBalanceOf(who) - coins, math.ToInt64(math.Sub(shares.BalanceOf(who, id), held))
 }
+
+// The one-share floor: a side with a deposit offers all but one share, a side
+// without offers none, and a buyer cannot take the last share.
+func TestVaultSideKeepsOneShareFromSale(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "One-share floor", 1_000_000)
+	depositSide(cur, bob(), market, true, 10_000)
+	v := getVault(market)
+	eqUint(t, "YES for sale", v.yes.forSale(), 9_999)
+	eqUint(t, "NO for sale", v.no.forSale(), 0)
+
+	pay(cur, alice(), 50_000)
+	Buy(cross(cur), market, true, math.I64(50_000), zero(), alice())
+	testing.SetOriginSend(chain.NewCoins())
+	eqUint(t, "YES left in the vault", v.yes.total, 1)
+	eqUint(t, "YES for sale after the buy", v.yes.forSale(), 0)
+	checkVaultBooks(t, market, "after the buy")
+}
