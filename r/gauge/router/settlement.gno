@@ -129,9 +129,9 @@ func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.
 }
 
 // clearVaultWinningShares claims the winning shares that the router holds to the
-// treasury and clears the vault inventory of the market. Callers run it only
-// when neither side has a deposit, so every share left is rounding dust that
-// nobody owns.
+// treasury and clears the vault inventory of the market, D and U of both sides.
+// Callers run it only when neither side has a deposit, so every share left is
+// rounding dust that nobody owns.
 func clearVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 	m := pamm.GetMarket(marketId)
 	if !m.Resolved {
@@ -148,8 +148,10 @@ func clearVaultWinningShares(cur realm, marketId string) *uint256.Uint {
 		// The claim burns the winning shares of the router and pays the treasury.
 		_, payout = pamm.ClaimAmount(cross(cur), marketId, held, requireTreasury())
 	}
-	v.yes.total = zero()
-	v.no.total = zero()
+	for _, s := range []*vaultSide{v.yes, v.no} {
+		s.total = zero()
+		s.unowned = zero()
+	}
 	chain.Emit("VaultWinningSharesRedeemed", "marketId", marketId, "outcome", boolString(m.Outcome),
 		"shares", held.String(), "payout", payout.String())
 	return payout

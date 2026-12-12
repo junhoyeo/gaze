@@ -1,6 +1,7 @@
 package router
 
 import (
+	"chain"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -93,5 +94,59 @@ func TestFinalizeSendsCollateralDustAndKeepsPendingClaimable(cur realm, t *testi
 	}
 	if !FinalizeMarket(cross(cur), market).IsZero() {
 		t.Fatal("a second finalize paid again")
+	}
+}
+
+// clearedMarket leaves one ownerless YES share in the vault: Bob and Carol hold
+// 4.9 and 2.1 of the 7 shares left after a sale, take their whole shares, and
+// the last exit resets the side with U = D * F. The market is then resolved.
+var clearedMarket = func(cur realm, t *testing.T, desc string) string {
+	resetRealm()
+	market := bootstrapClosable(cur, t, desc, 0)
+	useTestTreasury()
+	depositSide(cur, bob(), market, true, 7)
+	depositSide(cur, carol(), market, true, 3)
+	buyFromVault(cur, market, true, math.I64(3))
+	for _, who := range []address{alice(), bob(), carol()} {
+		exitEverything(cur, t, market, who)
+	}
+	v := getVault(market)
+	if v.yes.total.IsZero() || v.yes.unowned.IsZero() {
+		t.Fatalf("the YES side holds %s shares and U %s", v.yes.total.String(), v.yes.unowned.String())
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	pamm.CloseMarket(cross(cur), market)
+	pamm.Resolve(cross(cur), market, true)
+	return market
+}
+
+// Clearing a side's D also clears U, so a budget settlement after
+// FinalizeMarket or RedeemVaultWinningShares does not abort (VAULT-SPEC 3.7,
+// section 7 item 17).
+func TestClearingASideClearsOwnerlessInventory(cur realm, t *testing.T) {
+	defer keepTreasury()()
+	for _, redeem := range []bool{false, true} {
+		market := clearedMarket(cur, t, "Cleared side "+boolString(redeem))
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		if redeem {
+			RedeemVaultWinningShares(cross(cur), market)
+		} else {
+			FinalizeMarket(cross(cur), market)
+		}
+		v := getVault(market)
+		for _, isYes := range []bool{true, false} {
+			if !v.side(isYes).total.IsZero() || !v.side(isYes).unowned.IsZero() {
+				t.Fatalf("redeem %v: a cleared side keeps D %s and U %s", redeem,
+					v.side(isYes).total.String(), v.side(isYes).unowned.String())
+			}
+		}
+		fundRouter(1_000)
+		FundBudget(cross(cur), market, math.I64(1_000))
+		testing.SetOriginSend(chain.NewCoins())
+		SettleRebalanceBudget(cross(cur), market)
+		eqUint(t, "budget kept for the treasury", BudgetOf(market), 1_000)
+		checkVaultBooks(t, market, "settlement after clearing")
+		FinalizeMarket(cross(cur), market)
+		eqUint(t, "budget after the final sweep", BudgetOf(market), 0)
 	}
 }
