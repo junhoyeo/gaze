@@ -11,6 +11,8 @@ import (
 	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
+	"chain/runtime"
+	"chain/runtime/unsafe"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -112,38 +114,91 @@ func buySide(cur realm, marketId string, buyYes bool, collateral *uint256.Uint,
 		callerAddr(), 0)
 }
 
-// CreateNumericMarketAndSeed opens a scalar market and seeds its pool.
-func CreateNumericMarketAndSeed(cur realm, description string, op Op, threshold *uint256.Uint,
-	close int64, dispute int64, canClose bool, seed *uint256.Uint, feeId string) (string, *uint256.Uint) {
-	marketId, _ := CreateNumericMarket(cross(cur), description, op, threshold, close, dispute, canClose)
-	return marketId, seedPool(cur, marketId, seed, feeId)
+// requirePayment checks that the caller paid the collateral a constructor is
+// about to spend from this realm. Only a direct user call can pay: in a MsgCall
+// the chain credits the sent coins to this realm before execution. A MsgRun
+// script also reports its coins in OriginSend, but they stay with the script's
+// caller, so IsUserCall is required rather than IsUser. The coins must be
+// exactly the amount, in the collateral denom only, so nothing is left here.
+//
+// It reports whether a payment was due. The entry point then calls
+// runtime.AssertOriginCall in its own body, because that assertion counts call
+// frames and fails from inside a helper. It runs at the end of the body: a
+// message is atomic, so its failure reverts everything the call did.
+func requirePayment(cur realm, amount *uint256.Uint) bool {
+	if amount.IsZero() {
+		return false
+	}
+	if !cur.Previous().IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call")
+	}
+	sent := uint256.Zero()
+	for _, coin := range unsafe.OriginSend() {
+		if coin.Denom != Denom {
+			errors.Fail(errors.Transfer, "the call sent a coin other than the collateral")
+		}
+		sent = math.Add(sent, uint256.NewUint(uint64(coin.Amount)))
+	}
+	if !sent.Eq(amount) {
+		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
+	}
+	return true
 }
 
-// CreateRatioMarketAndSeed opens a ratio market and seeds its pool.
+// CreateNumericMarketAndSeed opens a scalar market and seeds its pool. The call
+// sends the seed.
+func CreateNumericMarketAndSeed(cur realm, description string, op Op, threshold *uint256.Uint,
+	close int64, dispute int64, canClose bool, seed *uint256.Uint, feeId string) (string, *uint256.Uint) {
+	paid := requirePayment(cur, seed)
+	marketId, _ := CreateNumericMarket(cross(cur), description, op, threshold, close, dispute, canClose)
+	liquidity := seedPool(cur, marketId, seed, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
+	return marketId, liquidity
+}
+
+// CreateRatioMarketAndSeed opens a ratio market and seeds its pool. The call
+// sends the seed.
 func CreateRatioMarketAndSeed(cur realm, description string, op Op, threshold *uint256.Uint,
 	close int64, dispute int64, canClose bool, seed *uint256.Uint, feeId string) (string, *uint256.Uint) {
+	paid := requirePayment(cur, seed)
 	marketId, _ := CreateRatioMarket(cross(cur), description, op, threshold, close, dispute, canClose)
-	return marketId, seedPool(cur, marketId, seed, feeId)
+	liquidity := seedPool(cur, marketId, seed, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
+	return marketId, liquidity
 }
 
 // CreateNumericMarketSeedAndBuy opens a scalar market, seeds the pool, and buys
-// one side.
+// one side. The call sends the seed plus the collateral of the buy.
 func CreateNumericMarketSeedAndBuy(cur realm, description string, op Op, threshold *uint256.Uint,
 	close int64, dispute int64, canClose bool, seed *uint256.Uint, buyYes bool,
 	collateral *uint256.Uint, feeId string) (string, *uint256.Uint) {
+	paid := requirePayment(cur, math.Add(seed, collateral))
 	marketId, _ := CreateNumericMarket(cross(cur), description, op, threshold, close, dispute, canClose)
 	seedPool(cur, marketId, seed, feeId)
-	return marketId, buySide(cur, marketId, buyYes, collateral, feeId)
+	bought := buySide(cur, marketId, buyYes, collateral, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
+	return marketId, bought
 }
 
 // CreateRatioMarketSeedAndBuy opens a ratio market, seeds the pool, and buys one
-// side.
+// side. The call sends the seed plus the collateral of the buy.
 func CreateRatioMarketSeedAndBuy(cur realm, description string, op Op, threshold *uint256.Uint,
 	close int64, dispute int64, canClose bool, seed *uint256.Uint, buyYes bool,
 	collateral *uint256.Uint, feeId string) (string, *uint256.Uint) {
+	paid := requirePayment(cur, math.Add(seed, collateral))
 	marketId, _ := CreateRatioMarket(cross(cur), description, op, threshold, close, dispute, canClose)
 	seedPool(cur, marketId, seed, feeId)
-	return marketId, buySide(cur, marketId, buyYes, collateral, feeId)
+	bought := buySide(cur, marketId, buyYes, collateral, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
+	return marketId, bought
 }
 
 // RegisterConditionForExistingMarket attaches an oracle condition to a market
