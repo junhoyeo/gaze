@@ -77,9 +77,12 @@ where a single call can observe them.
    Every division rounds down, so what is left over belongs to nobody: shares
    stay in D and collateral stays in the side until `FinalizeMarket` sends both
    to the treasury. The section on vault accounting below explains the rules.
-7. Envelope accounting. A multicast can never spend more collateral than the
-   message carried, and the unused remainder returns to the caller. Only a
-   direct user call has an envelope.
+7. Unpaid multicast. `Multicall` takes no payment. Its `[]Op` argument cannot be
+   passed by a MsgCall, and a `MsgRun` script's coins never leave its caller, so
+   it accepts only operations that spend no collateral. The paid kinds of the
+   source (`buy`, `split`, `bid`, `fillAsk`) abort as unknown operations. Paid
+   operations compose as several MsgCalls in one transaction, which is atomic:
+   a failing message reverts every message and the coins they sent.
 8. Proof settlement. A storage market resolves on a value that the verifier
    derived from a header root. The realm stores the block and the value that the
    proof established, so a second settlement of the same market cannot use a
@@ -101,6 +104,22 @@ where a single call can observe them.
     before it returns, so no excess stays in the realm. This covers the router, the orderbook, pmrouter, pamm `Deposit`, pm
     buys, and the seeding constructors of the resolver and gaspm. README
     section 2.5 lists each entry point, its payers, and the send it requires.
+11. MsgCall arguments. A paid entry point takes only arguments a MsgCall can
+    pass: amounts, minimum outputs, limits and ceilings are `int64`, and market
+    thresholds and bounds are decimal strings. It converts them to
+    `uint256.Uint` at its boundary and aborts with a `VALIDATION` error on a
+    negative amount or a malformed decimal, so the accounting stays in
+    `uint256.Uint`. A user pays with one MsgCall whose send equals the amount:
+
+    ```
+    gnokey maketx call -pkgpath gno.land/r/gauge/router -func Buy \
+      -args <marketId> -args true -args 250000 -args 440000 -args <address> \
+      -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
+      -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
+    ```
+
+    `tools/node_rollback_check.sh` calls one paid entry point of every realm
+    this way on a real node (docs/DEMO.md).
 
 ## Vault accounting
 

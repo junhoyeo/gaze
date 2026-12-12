@@ -126,25 +126,44 @@ AMM leg, which matches the effect of the post hook reverting the trade.
 ## Routers
 
 `PMHookRouter.sol` and `MasterRouter.sol` use `msg.value` accumulation and
-transient guards to support several operations in one transaction. Gno has no
-calldata, so the same capability is expressed as a typed operation list in
-`router.Multicall`.
+transient guards to support several operations in one transaction. The port
+splits this in two.
 
-- The collateral envelope is the origin send of the message, and only a direct
-  user call has one: the previous realm is a user call and
-  `runtime.AssertOriginCall` passes. A `gnokey maketx run` script reports its
-  coins in `OriginSend`, but they never leave its caller, so its envelope is
-  zero and a collateral operation aborts.
-- Every buy draws from the envelope and the router credits the market realm
-  before it mints.
-- The unused remainder of the envelope is refunded to the caller.
-- A call that sends a coin other than `ugnot` is refused, as for the single
-  calls, so that coin is not stranded in the router.
-- An operation that would exceed the envelope aborts the transaction, which is
-  the overflow guard of the Solidity implementation.
+- Paid operations compose as several MsgCalls in one transaction. A gno.land
+  transaction carries a list of messages, each `MsgCall` carries its own send,
+  and the transaction is atomic: if one message fails, every message reverts,
+  including the coins they sent. Each paid entry point takes MsgCall arguments,
+  so it is called directly with its exact send. The overflow guard of the
+  Solidity envelope becomes the exact send of each message.
+- Unpaid operations compose in `router.Multicall`, a typed operation list,
+  because Gno has no calldata. A `[]Op` argument cannot be passed by a MsgCall,
+  so `Multicall` is called from a `gnokey maketx run` script, whose coins never
+  leave its caller. It therefore takes no payment: the kinds are `sell`,
+  `deposit`, `withdraw`, `merge`, `claim`, `ask`, and `sellBid`, and the paid
+  kinds of the source (`buy`, `split`, `bid`, `fillAsk`) abort as unknown
+  operations.
 - Every operation acts for the caller of `Multicall`: sells, deposits, asks
-  and bid sales take the caller's shares, a withdrawal redeems the caller's
-  vault position, and unused collateral returns to the caller.
+  and bid sales take the caller's shares, and a withdrawal redeems the caller's
+  vault position.
+
+A MsgCall converts its arguments only into types whose base is a primitive
+(bool, string, integers, floats) or a byte slice or array, so no paid entry
+point takes a `*uint256.Uint`. Amounts, minimum outputs, limits and ceilings are
+`int64`, and market thresholds and bounds are decimal strings parsed by
+`math.ParseDecimal`. Each entry point converts them to `uint256.Uint` at its
+boundary, so the accounting is unchanged. A negative amount and a malformed
+decimal abort with a `VALIDATION` error. When the router pays the orderbook as a
+deployment realm, it converts the amount back to `int64` with an overflow check.
+A user pays a buy of 250000ugnot with at least 440000 YES shares out like this:
+
+```
+gnokey maketx call -pkgpath gno.land/r/gauge/router -func Buy \
+  -args <marketId> -args true -args 250000 -args 440000 -args <address> \
+  -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
+  -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
+```
+
+README section 2.5 shows how to put several such calls in one transaction.
 
 The single-call entry points that spend collateral (`Buy`, `BuyWithSweep`,
 `FundBudget`, `MintAndSellOther`, `MintAndVault`, `ProvideLiquidity`, and
@@ -283,7 +302,7 @@ Three pieces are adapted to Gno.
    is kept beside the pools and must never exceed the balance of the realm.
 3. The router reaches the book through `SweepAsks` and `SweepBids`, which walk the
    levels in price order and report the shares, the collateral, and the number of
-   levels that were touched. A buy sends the envelope to the book and receives
+   levels that were touched. A buy sends its collateral to the book and receives
    the unspent part back, then routes the remainder through the vault, the AMM,
    and the mint path. A sell moves the position into the router, the book takes
    only the shares it consumes, and the remainder stays for the other venues.
@@ -398,10 +417,11 @@ The quote layer answers what a trade would do without executing it:
 views that `PMHookQuoter.sol` serves. The last one reads the per user position
 index that the orderbook keeps.
 
-The multicast of `MasterRouter.sol` covers the market and the book as well: the
-operation list accepts `split`, `merge`, `claim`, `ask`, `bid`, `fillAsk`, and
-`sellBid` beside the router kinds, and every kind that spends collateral draws
-from the same envelope and refunds the remainder.
+The multicast of `MasterRouter.sol` covers the market and the book as well. The
+port keeps its unpaid kinds, `merge`, `claim`, `ask`, and `sellBid`, beside the
+router kinds. A bid or an ask fill is paid, so it is its own MsgCall
+(`orderbook.CreateBidPool`, `orderbook.FillAsk`) in the same transaction, and a
+paid mint goes through `router.MintAndVault` or `orderbook.MintAndPool`.
 
 ## Oracle
 

@@ -187,7 +187,7 @@ of each realm follows the custody of the assets it accounts for.
 | `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, cumulative price accumulator, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `TwapBps`, `Cumulative0` |
 | `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf` |
 | `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
-| `r/gauge/router` | Market making router: vault positions, three venue routing, collateral budget, multicast envelope, pool TWAP checkpoints, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `Multicall`, `ProvideLiquidity`, `QuoteBuy`, `GetUserFullPosition` |
+| `r/gauge/router` | Market making router: vault positions, three venue routing, collateral budget, unpaid multicast, pool TWAP checkpoints, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `Multicall`, `ProvideLiquidity`, `QuoteBuy`, `GetUserFullPosition` |
 | `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskDepths` |
 | `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `GetOrderbook`, `FillOrdersThenSwap` |
 | `r/gauge/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
@@ -221,7 +221,10 @@ allowance, `marketId/user` for a vault position, and a zero padded creation inde
 for the market tables.
 
 Gno integers are 64 bit and wrap on overflow, so every amount is a `uint256.Uint`
-and every operation that Solidity 0.8 checks is checked here. Two behaviors stay
+and every operation that Solidity 0.8 checks is checked here. The paid entry
+points are the exception at their boundary: a MsgCall passes only primitive
+arguments, so they take `int64` amounts and decimal string bounds and convert
+them to `uint256.Uint` before any accounting (section 2.5). Two behaviors stay
 deliberately unchecked because the source does the same: the seven overflow guards
 of the merge solver return zero, and the volatility fee clamps its variance at
 zero before the square root.
@@ -255,7 +258,6 @@ take payments are:
 | Realm | Entry points | Payers | Send |
 | --- | --- | --- | --- |
 | `r/gauge/router` | `Buy`, `BuyWithSweep`, `FundBudget`, `MintAndSellOther`, `MintAndVault`, `ProvideLiquidity`, `BootstrapMarket` with a seed | direct user call | exactly the collateral argument, ugnot only |
-| `r/gauge/router` | `Multicall` | direct user call; any other caller has no envelope | the envelope; the remainder is refunded, ugnot only |
 | `r/gauge/orderbook` | `MintAndPool`, `FillAsk`, `CreateBidPool` | direct user call, or the router, pamm or orderbook realm | exactly the amount spent, ugnot only |
 | `r/gauge/orderbook` | `SweepAsks` | direct user call, or the router, pamm or orderbook realm | exactly the `collateralIn` ceiling, ugnot only; the unused part is refunded to `refundTo`, the caller by default |
 | `r/gauge/pmrouter` | `MakeOrder` (buy), `FillOrder` (buy side) | direct user call, or the router, pamm or pmrouter realm | exactly the amount spent, ugnot only |
@@ -273,6 +275,51 @@ constructors need no payment when they spend nothing. `r/gauge/pm` also accepts
 a buy only when its balance covers the pot of every market, including what
 resolved markets still owe winners who have not claimed. The owner of
 `r/gauge/gaspm` withdraws the factory's reward reserve with `Withdraw`.
+
+#### Paying by MsgCall
+
+Every entry point in the table that a user pays takes only arguments a MsgCall
+can pass. The VM
+converts MsgCall arguments only into types whose base is a primitive (bool,
+string, integers, floats) or a byte slice or array, so amounts, minimum outputs,
+limits and ceilings are `int64`, and market thresholds and bounds (`threshold`,
+`lower`, `upper`) are decimal strings such as `1500`. A negative amount or a
+malformed decimal aborts with a `VALIDATION` error. The enum arguments (`Op` and
+`Kind`) are integers. A buy of 250000ugnot that needs at least 440000 YES shares
+is one MsgCall whose send equals the amount:
+
+```
+gnokey maketx call -pkgpath gno.land/r/gauge/router -func Buy \
+  -args <marketId> -args true -args 250000 -args 440000 -args <address> \
+  -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
+  -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
+```
+
+Several paid calls compose as several MsgCalls in one transaction. Each message
+carries its own send, and the transaction is atomic: if one message fails,
+every message reverts, including the coins they sent. Build each message without
+broadcasting, join their `msg` arrays into one document, then sign and broadcast
+it:
+
+```
+gnokey maketx call -broadcast=false -pkgpath gno.land/r/gauge/router -func MintAndVault \
+  -args <marketId> -args 100000 -args true -args <address> -send 100000ugnot \
+  -gas-fee 1000000ugnot -gas-wanted 100000000 <key> > a.json
+gnokey maketx call -broadcast=false -pkgpath gno.land/r/gauge/router -func Buy \
+  -args <marketId> -args true -args 250000 -args 440000 -args <address> -send 250000ugnot \
+  -gas-fee 1000000ugnot -gas-wanted 100000000 <key> > b.json
+# tx.json: a.json with b.json's msg entries appended to its msg array
+gnokey sign -tx-path tx.json -chainid dev -account-number <n> -account-sequence <seq> <key>
+gnokey broadcast tx.json
+```
+
+`router.Multicall` is for unpaid operations only. Its `[]Op` argument cannot be
+passed by a MsgCall, so it is called from a `gnokey maketx run` script, whose
+coins never leave the caller. It takes no payment: it accepts `sell`, `deposit`,
+`withdraw`, `merge`, `claim`, `ask`, and `sellBid`, and the paid kinds of the
+source (`buy`, `split`, `bid`, `fillAsk`) abort as unknown operations.
+`tools/node_rollback_check.sh` pays one entry point of every realm by MsgCall on
+a real node; docs/DEMO.md records a run.
 
 The report path of the resolver accepts values only from registered Ed25519 keys
 and refuses to settle before the dispute window of the market has passed. The
@@ -749,7 +796,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
    window modes, and volatility.
 3. The merge solver property suite, including all seven overflow guards.
 4. Router vault accounting, order routing, and merge paths.
-5. Time weighted prices and multicast refund accounting.
+5. Time weighted prices, unpaid multicast operations, and MsgCall arguments.
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
 8. The price level orderbook: placement, partial and full fills, cancel and claim,
