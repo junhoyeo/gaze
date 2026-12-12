@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 397 test functions across 17 packages, all passing |
+| Test suite | 403 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -69,10 +69,16 @@ shares. The router does not update every deposit. It keeps a running product of
 those fractions and a running sum of collateral per share, and it reads a deposit
 from the two values it recorded when the deposit last changed. This is the
 product-sum method of "Scalable Reward Distribution with Compounding Stakes"
-(Liquity, 2020), which Liquity v1 also uses. Every division rounds down, so
-providers are never owed more than the vault holds. The remainders belong to
-nobody, and `FinalizeMarket` sends them to the treasury after the last provider
-leaves. [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) states the rules, and
+(Liquity, 2020), which Liquity v1 also uses. Deposits are recorded in fine units
+of 10^-18 share, so settling a deposit never cuts it to whole shares, and only
+withdrawals move whole shares. Each side also tracks its ownerless inventory U:
+fractions left behind by deposits that withdrew every whole share, and the dust
+left when a side empties. A budget gain is divided by the owned inventory,
+D * 10^18 - U, so all of it reaches the deposits. As a result, when a provider
+claims does not change what anyone earns: each claim moves a lifetime payout by
+at most one base unit. Every division rounds down, so providers are never owed
+more than the vault holds. The remainders belong to nobody, and `FinalizeMarket`
+sends them to the treasury after the last provider leaves. [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) states the rules, and
 [docs/DESIGN.md](docs/DESIGN.md#vault-accounting) explains how value moves.
 
 ### 1.2 The Gauge native extension
@@ -103,7 +109,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 397 test functions
+1. `gno test ./...` compiles every package and realm and runs 403 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -746,7 +752,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 397 test functions is:
+The distribution of the 403 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -761,13 +767,13 @@ The distribution of the 397 test functions is:
 | `r/gauge/amm` | 13 |
 | `r/gauge/pamm` | 37 |
 | `r/gauge/pm` | 13 |
-| `r/gauge/router` | 96 |
+| `r/gauge/router` | 102 |
 | `r/gauge/orderbook` | 59 |
 | `r/gauge/pmrouter` | 21 |
 | `r/gauge/resolver` | 25 |
 | `r/gauge/gaspm` | 26 |
 | `r/gauge/stateoracle` | 14 |
-| Total | 397 |
+| Total | 403 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier.

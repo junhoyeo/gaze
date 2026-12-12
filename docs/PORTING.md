@@ -167,9 +167,16 @@ Compounding Stakes" (Liquity, 2020), which Liquity v1 (MIT) also uses, as
 specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes:
 
 - Each vault side holds only its own token. A provider's units on a side are its
-  compounded deposit, in shares. `PreviewVaultWithdrawal` returns that side's
-  token and zero of the other, and a withdrawal pays at most the compounded
-  deposit.
+  compounded deposit, in whole shares. The side records deposits in fine units
+  of 10^-18 share, so settling, which every deposit, withdrawal and claim does
+  first, never cuts a deposit to whole shares. `PreviewVaultWithdrawal` returns
+  that side's token and zero of the other, and a withdrawal pays at most the
+  deposit's whole shares. A withdrawal of every whole share removes the deposit,
+  and its leftover fraction joins the side's ownerless inventory U.
+- `ClaimProceeds` pays pending collateral and leaves deposits as they are, so a
+  claim at any moment changes a provider's lifetime payout by at most one base
+  unit. `HasYesDeposit` and `HasNoDeposit` report a deposit whose whole shares
+  read zero.
 - Every sale (a vault fill, a merge against the opposite side, a rebalance)
   shrinks all deposits of the side by the same factor and pays them the
   collateral in proportion. Positions settle their earned collateral before
@@ -178,15 +185,17 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   product never reaches zero.
 - `RebalanceBootstrapVault` merges pairs instead of swapping through the AMM, so
   no side ever holds the other token.
-- The settled budget is shared between the sides by inventory value, D times
-  price, measured before the settlement merge, as the source weights it. A side
-  takes part only when it has a deposit and holds shares.
+- The settled budget is shared between the sides by the value of their owned
+  inventory, D * 10^18 - U times price, measured before the settlement merge, as
+  the source weights by inventory value. Within a side the budget is divided by
+  the owned inventory, so ownerless inventory takes no part. A side takes part
+  only when it has a deposit and owns inventory.
 - Every division rounds down, and no remainder goes to the last provider.
   `FinalizeMarket` sends the unowned remainders, shares and collateral, to the
   treasury after the last deposit leaves, and pending collateral stays
   claimable after that.
-- A deposit that compounded to zero shares can still be withdrawn: it pays no
-  shares and leaves the side, so it cannot block `FinalizeMarket`.
+- A deposit whose whole shares read zero can still be withdrawn: it pays no
+  shares and leaves the side, so it cannot block `FinalizeMarket` for long.
 - A deposit credited to another account (`DepositToVault` with a receiver,
   `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy`, and
   `Multicall`) is allowed only while the receiver has no deposit and no pending
@@ -552,7 +561,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 397 test functions
+1. `gno test ./...` compiles every package and realm and runs 403 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

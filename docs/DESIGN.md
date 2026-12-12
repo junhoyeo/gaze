@@ -108,19 +108,36 @@ with Compounding Stakes" (Liquity, 2020), also used by Liquity v1 (MIT), and
 
 How value moves on one side:
 
-1. A deposit adds d shares to the side total D and records two snapshots: the
-   running product P and the running sum S.
+1. A deposit adds q shares to the side total D and q * 10^18 to the provider's
+   deposit d, which is kept in fine units of 10^-18 share. It records two
+   snapshots: the running product P and the running sum S.
 2. A sale takes Q shares and brings E collateral. Three things sell vault
    shares: a buyer filled from the vault, a seller whose order is merged against
    the opposite side with budget collateral, and a rebalance that merges pairs
    held by both sides. Every deposit on the side shrinks by the factor
    (D - Q) / D and earns E * d / D. The router records this once per sale: S
    grows by P * E / D and P is multiplied by (D - Q) / D.
-3. A gain without a sale (the settled budget) only grows S.
+3. A gain without a sale (the settled budget) only grows S, by
+   P * E * 10^18 / owned, where owned = D * 10^18 - U is the inventory that
+   deposits own (see below). All of E goes to the deposits, up to rounding.
 4. A provider's current deposit is d * P / P_t and its earned collateral is
-   d * (S - S_t) / P_t, where P_t and S_t are its snapshots. A deposit, a
-   withdrawal, or a claim first moves the earned collateral to the provider's
-   pending collateral and takes fresh snapshots.
+   d * (S - S_t) / (P_t * 10^18), where P_t and S_t are its snapshots. A
+   deposit, a withdrawal, or a claim first moves the earned collateral to the
+   provider's pending collateral, sets d to the current deposit in fine units,
+   and takes fresh snapshots. Settling loses less than one fine unit, so it
+   never cuts a deposit to whole shares.
+5. A withdrawal pays whole shares. One that pays every whole share removes the
+   deposit, and its leftover fraction of a share becomes ownerless inventory. A
+   claim pays the pending collateral and leaves the deposit as it is.
+
+Each side keeps U, its ownerless inventory in fine units: the fractions that
+removed deposits left behind, rounded down at every sale with the side, and
+the whole of D when the side empties. U is a lower bound of the inventory that
+truly has no owner, so owned is at least the sum of the deposits and a budget
+gain never pays out more than it brought. Because settling keeps fractions and
+gains skip ownerless inventory, claim timing does not matter: settling or
+claiming at any moment changes a provider's lifetime payout (shares plus
+collateral) by at most one base unit, and no other provider's payout by more.
 
 Small numbers stay safe in three ways.
 
@@ -132,16 +149,17 @@ Small numbers stay safe in three ways.
 - While a side has a deposit, a sale never takes its last share, so D and P
   stay above zero. A withdrawal is never limited by this floor.
 - When the last deposit of a side leaves, P, the scale, and S restart. Rounding
-  dust stays in D, owned by nobody.
+  dust stays in D, owned by nobody, and U becomes all of it.
 
 At settlement the vault first merges the pairs both sides have for sale, then
-splits the budget between the sides that have a deposit and hold shares. The
-split follows each side's inventory value, D times its price at the clamped
-TWAP, measured before the merge. After resolution providers withdraw their
+splits the budget between the sides that have a deposit and own inventory. The
+split follows the value of each side's owned inventory, D * 10^18 - U times its
+price at the clamped TWAP, measured before the merge. Ownerless inventory counts
+in neither part. After resolution providers withdraw their
 shares and claim their collateral as before. `FinalizeMarket` runs only after
-the last deposit has left. A deposit that compounded to zero shares, or one more
-than eight scales old, still counts: `FinalizeMarket` waits until its owner
-withdraws it. That withdrawal delivers no shares, settles the deposit's
+the last deposit has left. A deposit whose whole shares read zero, or one more
+than eight scales old, still counts (`HasYesDeposit` and `HasNoDeposit` report
+it): `FinalizeMarket` waits until its owner withdraws it. That withdrawal delivers no shares, settles the deposit's
 collateral and removes the deposit from the side. `FinalizeMarket` then sends the winning shares the vault still holds,
 the budget, and the collateral that no provider earned to the treasury. Pending
 collateral stays claimable.
