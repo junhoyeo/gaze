@@ -133,15 +133,43 @@ calldata, so the same capability is expressed as a typed operation list in
   and bid sales take the caller's shares, a withdrawal redeems the caller's
   vault position, and unused collateral returns to the caller.
 
-Vault units represent a proportional claim on the inventory of the original
-deposit side. Rebalancing can leave that basket holding both YES and NO.
-`PreviewVaultWithdrawal` returns both quantities; a withdrawal transfers both.
-The original return value for the deposited leg excludes the opposite leg.
-A fill accrues collateral to the baskets supplying the sold shares. Positions
-settle their accrued collateral before their units change, including on a mint
-fallback. The last holder receives rounding remainders. A sold-out basket keeps
-its accrued proceeds when deposits reopen the side with fresh inventory.
-Mixed baskets price deposits at the router's clamped time-weighted price.
+The vault accounting differs from the source router. The earlier port kept
+the source's model: units that were a pro rata claim on a deposit basket, a
+proceeds index per unit, and baskets that closed when they sold out and could
+hold both tokens after a rebalance. Repeated sell-outs and refills made the units
+grow by about the refill over the remainder each time, until a whole sale added
+nothing to the proceeds index, and the rounding rules depended on who left last.
+The port now uses the product-sum method of "Scalable Reward Distribution with
+Compounding Stakes" (Liquity, 2020), which Liquity v1 (MIT) also uses, as
+specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes:
+
+- Each vault side holds only its own token. A provider's units on a side are its
+  compounded deposit, in shares. `PreviewVaultWithdrawal` returns that side's
+  token and zero of the other, and a withdrawal pays at most the compounded
+  deposit.
+- Every sale (a vault fill, a merge against the opposite side, a rebalance)
+  shrinks all deposits of the side by the same factor and pays them the
+  collateral in proportion. Positions settle their earned collateral before
+  their deposit changes, including on a mint fallback.
+- A side with deposits keeps one share that no sale can take, so its running
+  product never reaches zero.
+- `RebalanceBootstrapVault` merges pairs instead of swapping through the AMM, so
+  no side ever holds the other token.
+- The settled budget is shared between the sides by inventory value, D times
+  price, measured before the settlement merge, as the source weights it. A side
+  takes part only when it has a deposit and holds shares.
+- Every division rounds down, and no remainder goes to the last provider.
+  `FinalizeMarket` sends the unowned remainders, shares and collateral, to the
+  treasury after the last deposit leaves, and pending collateral stays
+  claimable after that.
+- A deposit that compounded to zero shares can still be withdrawn: it pays no
+  shares and leaves the side, so it cannot block `FinalizeMarket`.
+- A deposit credited to another account (`DepositToVault` with a receiver,
+  `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy`, and
+  `Multicall`) is allowed only while the receiver has no deposit and no pending
+  collateral in the market's vault. Otherwise a third party could restart the
+  cooldown that the receiver's withdrawals and claims wait for.
+
 Multicall redeems only the user's transferred winning shares via `ClaimAmount`,
 leaving the router's own vault inventory available to its providers.
 
@@ -153,7 +181,8 @@ existing populated realm needs a separate migration before upgrading. A prior
 Three routing paths exist, in the same order as the source.
 
 1. The vault fills from its inventory of the bought side at the time weighted
-   price plus half the spread. LPs earn the collateral through the accumulator.
+   price plus half the spread. The fill is a sale on that side, so its providers
+   give up the shares and earn the collateral.
 2. The AMM fills the remainder through the market realm buy helper, which splits
    collateral and swaps the opposite leg.
 3. The mint path splits collateral, delivers the wanted side to the buyer, and
@@ -297,9 +326,11 @@ message. The port keeps that shape:
 - `MintAndSellOther` splits, hands the kept side to the recipient, and sells the
   opposite side into the order book above a price floor, with the remainder sold
   through the AMM and the vault.
-- `RebalanceBootstrapVault` swaps half of the excess of the abundant side into
-  the scarce side, which moves the vault back toward balance without a
-  liquidation.
+- `RebalanceBootstrapVault` merges the pairs that both vault sides have for
+  sale into collateral, instead of swapping through the AMM as the source does.
+  The YES side earns the merged collateral times the clamped TWAP YES price and
+  the NO side the rest. It returns the pairs merged and the YES side's
+  collateral.
 - `WithdrawFromVaultWithDeadline` and `DepositToVaultWithDeadline` add the
   deadline the source checks, and the withdrawal cooldown is enforced: six hours
   after a normal deposit and twenty four hours when the deposit landed within
@@ -436,8 +467,8 @@ emitted attributes without a decoder:
 | `Credited`, `Deposited` | `pamm` | `from`, `amount` |
 | `Bought`, `Sold` | `pamm`, `router` | `marketId`, `buyer`, `shares`, `collateral`, `source` |
 | `VaultDeposit` | `router` | `marketId`, `user`, `isYes`, `shares` |
-| `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `yesOut`, `noOut` |
-| `VaultRebalanced` | `router` | `marketId`, `soldYes`, `soldNo`, `boughtYes`, `boughtNo` |
+| `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `shares` |
+| `VaultRebalanced` | `router` | `marketId`, `merged`, `yesCollateral`, `noCollateral` |
 | `LiquidityProvided` | `router` | `marketId`, `user`, `yesVault`, `noVault`, `ammLiquidity` |
 | `OrderPlaced`, `OrderFilled`, `OrderCancelled`, `ProceedsClaimed` | `pmrouter` | `orderHash`, `marketId`, `owner`, `shares`, `collateral` |
 | `AskDeposited`, `AskFilled`, `BidDeposited`, `BidFilled` | `orderbook` | `marketId`, `isYes`, `priceBps`, `shares`, `collateral` |
@@ -482,7 +513,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 357 test functions
+1. `gno test ./...` compiles every package and realm and runs 376 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
