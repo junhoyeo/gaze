@@ -108,3 +108,31 @@ func TestSettlementSkipsASideThatCannotTakeGains(cur realm, t *testing.T) {
 		t.Fatal("the YES side did not take the whole budget")
 	}
 }
+
+// One YES share remains, half owned by a depositor. Only that half counts
+// toward the side's share of the settlement budget.
+func TestBudgetSplitExcludesAbandonedFractions(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Budget with fractional ownership", 0)
+	depositSide(cur, bob(), market, true, 30_000)
+	depositSide(cur, carol(), market, true, 30_000)
+	buyFromVault(cur, market, true, math.I64(59_999))
+	exitSide(cur, market, bob(), true)
+	depositSide(cur, dave(), market, false, 10)
+	v := getVault(market)
+	eqUint(t, "YES inventory", v.yes.total, 1)
+	// The product-sum floors half a share to within one fine unit.
+	near(t, "ownerless YES fine units", math.ToInt64(v.yes.unowned), 500_000_000_000_000_000, 1)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(100_000)
+	FundBudget(cross(cur), market, math.I64(100_000))
+	testing.SetOriginSend(chain.NewCoins())
+	pamm.CloseMarket(cross(cur), market)
+	p := ClampPrice(TwapPriceBps(market))
+	// Weights in half shares: one YES half versus two halves per NO share.
+	yesBudget := int64(100_000)*p / (p+2*math.ToInt64(v.no.total)*(math.BPS-p))
+	before := v.yes.collateral.Clone()
+	_, merged := SettleRebalanceBudget(cross(cur), market)
+	eqUint(t, "pairs merged", merged, 0)
+	near(t, "YES budget", math.ToInt64(math.Sub(v.yes.collateral, before)), yesBudget, 1)
+}

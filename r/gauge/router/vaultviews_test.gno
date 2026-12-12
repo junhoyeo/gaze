@@ -46,3 +46,19 @@ func TestHasDepositReportsAFractionalDeposit(cur realm, t *testing.T) {
 		t.Fatal("finalize swept nothing after the last exit")
 	}
 }
+
+func TestHasYesDepositTracksFractionalStake(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Fractional YES deposit view", 0)
+	depositSide(cur, bob(), market, true, 1)
+	depositSide(cur, carol(), market, true, 1_000_000)
+	buyFromVault(cur, market, true, math.I64(999_998))
+	yes, _, _ := PositionOf(market, bob())
+	if !yes.IsZero() || !HasYesDeposit(market, bob()) {
+		t.Fatal("Bob must have a recorded YES deposit with zero whole shares")
+	}
+	exitSide(cur, market, bob(), true)
+	if HasYesDeposit(market, bob()) {
+		t.Fatal("the withdrawal did not remove Bob's YES deposit")
+	}
+}
