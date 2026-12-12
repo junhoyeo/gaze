@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 377 test functions across 17 packages, all passing |
+| Test suite | 385 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -103,7 +103,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 377 test functions
+1. `gno test ./...` compiles every package and realm and runs 385 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -224,6 +224,24 @@ denom and accepts a mint only when the reserve covers every unresolved obligatio
 plus the new one. A trusted deployment realm credits the reserve with `Credit`
 after it sends coins, and a user credits it with `Deposit` in the same message
 that carries the coins.
+
+A realm that spends collateral for its caller first checks that the coins reached
+it in this call. The router, the orderbook and `r/gauge/pmrouter` accept two ways:
+
+- A direct user call. The previous realm is a user call (`IsUserCall`, not
+  `IsUser`), `runtime.AssertOriginCall` passes, and the message's send carries
+  the coins. In a `MsgCall` the chain credits the send to the called realm before
+  execution.
+- A listed deployment realm, which transfers the coins in before it calls.
+
+Every other caller aborts, including another realm and a user call without the
+coins. A `gnokey maketx run` script cannot pay these realms: `OriginSend`
+reports the script's coins, but they never leave its caller. The router's paying
+entry points (`Buy`, `BuyWithSweep`, `FundBudget`, `MintAndSellOther`,
+`MintAndVault`, `ProvideLiquidity`, and `BootstrapMarket` with a seed) require
+the send to equal the collateral argument exactly, so no excess is stranded.
+`Multicall` has an envelope only for a direct user call. The orderbook and
+`r/gauge/pmrouter` accept a send of at least the amount.
 
 The report path of the resolver accepts values only from registered Ed25519 keys
 and refuses to settle before the dispute window of the market has passed. The
@@ -713,7 +731,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 377 test functions is:
+The distribution of the 385 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -728,13 +746,13 @@ The distribution of the 377 test functions is:
 | `r/gauge/amm` | 13 |
 | `r/gauge/pamm` | 34 |
 | `r/gauge/pm` | 10 |
-| `r/gauge/router` | 89 |
-| `r/gauge/orderbook` | 57 |
-| `r/gauge/pmrouter` | 20 |
+| `r/gauge/router` | 95 |
+| `r/gauge/orderbook` | 58 |
+| `r/gauge/pmrouter` | 21 |
 | `r/gauge/resolver` | 23 |
 | `r/gauge/gaspm` | 24 |
 | `r/gauge/stateoracle` | 14 |
-| Total | 377 |
+| Total | 385 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier.

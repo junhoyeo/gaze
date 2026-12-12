@@ -123,7 +123,11 @@ transient guards to support several operations in one transaction. Gno has no
 calldata, so the same capability is expressed as a typed operation list in
 `router.Multicall`.
 
-- The collateral envelope is the origin send of the message.
+- The collateral envelope is the origin send of the message, and only a direct
+  user call has one: the previous realm is a user call and
+  `runtime.AssertOriginCall` passes. A `gnokey maketx run` script reports its
+  coins in `OriginSend`, but they never leave its caller, so its envelope is
+  zero and a collateral operation aborts.
 - Every buy draws from the envelope and the router credits the market realm
   before it mints.
 - The unused remainder of the envelope is refunded to the caller.
@@ -132,6 +136,16 @@ calldata, so the same capability is expressed as a typed operation list in
 - Every operation acts for the caller of `Multicall`: sells, deposits, asks
   and bid sales take the caller's shares, a withdrawal redeems the caller's
   vault position, and unused collateral returns to the caller.
+
+The single-call entry points that spend collateral (`Buy`, `BuyWithSweep`,
+`FundBudget`, `MintAndSellOther`, `MintAndVault`, `ProvideLiquidity`, and
+`BootstrapMarket` with a seed) accept it only from a direct user call whose send
+equals the collateral argument exactly. Solidity's `msg.value` cannot be forged,
+but Gno's `OriginSend` reports the message's coins to every realm in the call,
+so without this check a caller could spend collateral the router holds for
+others, such as budgets and unclaimed proceeds. `runtime.AssertOriginCall` counts
+call frames, so each entry point calls it in its own body, as the last step
+before it returns; the message is atomic, so a failure there reverts the call.
 
 The vault accounting differs from the source router. The earlier port kept
 the source's model: units that were a pro rata claim on a deposit basket, a
@@ -234,9 +248,11 @@ Three pieces are adapted to Gno.
    so the views never report an empty level.
 2. The source contract holds the collateral of a message with `msg.value` and
    accounts for it with transient storage. A Gno realm holds coins on its own
-   account, so the book verifies that a message delivered what it spends: a user
-   call must carry the collateral in the origin send, and a deployment realm must
-   have transferred it in before the call. The running obligation of each market
+   account, so the book verifies that a message delivered what it spends: a
+   direct user call (`IsUserCall` and `runtime.AssertOriginCall`) must carry the
+   collateral in the origin send, and a deployment realm must have transferred
+   it in before the call. A `MsgRun` script cannot pay the book, because its
+   coins stay with its caller even though `OriginSend` reports them. The running obligation of each market
    is kept beside the pools and must never exceed the balance of the realm.
 3. The router reaches the book through `SweepAsks` and `SweepBids`, which walk the
    levels in price order and report the shares, the collateral, and the number of
@@ -289,6 +305,12 @@ The entry points follow the source:
 - `SwapShares` swaps one side of a market for the other through the AMM, and
   `FillOrdersThenSwap` fills the opposite book first and sends the remainder to
   the AMM, which is the `fillOrdersThenSwap` entry of the source.
+
+The collateral of a buy order or of a taker's buy comes with the message, under
+the same rule as the orderbook: a direct user call carries at least the amount,
+or a listed deployment realm has transferred it in. A `MsgRun` script cannot
+pay. The AMM leg of a buy is internal; no entry point spends the layer's
+collateral without that check.
 
 A buy order pays `mulDiv(shares, collateral, totalShares)` rounded down, with
 the final fill paying the remaining escrow. For an ask, each fill pays the
@@ -513,7 +535,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 377 test functions
+1. `gno test ./...` compiles every package and realm and runs 385 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

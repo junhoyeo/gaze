@@ -72,7 +72,8 @@ where a single call can observe them.
    stay in D and collateral stays in the side until `FinalizeMarket` sends both
    to the treasury. The section on vault accounting below explains the rules.
 7. Envelope accounting. A multicast can never spend more collateral than the
-   message carried, and the unused remainder returns to the caller.
+   message carried, and the unused remainder returns to the caller. Only a
+   direct user call has an envelope.
 8. Proof settlement. A storage market resolves on a value that the verifier
    derived from a header root. The realm stores the block and the value that the
    proof established, so a second settlement of the same market cannot use a
@@ -81,7 +82,8 @@ where a single call can observe them.
    unclaimed ask proceeds never exceeds the balance of the orderbook realm, and
    the shares it holds equal the ask inventory it offers plus the shares its bid
    pools acquired and did not hand out. A message must deliver the collateral it
-   spends: a user call carries it, and a deployment realm transfers it in first.
+   spends: a direct user call carries it, and a deployment realm transfers it in
+   first. A `MsgRun` script cannot pay, and the router applies the same rule.
 
 ## Vault accounting
 
