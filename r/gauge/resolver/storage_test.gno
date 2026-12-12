@@ -299,6 +299,10 @@ func TestTwapMarketSettlesFromRecordedAverage(cur realm, t *testing.T) {
 	if !condition.Settled || condition.Price.String() != "1449200760480787426257" || condition.Seconds != 180 {
 		t.Fatalf("the second market settled on price %s over %d seconds", condition.Price.String(), condition.Seconds)
 	}
+	// tools/demo_check_node.py decodes the price from the rendered average and decimals.
+	if !strings.Contains(Render(""), "- decimals: 12\n- threshold: 1500000000000000000000\n") {
+		t.Fatal("the average market view does not show its decimals")
+	}
 	if resolved, yes := pamm.ResolvedOf(above1500); !resolved || yes {
 		t.Fatal("the collateral market did not resolve to NO")
 	}

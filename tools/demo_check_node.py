@@ -9,7 +9,8 @@ unless the node holds exactly the state that the transactions produce:
    r/gauge/resolver
 2. one storage market, and two average markets on one range with opposite outcomes
 3. one recorded average in r/gauge/stateoracle, and each average market with its
-   own blocks and average equal to that record, a price, and seconds
+   own blocks, average and seconds equal to that record, and a price that decodes
+   from that average with the market's decimals
 4. a VerifyHex call that returns true for the live slot of the run
 
   python3 tools/demo_check_node.py <node rpc> <file with the VerifyHex expression>
@@ -87,14 +88,22 @@ def main():
     oracle = views["stateoracle"]
     check(re.search(r"^averages: 1$", oracle, re.M), "the state oracle does not hold one average")
     recorded = oracle.split("## Averages")[1]
-    blocks, average = fields(recorded, "blocks"), fields(recorded, "average")
-    check(len(blocks) == 1 and len(average) == 1, "the state oracle does not record one range and one average")
+    blocks, average, seconds = fields(recorded, "blocks"), fields(recorded, "average"), fields(recorded, "seconds")
+    check(len(blocks) == 1 and len(average) == 1 and len(seconds) == 1,
+          "the state oracle does not record one range, one average and one duration")
     for market_id, record in average_records:
         check(fields(record, "blocks") == blocks, "average market %s does not cover the recorded blocks" % market_id)
         check(fields(record, "average") == average,
               "average market %s did not settle on the recorded average" % market_id)
-        check(len(fields(record, "price")) == 1 and len(fields(record, "seconds")) == 1,
-              "average market %s has no price or no seconds" % market_id)
+        check(fields(record, "seconds") == seconds,
+              "average market %s did not settle over the recorded seconds" % market_id)
+        # stateoracle.TwapPrice decodes the Q112.112 average into a price scaled by 1e18,
+        # adjusted by the decimals of the pair.
+        decimals = fields(record, "decimals")
+        check(len(decimals) == 1 and decimals[0].isdigit(), "average market %s shows no decimals" % market_id)
+        price = int(average[0]) * 10 ** (18 + int(decimals[0])) // 2**112
+        check(fields(record, "price") == [str(price)],
+              "average market %s settled on price %s, not %d" % (market_id, fields(record, "price"), price))
 
     answer = qeval(rpc, open(verify_file, encoding="utf-8").read())
     print("   VerifyHex -> " + answer.strip().replace("\n", " "))

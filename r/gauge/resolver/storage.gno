@@ -415,6 +415,7 @@ func renderStorage() string {
 		out += "- contract: " + condition.Contract + "\n"
 		out += "- blocks: " + strconv.FormatUint(condition.BlockA, 10) + " to " +
 			strconv.FormatUint(condition.BlockB, 10) + "\n"
+		out += "- decimals: " + strconv.FormatInt(condition.Decimals, 10) + "\n"
 		out += "- threshold: " + condition.Threshold.String() + "\n"
 		if condition.Settled {
 			out += "- average: " + condition.Average.String() + "\n"
