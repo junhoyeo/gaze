@@ -8,6 +8,7 @@ import (
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
+	"gno.land/r/gauge/shares"
 )
 
 // TestDeadlineEnforced covers the deadline guard of the order entry points. The
@@ -349,4 +350,48 @@ func TestInterleavedBookKeepsInvariants(cur realm, t *testing.T) {
 			RecomputeOwed(marketId).String())
 	}
 	eqUint(t, "remaining collateral", OwedOf(marketId), 141)
+}
+
+// TestRouterPaysAsADeploymentRealm covers the book's trusted path on its own:
+// the router realm moves the user's coins into the book, then calls it. The
+// book accepts that without an origin check, but still needs the coins, and a
+// realm that is not a deployment realm cannot pay at all.
+func TestRouterPaysAsADeploymentRealm(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook router payment")
+	router := testing.NewCodeRealm(shares.RouterPath)
+	testing.SetOriginSend(chain.NewCoins())
+
+	testing.SetRealm(router)
+	mustAbortWith(t, "router bid without the coins", "below the order size", func() {
+		CreateBidPool(cross(cur), marketId, math.I64(100), true, 3000, router.Address())
+	})
+
+	testing.IssueCoins(bookAddr(), chain.NewCoins(chain.NewCoin(Denom, 100)))
+	testing.SetRealm(router)
+	CreateBidPool(cross(cur), marketId, math.I64(100), true, 3000, router.Address())
+	eqUint(t, "bid depth", BidDepth(marketId, true, 3000), 100)
+
+	testing.IssueCoins(bookAddr(), chain.NewCoins(chain.NewCoin(Denom, 10)))
+	testing.SetRealm(router)
+	MintAndPool(cross(cur), marketId, math.I64(10), true, 4000, router.Address())
+	eqUint(t, "router YES", shares.BalanceOf(router.Address(), sideId(marketId, true)), 10)
+
+	testing.IssueCoins(bookAddr(), chain.NewCoins(chain.NewCoin(Denom, 4)))
+	testing.SetRealm(router)
+	bought, paid := FillAsk(cross(cur), marketId, false, 4000, math.I64(10), uint256.Zero(),
+		router.Address(), 0)
+	eqUint(t, "shares bought", bought, 10)
+	eqUint(t, "collateral paid", paid, 4)
+	if got := bookBalance(); got != 104 {
+		t.Fatalf("book balance: %d", got)
+	}
+	checkInvariants(t, marketId)
+
+	other := testing.NewCodeRealm("gno.land/r/other/payer")
+	testing.IssueCoins(bookAddr(), chain.NewCoins(chain.NewCoin(Denom, 100)))
+	testing.SetRealm(other)
+	mustAbortWith(t, "bid from another realm", "direct user call or a deployment realm", func() {
+		CreateBidPool(cross(cur), marketId, math.I64(100), true, 3000, other.Address())
+	})
 }
