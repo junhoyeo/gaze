@@ -70,7 +70,7 @@ where a single call can observe them.
 6. Vault inventory. Each vault side holds only its own token, and its total D
    equals the router's balance of that token for the market until the market's
    vault is cleared. `FinalizeMarket` (and `RedeemVaultWinningShares`) claims the
-   winning shares to the treasury and sets D to zero on both sides, while the
+   winning shares to the treasury and sets D and U to zero on both sides, while the
    losing shares, now worthless, stay in the router. The compounded
    deposits of a side add up to at most D, and the collateral that providers can
    claim (pending plus earned) never exceeds what the router holds for them.
@@ -126,22 +126,26 @@ How value moves on one side:
    deposits own (see below). All of E goes to the deposits, up to rounding.
 4. A provider's current deposit is d * P / P_t and its earned collateral is
    d * (S - S_t) / (P_t * 10^18), where P_t and S_t are its snapshots. A
-   deposit, a withdrawal, or a claim first moves the earned collateral to the
-   provider's pending collateral, sets d to the current deposit in fine units,
-   and takes fresh snapshots. Settling loses less than one fine unit, so it
-   never cuts a deposit to whole shares.
+   deposit or a withdrawal first settles: it moves the earned collateral not yet
+   claimed to the provider's pending collateral, sets d to the current deposit
+   in fine units, takes fresh snapshots and resets the claimed amount to zero.
+   Settling loses less than one fine unit, so it never cuts a deposit to whole
+   shares.
 5. A withdrawal pays whole shares. One that pays every whole share removes the
-   deposit, and its leftover fraction of a share becomes ownerless inventory. A
-   claim pays the pending collateral and leaves the deposit as it is.
+   deposit, and its leftover fraction of a share becomes ownerless inventory.
+6. A claim does not settle. It pays the pending collateral plus the earned
+   collateral not yet claimed, and records the earned amount as claimed. The
+   deposit, its snapshots and the side stay as they are, and a claim never
+   removes a deposit.
 
 Each side keeps U, its ownerless inventory in fine units: the fractions that
 removed deposits left behind, rounded down at every sale with the side, and
 the whole of D when the side empties. U is a lower bound of the inventory that
 truly has no owner, so owned is at least the sum of the deposits and a budget
-gain never pays out more than it brought. Because settling keeps fractions and
-gains skip ownerless inventory, claim timing does not matter: settling or
-claiming at any moment changes a provider's lifetime payout (shares plus
-collateral) by at most one base unit, and no other provider's payout by more.
+gain never pays out more than it brought. Because a claim changes nothing but
+the collateral already earned, claim timing does not matter: a claim at any
+moment leaves every provider's lifetime payout (shares plus collateral) and the
+treasury's sweep exactly as they would have been.
 
 Small numbers stay safe in three ways.
 
@@ -165,8 +169,8 @@ the last deposit has left. A deposit whose whole shares read zero, or one more
 than eight scales old, still counts (`HasYesDeposit` and `HasNoDeposit` report
 it): `FinalizeMarket` waits until its owner withdraws it. That withdrawal delivers no shares, settles the deposit's
 collateral and removes the deposit from the side. `FinalizeMarket` then sends the winning shares the vault still holds,
-the budget, and the collateral that no provider earned to the treasury. Pending
-collateral stays claimable.
+the budget, and the collateral that no provider earned to the treasury, and
+sets D and U of both sides to zero. Pending collateral stays claimable.
 
 `RebalanceBootstrapVault` is permissionless. It merges the pairs both sides have
 for sale and splits the merged collateral at the clamped TWAP YES price

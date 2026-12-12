@@ -168,14 +168,15 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
 
 - Each vault side holds only its own token. A provider's units on a side are its
   compounded deposit, in whole shares. The side records deposits in fine units
-  of 10^-18 share, so settling, which every deposit, withdrawal and claim does
-  first, never cuts a deposit to whole shares. `PreviewVaultWithdrawal` returns
+  of 10^-18 share, so settling, which every deposit and withdrawal does first,
+  never cuts a deposit to whole shares. `PreviewVaultWithdrawal` returns
   that side's token and zero of the other, and a withdrawal pays at most the
   deposit's whole shares. A withdrawal of every whole share removes the deposit,
   and its leftover fraction joins the side's ownerless inventory U.
-- `ClaimProceeds` pays pending collateral and leaves deposits as they are, so a
-  claim at any moment changes a provider's lifetime payout by at most one base
-  unit. `HasYesDeposit` and `HasNoDeposit` report a deposit whose whole shares
+- `ClaimProceeds` does not settle. It pays pending collateral plus the earned
+  collateral not yet claimed, records that amount as claimed, and leaves the
+  deposits and the side as they are, so a claim at any moment leaves every
+  lifetime payout exactly as it would have been. `HasYesDeposit` and `HasNoDeposit` report a deposit whose whole shares
   read zero.
 - Every sale (a vault fill, a merge against the opposite side, a rebalance)
   shrinks all deposits of the side by the same factor and pays them the
@@ -192,7 +193,7 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   only when it has a deposit and owns inventory.
 - Every division rounds down, and no remainder goes to the last provider.
   `FinalizeMarket` sends the unowned remainders, shares and collateral, to the
-  treasury after the last deposit leaves, and pending collateral stays
+  treasury after the last deposit leaves and clears D and U of both sides, and pending collateral stays
   claimable after that.
 - A deposit whose whole shares read zero can still be withdrawn: it pays no
   shares and leaves the side, so it cannot block `FinalizeMarket` for long.
@@ -565,7 +566,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 414 test functions
+1. `gno test ./...` compiles every package and realm and runs 416 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
