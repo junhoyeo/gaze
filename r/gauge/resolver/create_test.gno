@@ -58,7 +58,7 @@ func TestCreateAndSeed(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundResolver(50_000)
 	marketId, liquidity := CreateNumericMarketAndSeed(cross(cur), "Seeded numeric", GTE,
-		math.I64(10), nowUnix()+7200, 0, true, math.I64(50_000), "30")
+		"10", nowUnix()+7200, 0, true, 50_000, "30")
 	if liquidity.IsZero() {
 		t.Fatal("no liquidity minted")
 	}
@@ -70,8 +70,8 @@ func TestCreateAndSeed(cur realm, t *testing.T) {
 	}
 
 	fundResolver(10_000)
-	ratioId, liquidity := CreateRatioMarketAndSeed(cross(cur), "Seeded ratio", GT, math.I64(2),
-		nowUnix()+7200, 0, true, math.I64(10_000), "30")
+	ratioId, liquidity := CreateRatioMarketAndSeed(cross(cur), "Seeded ratio", GT, "2",
+		nowUnix()+7200, 0, true, 10_000, "30")
 	if liquidity.IsZero() || ratioId == "" {
 		t.Fatal("ratio seeding failed")
 	}
@@ -83,7 +83,7 @@ func TestCreateSeedAndBuy(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundResolver(51_000)
 	marketId, bought := CreateNumericMarketSeedAndBuy(cross(cur), "Seed and buy", GTE,
-		math.I64(10), nowUnix()+7200, 0, true, math.I64(50_000), true, math.I64(1_000), "30")
+		"10", nowUnix()+7200, 0, true, 50_000, true, 1_000, "30")
 	if bought.IsZero() {
 		t.Fatal("no shares bought")
 	}
@@ -93,7 +93,7 @@ func TestCreateSeedAndBuy(cur realm, t *testing.T) {
 
 	fundResolver(10_500)
 	ratioId, bought := CreateRatioMarketSeedAndBuy(cross(cur), "Seed and buy ratio", GT,
-		math.I64(2), nowUnix()+7200, 0, true, math.I64(10_000), false, math.I64(500), "30")
+		"2", nowUnix()+7200, 0, true, 10_000, false, 500, "30")
 	if bought.IsZero() || ratioId == "" {
 		t.Fatal("ratio seed and buy failed")
 	}

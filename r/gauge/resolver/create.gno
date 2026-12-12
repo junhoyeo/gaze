@@ -147,11 +147,13 @@ func requirePayment(cur realm, amount *uint256.Uint) bool {
 
 // CreateNumericMarketAndSeed opens a scalar market and seeds its pool. The call
 // sends the seed.
-func CreateNumericMarketAndSeed(cur realm, description string, op Op, threshold *uint256.Uint,
-	close int64, dispute int64, canClose bool, seed *uint256.Uint, feeId string) (string, *uint256.Uint) {
-	paid := requirePayment(cur, seed)
-	marketId, _ := CreateNumericMarket(cross(cur), description, op, threshold, close, dispute, canClose)
-	liquidity := seedPool(cur, marketId, seed, feeId)
+func CreateNumericMarketAndSeed(cur realm, description string, op Op, threshold string,
+	close int64, dispute int64, canClose bool, seed int64, feeId string) (string, *uint256.Uint) {
+	bound := math.ParseDecimal(threshold)
+	seedAmount := math.Amount("seed", seed)
+	paid := requirePayment(cur, seedAmount)
+	marketId, _ := CreateNumericMarket(cross(cur), description, op, bound, close, dispute, canClose)
+	liquidity := seedPool(cur, marketId, seedAmount, feeId)
 	if paid {
 		runtime.AssertOriginCall()
 	}
@@ -160,11 +162,13 @@ func CreateNumericMarketAndSeed(cur realm, description string, op Op, threshold 
 
 // CreateRatioMarketAndSeed opens a ratio market and seeds its pool. The call
 // sends the seed.
-func CreateRatioMarketAndSeed(cur realm, description string, op Op, threshold *uint256.Uint,
-	close int64, dispute int64, canClose bool, seed *uint256.Uint, feeId string) (string, *uint256.Uint) {
-	paid := requirePayment(cur, seed)
-	marketId, _ := CreateRatioMarket(cross(cur), description, op, threshold, close, dispute, canClose)
-	liquidity := seedPool(cur, marketId, seed, feeId)
+func CreateRatioMarketAndSeed(cur realm, description string, op Op, threshold string,
+	close int64, dispute int64, canClose bool, seed int64, feeId string) (string, *uint256.Uint) {
+	bound := math.ParseDecimal(threshold)
+	seedAmount := math.Amount("seed", seed)
+	paid := requirePayment(cur, seedAmount)
+	marketId, _ := CreateRatioMarket(cross(cur), description, op, bound, close, dispute, canClose)
+	liquidity := seedPool(cur, marketId, seedAmount, feeId)
 	if paid {
 		runtime.AssertOriginCall()
 	}
@@ -173,13 +177,16 @@ func CreateRatioMarketAndSeed(cur realm, description string, op Op, threshold *u
 
 // CreateNumericMarketSeedAndBuy opens a scalar market, seeds the pool, and buys
 // one side. The call sends the seed plus the collateral of the buy.
-func CreateNumericMarketSeedAndBuy(cur realm, description string, op Op, threshold *uint256.Uint,
-	close int64, dispute int64, canClose bool, seed *uint256.Uint, buyYes bool,
-	collateral *uint256.Uint, feeId string) (string, *uint256.Uint) {
-	paid := requirePayment(cur, math.Add(seed, collateral))
-	marketId, _ := CreateNumericMarket(cross(cur), description, op, threshold, close, dispute, canClose)
-	seedPool(cur, marketId, seed, feeId)
-	bought := buySide(cur, marketId, buyYes, collateral, feeId)
+func CreateNumericMarketSeedAndBuy(cur realm, description string, op Op, threshold string,
+	close int64, dispute int64, canClose bool, seed int64, buyYes bool,
+	collateral int64, feeId string) (string, *uint256.Uint) {
+	bound := math.ParseDecimal(threshold)
+	seedAmount := math.Amount("seed", seed)
+	buyAmount := math.Amount("collateral", collateral)
+	paid := requirePayment(cur, math.Add(seedAmount, buyAmount))
+	marketId, _ := CreateNumericMarket(cross(cur), description, op, bound, close, dispute, canClose)
+	seedPool(cur, marketId, seedAmount, feeId)
+	bought := buySide(cur, marketId, buyYes, buyAmount, feeId)
 	if paid {
 		runtime.AssertOriginCall()
 	}
@@ -188,13 +195,16 @@ func CreateNumericMarketSeedAndBuy(cur realm, description string, op Op, thresho
 
 // CreateRatioMarketSeedAndBuy opens a ratio market, seeds the pool, and buys one
 // side. The call sends the seed plus the collateral of the buy.
-func CreateRatioMarketSeedAndBuy(cur realm, description string, op Op, threshold *uint256.Uint,
-	close int64, dispute int64, canClose bool, seed *uint256.Uint, buyYes bool,
-	collateral *uint256.Uint, feeId string) (string, *uint256.Uint) {
-	paid := requirePayment(cur, math.Add(seed, collateral))
-	marketId, _ := CreateRatioMarket(cross(cur), description, op, threshold, close, dispute, canClose)
-	seedPool(cur, marketId, seed, feeId)
-	bought := buySide(cur, marketId, buyYes, collateral, feeId)
+func CreateRatioMarketSeedAndBuy(cur realm, description string, op Op, threshold string,
+	close int64, dispute int64, canClose bool, seed int64, buyYes bool,
+	collateral int64, feeId string) (string, *uint256.Uint) {
+	bound := math.ParseDecimal(threshold)
+	seedAmount := math.Amount("seed", seed)
+	buyAmount := math.Amount("collateral", collateral)
+	paid := requirePayment(cur, math.Add(seedAmount, buyAmount))
+	marketId, _ := CreateRatioMarket(cross(cur), description, op, bound, close, dispute, canClose)
+	seedPool(cur, marketId, seedAmount, feeId)
+	bought := buySide(cur, marketId, buyYes, buyAmount, feeId)
 	if paid {
 		runtime.AssertOriginCall()
 	}
