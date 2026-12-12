@@ -65,7 +65,7 @@ func requireTreasury() address {
 
 // distributeBudget hands a settled pot to the depositors of a market as a gain
 // with no shares leaving. A side takes part when it can take gains: it has a
-// deposit and its deposits own inventory. When both sides take part, the pot is
+// deposit and its deposits own at least 10^-18 share. When both sides take part, the pot is
 // split by the value of each side's owned inventory, as the source router splits
 // by inventory value: the YES side gets
 // amount * yesOwned * p / (yesOwned * p + noOwned * (10000 - p)), with p the

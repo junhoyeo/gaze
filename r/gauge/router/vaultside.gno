@@ -127,18 +127,26 @@ func (v *vaultSide) sale(q, e *uint256.Uint) {
 	v.total = math.Sub(v.total, q)
 }
 
+// sideMinOwned is the participation floor of a gain-only event, 10^18 fine
+// units (10^-18 share). It keeps P * E * F / owned below 2^243 and the part of
+// E that rounding leaves unallocated below the bound of VAULT-SPEC 3.8.
+func sideMinOwned() *uint256.Uint {
+	return math.I64(1_000_000_000_000_000_000)
+}
+
 // takesGains reports whether the side can take a gain-only event: it has a
-// deposit and its deposits own some inventory.
+// deposit and its deposits own at least the participation floor.
 func (v *vaultSide) takesGains() bool {
-	return v.deposits > 0 && !v.owned().IsZero()
+	return v.deposits > 0 && v.owned().Gte(sideMinOwned())
 }
 
 // gainOnly records e collateral arriving with no shares leaving. It divides by
 // the owned inventory, so the whole of e goes to the deposits up to rounding.
-// A side without deposits holds at most unowned dust and takes no gains.
+// A side without deposits, or whose deposits own less than the participation
+// floor, takes no gains.
 func (v *vaultSide) gainOnly(e *uint256.Uint) {
 	if !v.takesGains() {
-		errors.Fail(errors.Validation, "vault gain on a side without deposits")
+		errors.Fail(errors.Validation, "vault gain on a side below the participation floor")
 	}
 	v.addGain(e, math.MulDiv(math.Mul(v.product, e), sideFine(), v.owned()))
 }

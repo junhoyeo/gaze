@@ -261,7 +261,7 @@ func TestVaultSideRandomSums(t *testing.T) {
 			received = math.Add(received, e)
 			modelD = math.Sub(modelD, q)
 		case 4:
-			if next(2) == 0 && v.deposits > 0 {
+			if next(2) == 0 && v.takesGains() {
 				e := math.I64(next(1_000_000))
 				v.gainOnly(e)
 				received = math.Add(received, e)
@@ -385,6 +385,28 @@ func TestVaultSideGainOnlyNeedsADeposit(t *testing.T) {
 	v.withdraw(b, math.I64(100))
 	eqUint(t, "dust", v.total, 1)
 	mustPanic(t, "gain on a side with only dust", func() { v.gainOnly(math.I64(10)) })
+}
+
+// A deposit that owns less than 10^-18 share keeps its side out of gain-only
+// events (VAULT-SPEC 3.3, section 7 item 18).
+func TestVaultSideGainOnlyNeedsTheParticipationFloor(t *testing.T) {
+	v := newVaultSide()
+	a, b, c := newSideStake(), newSideStake(), newSideStake()
+	v.deposit(a, math.I64(1))
+	v.deposit(b, math.I64(9_999_999_999))
+	v.sale(math.I64(9_999_999_999), math.I64(1))
+	v.withdraw(b, math.I64(1))
+	// a holds 10^-10 share, and after a second round 10^-20 share.
+	v.deposit(c, math.I64(9_999_999_999))
+	v.sale(math.I64(9_999_999_999), math.I64(1))
+	v.withdraw(c, math.I64(1))
+	if v.deposits != 1 || !v.owned().Lt(sideMinOwned()) || v.compoundedFine(a).IsZero() {
+		t.Fatalf("owned %s, deposit %s", v.owned().String(), v.compoundedFine(a).String())
+	}
+	if v.takesGains() {
+		t.Fatal("a side below the floor takes gains")
+	}
+	mustPanic(t, "gain on a side below the floor", func() { v.gainOnly(math.I64(10)) })
 }
 
 // Deposits are kept in fine units, so settling never cuts them to whole shares.

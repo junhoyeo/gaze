@@ -140,3 +140,62 @@ func TestBudgetSplitExcludesAbandonedFractions(cur realm, t *testing.T) {
 	eqUint(t, "pairs merged", merged, 0)
 	near(t, "YES budget", math.ToInt64(math.Sub(v.yes.collateral, before)), yesBudget, 1)
 }
+
+
+// A side whose deposits own less than 10^-18 share takes no part of the
+// budget: its part goes to the other side, or stays for the treasury when
+// neither side takes part (VAULT-SPEC D6, section 7 item 18).
+func TestBudgetSkipsASideBelowTheParticipationFloor(cur realm, t *testing.T) {
+	resetRealm()
+	// bob keeps 10^-20 of the last YES share after two rounds in which a
+	// provider fills the side and every share but one sells.
+	belowFloor := func(desc string) string {
+		market := bootstrapClosable(cur, t, desc, 0)
+		depositSide(cur, bob(), market, true, 1)
+		for _, who := range []address{carol(), dave()} {
+			depositSide(cur, who, market, true, 9_999_999_999)
+			buyFromVault(cur, market, true, math.I64(9_999_999_999))
+			exitSide(cur, market, who, true)
+		}
+		// The fills leave alice a NO deposit; she withdraws it.
+		if HasNoDeposit(market, alice()) {
+			exitSide(cur, market, alice(), false)
+		}
+		yes := getVault(market).yes
+		if yes.deposits != 1 || !yes.owned().Lt(sideMinOwned()) {
+			t.Fatalf("YES owned %s, %d deposits", yes.owned().String(), yes.deposits)
+		}
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		fundRouter(100_000)
+		FundBudget(cross(cur), market, math.I64(100_000))
+		testing.SetOriginSend(chain.NewCoins())
+		return market
+	}
+
+	market := belowFloor("Budget floor, one side")
+	depositSide(cur, erin(), market, false, 1_000)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	pamm.CloseMarket(cross(cur), market)
+	v := getVault(market)
+	yesCollateral := v.yes.collateral.Clone()
+	_, _, before := PositionOf(market, erin())
+	distributed, merged := SettleRebalanceBudget(cross(cur), market)
+	eqUint(t, "pairs merged", merged, 0)
+	eqUint(t, "distributed", distributed, 100_000)
+	_, _, after := PositionOf(market, erin())
+	near(t, "NO side's budget", math.ToInt64(math.Sub(after, before)), 100_000, 1)
+	if !v.yes.collateral.Eq(yesCollateral) {
+		t.Fatal("the YES side below the floor received budget")
+	}
+	checkVaultBooks(t, market, "settlement")
+
+	market = belowFloor("Budget floor, no side")
+	pamm.CloseMarket(cross(cur), market)
+	distributed, _ = SettleRebalanceBudget(cross(cur), market)
+	eqUint(t, "distributed", distributed, 0)
+	v = getVault(market)
+	if v.no.deposits != 0 {
+		t.Fatal("the NO side has a deposit")
+	}
+	eqUint(t, "budget left for the treasury", v.Budget, 100_000)
+}
