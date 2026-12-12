@@ -30,10 +30,10 @@ func sideMinP() *uint256.Uint {
 	return math.ParseDecimal("1000000000000000000000000000")
 }
 
-// sideFine is F = 10^18, the fine units per share in which deposits are
+// sideFine is F = 10^36, the fine units per share in which deposits are
 // recorded, so settling a deposit never cuts it to whole shares.
 func sideFine() *uint256.Uint {
-	return math.I64(1_000_000_000_000_000_000)
+	return math.ParseDecimal("1000000000000000000000000000000000000")
 }
 
 // sideScaleFactor is the factor of one rescaling, 10^9.

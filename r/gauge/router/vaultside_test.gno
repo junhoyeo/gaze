@@ -95,7 +95,8 @@ func TestVaultSideRescalesLargeSale(t *testing.T) {
 	eqDec(t, "P", v.product, "216840434497100886801490560173988342")
 	checkP(t, v)
 	eqUint(t, "D", v.total, 1)
-	// floor(floor(2^62 * P / 10^36) / 10^18) = floor((10^18 - 1) / 10^18).
+	// d = 2^62 * F, so the deposit reads floor(2^62 * P / 10^18) fine units,
+	// just below one share (F = 10^36).
 	eqUint(t, "compounded", v.compounded(st), 0)
 	eqUint(t, "gain", v.gain(st), 4)
 }
@@ -397,7 +398,7 @@ func TestVaultSideSettlingKeepsFractions(t *testing.T) {
 	// Two of three shares sold: a holds 1/3 and b 2/3 of the last share.
 	v.sale(math.I64(2), math.I64(300))
 	v.settle(a)
-	eqDec(t, "a settled", a.amount, "333333333333333333")
+	eqDec(t, "a settled", a.amount, "333333333333333333333333333333333333")
 	eqUint(t, "a pending", a.pending, 100)
 	if v.deposits != 2 {
 		t.Fatalf("settling removed a fractional deposit: %d deposits", v.deposits)
@@ -406,7 +407,7 @@ func TestVaultSideSettlingKeepsFractions(t *testing.T) {
 	v.gainOnly(math.I64(30))
 	eqUint(t, "a gain after settling", v.gain(a), 9)
 	eqUint(t, "a withdrawn", v.withdraw(a, math.I64(5)), 0)
-	eqDec(t, "U", v.unowned, "333333333333333333")
+	eqDec(t, "U", v.unowned, "333333333333333333333333333333333333")
 	if !a.amount.IsZero() || v.deposits != 1 {
 		t.Fatal("the withdrawal of every whole share did not remove the deposit")
 	}
@@ -423,16 +424,16 @@ func TestVaultSideOwnerlessInventory(t *testing.T) {
 	v.sale(math.I64(8), math.I64(1_000))
 	eqUint(t, "a withdrawn", v.withdraw(a, math.I64(100)), 5)
 	// a leaves 5/17 of a share behind, floored in fine units.
-	eqDec(t, "U after a leaves", v.unowned, "294117647058823529")
+	eqDec(t, "U after a leaves", v.unowned, "294117647058823529411764705882352940")
 	// U shrinks with the side: floor(U * 2 / 4).
 	v.sale(math.I64(2), math.I64(100))
-	eqDec(t, "U after a sale", v.unowned, "147058823529411764")
+	eqDec(t, "U after a sale", v.unowned, "147058823529411764705882352941176470")
 	if v.owned().Lt(v.compoundedFine(b)) {
 		t.Fatal("owned is below the remaining deposit")
 	}
 	eqUint(t, "b withdrawn", v.withdraw(b, math.I64(100)), 1)
 	eqUint(t, "dust", v.total, 1)
-	eqDec(t, "U after the reset", v.unowned, "1000000000000000000")
+	eqDec(t, "U after the reset", v.unowned, "1000000000000000000000000000000000000")
 	eqUint(t, "owned after the reset", v.owned(), 0)
 }
 
@@ -454,6 +455,50 @@ func TestVaultSideGainSkipsOwnerlessInventory(t *testing.T) {
 	// Dividing by D would pay b only 2/3 of the gain.
 	near(t, "b's part of the gain", math.ToInt64(math.Sub(v.gain(b), before)), 9_000, 1)
 	if uncappedGain(v, b).Gt(v.collateral) {
+		t.Fatal("the gain cap binds")
+	}
+}
+
+// Ownerless inventory outweighs the deposit about 10^9 to 1, and thousands of
+// sales and settles have run since the reset. A gain-only event still pays the
+// deposit all of E except at most the bound of VAULT-SPEC 3.8:
+// E * (n * 10^-18 + s * 10^-27) with n settles and sales and s sales, plus one
+// unit for the floor of the gain (section 7 item 18).
+func TestVaultSideGainWithLittleOwnedInventory(t *testing.T) {
+	v := newVaultSide()
+	a, b, c := newSideStake(), newSideStake(), newSideStake()
+	v.deposit(a, math.I64(1))
+	v.deposit(b, math.I64(999_999_999))
+	// a keeps 10^-9 of the last share; b leaves the rest of it to nobody.
+	v.sale(math.I64(999_999_999), math.I64(400_000_000))
+	v.withdraw(b, math.I64(1))
+	n, s := int64(4), int64(1)
+	// c deposits, one share sells, and c leaves its fraction behind.
+	for i := 0; i < 2_000; i++ {
+		v.deposit(c, math.I64(1_000))
+		v.sale(math.I64(1), math.I64(1))
+		v.withdraw(c, math.I64(1_000))
+		n += 3
+		s++
+	}
+	if v.deposits != 1 {
+		t.Fatalf("%d deposits remain", v.deposits)
+	}
+	ratio := math.Div(v.unowned, v.compoundedFine(a))
+	if ratio.Lt(math.I64(1_000_000_000)) {
+		t.Fatalf("ownerless inventory outweighs the deposit only %s to 1", ratio.String())
+	}
+	e := int64(1_000_000_000_000_000_000)
+	before := v.gain(a)
+	v.gainOnly(math.I64(e))
+	got := math.ToInt64(math.Sub(v.gain(a), before))
+	// E * (n * 10^9 + s) / 10^27, rounded up.
+	bound := math.ToInt64(math.Div(math.Mul(math.I64(e), math.I64(n*1_000_000_000+s)), sidePrecision().Div(sidePrecision(), sideScaleFactor()))) + 2
+	t.Logf("U/owned %s, n %d, s %d: the deposit receives %d of %d, bound %d", ratio.String(), n, s, got, e, bound)
+	if got > e || e-got > bound {
+		t.Fatalf("the deposit received %d of %d, shortfall above %d", got, e, bound)
+	}
+	if uncappedGain(v, a).Gt(v.collateral) {
 		t.Fatal("the gain cap binds")
 	}
 }

@@ -173,7 +173,7 @@ var lowOwnedRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int6
 	if getVault(market).no.takesGains() {
 		t.Fatal("the NO side would take part of the budget")
 	}
-	if owned := getVault(market).yes.owned(); owned.Gt(math.I64(10_000_000_000_000)) {
+	if owned := getVault(market).yes.owned(); owned.Gt(dec("10000000000000000000000000000000")) {
 		t.Fatalf("owned inventory %s is not small", owned.String())
 	}
 	claims := 0

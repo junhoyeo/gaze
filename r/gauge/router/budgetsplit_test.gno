@@ -121,8 +121,12 @@ func TestBudgetSplitExcludesAbandonedFractions(cur realm, t *testing.T) {
 	depositSide(cur, dave(), market, false, 10)
 	v := getVault(market)
 	eqUint(t, "YES inventory", v.yes.total, 1)
-	// The product-sum floors half a share to within one fine unit.
-	near(t, "ownerless YES fine units", math.ToInt64(v.yes.unowned), 500_000_000_000_000_000, 1)
+	// Bob leaves half a share, less the rounding of P in one sale: at most
+	// 10^-27 of half a share, plus one fine unit (VAULT-SPEC 3.8).
+	half := dec("500000000000000000000000000000000000")
+	if v.yes.unowned.Gt(half) || math.Sub(half, v.yes.unowned).Gt(math.I64(500_000_001)) {
+		t.Fatalf("ownerless YES fine units: %s", v.yes.unowned.String())
+	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
 	FundBudget(cross(cur), market, math.I64(100_000))
