@@ -141,7 +141,7 @@ var vaultIn = func(cur realm, who address, market string, amount int64) *uint256
 	return units
 }
 
-// exitAll withdraws every NO unit of a provider and claims its proceeds. It
+// exitAll withdraws the whole NO deposit of a provider and claims its proceeds. It
 // returns the collateral paid and the NO shares received.
 func exitAll(cur realm, who address, market string) (int64, int64) {
 	testing.SetRealm(testing.NewUserRealm(who))
@@ -149,8 +149,10 @@ func exitAll(cur realm, who address, market string) (int64, int64) {
 	noId := pamm.GetMarket(market).NoId
 	_, units, _ := PositionOf(market, who)
 	coins, held := coinBalanceOf(who), shares.BalanceOf(who, noId)
-	if !units.IsZero() {
-		WithdrawFromVault(cross(cur), market, false, units, who)
+	// A deposit that holds only a fraction of a share is removed by a withdrawal
+	// of one share that pays nothing.
+	if !stakeOf(market, who, false).amount.IsZero() {
+		WithdrawFromVault(cross(cur), market, false, math.Max(units, math.I64(1)), who)
 	}
 	if _, _, pending := PositionOf(market, who); !pending.IsZero() {
 		ClaimProceeds(cross(cur), market, who)

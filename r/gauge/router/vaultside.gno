@@ -30,6 +30,12 @@ func sideMinP() *uint256.Uint {
 	return math.ParseDecimal("1000000000000000000000000000")
 }
 
+// sideFine is F = 10^18, the fine units per share in which deposits are
+// recorded, so settling a deposit never cuts it to whole shares.
+func sideFine() *uint256.Uint {
+	return math.I64(1_000_000_000_000_000_000)
+}
+
 // sideScaleFactor is the factor of one rescaling, 10^9.
 func sideScaleFactor() *uint256.Uint {
 	return math.I64(1_000_000_000)
@@ -53,11 +59,12 @@ type vaultSide struct {
 	sums       []*uint256.Uint // S per scale, indexed by scale
 	collateral *uint256.Uint   // collateral received and not yet moved to a depositor's pending
 	deposits   int             // stakes with a nonzero recorded deposit
+	unowned    *uint256.Uint   // U, a lower bound of the shares in D that no deposit owns, in fine units
 }
 
 // sideStake is one depositor's position on a side.
 type sideStake struct {
-	amount  *uint256.Uint // d, the deposit when the snapshots were taken
+	amount  *uint256.Uint // d, the deposit when the snapshots were taken, in fine units
 	product *uint256.Uint // P_t
 	sum     *uint256.Uint // S_t, S[scale_t] at the snapshot
 	scale   uint64        // scale_t
@@ -66,7 +73,7 @@ type sideStake struct {
 
 func newVaultSide() *vaultSide {
 	return &vaultSide{total: zero(), product: sidePrecision(), sums: []*uint256.Uint{zero()},
-		collateral: zero()}
+		collateral: zero(), unowned: zero()}
 }
 
 func newSideStake() *sideStake {
@@ -134,8 +141,13 @@ func (v *vaultSide) gainOnly(e *uint256.Uint) {
 	v.addGain(e)
 }
 
-// compounded returns the stake's current deposit in shares.
+// compounded returns the stake's current deposit in whole shares.
 func (v *vaultSide) compounded(st *sideStake) *uint256.Uint {
+	return math.Div(v.compoundedFine(st), sideFine())
+}
+
+// compoundedFine returns the stake's current deposit in fine units.
+func (v *vaultSide) compoundedFine(st *sideStake) *uint256.Uint {
 	if st.amount.IsZero() {
 		return zero()
 	}
@@ -163,7 +175,7 @@ func (v *vaultSide) gain(st *sideStake) *uint256.Uint {
 	if st.amount.IsZero() {
 		return zero()
 	}
-	return math.Min(math.MulDiv(st.amount, v.gainSum(st), st.product), v.collateral)
+	return math.Min(math.MulDiv(st.amount, v.gainSum(st), math.Mul(st.product, sideFine())), v.collateral)
 }
 
 // touch moves the stake's gain to pending, sets its deposit to the compounded
@@ -172,7 +184,7 @@ func (v *vaultSide) touch(st *sideStake) {
 	g := v.gain(st)
 	st.pending = math.Add(st.pending, g)
 	v.collateral = math.Sub(v.collateral, g)
-	st.amount = v.compounded(st)
+	st.amount = v.compoundedFine(st)
 	st.product = v.product.Clone()
 	st.sum = v.sums[v.scale].Clone()
 	st.scale = v.scale
@@ -212,18 +224,25 @@ func (v *vaultSide) settle(st *sideStake) {
 func (v *vaultSide) deposit(st *sideStake, amount *uint256.Uint) {
 	wasActive := !st.amount.IsZero()
 	v.touch(st)
-	st.amount = math.Add(st.amount, amount)
+	st.amount = math.Add(st.amount, math.Mul(amount, sideFine()))
 	v.total = math.Add(v.total, amount)
 	v.finish(st, wasActive)
 }
 
-// withdraw settles the stake and removes up to amount shares from it and from
-// the side. It returns the shares removed, at most the compounded deposit.
+// withdraw settles the stake and removes up to amount whole shares from it and
+// from the side. It returns the shares removed, at most the deposit's whole
+// shares. A withdrawal of every whole share removes the deposit, and the
+// fraction of a share it leaves behind becomes ownerless inventory.
 func (v *vaultSide) withdraw(st *sideStake, amount *uint256.Uint) *uint256.Uint {
 	wasActive := !st.amount.IsZero()
 	v.touch(st)
-	out := math.Min(amount, st.amount)
-	st.amount = math.Sub(st.amount, out)
+	whole := math.Div(st.amount, sideFine())
+	out := math.Min(amount, whole)
+	st.amount = math.Sub(st.amount, math.Mul(out, sideFine()))
+	if out.Eq(whole) {
+		v.unowned = math.Add(v.unowned, st.amount)
+		st.amount = zero()
+	}
 	v.total = math.Sub(v.total, out)
 	v.finish(st, wasActive)
 	return out

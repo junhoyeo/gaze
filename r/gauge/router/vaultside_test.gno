@@ -36,7 +36,7 @@ func uncappedGain(v *vaultSide, st *sideStake) *uint256.Uint {
 	for j := uint64(1); j <= 8; j++ {
 		g = math.Add(g, math.Div(v.sumAt(st.scale+j), pow10x9(j)))
 	}
-	return math.MulDiv(st.amount, g, st.product)
+	return math.MulDiv(st.amount, g, math.Mul(st.product, sideFine()))
 }
 
 func TestVaultSideSaleAndGainByHand(t *testing.T) {
@@ -78,7 +78,7 @@ func TestVaultSideSaleAndGainByHand(t *testing.T) {
 	eqUint(t, "b gain after second sale", v.gain(b), 779)
 	v.settle(b)
 	eqUint(t, "b pending", b.pending, 779)
-	eqUint(t, "b settled deposit", b.amount, 222)
+	eqUint(t, "b settled deposit", math.Div(b.amount, sideFine()), 222)
 	eqUint(t, "dust collateral", v.collateral, 1)
 }
 
@@ -143,7 +143,7 @@ func TestVaultSideOldDepositsAndScaleGains(t *testing.T) {
 	eqUint(t, "nine scales", v.compounded(st), 0)
 
 	// G = (S0 - S_t) + S1 / 10^9 + S2 / 10^18 + S3 / 10^27.
-	st.amount = math.I64(1_000)
+	st.amount = math.Mul(math.I64(1_000), sideFine())
 	st.sum = dec("1000000000000000000000000000")
 	v.sums = []*uint256.Uint{
 		dec("3000000000000000000000000000"),
@@ -384,4 +384,30 @@ func TestVaultSideGainOnlyNeedsADeposit(t *testing.T) {
 	v.withdraw(b, math.I64(100))
 	eqUint(t, "dust", v.total, 1)
 	mustPanic(t, "gain on a side with only dust", func() { v.gainOnly(math.I64(10)) })
+}
+
+// Deposits are kept in fine units, so settling never cuts them to whole shares.
+// A withdrawal of every whole share removes the deposit and leaves its fraction
+// to the side as ownerless inventory (VAULT-SPEC 3.6).
+func TestVaultSideSettlingKeepsFractions(t *testing.T) {
+	v := newVaultSide()
+	a, b := newSideStake(), newSideStake()
+	v.deposit(a, math.I64(1))
+	v.deposit(b, math.I64(2))
+	// Two of three shares sold: a holds 1/3 and b 2/3 of the last share.
+	v.sale(math.I64(2), math.I64(300))
+	v.settle(a)
+	eqDec(t, "a settled", a.amount, "333333333333333333")
+	eqUint(t, "a pending", a.pending, 100)
+	if v.deposits != 2 {
+		t.Fatalf("a claim removed a fractional deposit: %d deposits", v.deposits)
+	}
+	// a keeps earning its third of later gains.
+	v.gainOnly(math.I64(30))
+	eqUint(t, "a gain after settling", v.gain(a), 9)
+	eqUint(t, "a withdrawn", v.withdraw(a, math.I64(5)), 0)
+	eqDec(t, "U", v.unowned, "333333333333333333")
+	if !a.amount.IsZero() || v.deposits != 1 {
+		t.Fatal("the withdrawal of every whole share did not remove the deposit")
+	}
 }
