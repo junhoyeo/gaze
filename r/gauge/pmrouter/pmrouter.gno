@@ -207,8 +207,10 @@ func getOrder(orderHash string) *Order {
 // A buy order escrows collateral and asks for shares. A sell order escrows
 // shares and asks for collateral. The ratio between the two amounts is the
 // price the maker accepts.
-func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collateralIn *uint256.Uint,
+func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collateralIn int64,
 	deadline int64, partialFill bool, to address) string {
+	shareAmount := math.Amount("sharesIn", sharesIn)
+	collateral := math.Amount("collateralIn", collateralIn)
 	owner := callerAddr()
 	if to == (address("")) {
 		to = owner
@@ -217,7 +219,7 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		errors.Fail(errors.Unauthorized, "market is not registered for orders")
 	}
 	requireOpen(marketId)
-	if sharesIn.IsZero() || collateralIn.IsZero() {
+	if shareAmount.IsZero() || collateral.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 	m := pamm.GetMarket(marketId)
@@ -228,7 +230,7 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		deadline = m.Close
 	}
 
-	hash := orderHash(to, marketId, isYes, isBuy, sharesIn, collateralIn, deadline, partialFill,
+	hash := orderHash(to, marketId, isYes, isBuy, shareAmount, collateral, deadline, partialFill,
 		nextNonce(to))
 	if orders.Has(hash) {
 		errors.Fail(errors.State, "order exists")
@@ -240,8 +242,8 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		MarketId:         marketId,
 		IsYes:            isYes,
 		IsBuy:            isBuy,
-		Shares:           sharesIn.Clone(),
-		Collateral:       collateralIn.Clone(),
+		Shares:           shareAmount.Clone(),
+		Collateral:       collateral.Clone(),
 		SharesFilled:     zero(),
 		CollateralFilled: zero(),
 		Deadline:         deadline,
@@ -256,21 +258,21 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 	userPaid := false
 	if isBuy {
 		// The message must carry the collateral of a buy order.
-		if selfCoin() < math.ToInt64(collateralIn) {
+		if selfCoin() < math.ToInt64(collateral) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
-		userPaid = requirePaid(collateralIn)
-		order.EscrowCollateral = collateralIn.Clone()
+		userPaid = requirePaid(collateral)
+		order.EscrowCollateral = collateral.Clone()
 	} else {
-		shares.Move(cross(cur), owner, thisAddr(), tokenId(marketId, isYes), sharesIn)
-		order.EscrowShares = sharesIn.Clone()
+		shares.Move(cross(cur), owner, thisAddr(), tokenId(marketId, isYes), shareAmount)
+		order.EscrowShares = shareAmount.Clone()
 	}
 
 	orders.Set(hash, order)
 	indexOrder(marketId, hash, to)
 	chain.Emit("OrderPlaced", "orderHash", hash, "marketId", marketId, "owner", to.String(),
-		"isYes", boolString(isYes), "isBuy", boolString(isBuy), "shares", sharesIn.String(),
-		"collateral", collateralIn.String(), "deadline", math.FormatI64(deadline),
+		"isYes", boolString(isYes), "isBuy", boolString(isBuy), "shares", shareAmount.String(),
+		"collateral", collateral.String(), "deadline", math.FormatI64(deadline),
 		"partialFill", boolString(partialFill))
 	if userPaid {
 		runtime.AssertOriginCall()
@@ -298,9 +300,10 @@ func padIndex(i int) string {
 // FillOrder fills an order from the taker side. A buy order is filled by a taker
 // that sells shares to it, and a sell order is filled by a taker that buys
 // shares from it. A zero amount fills everything that is available.
-func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
+func FillOrder(cur realm, orderHash string, sharesToFill int64,
 	to address) (*uint256.Uint, *uint256.Uint) {
-	movedShares, movedCollateral, userPaid := fillOrder(cur, orderHash, sharesToFill, to, true)
+	fillShares := math.Amount("sharesToFill", sharesToFill)
+	movedShares, movedCollateral, userPaid := fillOrder(cur, orderHash, fillShares, to, true)
 	if userPaid {
 		runtime.AssertOriginCall()
 	}
@@ -824,8 +827,13 @@ func (r routedOrders) Less(i, j int) bool {
 // filled from the cheapest price and the rest is bought from the AMM with the
 // remaining collateral. When isBuy is false the caller sells shares: the buy
 // orders are filled from the highest price and the rest is sold to the AMM.
-func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, limit, minOut *uint256.Uint,
+func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, limit, minOut int64,
 	to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	budget := math.Amount("amount", amount)
+	minimum := math.Amount("minOut", minOut)
+	if limit < 0 {
+		errors.Fail(errors.Validation, "limit is negative")
+	}
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -833,25 +841,25 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 		errors.Fail(errors.Timing, "deadline passed")
 	}
 	requireOpen(marketId)
-	if amount.IsZero() {
+	if budget.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 
 	// Check the entire budget before using any part for a fill or the AMM.
 	userPaid := false
 	if isBuy {
-		if selfCoin() < math.ToInt64(amount) {
+		if selfCoin() < math.ToInt64(budget) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
-		userPaid = requirePaid(amount)
+		userPaid = requirePaid(budget)
 	}
 
 	filledShares := zero()
 	filledCollateral := zero()
-	remaining := amount.Clone()
+	remaining := budget.Clone()
 	maxOrders := 50
-	if !limit.IsZero() {
-		maxOrders = int(math.ToInt64(limit))
+	if limit != 0 {
+		maxOrders = int(limit)
 	}
 
 	// Apply the fill limit after sorting and skipping incompatible orders.
@@ -913,7 +921,7 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 	if isBuy {
 		// A buy yields shares from the book and from the swap.
 		total := math.Add(filledShares, swapped)
-		if !minOut.IsZero() && total.Lt(minOut) {
+		if !minimum.IsZero() && total.Lt(minimum) {
 			errors.Fail(errors.Slippage, "insufficient output")
 		}
 		if userPaid {
@@ -926,7 +934,7 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 	if total.IsZero() {
 		errors.Fail(errors.Liquidity, "insufficient liquidity for a sale")
 	}
-	if !minOut.IsZero() && total.Lt(minOut) {
+	if !minimum.IsZero() && total.Lt(minimum) {
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	return total, filledShares
