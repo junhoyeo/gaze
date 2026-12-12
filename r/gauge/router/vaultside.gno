@@ -69,6 +69,7 @@ type sideStake struct {
 	sum     *uint256.Uint // S_t, S[scale_t] at the snapshot
 	scale   uint64        // scale_t
 	pending *uint256.Uint // settled collateral not yet paid out
+	claimed *uint256.Uint // collateral already claimed out of the gain since the snapshot
 }
 
 func newVaultSide() *vaultSide {
@@ -77,7 +78,7 @@ func newVaultSide() *vaultSide {
 }
 
 func newSideStake() *sideStake {
-	return &sideStake{amount: zero(), product: sidePrecision(), sum: zero(), pending: zero()}
+	return &sideStake{amount: zero(), product: sidePrecision(), sum: zero(), pending: zero(), claimed: zero()}
 }
 
 // sumAt returns S for scale k, zero for a scale the side has not reached.
@@ -170,18 +171,20 @@ func (v *vaultSide) gainSum(st *sideStake) *uint256.Uint {
 	return g
 }
 
-// gain returns the collateral the stake earned since its snapshot, capped at
-// the collateral the side holds for depositors.
+// gain returns the collateral the stake earned since its snapshot and has not
+// claimed yet, capped at the collateral the side holds for depositors.
 func (v *vaultSide) gain(st *sideStake) *uint256.Uint {
 	if st.amount.IsZero() {
 		return zero()
 	}
-	return math.Min(math.MulDiv(st.amount, v.gainSum(st), math.Mul(st.product, sideFine())), v.collateral)
+	earned := math.MulDiv(st.amount, v.gainSum(st), math.Mul(st.product, sideFine()))
+	return math.Min(math.Sub(earned, st.claimed), v.collateral)
 }
 
-// touch moves the stake's gain to pending, sets its deposit to the compounded
-// value and takes fresh snapshots.
-func (v *vaultSide) touch(st *sideStake) {
+// settle moves the stake's unclaimed gain to pending, sets its deposit to the
+// compounded value and takes fresh snapshots. Deposits and withdrawals settle;
+// claims do not.
+func (v *vaultSide) settle(st *sideStake) {
 	g := v.gain(st)
 	st.pending = math.Add(st.pending, g)
 	v.collateral = math.Sub(v.collateral, g)
@@ -189,9 +192,20 @@ func (v *vaultSide) touch(st *sideStake) {
 	st.product = v.product.Clone()
 	st.sum = v.sums[v.scale].Clone()
 	st.scale = v.scale
+	st.claimed = zero()
 }
 
-// finish updates the deposit count after a touch and a change of the stake,
+// claim moves the stake's unclaimed gain to pending and records it as claimed.
+// The deposit, its snapshots and the side stay as they are, so the time of a
+// claim changes no later payout, and a claim never removes a deposit.
+func (v *vaultSide) claim(st *sideStake) {
+	g := v.gain(st)
+	st.pending = math.Add(st.pending, g)
+	st.claimed = math.Add(st.claimed, g)
+	v.collateral = math.Sub(v.collateral, g)
+}
+
+// finish updates the deposit count after a settle and a change of the stake,
 // and resets the side when its last deposit leaves.
 func (v *vaultSide) finish(st *sideStake, wasActive bool) {
 	active := !st.amount.IsZero()
@@ -221,18 +235,10 @@ func (v *vaultSide) owned() *uint256.Uint {
 	return math.Sub(math.Mul(v.total, sideFine()), v.unowned)
 }
 
-// settle touches the stake without changing its deposit, as a claim does. It
-// removes the stake only when its deposit settles to zero.
-func (v *vaultSide) settle(st *sideStake) {
-	wasActive := !st.amount.IsZero()
-	v.touch(st)
-	v.finish(st, wasActive)
-}
-
 // deposit settles the stake and adds amount shares to it and to the side.
 func (v *vaultSide) deposit(st *sideStake, amount *uint256.Uint) {
 	wasActive := !st.amount.IsZero()
-	v.touch(st)
+	v.settle(st)
 	st.amount = math.Add(st.amount, math.Mul(amount, sideFine()))
 	v.total = math.Add(v.total, amount)
 	v.finish(st, wasActive)
@@ -244,7 +250,7 @@ func (v *vaultSide) deposit(st *sideStake, amount *uint256.Uint) {
 // fraction of a share it leaves behind becomes ownerless inventory.
 func (v *vaultSide) withdraw(st *sideStake, amount *uint256.Uint) *uint256.Uint {
 	wasActive := !st.amount.IsZero()
-	v.touch(st)
+	v.settle(st)
 	whole := math.Div(st.amount, sideFine())
 	out := math.Min(amount, whole)
 	st.amount = math.Sub(st.amount, math.Mul(out, sideFine()))

@@ -11,9 +11,11 @@ import (
 )
 
 // Claim timing (VAULT-SPEC 3.6, section 7 items 13 and 16): when a provider
-// claims must not change what any provider earns. Every test runs the same
-// operations twice, once with extra ClaimProceeds calls, and compares each
-// provider's lifetime payout: collateral received and shares received.
+// claims must not change what any provider earns. A claim pays collateral
+// already earned and leaves the deposits and the side as they are. Every test
+// runs the same operations twice, once with extra ClaimProceeds calls, and
+// requires each provider's lifetime payout (collateral and shares) and the
+// treasury's sweep to be exactly equal.
 
 // payout is what an account received during one run.
 type payout struct{ coins, yes, no int64 }
@@ -75,19 +77,18 @@ var closeAndExit = func(cur realm, t *testing.T, market string, actors []address
 	return claims, out, coinBalanceOf(treasuryAddr()) - before
 }
 
-// sameLifetimePayouts fails unless the two runs paid every actor within one
-// base unit per extra claim, and the treasury's sweeps differ by no more.
-func sameLifetimePayouts(t *testing.T, actors []address, claims int, base, early []payout,
+// sameLifetimePayouts fails unless the two runs paid every actor exactly the
+// same collateral and shares, and the treasury swept exactly the same amount.
+func sameLifetimePayouts(t *testing.T, actors []address, base, early []payout,
 	baseTreasury, earlyTreasury int64) {
 	t.Helper()
-	tol := int64(claims)
 	for i := range actors {
 		label := "actor " + strconv.Itoa(i)
-		near(t, label+" collateral", early[i].coins, base[i].coins, tol)
-		near(t, label+" YES shares", early[i].yes, base[i].yes, tol)
-		near(t, label+" NO shares", early[i].no, base[i].no, tol)
+		near(t, label+" collateral", early[i].coins, base[i].coins, 0)
+		near(t, label+" YES shares", early[i].yes, base[i].yes, 0)
+		near(t, label+" NO shares", early[i].no, base[i].no, 0)
 	}
-	near(t, "treasury sweep", earlyTreasury, baseTreasury, tol)
+	near(t, "treasury sweep", earlyTreasury, baseTreasury, 0)
 }
 
 // floorRun is the owner's shape. Two providers hold both sides; buyers take all
@@ -141,12 +142,66 @@ func TestClaimTimingKeepsPayoutsAtTheFloor(cur realm, t *testing.T) {
 	}
 	t.Logf("no extra claims: bob %d, carol %d, treasury %d", base[0].coins, base[1].coins, baseTreasury)
 	t.Logf("extra claims: bob %d, carol %d, treasury %d", early[0].coins, early[1].coins, earlyTreasury)
-	sameLifetimePayouts(t, []address{bob(), carol(), alice()}, claims, base, early, baseTreasury, earlyTreasury)
+	sameLifetimePayouts(t, []address{bob(), carol(), alice()}, base, early, baseTreasury, earlyTreasury)
 	// The budget and the sale proceeds go to the providers. The treasury gets
 	// only rounding: the winning side's floor share and division remainders.
 	if baseTreasury > 10 {
 		t.Fatalf("the treasury swept %d", baseTreasury)
 	}
+}
+
+// lowOwnedRun has little owned inventory and a large budget. Bob and Carol
+// deposit YES at a ratio of 999,999 to 3; a buyer takes all but the floor
+// share, so Carol holds 3/1,000,002 of it; Bob leaves, and his fraction of the
+// share becomes ownerless. The whole budget of 10^15 then goes to Carol's tiny
+// deposit, so each fine unit of her deposit is worth hundreds of collateral
+// units. With extra set, every provider claims after Bob leaves and after
+// settlement.
+var lowOwnedRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Claim timing low owned "+boolString(extra), 0)
+	useTestTreasury()
+	actors := []address{bob(), carol(), alice()}
+	depositSide(cur, bob(), market, true, 999_999)
+	depositSide(cur, carol(), market, true, 3)
+	start := []payout{payoutOf(market, bob()), payoutOf(market, carol()), payoutOf(market, alice())}
+	buyFromVault(cur, market, true, math.I64(1_000_001))
+	// The buy may mint its last share, which gives Alice a NO deposit; she
+	// leaves too, so the YES side takes the whole budget.
+	exitEverything(cur, t, market, bob())
+	exitEverything(cur, t, market, alice())
+	if getVault(market).no.takesGains() {
+		t.Fatal("the NO side would take part of the budget")
+	}
+	if owned := getVault(market).yes.owned(); owned.Gt(math.I64(10_000_000_000_000)) {
+		t.Fatalf("owned inventory %s is not small", owned.String())
+	}
+	claims := 0
+	if extra {
+		for _, who := range actors {
+			if claimIfAny(cur, market, who) {
+				claims++
+			}
+		}
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(1_000_000_000_000_000)
+	FundBudget(cross(cur), market, math.I64(1_000_000_000_000_000))
+	testing.SetOriginSend(chain.NewCoins())
+	n, out, swept := closeAndExit(cur, t, market, actors, extra, start)
+	return claims + n, out, swept
+}
+
+func TestClaimTimingWithLittleOwnedInventory(cur realm, t *testing.T) {
+	defer keepTreasury()()
+	_, base, baseTreasury := lowOwnedRun(cur, t, false)
+	claims, early, earlyTreasury := lowOwnedRun(cur, t, true)
+	if claims < 2 {
+		t.Fatalf("only %d extra claims ran", claims)
+	}
+	t.Logf("no extra claims: carol %d, treasury %d", base[1].coins, baseTreasury)
+	t.Logf("extra claims: carol %d, treasury %d", early[1].coins, earlyTreasury)
+	sameLifetimePayouts(t, []address{bob(), carol(), alice()}, base, early, baseTreasury, earlyTreasury)
 }
 
 // claimOp is one recorded operation of the randomized claim-timing sequence.
@@ -227,7 +282,9 @@ var nextClaimOp = func(market string, r *rng, actors []address) (claimOp, bool) 
 }
 
 // The randomized sequence of item 1, recorded once and replayed with claims
-// inserted at random points (VAULT-SPEC section 7 item 16).
+// inserted at random points (VAULT-SPEC section 7 item 16). Every recorded
+// operation runs unchanged in the replay, so a claim must not remove a deposit
+// that a later withdrawal uses.
 func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	defer keepTreasury()()
 	actors := []address{alice(), bob(), carol(), dave(), erin()}
@@ -275,5 +332,5 @@ func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	if claims < 30 {
 		t.Fatalf("only %d extra claims ran", claims)
 	}
-	sameLifetimePayouts(t, actors, claims, base, early, baseTreasury, earlyTreasury)
+	sameLifetimePayouts(t, actors, base, early, baseTreasury, earlyTreasury)
 }

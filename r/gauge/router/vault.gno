@@ -37,7 +37,7 @@ func (p *Position) hasPosition() bool {
 }
 
 // claimable returns the stake's settled collateral plus the gain since its
-// snapshot.
+// snapshot that it has not claimed yet.
 func (v *vaultSide) claimable(st *sideStake) *uint256.Uint {
 	return math.Add(st.pending, v.gain(st))
 }

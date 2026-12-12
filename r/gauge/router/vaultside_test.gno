@@ -26,8 +26,8 @@ func checkP(t *testing.T, v *vaultSide) {
 	}
 }
 
-// uncappedGain is the gain of 3.4 without the cap, so tests can show the cap
-// never binds.
+// uncappedGain is the unclaimed gain of 3.4 and 3.6 without the cap, so tests
+// can show the cap never binds.
 func uncappedGain(v *vaultSide, st *sideStake) *uint256.Uint {
 	if st.amount.IsZero() {
 		return zero()
@@ -36,7 +36,7 @@ func uncappedGain(v *vaultSide, st *sideStake) *uint256.Uint {
 	for j := uint64(1); j <= 8; j++ {
 		g = math.Add(g, math.Div(v.sumAt(st.scale+j), pow10x9(j)))
 	}
-	return math.MulDiv(st.amount, g, math.Mul(st.product, sideFine()))
+	return math.Sub(math.MulDiv(st.amount, g, math.Mul(st.product, sideFine())), st.claimed)
 }
 
 func TestVaultSideSaleAndGainByHand(t *testing.T) {
@@ -265,7 +265,7 @@ func TestVaultSideRandomSums(t *testing.T) {
 				v.gainOnly(e)
 				received = math.Add(received, e)
 			} else {
-				v.settle(st)
+				v.claim(st)
 				paid = math.Add(paid, st.pending)
 				st.pending = zero()
 			}
@@ -400,7 +400,7 @@ func TestVaultSideSettlingKeepsFractions(t *testing.T) {
 	eqDec(t, "a settled", a.amount, "333333333333333333")
 	eqUint(t, "a pending", a.pending, 100)
 	if v.deposits != 2 {
-		t.Fatalf("a claim removed a fractional deposit: %d deposits", v.deposits)
+		t.Fatalf("settling removed a fractional deposit: %d deposits", v.deposits)
 	}
 	// a keeps earning its third of later gains.
 	v.gainOnly(math.I64(30))
