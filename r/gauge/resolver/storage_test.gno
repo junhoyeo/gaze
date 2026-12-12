@@ -348,6 +348,11 @@ func TestStorageMarketGuards(cur realm, t *testing.T) {
 		CreateTwapMarket(cross(cur), uniqueLabel(label), chainId, contract, cumulative, timestamp,
 			pair.BlockNumber, pair.BlockNumber+10, decimals, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
 	}
+	// The header registry refuses block zero, so an average that starts there could never settle.
+	mustAbortWith(t, "zero block A", "block A is zero", func() {
+		CreateTwapMarket(cross(cur), uniqueLabel("zero block A"), 1, pair.Account, pair.SlotKeys[2], pair.SlotKeys[0],
+			0, pair.BlockNumber, 12, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
+	})
 	mustAbort(t, "same slot in two spellings", func() { twap("same slot", 1, pair.Account, "0xa", pair.SlotKeys[2], 12) })
 	mustAbort(t, "decimals below zero", func() { twap("negative decimals", 1, pair.Account, "0xa", "0x8", -1) })
 	mustAbort(t, "decimals above 36", func() { twap("large decimals", 1, pair.Account, "0xa", "0x8", 37) })

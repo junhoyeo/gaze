@@ -231,6 +231,9 @@ func ResolveFromVerifiedSlot(cur realm, marketId string, blockNumber uint64) boo
 func CreateTwapMarket(cur realm, description string, chainId uint64, contractAddr, cumulativeSlot, timestampSlot string,
 	blockA, blockB uint64, decimals int64, op Op, threshold, upper *uint256.Uint,
 	close int64, dispute int64, canClose bool) (string, string) {
+	if blockA == 0 {
+		errors.Fail(errors.Validation, "block A is zero")
+	}
 	if blockB <= blockA {
 		errors.Fail(errors.Validation, "block B must be later than block A")
 	}
