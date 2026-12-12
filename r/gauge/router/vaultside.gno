@@ -119,10 +119,16 @@ func (v *vaultSide) sale(q, e *uint256.Uint) {
 	v.total = math.Sub(v.total, q)
 }
 
+// takesGains reports whether the side can take a gain-only event: it has a
+// deposit and holds shares.
+func (v *vaultSide) takesGains() bool {
+	return v.deposits > 0 && !v.total.IsZero()
+}
+
 // gainOnly records e collateral arriving with no shares leaving. A side
 // without deposits holds at most unowned dust and takes no gains.
 func (v *vaultSide) gainOnly(e *uint256.Uint) {
-	if v.deposits == 0 || v.total.IsZero() {
+	if !v.takesGains() {
 		errors.Fail(errors.Validation, "vault gain on a side without deposits")
 	}
 	v.addGain(e)

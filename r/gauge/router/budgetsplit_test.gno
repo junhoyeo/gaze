@@ -1,0 +1,108 @@
+package router
+
+import (
+	"chain"
+	"testing"
+
+	"gno.land/p/gauge/math"
+	"gno.land/r/gauge/pamm"
+)
+
+// skewTwap buys YES through the pool and takes two idle observations, so the
+// TWAP is a YES price above even odds.
+func skewTwap(cur realm, t *testing.T, market string) int64 {
+	t.Helper()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(80_000)
+	if _, source := Buy(cross(cur), market, true, math.I64(80_000), zero(), alice()); source != "amm" {
+		t.Fatalf("source: %s", source)
+	}
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SkipHeights(100)
+	UpdateTwap(cross(cur), market)
+	testing.SkipHeights(400)
+	UpdateTwap(cross(cur), market)
+	p := ClampPrice(TwapPriceBps(market))
+	if p < 5300 {
+		t.Fatalf("TWAP not skewed: %d", p)
+	}
+	return p
+}
+
+// The budget is split by each side's inventory value, D times its price,
+// measured before the settlement merge (VAULT-SPEC D6, section 7 item 11).
+func TestBudgetSplitFollowsInventoryValueBeforeTheMerge(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Budget split by value", 1_000_000)
+	p := skewTwap(cur, t, market)
+	depositSide(cur, bob(), market, true, 10_000)
+	depositSide(cur, carol(), market, false, 90_000)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(100_000)
+	FundBudget(cross(cur), market, math.I64(100_000))
+	testing.SetOriginSend(chain.NewCoins())
+	pamm.CloseMarket(cross(cur), market)
+
+	_, _, bobBefore := PositionOf(market, bob())
+	_, _, carolBefore := PositionOf(market, carol())
+	distributed, merged := SettleRebalanceBudget(cross(cur), market)
+	eqUint(t, "pairs merged", merged, 9_999)
+	eqUint(t, "distributed", distributed, 109_999)
+	_, _, bobAfter := PositionOf(market, bob())
+	_, _, carolAfter := PositionOf(market, carol())
+
+	yesValue, noValue := 10_000*p, 90_000*(math.BPS-p)
+	yesBudget := math.ToInt64(math.MulDiv(math.I64(100_000), math.I64(yesValue), math.I64(yesValue+noValue)))
+	yesMerge := 9_999 * p / math.BPS
+	if yesBudget > 15_000 {
+		t.Fatalf("a side with a tenth of the inventory got %d of the budget", yesBudget)
+	}
+	near(t, "YES side's collateral", math.ToInt64(math.Sub(bobAfter, bobBefore)), yesMerge+yesBudget, 1)
+	near(t, "NO side's collateral", math.ToInt64(math.Sub(carolAfter, carolBefore)),
+		9_999-yesMerge+100_000-yesBudget, 1)
+	checkVaultBooks(t, market, "settlement")
+}
+
+// Settlement sends no budget to a side that cannot take gains: one that holds
+// only unowned dust, or one whose deposits compounded to nothing (VAULT-SPEC
+// D6, section 7 item 12).
+func TestSettlementSkipsASideThatCannotTakeGains(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Budget skips dust side", 0)
+	// The NO side sells all but one share and its providers leave: NO holds dust.
+	depositSide(cur, bob(), market, false, 100_000)
+	depositSide(cur, dave(), market, false, 33_333)
+	_, d, _ := VaultState(market)
+	buyFromVault(cur, market, false, math.Sub(d, math.I64(1)))
+	exitSide(cur, market, bob(), false)
+	exitSide(cur, market, dave(), false)
+	depositSide(cur, carol(), market, true, 50_000)
+	_, dust, _ := VaultState(market)
+	if dust.IsZero() || getVault(market).no.deposits != 0 {
+		t.Fatal("the NO side should hold only dust")
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(40_000)
+	FundBudget(cross(cur), market, math.I64(40_000))
+	testing.SetOriginSend(chain.NewCoins())
+	pamm.CloseMarket(cross(cur), market)
+	noCollateral := getVault(market).no.collateral.Clone()
+	_, _, before := PositionOf(market, carol())
+	SettleRebalanceBudget(cross(cur), market)
+	_, _, after := PositionOf(market, carol())
+	near(t, "YES side's budget", math.ToInt64(math.Sub(after, before)), 40_000, 1)
+	if !getVault(market).no.collateral.Eq(noCollateral) {
+		t.Fatal("the dust side received budget")
+	}
+	checkVaultBooks(t, market, "settlement")
+
+	// A side whose deposit remains while D is zero takes no gains either.
+	v := getVault(market)
+	v.no.deposits = 1
+	v.no.total = zero()
+	before = v.yes.collateral.Clone()
+	distributeBudget(market, math.I64(1_000), math.I64(1), zero())
+	if !math.Sub(v.yes.collateral, before).Eq(math.I64(1_000)) {
+		t.Fatal("the YES side did not take the whole budget")
+	}
+}
