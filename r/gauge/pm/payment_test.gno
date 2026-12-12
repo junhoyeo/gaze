@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"gno.land/p/gauge/math"
 )
 
 // mustAbortWith checks that fn aborts with a message that contains want.
@@ -25,7 +23,7 @@ func mustAbortWith(t *testing.T, label, want string, fn func()) {
 // buyNested calls BuyYes from a named function, so the call is not the entry
 // of the message.
 func buyNested(cur realm, marketId string, amount int64, to address) {
-	BuyYes(cross(cur), marketId, math.I64(amount), to)
+	BuyYes(cross(cur), marketId, amount, to)
 }
 
 // resolvedPot has Alice buy 100,000 YES in a market that then resolves YES,
@@ -34,7 +32,7 @@ var resolvedPot = func(cur realm, t *testing.T, desc string) string {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	market, _ := CreateMarket(cross(cur), desc, alice(), nowUnix()+3600, true)
 	fund(100_000)
-	BuyYes(cross(cur), market, math.I64(100_000), alice())
+	BuyYes(cross(cur), market, 100_000, alice())
 	testing.SetOriginSend(chain.NewCoins())
 	CloseMarket(cross(cur), market)
 	Resolve(cross(cur), market, true)
@@ -51,10 +49,10 @@ func TestUnpaidBuyCannotTakeAResolvedPot(cur realm, t *testing.T) {
 	testing.SetOriginSend(chain.NewCoins())
 	b, _ := CreateMarket(cross(cur), "Attacker", bob(), nowUnix()+3600, true)
 	mustAbortWith(t, "unpaid BuyYes", "exactly the collateral", func() {
-		BuyYes(cross(cur), b, math.I64(100_000), bob())
+		BuyYes(cross(cur), b, 100_000, bob())
 	})
 	mustAbortWith(t, "unpaid BuyNo", "exactly the collateral", func() {
-		BuyNo(cross(cur), b, math.I64(100_000), bob())
+		BuyNo(cross(cur), b, 100_000, bob())
 	})
 	if got := realmBalance(); got != 100_000 {
 		t.Fatalf("pm balance: %d", got)
@@ -76,7 +74,7 @@ func TestBuyMustNotDrawOnAResolvedPot(cur realm, t *testing.T) {
 	b, _ := CreateMarket(cross(cur), "Short buy", bob(), nowUnix()+3600, true)
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 1_000)))
 	mustAbortWith(t, "buy against the resolved pot", "collateral not sent", func() {
-		BuyYes(cross(cur), b, math.I64(1_000), bob())
+		BuyYes(cross(cur), b, 1_000, bob())
 	})
 	testing.SetOriginSend(chain.NewCoins())
 }
@@ -93,20 +91,35 @@ func TestBuyChecksThePayment(cur realm, t *testing.T) {
 	testing.SetRealm(runtime.NewRealm(bob(), "gno.land/e/"+bob().String()+"/run"))
 	testing.SetOriginSend(paid)
 	mustAbortWith(t, "buy from a script", "direct user call", func() {
-		BuyYes(cross(cur), market, math.I64(1_000), bob())
+		BuyYes(cross(cur), market, 1_000, bob())
 	})
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 1_001)))
 	mustAbortWith(t, "buy paying more", "exactly the collateral", func() {
-		BuyNo(cross(cur), market, math.I64(1_000), bob())
+		BuyNo(cross(cur), market, 1_000, bob())
 	})
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 1_000), chain.NewCoin("uatom", 1)))
 	mustAbortWith(t, "buy with another coin", "other than the collateral", func() {
-		BuyYes(cross(cur), market, math.I64(1_000), bob())
+		BuyYes(cross(cur), market, 1_000, bob())
 	})
 	testing.SetOriginSend(paid)
 	mustAbortWith(t, "nested buy", "invalid non-origin call", func() {
 		buyNested(cur, market, 1_000, bob())
 	})
 	testing.SetOriginSend(chain.NewCoins())
+}
+
+// MsgCall passes amounts as int64, and a negative one aborts before any
+// payment check.
+func TestBuyRejectsANegativeAmount(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	market, _ := CreateMarket(cross(cur), "Negative buy", alice(), nowUnix()+3600, true)
+	testing.SetOriginSend(chain.NewCoins())
+	mustAbortWith(t, "negative BuyYes", "VALIDATION amount is negative", func() {
+		BuyYes(cross(cur), market, -1, alice())
+	})
+	mustAbortWith(t, "negative BuyNo", "VALIDATION amount is negative", func() {
+		BuyNo(cross(cur), market, -1_000, alice())
+	})
 }

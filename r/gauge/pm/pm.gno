@@ -255,7 +255,8 @@ func requireOpen(m *Market) {
 }
 
 // BuyYes buys YES shares at par with the collateral sent with the call.
-func BuyYes(cur realm, marketId string, amount *uint256.Uint, to address) *uint256.Uint {
+func BuyYes(cur realm, marketId string, collateral int64, to address) *uint256.Uint {
+	amount := math.Amount("amount", collateral)
 	m := GetMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {
@@ -272,7 +273,8 @@ func BuyYes(cur realm, marketId string, amount *uint256.Uint, to address) *uint2
 }
 
 // BuyNo buys NO shares at par.
-func BuyNo(cur realm, marketId string, amount *uint256.Uint, to address) *uint256.Uint {
+func BuyNo(cur realm, marketId string, collateral int64, to address) *uint256.Uint {
+	amount := math.Amount("amount", collateral)
 	m := GetMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {

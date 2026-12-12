@@ -47,6 +47,16 @@ func I64(v int64) *uint256.Uint {
 	return uint256.NewUint(uint64(v))
 }
 
+// Amount converts the int64 amount argument of an entry point into uint256. A
+// MsgCall can only pass primitive arguments, so paid entry points take int64
+// and convert at their boundary. name labels the argument in the error.
+func Amount(name string, v int64) *uint256.Uint {
+	if v < 0 {
+		errors.Fail(errors.Validation, name+" is negative")
+	}
+	return uint256.NewUint(uint64(v))
+}
+
 // Bps converts an int64 basis point value to uint256.
 func Bps(v int64) *uint256.Uint {
 	return I64(v)
