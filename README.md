@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 416 test functions across 17 packages, all passing |
+| Test suite | 420 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -70,11 +70,16 @@ those fractions and a running sum of collateral per share, and it reads a deposi
 from the two values it recorded when the deposit last changed. This is the
 product-sum method of "Scalable Reward Distribution with Compounding Stakes"
 (Liquity, 2020), which Liquity v1 also uses. Deposits are recorded in fine units
-of 10^-18 share, so settling a deposit never cuts it to whole shares, and only
+of 10^-36 share, so settling a deposit never cuts it to whole shares, and only
 withdrawals move whole shares. Each side also tracks its ownerless inventory U:
 fractions left behind by deposits that withdrew every whole share, and the dust
 left when a side empties. A budget gain is divided by the owned inventory,
-D * 10^18 - U, so all of it reaches the deposits. A claim pays the collateral a
+D * 10^36 - U, so all of it reaches the deposits except a rounding shortfall of
+less than n * 10^-18 + s * 10^-27 of the budget, with n settles and sales and s
+sales since the side last emptied. A side takes part in the budget only when it
+has a deposit and owns at least 10^-18 share; otherwise its part goes to the
+other side, or stays for the treasury. `FundBudget` is allowed only while the
+market trades, so settlement distributes the budget once. A claim pays the collateral a
 deposit has earned and records it as claimed, without settling the deposit, so
 when a provider claims does not change what anyone earns: every lifetime payout
 is exactly the same with or without the claim. Every division rounds down, so providers are never owed
@@ -110,7 +115,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 416 test functions
+1. `gno test ./...` compiles every package and realm and runs 420 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -757,7 +762,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 416 test functions is:
+The distribution of the 420 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -772,13 +777,13 @@ The distribution of the 416 test functions is:
 | `r/gauge/amm` | 13 |
 | `r/gauge/pamm` | 37 |
 | `r/gauge/pm` | 13 |
-| `r/gauge/router` | 106 |
+| `r/gauge/router` | 110 |
 | `r/gauge/orderbook` | 64 |
 | `r/gauge/pmrouter` | 25 |
 | `r/gauge/resolver` | 25 |
 | `r/gauge/gaspm` | 26 |
 | `r/gauge/stateoracle` | 14 |
-| Total | 416 |
+| Total | 420 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier.

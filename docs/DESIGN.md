@@ -112,8 +112,8 @@ with Compounding Stakes" (Liquity, 2020), also used by Liquity v1 (MIT), and
 
 How value moves on one side:
 
-1. A deposit adds q shares to the side total D and q * 10^18 to the provider's
-   deposit d, which is kept in fine units of 10^-18 share. It records two
+1. A deposit adds q shares to the side total D and q * 10^36 to the provider's
+   deposit d, which is kept in fine units of 10^-36 share. It records two
    snapshots: the running product P and the running sum S.
 2. A sale takes Q shares and brings E collateral. Three things sell vault
    shares: a buyer filled from the vault, a seller whose order is merged against
@@ -122,10 +122,12 @@ How value moves on one side:
    (D - Q) / D and earns E * d / D. The router records this once per sale: S
    grows by P * E / D and P is multiplied by (D - Q) / D.
 3. A gain without a sale (the settled budget) only grows S, by
-   P * E * 10^18 / owned, where owned = D * 10^18 - U is the inventory that
-   deposits own (see below). All of E goes to the deposits, up to rounding.
+   P * E * 10^36 / owned, where owned = D * 10^36 - U is the inventory that
+   deposits own (see below). All of E goes to the deposits, up to rounding. A
+   side takes such a gain only when it has a deposit and owned is at least
+   10^18 fine units (10^-18 share).
 4. A provider's current deposit is d * P / P_t and its earned collateral is
-   d * (S - S_t) / (P_t * 10^18), where P_t and S_t are its snapshots. A
+   d * (S - S_t) / (P_t * 10^36), where P_t and S_t are its snapshots. A
    deposit or a withdrawal first settles: it moves the earned collateral not yet
    claimed to the provider's pending collateral, sets d to the current deposit
    in fine units, takes fresh snapshots and resets the claimed amount to zero.
@@ -142,7 +144,12 @@ Each side keeps U, its ownerless inventory in fine units: the fractions that
 removed deposits left behind, rounded down at every sale with the side, and
 the whole of D when the side empties. U is a lower bound of the inventory that
 truly has no owner, so owned is at least the sum of the deposits and a budget
-gain never pays out more than it brought. Because a claim changes nothing but
+gain never pays out more than it brought. owned can exceed the deposits'
+value: each settle and each sale rounds down by less than one fine unit, and
+each sale rounds P down by at most 10^-27 of every deposit. With n settles and
+sales and s sales since the side last reset, a budget gain therefore leaves
+less than n * 10^-18 + s * 10^-27 of it unallocated, for the treasury, because
+a side takes part only with owned of at least 10^-18 share. Because a claim changes nothing but
 the collateral already earned, claim timing does not matter: a claim at any
 moment leaves every provider's lifetime payout (shares plus collateral) and the
 treasury's sweep exactly as they would have been.
@@ -160,10 +167,14 @@ Small numbers stay safe in three ways.
   dust stays in D, owned by nobody, and U becomes all of it.
 
 At settlement the vault first merges the pairs both sides have for sale, then
-splits the budget between the sides that have a deposit and own inventory. The
-split follows the value of each side's owned inventory, D * 10^18 - U times its
+splits the budget between the sides that have a deposit and own at least
+10^-18 share. The part of a side that does not take part goes to the other
+side, or stays for the treasury when neither takes part. The
+split follows the value of each side's owned inventory, D * 10^36 - U times its
 price at the clamped TWAP, measured before the merge. Ownerless inventory counts
-in neither part. After resolution providers withdraw their
+in neither part. `FundBudget` is allowed only while the market trades, so the
+budget cannot grow after trading stops and settlement distributes it once.
+After resolution providers withdraw their
 shares and claim their collateral as before. `FinalizeMarket` runs only after
 the last deposit has left. A deposit whose whole shares read zero, or one more
 than eight scales old, still counts (`HasYesDeposit` and `HasNoDeposit` report
