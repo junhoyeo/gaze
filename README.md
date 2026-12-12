@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 357 test functions across 17 packages, all passing |
+| Test suite | 376 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -61,6 +61,20 @@ Gauge keeps two economic primitives and one market making layer.
    `r/gauge/orderbook` runs ask and bid pools at fixed price levels, and
    `r/gauge/pmrouter` runs peer to peer orders with escrow.
 
+The vault of `r/gauge/router` has a YES side and a NO side, and each side holds
+only its own token. A provider deposits shares of one side. When the vault sells
+shares of a side, to a buyer or in a merge, every deposit on that side shrinks by
+the same fraction and earns the same fraction of the collateral paid for the
+shares. The router does not update every deposit. It keeps a running product of
+those fractions and a running sum of collateral per share, and it reads a deposit
+from the two values it recorded when the deposit last changed. This is the
+product-sum method of "Scalable Reward Distribution with Compounding Stakes"
+(Liquity, 2020), which Liquity v1 also uses. Every division rounds down, so
+providers are never owed more than the vault holds. The remainders belong to
+nobody, and `FinalizeMarket` sends them to the treasury after the last provider
+leaves. [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) states the rules, and
+[docs/DESIGN.md](docs/DESIGN.md#vault-accounting) explains how value moves.
+
 ### 1.2 The Gauge native extension
 
 The Solidity resolver reads foreign state with `staticcall`, which a Gno realm
@@ -89,7 +103,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 357 test functions
+1. `gno test ./...` compiles every package and realm and runs 376 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -227,7 +241,7 @@ request. A client branches on the code and a person still reads the detail.
 Events follow one schema. The name is a CamelCase verb phrase, the first argument
 names the subject, and every value is a string, so a client indexes the emitted
 attributes without a decoder. `MarketCreated`, `Split`, `Merged`, `Bought`, `Sold`,
-`VaultDeposited`, `AskDeposited`, `BidFilled`, `OrderPlaced`, `OrderFilled`,
+`VaultDeposit`, `AskDeposited`, `BidFilled`, `OrderPlaced`, `OrderFilled`,
 `ReportSubmitted`, `ConditionFinalized`, `HeaderSubmitted`, `SlotVerified`,
 `TwapVerified`, `StorageMarketResolved`, and `TwapMarketResolved` are the events
 that a monitor consumes. The full table is in
@@ -699,7 +713,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 357 test functions is:
+The distribution of the 376 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -714,13 +728,13 @@ The distribution of the 357 test functions is:
 | `r/gauge/amm` | 13 |
 | `r/gauge/pamm` | 34 |
 | `r/gauge/pm` | 10 |
-| `r/gauge/router` | 69 |
+| `r/gauge/router` | 88 |
 | `r/gauge/orderbook` | 57 |
 | `r/gauge/pmrouter` | 20 |
 | `r/gauge/resolver` | 23 |
 | `r/gauge/gaspm` | 24 |
 | `r/gauge/stateoracle` | 14 |
-| Total | 357 |
+| Total | 376 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier.
@@ -733,6 +747,8 @@ that were fetched from a public node minutes earlier.
 | [docs/DEMO.md](docs/DEMO.md) | How to run the live demonstration and a full recorded run with the numbers it printed |
 | [docs/DESIGN.md](docs/DESIGN.md) | Design of the protocol: primitives, invariants, pricing, fee policy, and trust boundaries |
 | [docs/PORTING.md](docs/PORTING.md) | Mapping from each Solidity contract and test file to Gno, and the behaviors that the port deliberately omits |
+| [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) | Specification of the vault accounting: the product-sum method, its integer rules, and the required tests |
+| [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md) | Record of how the vault accounting was written and which sources each party saw |
 
 ## 8. Credit
 
@@ -744,6 +760,15 @@ License. Every file that carries derived logic states this in its header. Gauge
 changes the execution environment, the arithmetic library, the storage layout, and
 the oracle model, and it adds Gno specific safety properties. It does not change
 the economic design of the markets.
+
+The vault accounting of `r/gauge/router` follows the product-sum method of the
+paper "Scalable Reward Distribution with Compounding Stakes" (Liquity, 2020) and
+the `StabilityPool.sol` of Liquity v1, which is released under the MIT License.
+The parameters (a product that starts at 10^36, rescaling by 10^9, and a floor of
+one share per side) are our design choices; Liquity v2 also uses them. The code
+was written from [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) without reference to
+the Liquity v2 source, and [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md) records the
+process.
 
 The cross chain state oracle, the Merkle Patricia Trie verifier, and the average
 layer are Gauge native and have no upstream counterpart, because the source
