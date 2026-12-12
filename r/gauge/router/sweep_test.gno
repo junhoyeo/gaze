@@ -36,7 +36,7 @@ var placeAsk = func(cur realm, t *testing.T, marketId string, who address, amoun
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundBook(amount)
-	orderbook.MintAndPool(cross(cur), marketId, math.I64(amount), false, priceBps, who)
+	orderbook.MintAndPool(cross(cur), marketId, amount, false, priceBps, who)
 }
 
 // placeBid creates a bid level for YES shares.
@@ -44,7 +44,7 @@ var placeBid = func(cur realm, t *testing.T, marketId string, who address, amoun
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundBook(amount)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(amount), true, priceBps, who)
+	orderbook.CreateBidPool(cross(cur), marketId, amount, true, priceBps, who)
 }
 
 // TestBuyWithSweepTakesTheBookFirst covers the venue order of a buy: the book

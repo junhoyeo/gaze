@@ -168,7 +168,7 @@ func TestMintAndSellOther(cur realm, t *testing.T) {
 	// A bid level buys the side the minter gives up.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(100)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(100), false, 3000, carol())
+	orderbook.CreateBidPool(cross(cur), marketId, 100, false, 3000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(50_000)
@@ -324,7 +324,7 @@ func TestQuoteSweeps(cur realm, t *testing.T) {
 	_ = all
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(50)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(50), true, 3000, alice())
+	orderbook.CreateBidPool(cross(cur), marketId, 50, true, 3000, alice())
 
 	quoteShares, remaining := QuoteSellWithSweep(marketId, true, math.I64(100), 2500)
 	if quoteShares.IsZero() {
@@ -376,7 +376,7 @@ func TestLiquidityBreakdown(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Breakdown market", 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(20)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(20), true, 3000, alice())
+	orderbook.CreateBidPool(cross(cur), marketId, 20, true, 3000, alice())
 
 	breakdown := GetLiquidityBreakdown(marketId, true)
 	if !breakdown.BuyYes {
@@ -400,7 +400,7 @@ func TestUserPositionViews(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(10)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(10), true, 4000, bob())
+	orderbook.CreateBidPool(cross(cur), marketId, 10, true, 4000, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(20_000)
 	MintAndVault(cross(cur), marketId, math.I64(20_000), true, bob())

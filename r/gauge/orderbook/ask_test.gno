@@ -17,7 +17,7 @@ func TestMintAndPoolPlacesAsk(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	poolId := MintAndPool(cross(cur), marketId, math.I64(10), true, 4000, alice())
+	poolId := MintAndPool(cross(cur), marketId, 10, true, 4000, alice())
 	if poolId == "" {
 		t.Fatal("empty pool id")
 	}
@@ -47,11 +47,11 @@ func TestFillAskBasic(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 4000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 4000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(4)
-	bought, paid := FillAsk(cross(cur), marketId, false, 4000, math.I64(10), uint256.Zero(), bob(), 0)
+	bought, paid := FillAsk(cross(cur), marketId, false, 4000, 10, 0, bob(), 0)
 	eqUint(t, "shares bought", bought, 10)
 	eqUint(t, "collateral paid", paid, 4)
 	eqUint(t, "bob no shares", shares.BalanceOf(bob(), sideId(marketId, false)), 10)
@@ -99,7 +99,7 @@ func TestDepositSharesPlacesExisting(cur realm, t *testing.T) {
 	// A buyer pays the level price.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(30)
-	_, paid := FillAsk(cross(cur), marketId, false, 6000, math.I64(50), uint256.Zero(), carol(), 0)
+	_, paid := FillAsk(cross(cur), marketId, false, 6000, 50, 0, carol(), 0)
 	eqUint(t, "collateral paid", paid, 30)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -115,11 +115,11 @@ func TestPartialFillThenWithdraw(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 5000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(3)
-	FillAsk(cross(cur), marketId, false, 5000, math.I64(6), uint256.Zero(), bob(), 0)
+	FillAsk(cross(cur), marketId, false, 5000, 6, 0, bob(), 0)
 
 	// The provider cancels the remaining position. The claim comes with it.
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -145,15 +145,15 @@ func TestMultipleProvidersProportional(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(6)
-	MintAndPool(cross(cur), marketId, math.I64(6), true, 5000, alice())
+	MintAndPool(cross(cur), marketId, 6, true, 5000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(4)
-	MintAndPool(cross(cur), marketId, math.I64(4), true, 5000, bob())
+	MintAndPool(cross(cur), marketId, 4, true, 5000, bob())
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(5)
-	bought, _ := FillAsk(cross(cur), marketId, false, 5000, math.I64(10), uint256.Zero(), carol(), 0)
+	bought, _ := FillAsk(cross(cur), marketId, false, 5000, 10, 0, carol(), 0)
 	eqUint(t, "shares bought", bought, 10)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -171,11 +171,11 @@ func TestPriceTiersStaySeparate(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(5)
-	MintAndPool(cross(cur), marketId, math.I64(5), true, 4000, alice())
+	MintAndPool(cross(cur), marketId, 5, true, 4000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(5)
-	MintAndPool(cross(cur), marketId, math.I64(5), true, 6000, bob())
+	MintAndPool(cross(cur), marketId, 5, true, 6000, bob())
 
 	// The cheaper level is the best ask and comes first in the book.
 	book := GetOrderbook(marketId, false)
@@ -188,13 +188,13 @@ func TestPriceTiersStaySeparate(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(2)
-	bought, paid := FillAsk(cross(cur), marketId, false, 4000, math.I64(5), uint256.Zero(), carol(), 0)
+	bought, paid := FillAsk(cross(cur), marketId, false, 4000, 5, 0, carol(), 0)
 	eqUint(t, "cheap fill shares", bought, 5)
 	eqUint(t, "cheap fill collateral", paid, 2)
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(3)
-	bought, paid = FillAsk(cross(cur), marketId, false, 6000, math.I64(5), uint256.Zero(), carol(), 0)
+	bought, paid = FillAsk(cross(cur), marketId, false, 6000, 5, 0, carol(), 0)
 	eqUint(t, "dear fill shares", bought, 5)
 	eqUint(t, "dear fill collateral", paid, 3)
 
@@ -213,12 +213,12 @@ func TestLateJoinerDoesNotTakeEarlierProceeds(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(50)
-	MintAndPool(cross(cur), marketId, math.I64(50), true, 5000, alice())
+	MintAndPool(cross(cur), marketId, 50, true, 5000, alice())
 
 	// First fill: 20 shares for 10 collateral, all of it earned by alice.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(10)
-	FillAsk(cross(cur), marketId, false, 5000, math.I64(20), uint256.Zero(), carol(), 0)
+	FillAsk(cross(cur), marketId, false, 5000, 20, 0, carol(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	eqUint(t, "bob claim before joining", ClaimProceeds(cross(cur), marketId, false, 5000, bob()), 0)
@@ -231,7 +231,7 @@ func TestLateJoinerDoesNotTakeEarlierProceeds(cur realm, t *testing.T) {
 	// units, so he earns 2 of the 5 and alice earns 3.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(5)
-	FillAsk(cross(cur), marketId, false, 5000, math.I64(10), uint256.Zero(), carol(), 0)
+	FillAsk(cross(cur), marketId, false, 5000, 10, 0, carol(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	eqUint(t, "alice claim", ClaimProceeds(cross(cur), marketId, false, 5000, alice()), 13)
@@ -258,7 +258,7 @@ func TestWithdrawBeforeAnyFill(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 5000, alice())
 
 	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
 	eqUint(t, "withdrawn", withdrawn, 10)
@@ -280,10 +280,10 @@ func TestExitDepletedAskPool(cur realm, t *testing.T) {
 	marketA := newMarket(cur, t, "Orderbook depleted ask abort")
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(100)
-	MintAndPool(cross(cur), marketA, math.I64(100), true, 5000, alice())
+	MintAndPool(cross(cur), marketA, 100, true, 5000, alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(50)
-	FillAsk(cross(cur), marketA, false, 5000, math.I64(100), uint256.Zero(), bob(), 0)
+	FillAsk(cross(cur), marketA, false, 5000, 100, 0, bob(), 0)
 
 	// Withdrawing from a depleted pool has no share to return.
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -295,17 +295,17 @@ func TestExitDepletedAskPool(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(10)
 	mustAbort(t, "deposit into a depleted pool", func() {
-		MintAndPool(cross(cur), marketA, math.I64(10), true, 5000, carol())
+		MintAndPool(cross(cur), marketA, 10, true, 5000, carol())
 	})
 
 	// Market B verifies the exit and the reuse of the level.
 	marketB := newMarket(cur, t, "Orderbook depleted ask exit")
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(100)
-	MintAndPool(cross(cur), marketB, math.I64(100), true, 5000, alice())
+	MintAndPool(cross(cur), marketB, 100, true, 5000, alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(50)
-	FillAsk(cross(cur), marketB, false, 5000, math.I64(100), uint256.Zero(), bob(), 0)
+	FillAsk(cross(cur), marketB, false, 5000, 100, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	eqUint(t, "exit claim", ExitDepletedAskPool(cross(cur), marketB, false, 5000, alice()), 50)
@@ -314,7 +314,7 @@ func TestExitDepletedAskPool(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketB, math.I64(10), true, 5000, carol())
+	MintAndPool(cross(cur), marketB, 10, true, 5000, carol())
 	eqUint(t, "new provider shares", AskDepth(marketB, false, 5000), 10)
 	checkInvariants(t, marketB)
 }
@@ -327,12 +327,12 @@ func TestMigrateAskPosition(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 3000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 3000, alice())
 
 	// A part of the level fills, and the migration carries its proceeds along.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(2)
-	FillAsk(cross(cur), marketId, false, 3000, math.I64(4), uint256.Zero(), bob(), 0)
+	FillAsk(cross(cur), marketId, false, 3000, 4, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 3000, 4500,
@@ -356,7 +356,7 @@ func TestMigrateAskPositionPartial(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 3000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 3000, alice())
 
 	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 3000, 7000,
 		math.I64(4), alice())
@@ -382,7 +382,7 @@ func TestAskRoundTripsThroughMarketLifecycle(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 5000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	pamm.CloseMarket(cross(cur), marketId)
@@ -390,7 +390,7 @@ func TestAskRoundTripsThroughMarketLifecycle(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(5)
 	mustAbort(t, "fill after close", func() {
-		FillAsk(cross(cur), marketId, false, 5000, math.I64(10), uint256.Zero(), bob(), 0)
+		FillAsk(cross(cur), marketId, false, 5000, 10, 0, bob(), 0)
 	})
 	mustAbort(t, "deposit after close", func() {
 		DepositShares(cross(cur), marketId, true, math.I64(1), 5000, bob())

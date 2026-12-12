@@ -19,9 +19,11 @@ import (
 // It returns the shares bought, the collateral spent, and the number of levels
 // that were touched, which is the pool part of buyWithSweep in the source
 // contract. The caller routes the unspent collateral through its other venues.
-func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uint,
-	maxPriceBps int64, minSharesOut *uint256.Uint, to address, refundTo address,
+func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
+	maxPriceBps int64, minSharesOut int64, to address, refundTo address,
 	deadline int64) (*uint256.Uint, *uint256.Uint, int) {
+	collateral := math.Amount("collateralIn", collateralIn)
+	minShares := math.Amount("minSharesOut", minSharesOut)
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -30,12 +32,12 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uin
 	}
 	requireDeadline(deadline)
 	requireOpen(marketId)
-	if collateralIn.IsZero() {
+	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
-	userPaid := requireCollateral(collateralIn)
+	userPaid := requireCollateral(collateral)
 
-	remaining := collateralIn.Clone()
+	remaining := collateral.Clone()
 	sharesOut := zero()
 	levelsFilled := 0
 	if maxPriceBps > 0 && maxPriceBps < Bps {
@@ -92,14 +94,14 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uin
 	if !remaining.IsZero() {
 		sendCoins(cur, refundTo, remaining)
 	}
-	if !minSharesOut.IsZero() && sharesOut.Lt(minSharesOut) {
+	if !minShares.IsZero() && sharesOut.Lt(minShares) {
 		errors.Fail(errors.State, "insufficient shares from the book")
 	}
 	requireBacked(marketId)
 	if userPaid {
 		runtime.AssertOriginCall()
 	}
-	return sharesOut, math.Sub(collateralIn, remaining), levelsFilled
+	return sharesOut, math.Sub(collateral, remaining), levelsFilled
 }
 
 // SweepBids fills a sell order by walking the bid levels from the highest price

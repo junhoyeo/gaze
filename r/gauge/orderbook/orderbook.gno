@@ -622,22 +622,23 @@ func withdrawBid(p *BidPool, u *BidPosition, collateralWanted *uint256.Uint) *ui
 
 // MintAndPool mints a YES and a NO share per unit of collateral, hands the kept
 // side to the recipient, and places the other side on sale at the given price.
-func MintAndPool(cur realm, marketId string, collateralIn *uint256.Uint, keepYes bool,
+func MintAndPool(cur realm, marketId string, collateralIn int64, keepYes bool,
 	priceBps int64, to address) string {
+	collateral := math.Amount("collateralIn", collateralIn)
 	if to == (address("")) {
 		to = callerAddr()
 	}
 	requireOpen(marketId)
-	if collateralIn.IsZero() {
+	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	requirePrice(priceBps)
-	userPaid := requireCollateral(collateralIn)
-	fundPamm(cur, collateralIn)
-	pamm.Split(cross(cur), marketId, collateralIn, thisAddr())
+	userPaid := requireCollateral(collateral)
+	fundPamm(cur, collateral)
+	pamm.Split(cross(cur), marketId, collateral, thisAddr())
 
 	keepId := tokenId(marketId, keepYes)
-	shares.Move(cross(cur), thisAddr(), to, keepId, collateralIn)
+	shares.Move(cross(cur), thisAddr(), to, keepId, collateral)
 
 	poolIsYes := !keepYes
 	poolId := AskPoolId(marketId, poolIsYes, priceBps)
@@ -645,13 +646,13 @@ func MintAndPool(cur realm, marketId string, collateralIn *uint256.Uint, keepYes
 	if p == nil {
 		p = newAskPool(marketId, poolIsYes, priceBps)
 	}
-	depositShares(p, askPositionFor(poolId, to), collateralIn)
+	depositShares(p, askPositionFor(poolId, to), collateral)
 	trackAsk(to, poolId)
 	// The level is active as soon as it carries inventory, whether it is new or
 	// was emptied and refilled.
 	markLevel(marketId, poolIsYes, true, priceBps, true)
 	chain.Emit("MintAndPool", "marketId", marketId, "user", to.String(),
-		"poolId", poolId, "collateral", collateralIn.String(),
+		"poolId", poolId, "collateral", collateral.String(),
 		"keepYes", boolString(keepYes), "priceBps", math.FormatI64(priceBps))
 	if userPaid {
 		runtime.AssertOriginCall()
@@ -694,44 +695,46 @@ func DepositShares(cur realm, marketId string, isYes bool, sharesIn *uint256.Uin
 // FillAsk buys shares from one ask level. The collateral the buyer pays must be
 // credited to the realm by the message, either directly or through the router.
 func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWanted,
-	maxCollateral *uint256.Uint, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	maxCollateral int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	wanted := math.Amount("sharesWanted", sharesWanted)
+	ceiling := math.Amount("maxCollateral", maxCollateral)
 	if to == (address("")) {
 		to = callerAddr()
 	}
 	requireDeadline(deadline)
 	requireOpen(marketId)
-	if sharesWanted.IsZero() {
+	if wanted.IsZero() {
 		errors.Fail(errors.Validation, "shares are zero")
 	}
 	requirePrice(priceBps)
 
 	p := existingAskPool(marketId, isYes, priceBps)
-	if p == nil || sharesWanted.Gt(p.TotalShares) {
+	if p == nil || wanted.Gt(p.TotalShares) {
 		errors.Fail(errors.Liquidity, "ask level has insufficient depth")
 	}
-	collateralPaid := math.MulDivUp(sharesWanted, math.I64(priceBps), math.I64(Bps))
+	collateralPaid := math.MulDivUp(wanted, math.I64(priceBps), math.I64(Bps))
 	if collateralPaid.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
-	if !maxCollateral.IsZero() && collateralPaid.Gt(maxCollateral) {
+	if !ceiling.IsZero() && collateralPaid.Gt(ceiling) {
 		errors.Fail(errors.Transfer, "collateral exceeds the slippage limit")
 	}
 	userPaid := requireCollateral(collateralPaid)
 
-	fillAsk(p, sharesWanted, collateralPaid)
+	fillAsk(p, wanted, collateralPaid)
 	adjustOwed(marketId, collateralPaid, false)
 	if p.TotalShares.IsZero() {
 		markLevel(marketId, isYes, true, priceBps, false)
 	}
-	shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), sharesWanted)
+	shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), wanted)
 	requireBacked(marketId)
 	chain.Emit("AskFilled", "marketId", marketId, "user", callerAddr().String(),
-		"priceBps", math.FormatI64(priceBps), "shares", sharesWanted.String(),
+		"priceBps", math.FormatI64(priceBps), "shares", wanted.String(),
 		"collateral", collateralPaid.String())
 	if userPaid {
 		runtime.AssertOriginCall()
 	}
-	return sharesWanted, collateralPaid
+	return wanted, collateralPaid
 }
 
 // ClaimProceeds pays the collateral an ask position earned from fills.
@@ -888,30 +891,31 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 // ---------------------------------------------------------------------------
 
 // CreateBidPool places collateral on the buy side of a market at a price level.
-func CreateBidPool(cur realm, marketId string, collateralIn *uint256.Uint, buyYes bool,
+func CreateBidPool(cur realm, marketId string, collateralIn int64, buyYes bool,
 	priceBps int64, to address) string {
+	collateral := math.Amount("collateralIn", collateralIn)
 	if to == (address("")) {
 		to = callerAddr()
 	}
 	requireOpen(marketId)
-	if collateralIn.IsZero() {
+	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	requirePrice(priceBps)
-	userPaid := requireCollateral(collateralIn)
+	userPaid := requireCollateral(collateral)
 
 	poolId := BidPoolId(marketId, buyYes, priceBps)
 	p := existingBidPool(marketId, buyYes, priceBps)
 	if p == nil {
 		p = newBidPool(marketId, buyYes, priceBps)
 	}
-	depositCollateral(p, bidPositionFor(poolId, to), collateralIn)
+	depositCollateral(p, bidPositionFor(poolId, to), collateral)
 	trackBid(to, poolId)
-	adjustOwed(marketId, collateralIn, false)
+	adjustOwed(marketId, collateral, false)
 	markLevel(marketId, buyYes, false, priceBps, true)
 	requireBacked(marketId)
 	chain.Emit("BidPoolCreated", "marketId", marketId, "user", callerAddr().String(),
-		"bidPoolId", poolId, "collateral", collateralIn.String(),
+		"bidPoolId", poolId, "collateral", collateral.String(),
 		"buyYes", boolString(buyYes), "priceBps", math.FormatI64(priceBps))
 	if userPaid {
 		runtime.AssertOriginCall()

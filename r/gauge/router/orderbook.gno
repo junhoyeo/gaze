@@ -63,8 +63,8 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 		}
 		banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), orderbookAddr(),
 			chain.NewCoins(chain.NewCoin(Denom, n)))
-		filled, used, touched := orderbook.SweepAsks(cross(cur), marketId, buyYes, collateralIn,
-			maxPriceBps, uint256.Zero(), to, thisAddr(), deadline)
+		filled, used, touched := orderbook.SweepAsks(cross(cur), marketId, buyYes, n,
+			maxPriceBps, 0, to, thisAddr(), deadline)
 		poolShares = filled
 		levels = touched
 		remaining = math.Sub(collateralIn, used)

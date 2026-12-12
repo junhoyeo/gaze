@@ -1188,7 +1188,7 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 				errors.Fail(errors.Transfer, "multicall exceeds the collateral envelope")
 			}
 			fundOrderbook(cur, op.Amount)
-			orderbook.CreateBidPool(cross(cur), op.MarketId, op.Amount, op.BuyYes, op.PriceBps, to)
+			orderbook.CreateBidPool(cross(cur), op.MarketId, math.ToInt64(op.Amount), op.BuyYes, op.PriceBps, to)
 			available = math.Sub(available, op.Amount)
 		case "fillAsk":
 			collateral := math.MulDivUp(op.Amount, math.I64(op.PriceBps), math.I64(math.BPS))
@@ -1196,8 +1196,8 @@ func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
 				errors.Fail(errors.Transfer, "multicall exceeds the collateral envelope")
 			}
 			fundOrderbook(cur, collateral)
-			orderbook.FillAsk(cross(cur), op.MarketId, op.BuyYes, op.PriceBps, op.Amount,
-				uint256.Zero(), to, 0)
+			orderbook.FillAsk(cross(cur), op.MarketId, op.BuyYes, op.PriceBps, math.ToInt64(op.Amount),
+				0, to, 0)
 			available = math.Sub(available, collateral)
 			totalShares = math.Add(totalShares, op.Amount)
 		case "sellBid":
