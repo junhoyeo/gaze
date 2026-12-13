@@ -65,6 +65,7 @@ The run directory holds:
   gnodev.log      the node's output
   src/            the copy of p/, r/ and gnowork.toml that the node loaded,
                   fingerprinted in state.json
+  runner.lock     held by `start` and `resume`, so a second runner exits
 
 Usage, with GNOROOT pointing at a gnolang/gno checkout and gnodev and gnokey
 on PATH:
