@@ -22,7 +22,7 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
 
 - **Specification author** (the orchestrating agent). It read Liquity v2's `StabilityPool.sol` at
   d262669 on 2026-12-11 to study and test the design. On 2026-12-12 it wrote
-  `docs/VAULT-SPEC.md` in its own words (d406c5f). It amended the spec seven times:
+  `docs/VAULT-SPEC.md` in its own words (d406c5f). It amended the spec eight times:
   - 113b516: the step 2 implementer reported that `ClaimProceeds` shares the withdrawal cooldown,
     and the author found that `FinalizeMarket` left collateral dust without an owner.
   - 77ca6a2: after the independent review of the core, and after comparing the budget split
@@ -35,6 +35,8 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
     needs 10^-18 owned share to take part in a budget, and `FundBudget` works only while trading.
   - a143df8: the reviewer's measurements corrected the budget shortfall bound in 3.8.
   - f2083c9: a wording fix to that bound that the third reviewer asked for.
+  - fc8a336: a later review showed that the router priced the vault from the pool's spot price. D7 now
+    defines the price as an accumulator window that starts at a recorded checkpoint.
 
   The spec has no Liquity v2 code, identifiers or line references. The author wrote no vault code
   and resolved no conflicts inside vault code. It ran the gates and checked every commit.
@@ -71,6 +73,7 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
   - 10^-36 fine units, the participation floor and the `FundBudget` rule: ce1c97a to ade40fa. Two
     earlier sessions on this step stopped before committing; the session that finished reviewed
     their uncommitted edits and kept them.
+  - The price source of D7, in a later PR: f476f0f to 6380853.
 - **Reviewers.** Each was a new agent session with the same inputs and restrictions. Helper
   sessions they started had the same restrictions.
   - The first wrote two models from the spec alone, an integer model and an exact-fraction model
@@ -81,7 +84,7 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
     requires exactly equal payouts, and added tests for faults the suite had missed: 27a0b92,
     d6e392f, 586147a, c79cb3c, b00b814.
   - The third updated the bound checks to the corrected 3.8: 3fbce4f.
-- **Other changes in the same PR** were made by sessions that were told not to read Liquity v2
+- **Other changes in the same and later PRs** were made by sessions that were told not to read Liquity v2
   sources and that did not change the vault accounting: exact payments in the order book and
   pmrouter (0772666 to 47003d8), the node rollback check (6c7a30d, 3f510f4), and the int64
   payment API for MsgCall (04bc7b2 to cac259d).
