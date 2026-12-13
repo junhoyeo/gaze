@@ -375,15 +375,6 @@ func TestPammViewOfRouterMarket(cur realm, t *testing.T) {
 	}
 }
 
-func TestMulticallUnknownOp(cur realm, t *testing.T) {
-	resetRealm()
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundRouter(10_000)
-	mustAbort(t, "unknown operation", func() {
-		Multicall(cross(cur), []Op{{Kind: "teleport", Amount: math.I64(1)}}, bob())
-	})
-}
-
 func TestBuyRespectsPriceImpactLimit(cur realm, t *testing.T) {
 	resetRealm()
 	// A thin pool makes a large order exceed the 1200 bps impact ceiling of the

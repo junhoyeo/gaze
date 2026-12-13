@@ -43,9 +43,8 @@ var depositsForBobAbort = func(cur realm, t *testing.T, market string) bool {
 	mustAbort(t, "DepositToVault for Bob", func() {
 		DepositToVault(cross(cur), market, true, 1_000, bob())
 	})
-	mustAbort(t, "Multicall deposit for Bob", func() {
-		Multicall(cross(cur), []Op{{Kind: "deposit", MarketId: market, BuyYes: false,
-			Amount: math.I64(1_000)}}, bob())
+	mustAbort(t, "DepositToVaultWithDeadline of NO for Bob", func() {
+		DepositToVaultWithDeadline(cross(cur), market, false, 1_000, bob(), 0)
 	})
 	fundRouter(1_000)
 	mustAbort(t, "MintAndVault for Bob", func() {
@@ -180,16 +179,16 @@ func TestReceiverMayAddToItsOwnPosition(cur realm, t *testing.T) {
 }
 
 // TestDepositForAnInvalidReceiverAborts covers the receiver of every entry that
-// credits a vault deposit: DepositToVault, DepositToVaultWithDeadline, a
-// Multicall deposit, MintAndVault, ProvideLiquidity and the mint fallbacks of
-// Buy and BuyWithSweep. A MsgCall passes the receiver as a string that nothing
-// checks, and only the owner of a deposit can withdraw it or claim what it
-// earns, so a deposit credited to an address that can never act would strand
-// its shares and its earnings. Each entry aborts for a typo and for the upper
-// case and the bech32m spellings of Dave's address, which address.IsValid
-// accepts, and no deposit is recorded. Every entry is tried, because a check
-// skipped on one path alone, such as the mint fallback of BuyWithSweep, is
-// caught only there.
+// credits a vault deposit: DepositToVault on either side,
+// DepositToVaultWithDeadline, MintAndVault, ProvideLiquidity and the mint
+// fallbacks of Buy and BuyWithSweep. A MsgCall passes the receiver as a string
+// that nothing checks, and only the owner of a deposit can withdraw it or claim
+// what it earns, so a deposit credited to an address that can never act would
+// strand its shares and its earnings. Each entry aborts for a typo and for the
+// upper case and the bech32m spellings of Dave's address, which
+// address.IsValid accepts, and no deposit is recorded. Every entry is tried,
+// because a check skipped on one path alone, such as the mint fallback of
+// BuyWithSweep, is caught only there.
 func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrap(cur, t, "Invalid receivers", 0)
@@ -208,9 +207,8 @@ func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
 		mustAbortWith(t, "DepositToVaultWithDeadline"+label, "invalid receiver address", func() {
 			DepositToVaultWithDeadline(cross(cur), market, true, 1_000, bad, nowUnix()+60)
 		})
-		mustAbortWith(t, "Multicall deposit"+label, "invalid receiver address", func() {
-			Multicall(cross(cur), []Op{{Kind: "deposit", MarketId: market, BuyYes: false,
-				Amount: math.I64(1_000)}}, bad)
+		mustAbortWith(t, "DepositToVault of NO"+label, "invalid receiver address", func() {
+			DepositToVault(cross(cur), market, false, 1_000, bad)
 		})
 		// A paid entry that aborts inside revive keeps the coins it moved, so
 		// each one is funded again.

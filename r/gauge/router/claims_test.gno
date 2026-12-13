@@ -8,7 +8,11 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-func TestMulticallClaimPreservesVaultInventory(cur realm, t *testing.T) {
+// A claim at the market realm redeems the caller's winning shares alone: the
+// payout and the resolver fee come from Carol's balance, and the router keeps
+// the vault's winning inventory for its provider, who withdraws and claims it
+// afterwards.
+func TestClaimPreservesVaultInventory(cur realm, t *testing.T) {
 	resetRealm()
 	for _, yesWins := range []bool{true, false} {
 		market := bootstrapClosable(cur, t, "Separate claims "+boolString(yesWins), 0)
@@ -30,7 +34,7 @@ func TestMulticallClaimPreservesVaultInventory(cur realm, t *testing.T) {
 		testing.SetRealm(testing.NewUserRealm(carol()))
 		before := coinBalanceOf(carol())
 		beforeFee := coinBalanceOf(alice())
-		Multicall(cross(cur), []Op{{Kind: "claim", MarketId: market}}, carol())
+		pamm.Claim(cross(cur), market, carol())
 		if coinBalanceOf(carol())-before != 9_750 || coinBalanceOf(alice())-beforeFee != 250 {
 			t.Fatal("the claim and resolver fee must use Carol's balance alone")
 		}
