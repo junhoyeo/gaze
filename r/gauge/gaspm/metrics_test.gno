@@ -35,11 +35,11 @@ func TestPeakAndTrough(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{10, 50, 20})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	peakId, _ := CreatePeakMarket(cross(cur), "Peak market", math.I64(40), 3, nowUnix()+3600)
+	peakId, _ := CreatePeakMarket(cross(cur), "Peak market", "40", 3, nowUnix()+3600)
 	if !Resolve(cross(cur), peakId) {
 		t.Fatal("the peak should reach the threshold")
 	}
-	troughId, _ := CreateTroughMarket(cross(cur), "Trough market", math.I64(5), 3, nowUnix()+3600)
+	troughId, _ := CreateTroughMarket(cross(cur), "Trough market", "5", 3, nowUnix()+3600)
 	mustAbort(t, "before deadline", func() { Resolve(cross(cur), troughId) })
 	testing.SkipHeights(1201)
 	if Resolve(cross(cur), troughId) {
@@ -55,18 +55,18 @@ func TestVolatilityAndStability(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{10, 30})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	volId, _ := CreateVolatilityMarket(cross(cur), "Vol market", math.I64(15), 2, nowUnix()+3600)
+	volId, _ := CreateVolatilityMarket(cross(cur), "Vol market", "15", 2, nowUnix()+3600)
 	if !Resolve(cross(cur), volId) {
 		t.Fatal("a spread of twenty should pass a threshold of fifteen")
 	}
-	stableId, _ := CreateStabilityMarket(cross(cur), "Stable market", math.I64(15), 2,
+	stableId, _ := CreateStabilityMarket(cross(cur), "Stable market", "15", 2,
 		nowUnix()+3600)
 	mustAbort(t, "before deadline", func() { Resolve(cross(cur), stableId) })
 	testing.SkipHeights(1201)
 	if Resolve(cross(cur), stableId) {
 		t.Fatal("a spread of twenty should break a band of fifteen")
 	}
-	stableId2, _ := CreateStabilityMarket(cross(cur), "Stable market wide", math.I64(25), 2,
+	stableId2, _ := CreateStabilityMarket(cross(cur), "Stable market wide", "25", 2,
 		nowUnix()+3600)
 	mustAbort(t, "before deadline", func() { Resolve(cross(cur), stableId2) })
 	testing.SkipHeights(1201)
@@ -80,18 +80,18 @@ func TestSpotAndBreakout(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{10, 90})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	spotId, _ := CreateSpotMarket(cross(cur), "Spot market", math.I64(80), nowUnix()+3600)
+	spotId, _ := CreateSpotMarket(cross(cur), "Spot market", "80", nowUnix()+3600)
 	mustAbort(t, "before deadline", func() { Resolve(cross(cur), spotId) })
 	testing.SkipHeights(1201)
 	if !Resolve(cross(cur), spotId) {
 		t.Fatal("the latest value should pass the spot threshold")
 	}
-	breakId, _ := CreateBreakoutMarket(cross(cur), "Breakout market", math.I64(50), 2,
+	breakId, _ := CreateBreakoutMarket(cross(cur), "Breakout market", "50", 2,
 		nowUnix()+3600)
 	if !Resolve(cross(cur), breakId) {
 		t.Fatal("the latest value should break the upper band")
 	}
-	breakId2, _ := CreateBreakoutMarket(cross(cur), "Breakout market high", math.I64(150), 2,
+	breakId2, _ := CreateBreakoutMarket(cross(cur), "Breakout market high", "150", 2,
 		nowUnix()+3600)
 	mustAbort(t, "before deadline", func() { Resolve(cross(cur), breakId2) })
 	testing.SkipHeights(1201)
@@ -106,7 +106,7 @@ func TestComparisonMarket(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	// The market opens at one hundred, then the metric rises.
-	id, _ := CreateComparisonMarket(cross(cur), "Comparison market", math.I64(20), 2,
+	id, _ := CreateComparisonMarket(cross(cur), "Comparison market", "20", 2,
 		nowUnix()+3600)
 	if HigherThanStart(id) {
 		t.Fatal("a fresh market is above its own start value")
@@ -130,8 +130,8 @@ func TestWindowMarketOnlySeesSamplesAfterCreation(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	// A plain market sees the swing that came before it, and a window market
 	// created at the same moment sees nothing yet.
-	plainId, _ := CreatePeakMarket(cross(cur), "Plain peak", math.I64(150), 2, nowUnix()+3600)
-	windowId, _ := CreateWindowPeakMarket(cross(cur), "Window peak", math.I64(150), 2,
+	plainId, _ := CreatePeakMarket(cross(cur), "Plain peak", "150", 2, nowUnix()+3600)
+	windowId, _ := CreateWindowPeakMarket(cross(cur), "Window peak", "150", 2,
 		nowUnix()+3600)
 
 	if !Resolve(cross(cur), plainId) {
@@ -144,7 +144,7 @@ func TestWindowMarketOnlySeesSamplesAfterCreation(cur realm, t *testing.T) {
 	}
 
 	// A window market does win once its own samples reach the threshold.
-	windowId2, _ := CreateWindowPeakMarket(cross(cur), "Window peak two", math.I64(35), 2,
+	windowId2, _ := CreateWindowPeakMarket(cross(cur), "Window peak two", "35", 2,
 		nowUnix()+3600)
 	feed(cur, t, []int64{40})
 	if !Resolve(cross(cur), windowId2) {
@@ -157,8 +157,8 @@ func TestWindowRangeAndBreakout(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{100, 120})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	rangeId, _ := CreateWindowRangeMarket(cross(cur), "Window range", math.I64(110),
-		math.I64(130), 4, nowUnix()+3600)
+	rangeId, _ := CreateWindowRangeMarket(cross(cur), "Window range", "110",
+		"130", 4, nowUnix()+3600)
 	feed(cur, t, []int64{115, 125})
 	mustAbort(t, "before deadline", func() { Resolve(cross(cur), rangeId) })
 	testing.SkipHeights(1201)
@@ -166,7 +166,7 @@ func TestWindowRangeAndBreakout(cur realm, t *testing.T) {
 		t.Fatal("the window range should hold")
 	}
 
-	breakId, _ := CreateWindowBreakoutMarket(cross(cur), "Window breakout", math.I64(150), 2,
+	breakId, _ := CreateWindowBreakoutMarket(cross(cur), "Window breakout", "150", 2,
 		nowUnix()+3600)
 	feed(cur, t, []int64{160})
 	if !Resolve(cross(cur), breakId) {
@@ -180,8 +180,8 @@ func TestSinceViews(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{100})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	rangeId, _ := CreateWindowRangeMarket(cross(cur), "Since range", math.I64(110),
-		math.I64(130), 4, nowUnix()+3600)
+	rangeId, _ := CreateWindowRangeMarket(cross(cur), "Since range", "110",
+		"130", 4, nowUnix()+3600)
 	feed(cur, t, []int64{115, 125, 140})
 
 	if AverageSince(rangeId).String() != "126" {
@@ -212,8 +212,8 @@ func TestSinceViews(cur realm, t *testing.T) {
 	}
 
 	// A market that stays inside its band reports so.
-	calmId, _ := CreateWindowRangeMarket(cross(cur), "Since calm", math.I64(100),
-		math.I64(200), 4, nowUnix()+3600)
+	calmId, _ := CreateWindowRangeMarket(cross(cur), "Since calm", "100",
+		"200", 4, nowUnix()+3600)
 	feed(cur, t, []int64{150, 160})
 	if !InRangeSince(calmId) {
 		t.Fatal("the calm market left its band")
@@ -231,8 +231,8 @@ func TestBatchMarketViews(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{100})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	first, _ := CreatePeakMarket(cross(cur), "Paged one", math.I64(1), 1, nowUnix()+3600)
-	second, _ := CreateTroughMarket(cross(cur), "Paged two", math.I64(1), 1, nowUnix()+3600)
+	first, _ := CreatePeakMarket(cross(cur), "Paged one", "1", 1, nowUnix()+3600)
+	second, _ := CreateTroughMarket(cross(cur), "Paged two", "1", 1, nowUnix()+3600)
 
 	ids := GetMarkets(0, 10)
 	if len(ids) != 2 || ids[0] != first || ids[1] != second {
@@ -290,10 +290,10 @@ func TestObservationReward(cur realm, t *testing.T) {
 	// Fund the factory, then pay a reward per observation.
 	coins := chain.NewCoins(chain.NewCoin(Denom, 10_000))
 	testing.IssueCoins(factoryAddr(), coins)
-	SetObservationReward(cross(cur), math.I64(500))
+	SetObservationReward(cross(cur), 500)
 	before := banker.NewReadonlyBanker().GetCoin(alice(), Denom)
 	testing.SkipHeights(1)
-	Update(cross(cur), math.I64(20))
+	Update(cross(cur), "20")
 	if after := banker.NewReadonlyBanker().GetCoin(alice(), Denom); after-before != 500 {
 		t.Fatalf("reporter received %d", after-before)
 	}
@@ -301,10 +301,10 @@ func TestObservationReward(cur realm, t *testing.T) {
 		t.Fatalf("reward: %s", ObservationReward().String())
 	}
 	// A zero amount disables it.
-	SetObservationReward(cross(cur), uint256.Zero())
+	SetObservationReward(cross(cur), 0)
 	before = banker.NewReadonlyBanker().GetCoin(alice(), Denom)
 	testing.SkipHeights(1)
-	Update(cross(cur), math.I64(30))
+	Update(cross(cur), "30")
 	if after := banker.NewReadonlyBanker().GetCoin(alice(), Denom); after != before {
 		t.Fatal("a disabled reward was paid")
 	}
@@ -316,11 +316,11 @@ func TestSinceHistorySurvivesRollingWindowAndFreezesAtClose(cur realm, t *testin
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	checkpoint := Observations(1)[0].Height
 	close := nowUnix() + 3600
-	peak, _ := CreateWindowPeakMarket(cross(cur), "First peak", math.I64(300), 4, close)
-	band, _ := CreateWindowRangeMarket(cross(cur), "Whole interval", math.I64(5), math.I64(15), 4, close)
+	peak, _ := CreateWindowPeakMarket(cross(cur), "First peak", "300", 4, close)
+	band, _ := CreateWindowRangeMarket(cross(cur), "Whole interval", "5", "15", 4, close)
 	feed(cur, t, []int64{350, 0})
-	later, _ := CreateWindowRangeMarket(cross(cur), "Later interval", math.I64(5), math.I64(15), 4, close)
-	spot, _ := CreateSpotMarket(cross(cur), "Close spot", math.I64(20), close)
+	later, _ := CreateWindowRangeMarket(cross(cur), "Later interval", "5", "15", 4, close)
+	spot, _ := CreateSpotMarket(cross(cur), "Close spot", "20", close)
 	for i := 0; i < WindowSize; i++ {
 		feed(cur, t, []int64{10})
 	}
@@ -348,14 +348,14 @@ func TestAveragesUseFullWidthSamples(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{})
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	max := new(uint256.Uint).Not(uint256.Zero())
-	Update(cross(cur), max)
+	Update(cross(cur), max.String())
 	testing.SkipHeights(1)
-	Update(cross(cur), max)
+	Update(cross(cur), max.String())
 	if !Average(2).Eq(max) {
 		t.Fatal("averaging two full-width values must not overflow")
 	}
 	testing.SkipHeights(1)
-	Update(cross(cur), uint256.Zero())
+	Update(cross(cur), "0")
 	if !Average(2).Eq(new(uint256.Uint).Rsh(max, 1)) {
 		t.Fatal("average lost the remainder of the high half")
 	}
@@ -364,9 +364,9 @@ func TestAveragesUseFullWidthSamples(cur realm, t *testing.T) {
 func TestMarketCountsObservationsByTransactionOrder(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{})
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	id, _ := CreateWindowPeakMarket(cross(cur), "This block", math.I64(10), 2, nowUnix()+3600)
+	id, _ := CreateWindowPeakMarket(cross(cur), "This block", "10", 2, nowUnix()+3600)
 	mustAbort(t, "no evidence", func() { Resolve(cross(cur), id) })
-	Update(cross(cur), math.I64(12))
+	Update(cross(cur), "12")
 	if !Resolve(cross(cur), id) {
 		t.Fatal("a sample recorded after creation in the same block must count")
 	}
