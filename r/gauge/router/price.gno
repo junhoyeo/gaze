@@ -22,8 +22,10 @@
 // a side at the higher of its p and its block-open probability, plus the
 // spread. The block-open probability is the pool's probability before the
 // first update of the current block (amm.BlockOpenYesBps), the price at the end
-// of the previous block, and no trade in the block changes it. The rebalance,
-// the settlement merge and the budget split use p alone.
+// of the previous block, and no trade in the block changes it. The rebalance
+// merges at p, and only while p is within RebalanceToleranceBps of the
+// block-open probability. The settlement merge and the budget split use p
+// alone.
 package router
 
 import (
@@ -142,6 +144,28 @@ func requireOpenPrice(marketId string) int64 {
 		errors.Fail(errors.State, "no price: the market has no checkpoint from "+
 			strconv.FormatInt(MinTwapInterval, 10)+" to "+strconv.FormatInt(2*MinTwapInterval, 10)+
 			" seconds ago")
+	}
+	return p
+}
+
+// RebalanceToleranceBps is how far the window price p may be from the pool's
+// block-open YES probability for RebalanceBootstrapVault to merge.
+const RebalanceToleranceBps int64 = 200
+
+// requireRebalancePrice returns p for RebalanceBootstrapVault. It aborts when no
+// window qualifies, and when p and the block-open YES probability differ by more
+// than RebalanceToleranceBps: after a real move p lags for up to
+// 2 * MinTwapInterval, and a merge at the lagging p would move collateral
+// between the two sides for free, so the rebalance waits until p catches up. No
+// caller can change either price within its transaction.
+func requireRebalancePrice(marketId string) int64 {
+	p := requireOpenPrice(marketId)
+	poolId, _ := poolFor(marketId)
+	open := amm.BlockOpenYesBps(poolId)
+	if p-open > RebalanceToleranceBps || open-p > RebalanceToleranceBps {
+		errors.Fail(errors.State, "price window lags the pool: p "+strconv.FormatInt(p, 10)+
+			" is more than "+strconv.FormatInt(RebalanceToleranceBps, 10)+
+			" basis points from the block-open price "+strconv.FormatInt(open, 10))
 	}
 	return p
 }
