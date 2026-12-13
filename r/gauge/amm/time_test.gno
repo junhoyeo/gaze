@@ -57,7 +57,7 @@ func TestCallerCannotForgeTheAccumulator(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	start := nowUnix()
 	AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), alice())
+		1_000_000, 1_000_000, 0, 0, alice())
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(900_000), uint256.Zero(), true, alice())
 	before := storedCumulative(poolId)
 
@@ -91,7 +91,7 @@ func TestSwapAfterTheCloseIsHalted(cur realm, t *testing.T) {
 	OpenMarket(cross(cur), id0, id1, "hook", "market-halt", closeAt, true, feeDefault())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "hook",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 	r0, r1 := Reserves(poolId)
 
 	testing.SkipHeights(20)
@@ -125,7 +125,7 @@ func TestAccumulatorAdvancesByTheElapsedBlockTime(cur realm, t *testing.T) {
 	OpenMarket(cross(cur), id0, id1, "clock", "market-clock", nowUnix()+86_400, true, feeDefault())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "clock",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 	if TimestampLast(poolId) != nowUnix() {
 		t.Fatalf("last update %d, block time %d", TimestampLast(poolId), nowUnix())
 	}
@@ -146,7 +146,7 @@ func TestAccumulatorAdvancesByTheElapsedBlockTime(cur realm, t *testing.T) {
 	before, rate = storedCumulative(poolId), yesRateOf(poolId)
 	testing.SkipHeights(2)
 	AddLiquidity(cross(cur), alice(), id0, id1, "clock",
-		math.I64(10_000), math.I64(10_000), uint256.Zero(), uint256.Zero(), alice())
+		10_000, 10_000, 0, 0, alice())
 	expectAdvance(t, poolId, before, rate, 10)
 
 	before = storedCumulative(poolId)
@@ -187,7 +187,7 @@ func TestAccumulatorAtTheCloseIgnoresLiquidityAfterTheClose(cur realm, t *testin
 	OpenMarket(cross(cur), id0, id1, "close", "market-close", closeAt, true, feeDefault())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	_, _, lp := AddLiquidity(cross(cur), alice(), id0, id1, "close",
-		math.I64(700_001), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		700_001, 500_000, 0, 0, alice())
 
 	// The last swap comes twenty seconds before the close.
 	testing.SkipHeights(8)
@@ -205,11 +205,11 @@ func TestAccumulatorAtTheCloseIgnoresLiquidityAfterTheClose(cur realm, t *testin
 	}
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	RemoveLiquidity(cross(cur), alice(), poolId, math.Div(lp, math.I64(3)), uint256.Zero(), uint256.Zero(), alice())
+	RemoveLiquidity(cross(cur), alice(), poolId, math.ToInt64(math.Div(lp, math.I64(3))), 0, 0, alice())
 	testing.SkipHeights(3)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "close",
-		math.I64(12_345), math.I64(12_345), uint256.Zero(), uint256.Zero(), alice())
+		12_345, 12_345, 0, 0, alice())
 	if after0, after1 := Reserves(poolId); math.Mul(after0, r1).Eq(math.Mul(after1, r0)) {
 		t.Fatal("the liquidity changes kept the reserve ratio, so the test shows nothing")
 	}
@@ -235,7 +235,7 @@ func TestBlockOpenProbabilityIsThePriceBeforeTheBlock(cur realm, t *testing.T) {
 	OpenMarket(cross(cur), id0, id1, "open", "market-open", nowUnix()+86_400, false, feeDefault())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "open",
-		math.I64(600_000), math.I64(400_000), uint256.Zero(), uint256.Zero(), alice())
+		600_000, 400_000, 0, 0, alice())
 	yesBps := func() int64 {
 		r0, r1 := Reserves(poolId)
 		return feehook.ProbabilityBps(r1, r0)
@@ -251,7 +251,7 @@ func TestBlockOpenProbabilityIsThePriceBeforeTheBlock(cur realm, t *testing.T) {
 	SwapExactOut(cross(cur), alice(), poolId, math.I64(50_000), math.I64(100_000), true, alice())
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(80_000), uint256.Zero(), false, alice())
 	AddLiquidity(cross(cur), alice(), id0, id1, "open",
-		math.I64(10_000), math.I64(10_000), uint256.Zero(), uint256.Zero(), alice())
+		10_000, 10_000, 0, 0, alice())
 	end := yesBps()
 	if lifted <= open || end >= open || BlockOpenYesBps(poolId) != open {
 		t.Fatalf("YES went to %d and %d in the block; block-open %d, want %d", lifted, end,

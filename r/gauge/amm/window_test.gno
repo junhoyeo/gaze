@@ -55,7 +55,7 @@ func TestVaultWindowNeedsAFullWindowOfLiquidity(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "ready",
-		math.I64(1_000_000), math.I64(600_000), uint256.Zero(), uint256.Zero(), alice())
+		1_000_000, 600_000, 0, 0, alice())
 	start := nowUnix()
 	if start%amm.WindowInterval == 0 {
 		t.Fatal("the deposit lands on an interval boundary, so the test shows nothing")
@@ -85,7 +85,7 @@ func TestVaultWindowSeesEverySwapOfTheBlock(cur realm, t *testing.T) {
 	openWindowMarket(cur, id0, id1, "swing", "market-swing", true)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "swing",
-		math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), alice())
+		1_000_000, 1_000_000, 0, 0, alice())
 	testing.SkipHeights(amm.WindowSeconds / 5)
 
 	// YES is token0, so selling NO into the pool raises the YES probability.
@@ -116,12 +116,12 @@ func TestVaultWindowDepthFallsOnRemovalAndStaysLow(cur realm, t *testing.T) {
 	openWindowMarket(cur, id0, id1, "depth", "market-depth", true)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	_, _, lp := AddLiquidity(cross(cur), alice(), id0, id1, "depth",
-		math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), alice())
+		1_000_000, 1_000_000, 0, 0, alice())
 	testing.SkipHeights(amm.WindowSeconds / 5)
 	expectVaultWindow(t, "before the removal", poolId, 5000, 5000, math.I64(1_000_000), true)
 
-	RemoveLiquidity(cross(cur), alice(), poolId, math.Div(math.Mul(lp, math.I64(9)), math.I64(10)),
-		uint256.Zero(), uint256.Zero(), alice())
+	RemoveLiquidity(cross(cur), alice(), poolId, math.ToInt64(math.Div(math.Mul(lp, math.I64(9)), math.I64(10))),
+		0, 0, alice())
 	removedAt := nowUnix()
 	_, _, low := yesBounds(poolId, true)
 	if !low.Eq(math.I64(100_900)) {
@@ -130,7 +130,7 @@ func TestVaultWindowDepthFallsOnRemovalAndStaysLow(cur realm, t *testing.T) {
 	expectVaultWindow(t, "the block of the removal", poolId, 5000, 5000, low, true)
 	testing.SkipHeights(1)
 	AddLiquidity(cross(cur), alice(), id0, id1, "depth",
-		math.I64(900_000), math.I64(900_000), uint256.Zero(), uint256.Zero(), alice())
+		900_000, 900_000, 0, 0, alice())
 	expectVaultWindow(t, "liquidity added back", poolId, 5000, 5000, low, true)
 
 	gone := (removedAt/amm.WindowInterval + amm.WindowSlots) * amm.WindowInterval
@@ -159,9 +159,9 @@ func TestVaultWindowStartsAgainWhenAMarketTurnsThePriceAround(cur realm, t *test
 	seedShares(cur, alice(), keep0, keep1, 3_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "turn",
-		math.I64(1_000_000), math.I64(3_000_000), uint256.Zero(), uint256.Zero(), alice())
+		1_000_000, 3_000_000, 0, 0, alice())
 	AddLiquidity(cross(cur), alice(), keep0, keep1, "turn",
-		math.I64(1_000_000), math.I64(3_000_000), uint256.Zero(), uint256.Zero(), alice())
+		1_000_000, 3_000_000, 0, 0, alice())
 	testing.SkipHeights(amm.WindowSeconds / 5)
 	expectVaultWindow(t, "token0 as YES", poolId, 7500, 7500, math.I64(1_000_000), true)
 

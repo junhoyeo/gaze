@@ -266,8 +266,12 @@ func authorizePayer(payer address) {
 
 // AddLiquidity pulls the payer shares into the pool and mints LP tokens.
 func AddLiquidity(
-	cur realm, payer address, a, b, feeId string, amount0Desired, amount1Desired, amount0Min, amount1Min *uint256.Uint, to address,
+	cur realm, payer address, a, b, feeId string, amount0Desired, amount1Desired, amount0Min, amount1Min int64, to address,
 ) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
+	desired0 := math.Amount("amount0Desired", amount0Desired)
+	desired1 := math.Amount("amount1Desired", amount1Desired)
+	min0 := math.Amount("amount0Min", amount0Min)
+	min1 := math.Amount("amount1Min", amount1Min)
 	authorizePayer(payer)
 	id0, id1, fee, poolId := PoolKey(a, b, feeId)
 	p := getOrCreatePool(id0, id1, fee)
@@ -275,15 +279,14 @@ func AddLiquidity(
 	self := thisAddr()
 
 	// Pull a conservative upper bound, then return the unused remainder.
-	shares.Move(cross(cur), caller, self, id0, amount0Desired)
-	shares.Move(cross(cur), caller, self, id1, amount1Desired)
+	shares.Move(cross(cur), caller, self, id0, desired0)
+	shares.Move(cross(cur), caller, self, id1, desired1)
 
-	used0, used1, liquidity := p.AddLiquidity(amount0Desired, amount1Desired, amount0Min, amount1Min,
-		nowUnix(), currentHeight())
+	used0, used1, liquidity := p.AddLiquidity(desired0, desired1, min0, min1, nowUnix(), currentHeight())
 
 	// Return the difference between the offered and the used amounts.
-	excess0 := math.Sub(amount0Desired, used0)
-	excess1 := math.Sub(amount1Desired, used1)
+	excess0 := math.Sub(desired0, used0)
+	excess1 := math.Sub(desired1, used1)
 	if !excess0.IsZero() {
 		shares.Move(cross(cur), self, caller, id0, excess0)
 	}
@@ -297,17 +300,20 @@ func AddLiquidity(
 
 // RemoveLiquidity burns LP tokens and returns the underlying shares.
 func RemoveLiquidity(
-	cur realm, payer address, poolId string, liquidity, amount0Min, amount1Min *uint256.Uint, to address,
+	cur realm, payer address, poolId string, liquidity, amount0Min, amount1Min int64, to address,
 ) (*uint256.Uint, *uint256.Uint) {
+	lp := math.Amount("liquidity", liquidity)
+	min0 := math.Amount("amount0Min", amount0Min)
+	min1 := math.Amount("amount1Min", amount1Min)
 	authorizePayer(payer)
 	p := getPool(poolId)
 	caller := payer
 	self := thisAddr()
 
-	shares.Move(cross(cur), caller, self, LpId(poolId), liquidity)
-	shares.Burn(cross(cur), self, LpId(poolId), liquidity)
+	shares.Move(cross(cur), caller, self, LpId(poolId), lp)
+	shares.Burn(cross(cur), self, LpId(poolId), lp)
 
-	a0, a1 := p.RemoveLiquidity(liquidity, amount0Min, amount1Min, nowUnix(), currentHeight())
+	a0, a1 := p.RemoveLiquidity(lp, min0, min1, nowUnix(), currentHeight())
 	if !a0.IsZero() {
 		shares.Move(cross(cur), self, to, p.Id0, a0)
 	}

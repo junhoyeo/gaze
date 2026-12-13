@@ -24,7 +24,7 @@ func TestUserCannotReopenAResolvedPool(cur realm, t *testing.T) {
 	OpenMarket(cross(cur), id0, id1, "hook", "market-reopen", closeAt, true, feeDefault())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "hook",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	SyncMarket(cross(cur), poolId, closeAt, true)
 

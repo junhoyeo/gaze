@@ -336,7 +336,7 @@ func TestRemovingPoolLiquidityStopsVaultSalesAtOnce(cur realm, t *testing.T) {
 	}
 	lp := shares.BalanceOf(alice(), amm.LpId(poolId))
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.MulDiv(lp, math.I64(6), math.I64(10)), zero(), zero(), alice())
+	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.ToInt64(math.MulDiv(lp, math.I64(6), math.I64(10))), 0, 0, alice())
 	_, _, low, ready := windowOf(market)
 	if !ready || !low.Lt(math.I64(499_999)) {
 		t.Fatalf("depth %s after the removal", low.String())
@@ -349,7 +349,7 @@ func TestRemovingPoolLiquidityStopsVaultSalesAtOnce(cur realm, t *testing.T) {
 	seen := nowUnix()
 	back := math.Min(shares.BalanceOf(alice(), m.Id), shares.BalanceOf(alice(), m.NoId))
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	amm.AddLiquidity(cross(cur), alice(), m.Id, m.NoId, FeeIdOf(market), back, back, zero(), zero(), alice())
+	amm.AddLiquidity(cross(cur), alice(), m.Id, m.NoId, FeeIdOf(market), math.ToInt64(back), math.ToInt64(back), 0, 0, alice())
 	if _, _, depth, _ := windowOf(market); !depth.Eq(low) {
 		t.Fatalf("depth %s after the liquidity came back, %s before", depth.String(), low.String())
 	}

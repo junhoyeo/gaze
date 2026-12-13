@@ -21,7 +21,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "cum",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 	start := nowUnix()
 
 	first := CumulativeAt(poolId)
@@ -77,7 +77,7 @@ func TestPriceImpactCeilingIsEnforcedInsideTheAmm(cur realm, t *testing.T) {
 		feehook.DefaultConfig())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "impact",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 
 	// A small order stays inside the twelve point ceiling of the default policy.
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
@@ -114,7 +114,7 @@ func TestPriceImpactCanBeDisabled(cur realm, t *testing.T) {
 	OpenMarket(cross(cur), id0, id1, "nolimit", "nolimit-market", nowUnix()+7200, true, cfg)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "nolimit",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 
 	out := SwapExactIn(cross(cur), alice(), poolId, math.I64(300_000), uint256.Zero(), true, alice())
 	if out.IsZero() {
@@ -135,7 +135,7 @@ func TestPolicyViews(cur realm, t *testing.T) {
 		feehook.DefaultConfig())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "view2",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 
 	if MarketIdOf(poolId) != "view2-market" {
 		t.Fatalf("market id: %s", MarketIdOf(poolId))
@@ -194,7 +194,7 @@ func TestPolicyChangesAreRestricted(cur realm, t *testing.T) {
 		feehook.DefaultConfig())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "perm",
-		math.I64(100_000), math.I64(100_000), uint256.Zero(), uint256.Zero(), alice())
+		100_000, 100_000, 0, 0, alice())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "user policy change", func() {

@@ -47,7 +47,7 @@ func TestPoolRegistryAndLiquidity(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	used0, used1, liquidity := AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 	if used0.String() != "500000" || used1.String() != "500000" {
 		t.Fatalf("used: %s %s", used0.String(), used1.String())
 	}
@@ -74,7 +74,7 @@ func TestSwapMovesInventory(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 2_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), alice())
+		1_000_000, 1_000_000, 0, 0, alice())
 
 	out := QuoteExactIn(poolId, math.I64(10_000), true, nowUnix())
 	if out.IsZero() {
@@ -103,7 +103,7 @@ func TestPayerAuthorization(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 
 	// A user may not act for another holder.
 	testing.SetRealm(testing.NewUserRealm(address("g1mallory0000000000000000000000000000000")))
@@ -118,9 +118,9 @@ func TestRemoveLiquidityReturnsShares(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	_, _, liquidity := AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(400_000), math.I64(400_000), uint256.Zero(), uint256.Zero(), alice())
+		400_000, 400_000, 0, 0, alice())
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	a0, a1 := RemoveLiquidity(cross(cur), alice(), poolId, liquidity, uint256.Zero(), uint256.Zero(), alice())
+	a0, a1 := RemoveLiquidity(cross(cur), alice(), poolId, math.ToInt64(liquidity), 0, 0, alice())
 	if a0.IsZero() || a1.IsZero() {
 		t.Fatal("no shares returned")
 	}
@@ -137,7 +137,7 @@ func TestMarketLifecycleHooksHaltsSwaps(cur realm, t *testing.T) {
 	OpenMarket(cross(cur), id0, id1, "hook", "market-1", nowUnix()+3600, true, feeDefault())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "hook",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 	fee := CurrentFeeBps(poolId, nowUnix())
 	if fee <= 0 || fee > 300 {
 		t.Fatalf("fee: %d", fee)
@@ -156,7 +156,7 @@ func TestRenderAndTwapViews(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(400_000), math.I64(400_000), uint256.Zero(), uint256.Zero(), alice())
+		400_000, 400_000, 0, 0, alice())
 	start := nowUnix()
 	if TimestampLast(poolId) != start {
 		t.Fatalf("timestamp: %d", TimestampLast(poolId))

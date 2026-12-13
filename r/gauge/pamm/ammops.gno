@@ -89,7 +89,7 @@ func addSplitLiquidity(
 	ensurePool(cur, m, feeId)
 	id0, id1, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	used0, used1, liquidity := amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
-		split, split, amount0Min, amount1Min, to)
+		math.ToInt64(split), math.ToInt64(split), math.ToInt64(amount0Min), math.ToInt64(amount1Min), to)
 	if liquidity.Lt(minLiquidity) {
 		errors.Fail(errors.Liquidity, "insufficient liquidity minted")
 	}
@@ -153,7 +153,8 @@ func RemoveLiquidityToCollateral(
 	ensurePool(cur, m, feeId)
 	id0, _, _, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
 
-	a0, a1 := amm.RemoveLiquidity(cross(cur), callerAddr(), poolId, liquidity, amount0Min, amount1Min, thisAddr())
+	a0, a1 := amm.RemoveLiquidity(cross(cur), callerAddr(), poolId, math.ToInt64(liquidity),
+		math.ToInt64(amount0Min), math.ToInt64(amount1Min), thisAddr())
 	yesAmt := a0
 	noAmt := a1
 	if id0 == m.NoId {
