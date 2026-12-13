@@ -40,11 +40,11 @@ func Treasury() address {
 	return treasury
 }
 
-// SetTreasury replaces the treasury. Only the treasury may call it.
+// SetTreasury replaces the treasury. Only the treasury may call it, and the new
+// treasury must be a canonical address (errors.RequireAddress), so that it can
+// act and name another account in turn.
 func SetTreasury(cur realm, to address) {
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid treasury")
-	}
+	errors.RequireAddress("treasury", to)
 	if callerAddr() != treasury {
 		errors.Fail(errors.Unauthorized, "caller is not the treasury")
 	}

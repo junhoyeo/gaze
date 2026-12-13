@@ -1,6 +1,9 @@
 package router
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // gno test runs the init of a package without a signer, so unsafe.OriginCaller()
 // is empty there. gno runs init functions in file name order, so this one runs
@@ -36,4 +39,22 @@ func TestDeployerIsTheTreasury(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	SetTreasury(cross(cur), alice())
+}
+
+// TestSetTreasuryRefusesInvalidAddress covers the handover of the role: a
+// MsgCall passes an address argument as a string that nothing checks, and a
+// treasury that is not a canonical address could never name another account.
+// That includes the upper case spelling of the treasury's own address, which
+// passes address.IsValid. SetTreasury used to refuse only the empty address.
+func TestSetTreasuryRefusesInvalidAddress(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000",
+		address(strings.ToUpper(alice().String()))} {
+		mustAbort(t, "hand the role to "+next.String(), func() {
+			SetTreasury(cross(cur), next)
+		})
+	}
+	if Treasury() != alice() {
+		t.Fatalf("treasury: %s", Treasury().String())
+	}
 }
