@@ -134,10 +134,12 @@ where a single call can observe them.
     this way on a real node (docs/DEMO.md).
 12. Pool clock and lifecycle. Every state change of a pool reads the block time
     and height inside `r/gauge/amm` and takes neither from its caller, so only
-    chain time feeds the YES accumulator, the volatility history, and the
-    close halt. Only `pamm` and `amm` may open the market of a pool, change its
-    close or resolution, or change its fee policy. The pool views return
-    copies, so no caller can change a pool through a value it received.
+    chain time feeds the YES accumulator, the probability recorded at the first
+    update of each block, the volatility history, and the close halt. The pool
+    keeps full 64-bit seconds. Only `pamm` and `amm` may open the market of a
+    pool, change its close or resolution, or change its fee policy. The pool
+    views return copies, so no caller can change a pool through a value it
+    received.
 13. Bounded fee tiers. A market keeps at most `MaxFeeTiers`, eight, fee tiers,
     and only the deployment realms and `pamm`'s `CreateMarketAndSeed` add one,
     each a non empty id without a comma. A user call of `pamm` uses only a tier
@@ -234,12 +236,17 @@ for sale and splits the merged collateral at the YES price p (VAULT-SPEC D2).
 The split is only as good as p: if p is off by dP, then dP times the merged
 collateral moves from one side's depositors to the other's. That is why p never
 comes from the reserves at the moment of the call (see Pricing). Without a price
-window the rebalance aborts.
+window the rebalance aborts, and it also aborts while p is more than 200 basis
+points from the pool's block-open probability, which is the case for up to 2W
+after a real move, while the window still holds the old price.
 
 A deposit credited to another account is allowed only while that account has no
 deposit and no pending collateral in the market's vault. Withdrawals and claims
 wait for a cooldown after the last deposit, so a deposit by a third party could
-otherwise delay them.
+otherwise delay them. Every account credited with a deposit must be a canonical
+address (`errors.RequireAddress`, see Trust boundaries): only the owner of a
+deposit can withdraw it, and `FinalizeMarket` waits for every deposit, so a
+deposit for an address that never acts would keep the market from finalizing.
 
 ## Pricing
 
@@ -260,7 +267,16 @@ probability since the previous update, with 10^18 precision, times the block
 seconds in between and records the block time as the last update. A swap, a
 deposit, and a withdrawal read that time inside `r/gauge/amm`, so a caller
 cannot date a trade to move the time weighted price, and a second update in the
-same block adds nothing.
+same block adds nothing. `amm.CumulativeAt` reads the block time as well. The
+pool keeps full 64-bit seconds. ZAMM keeps them modulo 2^32, as Uniswap V2
+does, and once the clock passes 2^32 seconds, in 2106, a wrapped last update
+compared with the unwrapped close broke the accumulator at the close.
+
+The first update of each block also records the YES probability before it, in
+basis points: the block-open probability, the price at the end of the previous
+block (`amm.BlockOpenYesBps`). No trade in the block changes it, so a caller
+cannot move it within its own transaction; moving it means holding a price
+across a block boundary, against arbitrage.
 
 The probability lies between 0 and 1, so a price that holds for d seconds of a
 window of L seconds moves the window's average by at most d / L, however far it
@@ -316,12 +332,26 @@ rebalance, the settlement merge and the budget split.
   `LiquidityBreakdown.EffectiveBps` follow it, and `Render` shows `none`.
 
 A window lags a real move of the pool, so vault fills and their quotes sell a
-side at the higher of its p and its spot price at the moment of the fill, plus
-the spread, and `mergeByMint` pays the providers the same price. A caller who
-lowers the spot cannot buy below p, and a lagging window cannot make the vault
-sell below the pool. The NO side's prices are 10000 minus the YES prices. The
-rebalance, the settlement merge and the budget split use p alone. The market
-summary reports the spot price as `PriceBps`.
+side at the higher of its p and its block-open probability, plus the spread,
+and `mergeByMint` pays the providers the same price. A window that lags a move
+in an earlier block cannot make the vault sell below the price at the start of
+the block, and no trade within the block lowers or raises that floor. A floor at
+the spot of the moment failed both ways. After a real move a caller pushed the
+spot back to p, bought at p and swapped back in one transaction: in a 1,000,000
+pool with 300,000 YES in the vault and a move to 8037, the round trip cost
+1,736, the providers lost 94,320 and the caller netted 87,453. And a depositor
+could raise the spot to raise the price for the buyers after it. The NO side's
+prices are 10000 minus the YES prices.
+
+`RebalanceBootstrapVault` merges at p, and before the close it aborts unless p
+is within `RebalanceToleranceBps`, 200, of the block-open YES probability. After
+a real move p lags for up to 2W, and a merge at the lagging p moves collateral
+between the sides for free: five seconds after a move to 8028, a caller who
+deposited NO and rebalanced left a provider's 300,000 YES with 150,238, where
+the same rebalance once p has caught up pays 240,838. Neither price changes
+within a block, so no trade in the caller's transaction can satisfy the guard.
+The settlement merge and the budget split use p alone, from the window that ends
+at the close. The market summary reports the spot price as `PriceBps`.
 
 A pool without liquidity has no accumulator, so a market seeded with nothing has
 no price until its pool gets liquidity and a checkpoint is W old. A pool with
@@ -329,6 +359,21 @@ liquidity takes every sale through the swap and merge path except one too small
 for the merge solver to swap anything, so `mergeByMint` serves only those: a
 single share near even odds, and a few more of the likely side of a skewed pool
 (about 19 at 95%).
+
+### Known limits
+
+The window bounds what a distortion that lasts d seconds does to p, and the
+block-open floor stops a distortion within one block. Neither helps when a pool
+is held at a distorted price for a whole window and nobody arbitrages it: p and
+the block-open probability then both report the distorted price. The cost of
+holding the price is what arbitrage takes from the caller, so a pool that is
+thin next to the vault's inventory is exposed. In the review's example, a
+10,000 pool with 300,000 YES in the vault, a caller pushed YES to 100 basis
+points, kept it there for a window, and the vault sold 299,971 YES for 10,378;
+the caller then bought its YES back and lost 272 YES on the round trip. Two
+remedies are open, and neither is chosen here: a minimum pool depth relative to
+the vault's inventory before the vault sells, or locking the seed liquidity so
+that the pool keeps its depth.
 
 ## Fee policy
 
@@ -350,7 +395,10 @@ The realms that may mint shares are a compile time list. A user realm may only
 act on its own position, while a deployment realm may act for a position it
 services, and the pool realm checks which case applies before it moves shares.
 The resolver accepts reports only from the keys that its owner registered, and a
-report cannot settle a market until its dispute window has passed.
+report cannot settle a market until its dispute window has passed. The resolver
+and the state oracle store a key as its 32 bytes in 64 lower case hex digits,
+whatever spelling the owner used, and refuse a string that is not 32 bytes of
+hex.
 
 Every realm that mints into the share ledger derives its ids in its own domain.
 `ledger.DeriveId` hashes the package path of the realm, a tag, and the fields of
@@ -384,6 +432,7 @@ realms require a canonical address (`errors.RequireAddress`): valid bech32 in
 lower case with the bech32 checksum, which is how the chain writes the address
 of a call. `address.IsValid` alone also accepts the upper case spelling of an
 address and a bech32m checksum, and a role stored in either could never act.
+The router requires the same of every account it credits with a vault deposit.
 
 An exported function must not hand another realm a pointer into the storage of
 its realm. A caller in another realm cannot assign to a field of a stored record,

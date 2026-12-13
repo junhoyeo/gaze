@@ -100,17 +100,29 @@ window it lasts, however far it moves the pool: one block moves p by at most 28
 basis points. The reserve ratio that the pool used to accumulate has no bound,
 and one block at an extreme ratio moved p from 5000 to 9709. The window lags a
 real move of the pool, so a vault fill sells a side at the higher of its p and
-its spot price, plus the spread, and a sale merged against the vault pays the
-providers the same price. A caller who lowers the spot price cannot buy below p.
-The rebalance and settlement use p alone. Without such a window the market has
-no price: in the first 30 minutes after bootstrap, after a gap of more than 30
-minutes without a checkpoint, and on a market whose pool never had liquidity.
-The vault then sells nothing, so a buy goes to the AMM and the mint path, and a
-sale that would merge against the vault and `RebalanceBootstrapVault` abort.
-Settlement prices the market over the window that ends at the close; with no
-checkpoint 30 to 60 minutes before the close it skips its merge and splits the
-budget at even odds. `TwapPriceBps` reads 0 while no window qualifies, and
-`Render` shows `none`.
+its block-open probability, plus the spread, and a sale merged against the
+vault pays the providers the same price. The block-open probability is the
+pool's probability before the first update of the current block, the price at
+the end of the previous block, and no trade in the block changes it. A floor at
+the spot of the moment did not hold: after a real move to 8037 in a 1,000,000
+pool, a caller pushed the spot back to p, bought the vault's 300,000 YES at p
+and swapped back in one block, which took 94,320 from the providers.
+`RebalanceBootstrapVault` merges at p, and only while p is within 200 basis
+points of the block-open probability, so after a real move it waits until p
+catches up instead of moving collateral between the sides at the lagging p.
+Settlement uses p alone. The pool keeps its times as full 64-bit seconds, so the
+accumulator and its value at the close stay correct past 2^32 seconds, in 2106.
+Without such a window the market has no price: in the first 30 minutes after
+bootstrap, after a gap of more than 30 minutes without a checkpoint, and on a
+market whose pool never had liquidity. The vault then sells nothing, so a buy
+goes to the AMM and the mint path, and a sale that would merge against the vault
+and `RebalanceBootstrapVault` abort. Settlement prices the market over the
+window that ends at the close; with no checkpoint 30 to 60 minutes before the
+close it skips its merge and splits the budget at even odds. `TwapPriceBps`
+reads 0 while no window qualifies, and `Render` shows `none`. A pool much
+thinner than the vault's inventory can still be held at a distorted price for a
+whole window when nobody arbitrages it, a known limit that
+[docs/DESIGN.md](docs/DESIGN.md#known-limits) describes.
 
 ### 1.2 The Gauge native extension
 
@@ -212,7 +224,7 @@ of each realm follows the custody of the assets it accounts for.
 | Realm | Role | Principal entry points |
 | --- | --- | --- |
 | `r/gauge/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms, each id only by the realm that issued it | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply`, `IssuerOf` |
-| `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, accumulator of the YES probability and its value at the market close, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `TwapBps`, `CumulativeAt`, `CumulativeAtClose` |
+| `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, accumulator of the YES probability and its value at the market close, the probability at the start of each block, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `CumulativeAt`, `CumulativeAtClose`, `BlockOpenYesBps` |
 | `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
 | `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
 | `r/gauge/router` | Market making router: vault positions, three venue routing, collateral budget, unpaid multicast, checkpoints of the pool accumulator that price the vault, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `Multicall`, `ProvideLiquidity`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps` |
@@ -283,12 +295,14 @@ The pool realm has three more rules.
   every other caller.
 - Every state change of a pool reads the time and the height of the chain
   inside `r/gauge/amm` and takes neither from its caller. Only chain time feeds
-  the YES accumulator behind the router's time weighted price, the volatility
-  history, and the close halt. The views that take a `now` argument, such as
-  `QuoteExactIn` and `CumulativeAt`, change nothing. Swaps stop at the close,
-  but liquidity can still move after it, so the first update after the close
-  keeps the accumulator at the close, and `CumulativeAtClose` returns it for
-  the router's settlement price.
+  the YES accumulator behind the router's time weighted price, the probability
+  the pool records at the first update of each block (`BlockOpenYesBps`), the
+  volatility history, and the close halt. The pool keeps full 64-bit seconds,
+  where ZAMM keeps them modulo 2^32. `CumulativeAt` reads the block time too;
+  the fee and quote views that take a `now` argument, such as `QuoteExactIn`,
+  change nothing. Swaps stop at the close, but liquidity can still move after
+  it, so the first update after the close keeps the accumulator at the close,
+  and `CumulativeAtClose` returns it for the router's settlement price.
 - `GetPool` returns a copy of the pool. A method of a package type runs with the
   storage of the realm that owns its receiver, so a caller that held the stored
   pool could change it through the pool methods.
@@ -397,8 +411,10 @@ a real node; docs/DEMO.md records a run.
 
 The report path of the resolver accepts values only from the Ed25519 keys that
 its owner registered, and refuses to settle before the dispute window of the
-market has passed. The proof path has a different boundary, and section 3 states
-it in one place.
+market has passed. Like the state oracle, it stores each key as its 32 bytes in
+64 lower case hex digits, whatever spelling the owner used, and refuses a string
+that is not 32 bytes of hex. The proof path has a different boundary, and
+section 3 states it in one place.
 
 #### Administrators
 
@@ -426,7 +442,11 @@ with the bech32 checksum, which is how the chain writes the address of a call.
 `address.IsValid` alone also accepts the upper case spelling of an address and a
 bech32m checksum, which name the same account but never equal the address of a
 call. A role therefore cannot go to a string that no account acts from, and
-`pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver.
+`pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver. The router
+applies the same check to every account it credits with a vault deposit
+(`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity`, and
+the mint fallback of `Buy`): only the owner of a deposit can withdraw it, and
+`FinalizeMarket` waits for every deposit.
 
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.
@@ -1014,8 +1034,10 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 3. The merge solver property suite, including all seven overflow guards.
 4. Router vault accounting, order routing, and merge paths.
 5. Time weighted prices, including the vault's price windows, the bound on a
-   swap held for one block, the fill price after a real move, and what the vault
-   refuses without a window, unpaid multicast operations, and MsgCall arguments.
+   swap held for one block, the fill price after a real move and its floor at
+   the block-open probability, the rebalance that waits for the window to catch
+   up, times past 2^32 seconds, and what the vault refuses without a window,
+   unpaid multicast operations, and MsgCall arguments.
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
 8. The price level orderbook: placement, partial and full fills, cancel and claim,
