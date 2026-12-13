@@ -402,7 +402,7 @@ What one run proves:
 A passing run (gno a9d308e):
 
 ```
-== starting gnodev on 127.0.0.1:26657
+== starting gnodev on 127.0.0.1:36657
    router address: g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53
    caller address: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
 
@@ -416,27 +416,27 @@ A passing run (gno a9d308e):
 
 == 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot
    seeded bootstrap: included at height 3, succeeded
-   market: 4dac1f4d636310e65e04ef4032c7ca11974bd7aeef0ea88ac8cf33dbef54b675
+   market: fecc8ee8c8bbd27fcfa248865eef1d3528b105a66e8b0f8039dccd4268aa7b41
    bootstrapped markets: 1 (expected 1) ok
    pamm ugnot: 1000000 (expected 1000000) ok
-   caller ugnot: 9999862508100 (expected 9999862508100) ok
+   caller ugnot: 9999861695900 (expected 9999861695900) ok
 
 == 2. MsgCall that sends 250000ugnot to the router and aborts
    UpdateTwap on an unknown market: included at height 5, failed with "market is not bootstrapped"
    aborted MsgCall: router ugnot: 0 (expected 0) ok
-   aborted MsgCall: caller ugnot: 9999861508100 (expected 9999861508100) ok
+   aborted MsgCall: caller ugnot: 9999860695900 (expected 9999860695900) ok
    aborted MsgCall: router Render unchanged ok
 
 == 3. MsgRun that bootstraps a market, pays the router and panics
    bootstrap then panic: included at height 7, failed with "abort after the effects"
    panicking MsgRun: router ugnot: 0 (expected 0) ok
-   panicking MsgRun: caller ugnot: 9999860508100 (expected 9999860508100) ok
+   panicking MsgRun: caller ugnot: 9999859695900 (expected 9999859695900) ok
    panicking MsgRun: router Render unchanged ok
 
 == 4. MsgRun script that pays router.Buy with -send 250000ugnot
    script payer: included at height 9, failed with "collateral can only be paid by a direct user call"
    script payer: router ugnot: 0 (expected 0) ok
-   script payer: caller ugnot: 9999859508100 (expected 9999859508100) ok
+   script payer: caller ugnot: 9999858695900 (expected 9999858695900) ok
    script payer: router Render unchanged ok
 
 == 5. MsgCalls of router.MintAndVault that deposit 100000 shares on each vault side
@@ -451,14 +451,14 @@ A passing run (gno a9d308e):
    the Buy delivers 464778 YES shares
    Buy with minSharesOut 464779: included at height 15, failed with "insufficient output"
    unreachable Buy: router ugnot: 0 (expected 0) ok
-   unreachable Buy: caller ugnot: 9999853212200 (expected 9999853212200) ok
+   unreachable Buy: caller ugnot: 9999852400200 (expected 9999852400200) ok
    unreachable Buy: router Render unchanged ok
 
 == 7. the same Buy with minSharesOut 464778
    Buy with minSharesOut 464778: included at height 17, succeeded
    Buy output: 464778 (expected 464778) ok
    caller YES shares: 564778 (expected 564778) ok
-   caller ugnot: 9999851953500 (expected 9999851953500) ok
+   caller ugnot: 9999851140700 (expected 9999851140700) ok
 
 == 8. one paid MsgCall per realm with the exact -send
    orderbook.CreateBidPool: included at height 19, succeeded
@@ -486,6 +486,10 @@ A passing run (gno a9d308e):
    gaspm ugnot: 0 (expected 0) ok
    caller gaspm YES shares: 35903 (expected 35903) ok
    pamm free reserve: 0 (expected 0) ok
+
+== 9. MsgCall of pm.CreateMarket whose resolver argument is not an address
+   pm.CreateMarket with the resolver ugnot: included at height 35, failed with "invalid resolver"
+   pm markets: 1 (expected 1) ok
 
 PASS: every paid MsgCall moved exactly its send, and every failed transaction left the router and the caller unchanged apart from the fee
 ```
