@@ -28,6 +28,10 @@ var leavePendingOnly = func(cur realm, t *testing.T, market string, who address,
 	}
 }
 
+// mintProbe is a buy that the pool of pricedMarket refuses under its price
+// impact ceiling, so it reaches the mint path when the vault cannot fill it.
+const mintProbe int64 = 100_000
+
 // depositsForBobAbort checks that Carol cannot credit Bob with a deposit by any
 // of the entries that take a receiver. The mint fallback of Buy is checked
 // where the market would mint; the result reports whether it was.
@@ -52,13 +56,13 @@ var depositsForBobAbort = func(cur realm, t *testing.T, market string) bool {
 	})
 	minted := false
 	for _, buyYes := range []bool{true, false} {
-		if QuoteBootstrapBuy(market, buyYes, math.I64(1_000)).Source != "mint" {
+		if QuoteBootstrapBuy(market, buyYes, math.I64(mintProbe)).Source != "mint" {
 			continue
 		}
 		minted = true
-		fundRouter(1_000)
+		fundRouter(mintProbe)
 		mustAbort(t, "Buy through the mint fallback for Bob", func() {
-			Buy(cross(cur), market, buyYes, 1_000, 0, bob())
+			Buy(cross(cur), market, buyYes, mintProbe, 0, bob())
 		})
 	}
 	testing.SetOriginSend(chain.NewCoins())
@@ -193,7 +197,7 @@ func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
 			t.Fatalf("a deposit was recorded%s", label)
 		}
 	}
-	if getVault(market).hasDeposits() {
+	if vaultHasDeposits(market) {
 		t.Fatal("the vault holds a deposit")
 	}
 }

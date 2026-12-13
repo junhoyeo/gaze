@@ -62,10 +62,12 @@ func TestDepletedVaultReopensBeforeOldHolderExits(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
 	_, old := MintAndVault(cross(cur), market, 100_000, true, bob())
+	// 50,500 buys all but the floor share at 5050 for exactly 50,500: the
+	// invoice of 99,999 shares, 50,499.495, rounds up.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(50_500)
 	Buy(cross(cur), market, false, 50_500, 0, alice())
-	eqUint(t, "sold inventory", shares.BalanceOf(alice(), noId), 100_000)
+	eqUint(t, "sold inventory", shares.BalanceOf(alice(), noId), 99_999)
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundRouter(40_000)
@@ -77,7 +79,7 @@ func TestDepletedVaultReopensBeforeOldHolderExits(cur realm, t *testing.T) {
 	// The sale took all but the floor share, which stays Bob's.
 	eqUint(t, "old provider's last share", out, 1)
 	eqUint(t, "old provider NO", shares.BalanceOf(bob(), noId), 1)
-	eqUint(t, "old proceeds", ClaimProceeds(cross(cur), market, bob()), 50_499)
+	eqUint(t, "old proceeds", ClaimProceeds(cross(cur), market, bob()), 50_500)
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	ageDeposit(market, carol())
 	WithdrawFromVault(cross(cur), market, false, fresh, carol())
@@ -85,30 +87,44 @@ func TestDepletedVaultReopensBeforeOldHolderExits(cur realm, t *testing.T) {
 	eqUint(t, "remaining inventory", shares.BalanceOf(routerAddr(), noId), 0)
 }
 
+// A buy that the vault and the pool cannot serve mints, and the opposite side
+// becomes the buyer's deposit. When the buyer already holds a deposit on that
+// side with sale proceeds, the mint adds to the deposit and the proceeds stay
+// claimable, once. The pool of pricedMarket refuses a buy of 100,000 under its
+// price impact ceiling, so both of Bob's buys reach the mint path.
 func TestMintFallbackRetainsSaleProceeds(cur realm, t *testing.T) {
 	resetRealm()
 	market := pricedMarket(cur, t, "Returning mint buyer")
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	Buy(cross(cur), market, true, 100_000, 0, bob())
+	if _, source := Buy(cross(cur), market, true, 100_000, 0, bob()); source != "mint" {
+		t.Fatalf("first buy: %s", source)
+	}
+	// The vault sells all but the floor share of Bob's NO for 50,500.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(50_500)
-	Buy(cross(cur), market, false, 50_500, 0, alice())
+	if _, source := Buy(cross(cur), market, false, 50_500, 0, alice()); source != "otc" {
+		t.Fatalf("vault buy: %s", source)
+	}
+	testing.SetOriginSend(chain.NewCoins())
+	// A YES deposit of one share balances the vault, so the mint gate lets a
+	// YES buy mint again.
+	depositSide(cur, carol(), market, true, 1)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	fundRouter(20_000)
-	_, source := Buy(cross(cur), market, true, 20_000, 0, bob())
-	if source != "mint" || WithdrawCooldownRemaining(market, bob()) <= 0 {
+	fundRouter(100_000)
+	_, source := Buy(cross(cur), market, true, 100_000, 0, bob())
+	if source != "mint" || WithdrawCooldownRemaining(market, bob()) != WithdrawCooldown {
 		t.Fatal("expected a fresh mint deposit with the normal cooldown")
 	}
 	// The floor share stays in Bob's deposit, and the mint adds to it.
 	_, units, pending := PositionOf(market, bob())
-	eqUint(t, "reopened units", units, 20_001)
-	eqUint(t, "earned before mint", pending, 50_499)
+	eqUint(t, "reopened units", units, 100_001)
+	eqUint(t, "earned before mint", pending, 50_500)
 	ageDeposit(market, bob())
 	before := coinBalanceOf(bob())
 	ClaimProceeds(cross(cur), market, bob())
-	if coinBalanceOf(bob())-before != 50_499 {
+	if coinBalanceOf(bob())-before != 50_500 {
 		t.Fatal("mint lost the existing proceeds")
 	}
 	eqUint(t, "claimed once", GetUserFullPosition(market, bob()).Claimable, 0)
@@ -171,7 +187,7 @@ var dustRounds = func(cur realm, market string, rounds int, dust int64) {
 
 var exitOrderPayouts = func(cur realm, t *testing.T, bobFirst bool) (int64, int64, int64, int64) {
 	resetRealm()
-	market := pricedMarket(cur, t, "Exit order "+boolString(bobFirst))
+	market := pooledMarket(cur, t, "Exit order "+boolString(bobFirst), deepSeed)
 	dustRounds(cur, market, 4, 2)
 	buyNoLeaving(cur, market, 2)
 	vaultIn(cur, bob(), market, 1_000_000)
@@ -210,7 +226,7 @@ func TestPayoutsDoNotDependOnExitOrder(cur realm, t *testing.T) {
 
 func TestDustRefillsDoNotOverflowTheVault(cur realm, t *testing.T) {
 	resetRealm()
-	market := pricedMarket(cur, t, "Dust refills")
+	market := pooledMarket(cur, t, "Dust refills", deepSeed)
 	dustRounds(cur, market, 30, 1)
 	if !invariantOk(market) {
 		t.Fatal("vault books broke during the refills")
@@ -228,7 +244,7 @@ func TestDustRefillsDoNotOverflowTheVault(cur realm, t *testing.T) {
 // keeps a deposit forever and the market can never be finalized.
 func TestWithdrawRemovesADepositThatCompoundedToZero(cur realm, t *testing.T) {
 	resetRealm()
-	market := pricedMarket(cur, t, "Zero compounded deposit")
+	market := pooledMarket(cur, t, "Zero compounded deposit", deepSeed)
 	vaultIn(cur, bob(), market, 1)
 	vaultIn(cur, carol(), market, 1_000_000)
 	buyNoLeaving(cur, market, 3)

@@ -7,7 +7,7 @@
 //  1. consistent vault books: P stays in range and no side owes more shares
 //     than it holds
 //  2. the activity timestamp never moves backwards
-//  3. the rebalance budget never goes negative
+//  3. the incentive budget never pays for a sale and never goes negative
 //  4. a withdrawal never returns more than the position held
 //  5. LP collateral is only created by a fill
 package router
@@ -47,10 +47,14 @@ func TestInvariantNoOrphanedShares(cur realm, t *testing.T) {
 		t.Fatal("withdrawal broke the vault invariant")
 	}
 
-	// A vault fill reduces inventory without burning the provider's units.
+	// A vault fill, once the pool has a full window, reduces inventory without
+	// burning the provider's units.
+	warmUp()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(50_000)
-	Buy(cross(cur), marketId, true, 50_000, 0, alice())
+	if _, source := Buy(cross(cur), marketId, true, 50_000, 0, alice()); source != "otc" {
+		t.Fatalf("source: %s", source)
+	}
 	if !invariantOk(marketId) {
 		t.Fatal("vault fill broke the vault invariant")
 	}
@@ -91,9 +95,8 @@ func TestInvariantBudgetNeverNegative(cur realm, t *testing.T) {
 	if budget.String() != "10000" {
 		t.Fatalf("budget: %s", budget.String())
 	}
-	// Spending more than the budget must abort and leave the budget unchanged.
-	// Without pool liquidity the sale has no price either, so it aborts before
-	// it reaches the budget.
+	// A sale that the pool cannot route aborts, and the budget does not pay
+	// for it: without pool liquidity no sale has a route.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
 	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
@@ -101,11 +104,11 @@ func TestInvariantBudgetNeverNegative(cur realm, t *testing.T) {
 	if exc := revive(func() {
 		Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
 	}); exc == nil {
-		t.Fatal("a sale larger than the budget should abort")
+		t.Fatal("a sale without a route should abort")
 	}
 	_, _, budget = VaultState(marketId)
-	if budget.Gt(math.I64(10_000)) {
-		t.Fatalf("budget grew without a fill: %s", budget.String())
+	if !budget.Eq(math.I64(10_000)) {
+		t.Fatalf("budget changed without a fill: %s", budget.String())
 	}
 }
 
