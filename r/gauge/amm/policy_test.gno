@@ -122,6 +122,59 @@ func TestPriceImpactCanBeDisabled(cur realm, t *testing.T) {
 	}
 }
 
+// TestPriceImpactCeilingFollowsTheEnforcement covers the view of the ceiling
+// that swaps meet. The default policy enforces its 1,200 bps limit. A policy
+// whose price impact flag is off, or whose limit is zero, sets no ceiling, so
+// its pool accepts a swap that moves the probability further, while
+// MaxPriceImpactBps still reports the configured limit. A pool without a
+// policy has no ceiling either.
+func TestPriceImpactCeilingFollowsTheEnforcement(cur realm, t *testing.T) {
+	resetRealm()
+	flagOff := feehook.DefaultConfig()
+	flagOff.Flags = flagOff.Flags &^ feehook.FlagPriceImpact
+	zeroLimit := feehook.DefaultConfig()
+	zeroLimit.MaxPriceImpactBps = 0
+	for _, c := range []struct {
+		name    string
+		cfg     feehook.Config
+		ceiling int64
+	}{{"ceil-on", feehook.DefaultConfig(), 1200}, {"ceil-off", flagOff, 0}, {"ceil-zero", zeroLimit, 0}} {
+		id0, id1, _, poolId := PoolKey(c.name+"-yes", c.name+"-no", c.name)
+		seedShares(cur, alice(), id0, id1, 1_000_000)
+		testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
+		OpenMarket(cross(cur), id0, id1, c.name, c.name+"-market", nowUnix()+7200, true, c.cfg)
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		AddLiquidity(cross(cur), alice(), id0, id1, c.name,
+			math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+
+		if PriceImpactCeilingBps(poolId) != c.ceiling || MaxPriceImpactBps(poolId) != c.cfg.MaxPriceImpactBps {
+			t.Fatalf("%s: ceiling %d, configured limit %d", c.name, PriceImpactCeilingBps(poolId),
+				MaxPriceImpactBps(poolId))
+		}
+		if impact := PriceImpactOf(poolId, math.I64(300_000), true, nowUnix()); impact <= 1200 {
+			t.Fatalf("%s: the swap moves the probability only %d bps", c.name, impact)
+		}
+		swap := func() {
+			SwapExactIn(cross(cur), alice(), poolId, math.I64(300_000), uint256.Zero(), true, alice())
+		}
+		if c.ceiling != 0 {
+			mustAbort(t, c.name+" swap above the ceiling", swap)
+		} else {
+			swap()
+		}
+	}
+
+	id0, id1, _, poolId := PoolKey("ceil-none-yes", "ceil-none-no", "ceil-none")
+	seedShares(cur, alice(), id0, id1, 1_000_000)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	AddLiquidity(cross(cur), alice(), id0, id1, "ceil-none",
+		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+	if PriceImpactCeilingBps(poolId) != 0 || MaxPriceImpactBps(poolId) != 0 {
+		t.Fatalf("a pool without a policy: ceiling %d, configured limit %d", PriceImpactCeilingBps(poolId),
+			MaxPriceImpactBps(poolId))
+	}
+}
+
 // TestPolicyViews covers the pool policy queries that replace the manager views
 // of the source hook.
 func TestPolicyViews(cur realm, t *testing.T) {

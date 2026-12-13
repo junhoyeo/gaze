@@ -3,9 +3,10 @@
 // It ports the pooled orderbook of MasterRouter.sol. An ask pool sells one side
 // of a market at a fixed price level and holds the shares it offers, and a bid
 // pool buys one side at a fixed price level and holds the collateral it spends.
-// Every pool distributes what it earns with an accumulator, so a liquidity
-// provider that joins late cannot take the proceeds that an earlier provider
-// already earned. Price levels live in an ordered index per market and side, so
+// A fill takes from every provider of a level in proportion to what it still
+// holds and pays it in the same proportion, so a provider that joins late
+// cannot take the proceeds that an earlier provider already earned, and a
+// filled level takes new deposits at once (cycle.gno). Price levels live in an ordered index per market and side, so
 // the realm answers the getOrderbook queries of the source contract and sweeps
 // the levels in price order.
 //
@@ -39,50 +40,24 @@ const Denom = "ugnot"
 // Bps is the basis point denominator of every price level.
 const Bps int64 = math.BPS
 
-// AskPool is an ask pool: shares offered for sale at one price level.
-//
-// TotalShares is the inventory that is still for sale. TotalScaled is the
-// liquidity provider units issued against that inventory, and the accumulator
-// AccCollPerScaled records how much collateral one LP unit has earned since the
-// pool opened. CollateralEarned and CollateralClaimed only serve the backing
-// check and the views.
+// AskPool is an ask pool: shares offered for sale at one price level. Its
+// account holds the shares for sale as inventory and the collateral that buyers
+// paid as payout.
 type AskPool struct {
-	MarketId          string
-	IsYes             bool
-	PriceBps          int64
-	TotalShares       *uint256.Uint
-	TotalScaled       *uint256.Uint
-	AccCollPerScaled  *uint256.Uint
-	CollateralEarned  *uint256.Uint
-	CollateralClaimed *uint256.Uint
+	MarketId string
+	IsYes    bool
+	PriceBps int64
+	Account  *levelAccount
 }
 
-// BidPool is a bid pool: collateral offered for shares at one price level.
-//
-// TotalCollateral is the collateral that is still available to spend.
-// AccSharesPerScaled records how many shares one LP unit has acquired since the
-// pool opened.
+// BidPool is a bid pool: collateral offered for shares at one price level. Its
+// account holds the collateral still offered as inventory and the shares that
+// sellers delivered as payout.
 type BidPool struct {
-	MarketId           string
-	BuyYes             bool
-	PriceBps           int64
-	TotalCollateral    *uint256.Uint
-	TotalScaled        *uint256.Uint
-	AccSharesPerScaled *uint256.Uint
-	SharesAcquired     *uint256.Uint
-	SharesClaimed      *uint256.Uint
-}
-
-// AskPosition is one liquidity provider position in an ask pool.
-type AskPosition struct {
-	Scaled   *uint256.Uint
-	CollDebt *uint256.Uint
-}
-
-// BidPosition is one liquidity provider position in a bid pool.
-type BidPosition struct {
-	Scaled     *uint256.Uint
-	SharesDebt *uint256.Uint
+	MarketId string
+	BuyYes   bool
+	PriceBps int64
+	Account  *levelAccount
 }
 
 // Level is one price level of the orderbook.
@@ -91,12 +66,17 @@ type Level struct {
 	Depth    *uint256.Uint
 }
 
-// Book is the orderbook view of one market side.
+// Book is the orderbook view of one market side. Asks and Bids hold the leading
+// levels of each side, at most MaxQueryLevels of them. MoreAsks and MoreBids
+// report that a side has active levels beyond the last one shown; AskPage and
+// BidPage continue from the price of that last level.
 type Book struct {
 	MarketId     string
 	IsYes        bool
 	Asks         []Level // shares for sale, cheapest first
 	Bids         []Level // collateral offered, highest first
+	MoreAsks     bool    // more ask levels above the last one in Asks
+	MoreBids     bool    // more bid levels below the last one in Bids
 	BestAskPrice int64
 	BestAskDepth *uint256.Uint
 	BestBidPrice int64
@@ -105,9 +85,10 @@ type Book struct {
 
 var (
 	askPools     *avl.Tree // pool id -> *AskPool
-	askPositions *avl.Tree // pool id + "/" + user -> *AskPosition
+	askPositions *avl.Tree // pool id + "/" + user -> *position
 	bidPools     *avl.Tree // bid pool id -> *BidPool
-	bidPositions *avl.Tree // bid pool id + "/" + user -> *BidPosition
+	bidPositions *avl.Tree // bid pool id + "/" + user -> *position
+	ended        *avl.Tree // pool id + "/" + cycle -> *endedCycle
 	askLevels    *avl.Tree // marketId + "|" + side + "|" + price -> true
 	bidLevels    *avl.Tree // marketId + "|" + side + "|" + price -> true
 	owed         *avl.Tree // marketId -> collateral the realm holds for the book
@@ -120,6 +101,7 @@ func init() {
 	askPositions = avl.NewTree()
 	bidPools = avl.NewTree()
 	bidPositions = avl.NewTree()
+	ended = avl.NewTree()
 	askLevels = avl.NewTree()
 	bidLevels = avl.NewTree()
 	owed = avl.NewTree()
@@ -127,7 +109,7 @@ func init() {
 	userBook = avl.NewTree()
 }
 
-// trackAsk records that a user holds units of an ask pool.
+// trackAsk records that a user has a position in an ask pool.
 func trackAsk(user address, poolId string) {
 	if userBook == nil {
 		userBook = avl.NewTree()
@@ -135,7 +117,7 @@ func trackAsk(user address, poolId string) {
 	userBook.Set(user.String()+"/A"+poolId, true)
 }
 
-// trackBid records that a user holds units of a bid pool.
+// trackBid records that a user has a position in a bid pool.
 func trackBid(user address, poolId string) {
 	if userBook == nil {
 		userBook = avl.NewTree()
@@ -287,57 +269,42 @@ func existingBidPool(marketId string, isYes bool, priceBps int64) *BidPool {
 }
 
 func newAskPool(marketId string, isYes bool, priceBps int64) *AskPool {
-	p := &AskPool{
-		MarketId:          marketId,
-		IsYes:             isYes,
-		PriceBps:          priceBps,
-		TotalShares:       zero(),
-		TotalScaled:       zero(),
-		AccCollPerScaled:  zero(),
-		CollateralEarned:  zero(),
-		CollateralClaimed: zero(),
-	}
-	askPools.Set(AskPoolId(marketId, isYes, priceBps), p)
+	id := AskPoolId(marketId, isYes, priceBps)
+	p := &AskPool{MarketId: marketId, IsYes: isYes, PriceBps: priceBps,
+		Account: newLevelAccount(id)}
+	askPools.Set(id, p)
 	markets.Set(marketId, true)
 	return p
 }
 
 func newBidPool(marketId string, isYes bool, priceBps int64) *BidPool {
-	p := &BidPool{
-		MarketId:           marketId,
-		BuyYes:             isYes,
-		PriceBps:           priceBps,
-		TotalCollateral:    zero(),
-		TotalScaled:        zero(),
-		AccSharesPerScaled: zero(),
-		SharesAcquired:     zero(),
-		SharesClaimed:      zero(),
-	}
-	bidPools.Set(BidPoolId(marketId, isYes, priceBps), p)
+	id := BidPoolId(marketId, isYes, priceBps)
+	p := &BidPool{MarketId: marketId, BuyYes: isYes, PriceBps: priceBps,
+		Account: newLevelAccount(id)}
+	bidPools.Set(id, p)
 	markets.Set(marketId, true)
 	return p
 }
 
-func askPositionFor(poolId string, user address) *AskPosition {
+// positionFor returns the position of a user in a pool, creating an empty one.
+func positionFor(positions *avl.Tree, poolId string, user address) *position {
 	key := poolId + "/" + user.String()
-	v := askPositions.Get(key)
+	v := positions.Get(key)
 	if v == nil {
-		p := &AskPosition{Scaled: zero(), CollDebt: zero()}
-		askPositions.Set(key, p)
-		return p
+		u := newPosition()
+		positions.Set(key, u)
+		return u
 	}
-	return v.(*AskPosition)
+	return v.(*position)
 }
 
-func bidPositionFor(poolId string, user address) *BidPosition {
-	key := poolId + "/" + user.String()
-	v := bidPositions.Get(key)
+// existingPosition returns the position of a user in a pool, or nil.
+func existingPosition(positions *avl.Tree, poolId string, user address) *position {
+	v := positions.Get(poolId + "/" + user.String())
 	if v == nil {
-		p := &BidPosition{Scaled: zero(), SharesDebt: zero()}
-		bidPositions.Set(key, p)
-		return p
+		return nil
 	}
-	return v.(*BidPosition)
+	return v.(*position)
 }
 
 // ---------------------------------------------------------------------------
@@ -463,157 +430,29 @@ func requireBacked(marketId string) {
 }
 
 // ---------------------------------------------------------------------------
-// Accumulator helpers (shared shape with the source contract)
+// Fills
 // ---------------------------------------------------------------------------
 
-// depositShares issues LP units for shares added to an ask pool and records the
-// reward debt of the new units only, so that pending proceeds of the existing
-// units are preserved.
-func depositShares(p *AskPool, u *AskPosition, sharesIn *uint256.Uint) {
-	var mintScaled *uint256.Uint
-	if p.TotalScaled.IsZero() {
-		mintScaled = sharesIn.Clone()
-	} else if p.TotalShares.IsZero() {
-		// The pool is exhausted but its providers have not exited, so there is
-		// no exchange rate to price the deposit against.
-		errors.Fail(errors.State, "ask pool is depleted and still holds providers")
-	} else {
-		mintScaled = math.MulDiv(sharesIn, p.TotalScaled, p.TotalShares)
-		if mintScaled.IsZero() {
-			errors.Fail(errors.State, "deposit is too small for the pool")
-		}
+// fillAsk takes sharesOut from an ask level and pays the collateral the buyer
+// gave to its providers. A direct fill and a sweep both fill through here.
+func fillAsk(p *AskPool, sharesOut, collateralIn *uint256.Uint, credit int64) {
+	p.Account.Remainder = credit
+	p.Account.fill(sharesOut, collateralIn)
+	adjustOwed(p.MarketId, collateralIn, false)
+	if !p.executable() {
+		markLevel(p.MarketId, p.IsYes, true, p.PriceBps, false)
 	}
-	p.TotalShares = math.Add(p.TotalShares, sharesIn)
-	p.TotalScaled = math.Add(p.TotalScaled, mintScaled)
-	u.Scaled = math.Add(u.Scaled, mintScaled)
-	u.CollDebt = math.Add(u.CollDebt, math.MulDiv(mintScaled, p.AccCollPerScaled, math.Q()))
 }
 
-// fillAsk removes shares from an ask pool and distributes the collateral the
-// buyer paid across the LP units of the pool.
-func fillAsk(p *AskPool, sharesOut, collateralIn *uint256.Uint) {
-	if p.TotalScaled.IsZero() {
-		errors.Fail(errors.State, "ask pool has no providers")
+// fillBid spends collateralOut of a bid level and hands the shares the seller
+// gave to its providers. A direct sale and a sweep both fill through here.
+func fillBid(p *BidPool, sharesIn, collateralOut *uint256.Uint, unpaid int64) {
+	p.Account.Remainder = unpaid
+	p.Account.fill(collateralOut, sharesIn)
+	adjustOwed(p.MarketId, collateralOut, true)
+	if p.Account.Inventory.IsZero() {
+		markLevel(p.MarketId, p.BuyYes, false, p.PriceBps, false)
 	}
-	p.TotalShares = math.Sub(p.TotalShares, sharesOut)
-	p.CollateralEarned = math.Add(p.CollateralEarned, collateralIn)
-	p.AccCollPerScaled = math.Add(p.AccCollPerScaled, math.MulDiv(collateralIn, math.Q(), p.TotalScaled))
-}
-
-// claimAsk settles the collateral an ask position earned since its last claim.
-func claimAsk(p *AskPool, u *AskPosition) *uint256.Uint {
-	accumulated := math.MulDiv(u.Scaled, p.AccCollPerScaled, math.Q())
-	if accumulated.Lte(u.CollDebt) {
-		return zero()
-	}
-	claimable := math.Sub(accumulated, u.CollDebt)
-	u.CollDebt = accumulated
-	return claimable
-}
-
-// withdrawAsk burns LP units and returns the shares they can withdraw.
-func withdrawAsk(p *AskPool, u *AskPosition, sharesWanted *uint256.Uint) *uint256.Uint {
-	userMax := zero()
-	if !p.TotalScaled.IsZero() {
-		userMax = math.MulDiv(u.Scaled, p.TotalShares, p.TotalScaled)
-	}
-	if userMax.IsZero() {
-		errors.Fail(errors.State, "no shares to withdraw")
-	}
-	sharesOut := userMax
-	if !sharesWanted.IsZero() {
-		sharesOut = sharesWanted.Clone()
-	}
-	if sharesOut.Gt(userMax) {
-		errors.Fail(errors.Transfer, "withdrawal exceeds the withdrawable shares")
-	}
-	burnScaled := math.MulDivUp(sharesOut, p.TotalScaled, p.TotalShares)
-	if burnScaled.Gt(u.Scaled) {
-		burnScaled = u.Scaled.Clone()
-	}
-	p.TotalShares = math.Sub(p.TotalShares, sharesOut)
-	p.TotalScaled = math.Sub(p.TotalScaled, burnScaled)
-	debtToRemove := math.MulDiv(burnScaled, p.AccCollPerScaled, math.Q())
-	u.Scaled = math.Sub(u.Scaled, burnScaled)
-	if u.CollDebt.Gt(debtToRemove) {
-		u.CollDebt = math.Sub(u.CollDebt, debtToRemove)
-	} else {
-		u.CollDebt = zero()
-	}
-	return sharesOut
-}
-
-// depositCollateral issues LP units for collateral added to a bid pool.
-func depositCollateral(p *BidPool, u *BidPosition, collateralIn *uint256.Uint) {
-	var mintScaled *uint256.Uint
-	if p.TotalScaled.IsZero() {
-		mintScaled = collateralIn.Clone()
-	} else if p.TotalCollateral.IsZero() {
-		errors.Fail(errors.State, "bid pool is depleted and still holds providers")
-	} else {
-		mintScaled = math.MulDiv(collateralIn, p.TotalScaled, p.TotalCollateral)
-		if mintScaled.IsZero() {
-			errors.Fail(errors.State, "deposit is too small for the pool")
-		}
-	}
-	p.TotalCollateral = math.Add(p.TotalCollateral, collateralIn)
-	p.TotalScaled = math.Add(p.TotalScaled, mintScaled)
-	u.Scaled = math.Add(u.Scaled, mintScaled)
-	u.SharesDebt = math.Add(u.SharesDebt, math.MulDiv(mintScaled, p.AccSharesPerScaled, math.Q()))
-}
-
-// fillBid spends bid collateral and distributes the acquired shares.
-func fillBid(p *BidPool, sharesIn, collateralOut *uint256.Uint) {
-	if p.TotalScaled.IsZero() {
-		errors.Fail(errors.State, "bid pool has no providers")
-	}
-	p.TotalCollateral = math.Sub(p.TotalCollateral, collateralOut)
-	p.SharesAcquired = math.Add(p.SharesAcquired, sharesIn)
-	p.AccSharesPerScaled = math.Add(p.AccSharesPerScaled,
-		math.MulDiv(sharesIn, math.Q(), p.TotalScaled))
-}
-
-// claimBid settles the shares a bid position acquired since its last claim.
-func claimBid(p *BidPool, u *BidPosition) *uint256.Uint {
-	accumulated := math.MulDiv(u.Scaled, p.AccSharesPerScaled, math.Q())
-	if accumulated.Lte(u.SharesDebt) {
-		return zero()
-	}
-	claimable := math.Sub(accumulated, u.SharesDebt)
-	u.SharesDebt = accumulated
-	return claimable
-}
-
-// withdrawBid burns LP units and returns the collateral they can withdraw.
-func withdrawBid(p *BidPool, u *BidPosition, collateralWanted *uint256.Uint) *uint256.Uint {
-	userMax := zero()
-	if !p.TotalScaled.IsZero() {
-		userMax = math.MulDiv(u.Scaled, p.TotalCollateral, p.TotalScaled)
-	}
-	if userMax.IsZero() {
-		errors.Fail(errors.State, "no collateral to withdraw")
-	}
-	collateralOut := userMax
-	if !collateralWanted.IsZero() {
-		collateralOut = collateralWanted.Clone()
-	}
-	if collateralOut.Gt(userMax) {
-		errors.Fail(errors.Transfer, "withdrawal exceeds the withdrawable collateral")
-	}
-	burnScaled := math.MulDivUp(collateralOut, p.TotalScaled, p.TotalCollateral)
-	if burnScaled.Gt(u.Scaled) {
-		burnScaled = u.Scaled.Clone()
-	}
-	p.TotalCollateral = math.Sub(p.TotalCollateral, collateralOut)
-	p.TotalScaled = math.Sub(p.TotalScaled, burnScaled)
-	debtToRemove := math.MulDiv(burnScaled, p.AccSharesPerScaled, math.Q())
-	u.Scaled = math.Sub(u.Scaled, burnScaled)
-	if u.SharesDebt.Gt(debtToRemove) {
-		u.SharesDebt = math.Sub(u.SharesDebt, debtToRemove)
-	} else {
-		u.SharesDebt = zero()
-	}
-	return collateralOut
 }
 
 // ---------------------------------------------------------------------------
@@ -646,11 +485,9 @@ func MintAndPool(cur realm, marketId string, collateralIn int64, keepYes bool,
 	if p == nil {
 		p = newAskPool(marketId, poolIsYes, priceBps)
 	}
-	depositShares(p, askPositionFor(poolId, to), collateral)
+	p.Account.deposit(positionFor(askPositions, poolId, to), collateral)
 	trackAsk(to, poolId)
-	// The level is active as soon as it carries inventory, whether it is new or
-	// was emptied and refilled.
-	markLevel(marketId, poolIsYes, true, priceBps, true)
+	p.index()
 	chain.Emit("MintAndPool", "marketId", marketId, "user", to.String(),
 		"poolId", poolId, "collateral", collateral.String(),
 		"keepYes", boolString(keepYes), "priceBps", math.FormatI64(priceBps))
@@ -684,9 +521,9 @@ func DepositShares(cur realm, marketId string, isYes bool, sharesIn *uint256.Uin
 	if p == nil {
 		p = newAskPool(marketId, isYes, priceBps)
 	}
-	depositShares(p, askPositionFor(poolId, to), sharesIn)
+	p.Account.deposit(positionFor(askPositions, poolId, to), sharesIn)
 	trackAsk(to, poolId)
-	markLevel(marketId, isYes, true, priceBps, true)
+	p.index()
 	chain.Emit("SharesDeposited", "marketId", marketId, "user", caller.String(),
 		"poolId", poolId, "shares", sharesIn.String(), "priceBps", math.FormatI64(priceBps))
 	return poolId
@@ -709,10 +546,10 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	requirePrice(priceBps)
 
 	p := existingAskPool(marketId, isYes, priceBps)
-	if p == nil || wanted.Gt(p.TotalShares) {
+	if p == nil || wanted.Gt(p.Account.Inventory) {
 		errors.Fail(errors.Liquidity, "ask level has insufficient depth")
 	}
-	collateralPaid := math.MulDivUp(wanted, math.I64(priceBps), math.I64(Bps))
+	collateralPaid, credit := askInvoice(wanted, priceBps, p.Account.Remainder)
 	if collateralPaid.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
@@ -721,11 +558,7 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	}
 	userPaid := requireCollateral(collateralPaid)
 
-	fillAsk(p, wanted, collateralPaid)
-	adjustOwed(marketId, collateralPaid, false)
-	if p.TotalShares.IsZero() {
-		markLevel(marketId, isYes, true, priceBps, false)
-	}
+	fillAsk(p, wanted, collateralPaid, credit)
 	shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), wanted)
 	requireBacked(marketId)
 	chain.Emit("AskFilled", "marketId", marketId, "user", callerAddr().String(),
@@ -744,15 +577,14 @@ func ClaimProceeds(cur realm, marketId string, isYes bool, priceBps int64, to ad
 	}
 	caller := callerAddr()
 	p := existingAskPool(marketId, isYes, priceBps)
-	if p == nil {
+	pos := existingPosition(askPositions, AskPoolId(marketId, isYes, priceBps), caller)
+	if p == nil || pos == nil {
 		return zero()
 	}
-	pos := askPositionFor(AskPoolId(marketId, isYes, priceBps), caller)
-	claimable := claimAsk(p, pos)
+	claimable := p.Account.claim(pos)
 	if claimable.IsZero() {
 		return zero()
 	}
-	p.CollateralClaimed = math.Add(p.CollateralClaimed, claimable)
 	adjustOwed(marketId, claimable, true)
 	sendCoins(cur, to, claimable)
 	requireBacked(marketId)
@@ -761,8 +593,8 @@ func ClaimProceeds(cur realm, marketId string, isYes bool, priceBps int64, to ad
 	return claimable
 }
 
-// WithdrawFromPool cancels the unfilled part of an ask position. Pending
-// proceeds are claimed before the position shrinks so that nothing is lost.
+// WithdrawFromPool cancels the unfilled part of an ask position and pays the
+// pending proceeds in the same call. A zero amount withdraws every whole share.
 func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 	sharesToWithdraw *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
 	if to == (address("")) {
@@ -773,17 +605,12 @@ func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 	if p == nil {
 		errors.Fail(errors.Liquidity, "ask level has no liquidity")
 	}
-	pos := askPositionFor(AskPoolId(marketId, isYes, priceBps), caller)
+	pos := positionFor(askPositions, AskPoolId(marketId, isYes, priceBps), caller)
 
-	claimed := claimAsk(p, pos)
-	if !claimed.IsZero() {
-		p.CollateralClaimed = math.Add(p.CollateralClaimed, claimed)
-		adjustOwed(marketId, claimed, true)
-	}
-	withdrawn := withdrawAsk(p, pos, sharesToWithdraw)
-	if p.TotalShares.IsZero() {
-		markLevel(marketId, isYes, true, priceBps, false)
-	}
+	withdrawn := p.Account.withdraw(pos, sharesToWithdraw, "shares")
+	claimed := p.Account.claim(pos)
+	adjustOwed(marketId, claimed, true)
+	p.index()
 	if !claimed.IsZero() {
 		sendCoins(cur, to, claimed)
 		chain.Emit("ProceedsClaimed", "user", caller.String(), "marketId", marketId,
@@ -796,8 +623,9 @@ func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 	return withdrawn, claimed
 }
 
-// ExitDepletedAskPool burns the units of a provider whose pool ran out of
-// shares, which is the only way out of a fully filled level.
+// ExitDepletedAskPool closes an ask position that has no whole share left to
+// withdraw, because a fill emptied its cycle or it holds less than a share,
+// and pays its proceeds. A filled level takes new deposits without it.
 func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 	to address) *uint256.Uint {
 	if to == (address("")) {
@@ -808,29 +636,18 @@ func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 	if p == nil {
 		errors.Fail(errors.Liquidity, "ask level has no liquidity")
 	}
-	if !p.TotalShares.IsZero() {
-		errors.Fail(errors.State, "ask level is not depleted")
-	}
-	pos := askPositionFor(AskPoolId(marketId, isYes, priceBps), caller)
-	if pos.Scaled.IsZero() {
+	pos := existingPosition(askPositions, AskPoolId(marketId, isYes, priceBps), caller)
+	if pos == nil {
 		errors.Fail(errors.State, "caller has no position")
 	}
-	claimed := claimAsk(p, pos)
-	burnScaled := pos.Scaled.Clone()
-	pos.Scaled = zero()
-	pos.CollDebt = zero()
-	p.TotalScaled = math.Sub(p.TotalScaled, burnScaled)
-
+	claimed := p.Account.exit(pos, "shares")
+	p.index()
 	if !claimed.IsZero() {
-		p.CollateralClaimed = math.Add(p.CollateralClaimed, claimed)
 		adjustOwed(marketId, claimed, true)
 		sendCoins(cur, to, claimed)
 		requireBacked(marketId)
 		chain.Emit("ProceedsClaimed", "user", caller.String(), "marketId", marketId,
 			"priceBps", math.FormatI64(priceBps), "collateral", claimed.String())
-	}
-	if p.TotalScaled.IsZero() {
-		markLevel(marketId, isYes, true, priceBps, false)
 	}
 	chain.Emit("DepletedPoolExited", "user", caller.String(), "marketId", marketId,
 		"isAsk", "true", "priceBps", math.FormatI64(priceBps))
@@ -854,26 +671,21 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 		errors.Fail(errors.Liquidity, "ask level has no liquidity")
 	}
 	oldId := AskPoolId(marketId, isYes, oldPriceBps)
-	oldPos := askPositionFor(oldId, caller)
+	oldPos := positionFor(askPositions, oldId, caller)
 
-	claimed := claimAsk(old, oldPos)
-	if !claimed.IsZero() {
-		old.CollateralClaimed = math.Add(old.CollateralClaimed, claimed)
-		adjustOwed(marketId, claimed, true)
-	}
-	migrated := withdrawAsk(old, oldPos, sharesToMigrate)
-	if old.TotalShares.IsZero() {
-		markLevel(marketId, isYes, true, oldPriceBps, false)
-	}
+	migrated := old.Account.withdraw(oldPos, sharesToMigrate, "shares")
+	claimed := old.Account.claim(oldPos)
+	adjustOwed(marketId, claimed, true)
+	old.index()
 
 	newId := AskPoolId(marketId, isYes, newPriceBps)
 	p := existingAskPool(marketId, isYes, newPriceBps)
 	if p == nil {
 		p = newAskPool(marketId, isYes, newPriceBps)
 	}
-	depositShares(p, askPositionFor(newId, to), migrated)
+	p.Account.deposit(positionFor(askPositions, newId, to), migrated)
 	trackAsk(to, newId)
-	markLevel(marketId, isYes, true, newPriceBps, true)
+	p.index()
 	if !claimed.IsZero() {
 		sendCoins(cur, to, claimed)
 		requireBacked(marketId)
@@ -909,7 +721,7 @@ func CreateBidPool(cur realm, marketId string, collateralIn int64, buyYes bool,
 	if p == nil {
 		p = newBidPool(marketId, buyYes, priceBps)
 	}
-	depositCollateral(p, bidPositionFor(poolId, to), collateral)
+	p.Account.deposit(positionFor(bidPositions, poolId, to), collateral)
 	trackBid(to, poolId)
 	adjustOwed(marketId, collateral, false)
 	markLevel(marketId, buyYes, false, priceBps, true)
@@ -941,24 +753,19 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
-	maxShares := math.MulDiv(p.TotalCollateral, math.I64(Bps), math.I64(priceBps))
-	if sharesWanted.Gt(maxShares) {
+	q, collateralReceived, unpaid := bidLot(p.Account.Inventory, sharesWanted, priceBps, p.Account.Remainder)
+	if !q.Eq(sharesWanted) {
+		if q.IsZero() && !p.Account.Inventory.IsZero() {
+			errors.Fail(errors.Validation, "collateral is zero")
+		}
 		errors.Fail(errors.State, "bid level has insufficient collateral")
-	}
-	collateralReceived := math.MulDivUp(sharesWanted, math.I64(priceBps), math.I64(Bps))
-	if collateralReceived.IsZero() {
-		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	if !minCollateral.IsZero() && collateralReceived.Lt(minCollateral) {
 		errors.Fail(errors.Slippage, "collateral below the slippage limit")
 	}
 
 	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), sharesWanted)
-	fillBid(p, sharesWanted, collateralReceived)
-	adjustOwed(marketId, collateralReceived, true)
-	if p.TotalCollateral.IsZero() {
-		markLevel(marketId, isYes, false, priceBps, false)
-	}
+	fillBid(p, sharesWanted, collateralReceived, unpaid)
 	sendCoins(cur, to, collateralReceived)
 	requireBacked(marketId)
 	chain.Emit("BidFilled", "marketId", marketId, "user", caller.String(),
@@ -975,23 +782,23 @@ func ClaimBidShares(cur realm, marketId string, isYes bool, priceBps int64,
 	}
 	caller := callerAddr()
 	p := existingBidPool(marketId, isYes, priceBps)
-	if p == nil {
+	pos := existingPosition(bidPositions, BidPoolId(marketId, isYes, priceBps), caller)
+	if p == nil || pos == nil {
 		return zero()
 	}
-	pos := bidPositionFor(BidPoolId(marketId, isYes, priceBps), caller)
-	claimable := claimBid(p, pos)
+	claimable := p.Account.claim(pos)
 	if claimable.IsZero() {
 		return zero()
 	}
-	p.SharesClaimed = math.Add(p.SharesClaimed, claimable)
 	shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), claimable)
 	chain.Emit("BidSharesClaimed", "user", caller.String(), "marketId", marketId,
 		"priceBps", math.FormatI64(priceBps), "shares", claimable.String())
 	return claimable
 }
 
-// WithdrawFromBidPool cancels the unspent part of a bid position. Acquired
-// shares are claimed first so that the position is not lost.
+// WithdrawFromBidPool cancels the unspent part of a bid position and hands
+// over the acquired shares in the same call. A zero amount withdraws all of
+// the whole collateral units.
 func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	collateralToWithdraw *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
 	if to == (address("")) {
@@ -1002,15 +809,12 @@ func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
-	pos := bidPositionFor(BidPoolId(marketId, isYes, priceBps), caller)
+	pos := positionFor(bidPositions, BidPoolId(marketId, isYes, priceBps), caller)
 
-	claimed := claimBid(p, pos)
-	if !claimed.IsZero() {
-		p.SharesClaimed = math.Add(p.SharesClaimed, claimed)
-	}
-	withdrawn := withdrawBid(p, pos, collateralToWithdraw)
+	withdrawn := p.Account.withdraw(pos, collateralToWithdraw, "collateral")
+	claimed := p.Account.claim(pos)
 	adjustOwed(marketId, withdrawn, true)
-	if p.TotalCollateral.IsZero() {
+	if p.Account.Inventory.IsZero() {
 		markLevel(marketId, isYes, false, priceBps, false)
 	}
 	if !claimed.IsZero() {
@@ -1025,8 +829,10 @@ func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	return withdrawn, claimed
 }
 
-// ExitDepletedBidPool burns the units of a provider whose bid pool spent all of
-// its collateral.
+// ExitDepletedBidPool closes a bid position that has no whole unit of
+// collateral left to withdraw, because a sale emptied its cycle or it holds
+// less than a unit, and hands over its acquired shares. A filled level takes
+// new bids without it.
 func ExitDepletedBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	to address) *uint256.Uint {
 	if to == (address("")) {
@@ -1037,27 +843,18 @@ func ExitDepletedBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
-	if !p.TotalCollateral.IsZero() {
-		errors.Fail(errors.State, "bid level is not depleted")
-	}
-	pos := bidPositionFor(BidPoolId(marketId, isYes, priceBps), caller)
-	if pos.Scaled.IsZero() {
+	pos := existingPosition(bidPositions, BidPoolId(marketId, isYes, priceBps), caller)
+	if pos == nil {
 		errors.Fail(errors.State, "caller has no position")
 	}
-	claimed := claimBid(p, pos)
-	burnScaled := pos.Scaled.Clone()
-	pos.Scaled = zero()
-	pos.SharesDebt = zero()
-	p.TotalScaled = math.Sub(p.TotalScaled, burnScaled)
-
+	claimed := p.Account.exit(pos, "collateral")
+	if p.Account.Inventory.IsZero() {
+		markLevel(marketId, isYes, false, priceBps, false)
+	}
 	if !claimed.IsZero() {
-		p.SharesClaimed = math.Add(p.SharesClaimed, claimed)
 		shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), claimed)
 		chain.Emit("BidSharesClaimed", "user", caller.String(), "marketId", marketId,
 			"priceBps", math.FormatI64(priceBps), "shares", claimed.String())
-	}
-	if p.TotalScaled.IsZero() {
-		markLevel(marketId, isYes, false, priceBps, false)
 	}
 	chain.Emit("DepletedPoolExited", "user", caller.String(), "marketId", marketId,
 		"isAsk", "false", "priceBps", math.FormatI64(priceBps))
@@ -1080,15 +877,12 @@ func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
 	oldId := BidPoolId(marketId, isYes, oldPriceBps)
-	oldPos := bidPositionFor(oldId, caller)
+	oldPos := positionFor(bidPositions, oldId, caller)
 
-	claimed := claimBid(old, oldPos)
-	if !claimed.IsZero() {
-		old.SharesClaimed = math.Add(old.SharesClaimed, claimed)
-	}
-	migrated := withdrawBid(old, oldPos, collateralToMigrate)
+	migrated := old.Account.withdraw(oldPos, collateralToMigrate, "collateral")
+	claimed := old.Account.claim(oldPos)
 	adjustOwed(marketId, migrated, true)
-	if old.TotalCollateral.IsZero() {
+	if old.Account.Inventory.IsZero() {
 		markLevel(marketId, isYes, false, oldPriceBps, false)
 	}
 
@@ -1097,7 +891,7 @@ func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	if p == nil {
 		p = newBidPool(marketId, isYes, newPriceBps)
 	}
-	depositCollateral(p, bidPositionFor(newId, to), migrated)
+	p.Account.deposit(positionFor(bidPositions, newId, to), migrated)
 	trackBid(to, newId)
 	adjustOwed(marketId, migrated, false)
 	markLevel(marketId, isYes, false, newPriceBps, true)
@@ -1120,10 +914,10 @@ func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 // AskDepth returns the shares for sale at one price level.
 func AskDepth(marketId string, isYes bool, priceBps int64) *uint256.Uint {
 	p := existingAskPool(marketId, isYes, priceBps)
-	if p == nil {
+	if p == nil || !p.executable() {
 		return zero()
 	}
-	return p.TotalShares.Clone()
+	return p.Account.Inventory.Clone()
 }
 
 // BidDepth returns the collateral offered at one price level.
@@ -1132,7 +926,7 @@ func BidDepth(marketId string, isYes bool, priceBps int64) *uint256.Uint {
 	if p == nil {
 		return zero()
 	}
-	return p.TotalCollateral.Clone()
+	return p.Account.Inventory.Clone()
 }
 
 // AskDepths returns the shares for sale at a list of price levels, which is the
@@ -1161,85 +955,66 @@ func DepthsAt(marketId string, isYes bool, prices []int64) ([]*uint256.Uint, []*
 	return AskDepths(marketId, isYes, prices), BidDepths(marketId, isYes, prices)
 }
 
-// AskInfo returns the state of one ask pool.
+// AskInfo returns the shares for sale at one ask level, the liquidity units of
+// its current cycle, and the collateral the level has earned over its life.
 func AskInfo(marketId string, isYes bool, priceBps int64) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil {
 		return zero(), zero(), zero()
 	}
-	return p.TotalShares.Clone(), p.TotalScaled.Clone(), p.CollateralEarned.Clone()
+	a := p.Account
+	return a.Inventory.Clone(), a.levelUnits(), a.Earned.Clone()
 }
 
-// BidInfo returns the state of one bid pool.
+// BidInfo returns the collateral offered at one bid level, the liquidity units
+// of its current cycle, and the shares the level has acquired over its life.
 func BidInfo(marketId string, isYes bool, priceBps int64) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	p := existingBidPool(marketId, isYes, priceBps)
 	if p == nil {
 		return zero(), zero(), zero()
 	}
-	return p.TotalCollateral.Clone(), p.TotalScaled.Clone(), p.SharesAcquired.Clone()
+	a := p.Account
+	return a.Inventory.Clone(), a.levelUnits(), a.Earned.Clone()
 }
 
-// levelsOf collects the active levels of one side in the order the book shows.
-func levelsOf(marketId string, isYes bool, isAsk bool) []Level {
-	out := []Level{}
-	prefix := levelPrefix(marketId, isYes)
-	index := bidLevels
-	if isAsk {
-		index = askLevels
-	}
-	collect := func(key string, value any) bool {
-		priceBps := parsePrice(key[len(prefix):])
-		var depth *uint256.Uint
-		if isAsk {
-			depth = AskDepth(marketId, isYes, priceBps)
-		} else {
-			depth = BidDepth(marketId, isYes, priceBps)
-		}
-		if depth.IsZero() {
-			return false
-		}
-		out = append(out, Level{PriceBps: priceBps, Depth: depth})
-		return false
-	}
-	if isAsk {
-		// Asks are shown cheapest first.
-		index.Iterate(prefix, prefix+"\xff", collect)
-		return out
-	}
-	// Bids are shown at the highest price first.
-	index.ReverseIterate(prefix, prefix+"\xff", collect)
-	return out
+// bestLevel returns the price and the depth of the first level of one side in
+// book order, or zero when the side is empty. It reads one entry of the index.
+func bestLevel(marketId string, isYes bool, isAsk bool) (int64, *uint256.Uint) {
+	priceBps, depth := int64(0), zero()
+	eachLevel(marketId, isYes, isAsk, 0, 1, func(level Level) bool {
+		priceBps, depth = level.PriceBps, level.Depth
+		return true
+	})
+	return priceBps, depth
 }
 
 // BestAsk returns the lowest ask price and its depth, or zero when the side has
 // no shares for sale.
 func BestAsk(marketId string, isYes bool) (int64, *uint256.Uint) {
-	levels := levelsOf(marketId, isYes, true)
-	if len(levels) == 0 {
-		return 0, zero()
-	}
-	return levels[0].PriceBps, levels[0].Depth
+	return bestLevel(marketId, isYes, true)
 }
 
 // BestBid returns the highest bid price and its depth, or zero when the side has
 // no collateral offered.
 func BestBid(marketId string, isYes bool) (int64, *uint256.Uint) {
-	levels := levelsOf(marketId, isYes, false)
-	if len(levels) == 0 {
-		return 0, zero()
-	}
-	return levels[0].PriceBps, levels[0].Depth
+	return bestLevel(marketId, isYes, false)
 }
 
-// GetOrderbook returns the full book of one market side: every active ask level
-// from the cheapest price upward, every active bid level from the highest price
-// downward, and the best prices of both sides.
+// GetOrderbook returns the leading levels of one market side: at most
+// MaxQueryLevels active ask levels from the cheapest price upward, at most
+// MaxQueryLevels active bid levels from the highest price downward, and the best
+// prices of both sides. MoreAsks and MoreBids report a side that goes deeper,
+// and AskPage and BidPage read the rest.
 func GetOrderbook(marketId string, isYes bool) Book {
+	asks := AskPage(marketId, isYes, 0, MaxQueryLevels)
+	bids := BidPage(marketId, isYes, 0, MaxQueryLevels)
 	book := Book{
 		MarketId:     marketId,
 		IsYes:        isYes,
-		Asks:         levelsOf(marketId, isYes, true),
-		Bids:         levelsOf(marketId, isYes, false),
+		Asks:         asks.Levels,
+		Bids:         bids.Levels,
+		MoreAsks:     asks.More,
+		MoreBids:     bids.More,
 		BestAskPrice: 0,
 		BestAskDepth: zero(),
 		BestBidPrice: 0,
@@ -1263,53 +1038,42 @@ func GetSpread(marketId string, isYes bool) (int64, *uint256.Uint, int64, *uint2
 	return bidPrice, bidDepth, askPrice, askDepth
 }
 
-// AskPositionOf returns the position of a user in an ask pool.
+// positionView returns the liquidity units of a position in the current cycle,
+// the inventory it can withdraw, the payout it can claim, and the payout it was
+// already paid.
+func positionView(a *levelAccount, u *position) (*uint256.Uint, *uint256.Uint, *uint256.Uint,
+	*uint256.Uint) {
+	return a.positionUnits(u), a.withdrawable(u), a.pending(u), u.Paid.Clone()
+}
+
+// AskPositionOf returns the position of a user in an ask pool: its liquidity
+// units, the shares it can withdraw, the collateral it can claim, and the
+// collateral it already claimed.
 func AskPositionOf(marketId string, isYes bool, priceBps int64, user address) (
 	*uint256.Uint, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	p := existingAskPool(marketId, isYes, priceBps)
-	v := askPositions.Get(AskPoolId(marketId, isYes, priceBps) + "/" + user.String())
-	if v == nil {
+	u := existingPosition(askPositions, AskPoolId(marketId, isYes, priceBps), user)
+	if p == nil || u == nil {
 		return zero(), zero(), zero(), zero()
 	}
-	pos := v.(*AskPosition)
-	withdrawable := zero()
-	if p != nil && !p.TotalScaled.IsZero() {
-		withdrawable = math.MulDiv(pos.Scaled, p.TotalShares, p.TotalScaled)
-	}
-	pending := zero()
-	if p != nil {
-		accumulated := math.MulDiv(pos.Scaled, p.AccCollPerScaled, math.Q())
-		if accumulated.Gt(pos.CollDebt) {
-			pending = math.Sub(accumulated, pos.CollDebt)
-		}
-	}
-	return pos.Scaled.Clone(), withdrawable, pending, pos.CollDebt.Clone()
+	return positionView(p.Account, u)
 }
 
-// BidPositionOf returns the position of a user in a bid pool.
+// BidPositionOf returns the position of a user in a bid pool: its liquidity
+// units, the collateral it can withdraw, the shares it can claim, and the
+// shares it already claimed.
 func BidPositionOf(marketId string, isYes bool, priceBps int64, user address) (
 	*uint256.Uint, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	p := existingBidPool(marketId, isYes, priceBps)
-	v := bidPositions.Get(BidPoolId(marketId, isYes, priceBps) + "/" + user.String())
-	if v == nil {
+	u := existingPosition(bidPositions, BidPoolId(marketId, isYes, priceBps), user)
+	if p == nil || u == nil {
 		return zero(), zero(), zero(), zero()
 	}
-	pos := v.(*BidPosition)
-	withdrawable := zero()
-	if p != nil && !p.TotalScaled.IsZero() {
-		withdrawable = math.MulDiv(pos.Scaled, p.TotalCollateral, p.TotalScaled)
-	}
-	pending := zero()
-	if p != nil {
-		accumulated := math.MulDiv(pos.Scaled, p.AccSharesPerScaled, math.Q())
-		if accumulated.Gt(pos.SharesDebt) {
-			pending = math.Sub(accumulated, pos.SharesDebt)
-		}
-	}
-	return pos.Scaled.Clone(), withdrawable, pending, pos.SharesDebt.Clone()
+	return positionView(p.Account, u)
 }
 
-// UserAskView is one order book position of a user.
+// UserAskView is one order book position of a user. Scaled holds its liquidity
+// units in the current cycle of the level, as AskPositionOf reports them.
 type UserAskView struct {
 	MarketId     string
 	IsYes        bool
@@ -1374,14 +1138,14 @@ func RecomputeOwed(marketId string) *uint256.Uint {
 	askPools.Iterate("", "", func(key string, value any) bool {
 		p := value.(*AskPool)
 		if p.MarketId == marketId {
-			total = math.Add(total, math.Sub(p.CollateralEarned, p.CollateralClaimed))
+			total = math.Add(total, math.Sub(p.Account.Earned, p.Account.Claimed))
 		}
 		return false
 	})
 	bidPools.Iterate("", "", func(key string, value any) bool {
 		p := value.(*BidPool)
 		if p.MarketId == marketId {
-			total = math.Add(total, p.TotalCollateral)
+			total = math.Add(total, math.Add(p.Account.Inventory, p.Account.ReservedInventory))
 		}
 		return false
 	})
@@ -1389,28 +1153,39 @@ func RecomputeOwed(marketId string) *uint256.Uint {
 }
 
 // RecomputeSharesOwed returns the shares the realm holds for the providers of a
-// market side: the ask inventory plus the shares the bid pools acquired and did
-// not hand out yet.
+// market side: the ask inventory, reserved included, plus the shares the bid
+// pools acquired and did not hand out yet.
 func RecomputeSharesOwed(marketId string, isYes bool) *uint256.Uint {
 	total := zero()
 	askPools.Iterate("", "", func(key string, value any) bool {
 		p := value.(*AskPool)
 		if p.MarketId == marketId && p.IsYes == isYes {
-			total = math.Add(total, p.TotalShares)
+			total = math.Add(total, math.Add(p.Account.Inventory, p.Account.ReservedInventory))
 		}
 		return false
 	})
 	bidPools.Iterate("", "", func(key string, value any) bool {
 		p := value.(*BidPool)
 		if p.MarketId == marketId && p.BuyYes == isYes {
-			total = math.Add(total, math.Sub(p.SharesAcquired, p.SharesClaimed))
+			total = math.Add(total, math.Sub(p.Account.Earned, p.Account.Claimed))
 		}
 		return false
 	})
 	return total
 }
 
-// Render shows the books of every market, or of one market.
+// levelCount returns the number of levels a view shows for one side, or says
+// that the side has more levels than one read returns.
+func levelCount(levels []Level, more bool) string {
+	if more {
+		return "more than " + strconv.Itoa(len(levels))
+	}
+	return strconv.Itoa(len(levels))
+}
+
+// Render shows the books of every market, or of one market. Each side shows at
+// most MaxQueryLevels levels. A side with more levels says so, and the detail
+// of a market names the cursor that reads the rest.
 func Render(path string) string {
 	var b strings.Builder
 	b.WriteString("# Gauge orderbook\n\n")
@@ -1420,10 +1195,10 @@ func Render(path string) string {
 			book := GetOrderbook(key, true)
 			no := GetOrderbook(key, false)
 			b.WriteString("\n## " + key + "\n")
-			b.WriteString("- yes asks: " + strconv.Itoa(len(book.Asks)) +
-				", yes bids: " + strconv.Itoa(len(book.Bids)) + "\n")
-			b.WriteString("- no asks: " + strconv.Itoa(len(no.Asks)) +
-				", no bids: " + strconv.Itoa(len(no.Bids)) + "\n")
+			b.WriteString("- yes asks: " + levelCount(book.Asks, book.MoreAsks) +
+				", yes bids: " + levelCount(book.Bids, book.MoreBids) + "\n")
+			b.WriteString("- no asks: " + levelCount(no.Asks, no.MoreAsks) +
+				", no bids: " + levelCount(no.Bids, no.MoreBids) + "\n")
 			b.WriteString("- best yes ask: " + math.FormatI64(book.BestAskPrice) +
 				" bps, depth " + book.BestAskDepth.String() + "\n")
 			b.WriteString("- best yes bid: " + math.FormatI64(book.BestBidPrice) +
@@ -1447,6 +1222,11 @@ func Render(path string) string {
 			b.WriteString("- " + math.FormatI64(level.PriceBps) + " bps: " +
 				level.Depth.String() + " shares\n")
 		}
+		if book.MoreAsks {
+			last := math.FormatI64(book.Asks[len(book.Asks)-1].PriceBps)
+			b.WriteString("- more ask levels above " + last + " bps: AskPage with cursor " +
+				last + "\n")
+		}
 		b.WriteString("bids (collateral offered, highest first):\n")
 		if len(book.Bids) == 0 {
 			b.WriteString("- none\n")
@@ -1454,6 +1234,11 @@ func Render(path string) string {
 		for _, level := range book.Bids {
 			b.WriteString("- " + math.FormatI64(level.PriceBps) + " bps: " +
 				level.Depth.String() + " collateral\n")
+		}
+		if book.MoreBids {
+			last := math.FormatI64(book.Bids[len(book.Bids)-1].PriceBps)
+			b.WriteString("- more bid levels below " + last + " bps: BidPage with cursor " +
+				last + "\n")
 		}
 	}
 	b.WriteString("\nmarket " + path + "\n")

@@ -86,14 +86,14 @@ func TestStorageMarketResolvesFromLiveProof(cur realm, t *testing.T) {
 	seedPool(cross(cur), marketId, math.I64(10_000), "30")
 	buySide(cross(cur), marketId, true, math.I64(1_000), "30")
 
-	outcome := ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber,
-		snapshot.AccountProof, snapshot.SlotProof(slot))
+	outcome := ResolveFromStateOracle(cross(cur), marketId, snapshot.AccountProof, snapshot.SlotProof(slot))
 	if !outcome {
 		t.Fatal("the market should resolve to YES")
 	}
 	condition, ok := StorageConditionOf(marketId)
-	if !ok || !condition.Settled || condition.Value.String() != "7411034958572527" {
-		t.Fatalf("the condition was not settled with the verified value: %v", ok)
+	if !ok || !condition.Settled || condition.Value.String() != "7411034958572527" ||
+		condition.BlockNumber != snapshot.BlockNumber {
+		t.Fatalf("the condition was not settled with the verified value at its block: %v", ok)
 	}
 	resolved, yes := pamm.ResolvedOf(marketId)
 	if !resolved || !yes {
@@ -123,8 +123,7 @@ func TestStorageMarketResolvesFalse(cur realm, t *testing.T) {
 	seedPool(cross(cur), marketId, math.I64(10_000), "30")
 	buySide(cross(cur), marketId, true, math.I64(1_000), "30")
 
-	if ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber,
-		snapshot.AccountProof, snapshot.SlotProof(slot)) {
+	if ResolveFromStateOracle(cross(cur), marketId, snapshot.AccountProof, snapshot.SlotProof(slot)) {
 		t.Fatal("the market should resolve to NO")
 	}
 	if resolved, yes := pamm.ResolvedOf(marketId); !resolved || yes {
@@ -152,17 +151,12 @@ func TestStorageMarketRejectsTamperedProof(cur realm, t *testing.T) {
 	leaf := tampered[len(tampered)-1]
 	tampered[len(tampered)-1] = leaf[:len(leaf)-1] + "0"
 
-	mustAbort(t, "tampered proof", func() {
-		ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber, snapshot.AccountProof, tampered)
+	mustAbortWith(t, "tampered proof", "PROOF", func() {
+		ResolveFromStateOracle(cross(cur), marketId, snapshot.AccountProof, tampered)
 	})
 	if resolved, _ := pamm.ResolvedOf(marketId); resolved {
 		t.Fatal("a tampered proof settled the market")
 	}
-	// A block below the minimum of the condition is refused.
-	mustAbort(t, "block below the minimum", func() {
-		ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber-1,
-			snapshot.AccountProof, snapshot.SlotProof(slot))
-	})
 }
 
 func TestStorageMarketFromVerifiedSlot(cur realm, t *testing.T) {
@@ -181,12 +175,15 @@ func TestStorageMarketFromVerifiedSlot(cur realm, t *testing.T) {
 	// A reader verifies the slot once.
 	stateoracle.VerifyAndStoreSlot(cross(cur), 137, snapshot.BlockNumber, snapshot.Account, slot,
 		snapshot.AccountProof, snapshot.SlotProof(slot))
-	if !ResolveFromVerifiedSlot(cross(cur), marketId, snapshot.BlockNumber) {
+	if !ResolveFromVerifiedSlot(cross(cur), marketId) {
 		t.Fatal("the market did not resolve from the verified slot")
 	}
-	// A second settlement is refused.
-	mustAbort(t, "second settlement", func() {
-		ResolveFromVerifiedSlot(cross(cur), marketId, snapshot.BlockNumber)
+	// A second settlement is refused, from the cache and from a proof.
+	mustAbortWith(t, "second settlement", "already settled", func() {
+		ResolveFromVerifiedSlot(cross(cur), marketId)
+	})
+	mustAbortWith(t, "second settlement from a proof", "already settled", func() {
+		ResolveFromStateOracle(cross(cur), marketId, snapshot.AccountProof, snapshot.SlotProof(slot))
 	})
 }
 
@@ -321,15 +318,21 @@ func TestStorageMarketGuards(cur realm, t *testing.T) {
 	snapshot := proofsPolygon()
 	// A market without a binding cannot resolve from the oracle.
 	marketId, _ := CreateNumericMarket(cross(cur), uniqueLabel("unbound"), GTE, math.I64(1), nowUnix()+7200, 0, true)
-	mustAbort(t, "unbound market", func() {
-		ResolveFromStateOracle(cross(cur), marketId, snapshot.BlockNumber,
-			snapshot.AccountProof, snapshot.SlotProof(snapshot.SlotKeys[0]))
+	mustAbortWith(t, "unbound market", "NOT_FOUND", func() {
+		ResolveFromStateOracle(cross(cur), marketId, snapshot.AccountProof, snapshot.SlotProof(snapshot.SlotKeys[0]))
 	})
-	// A zero block is not a binding.
-	mustAbort(t, "zero block", func() {
+	mustAbortWith(t, "unbound market from the cache", "NOT_FOUND", func() {
+		ResolveFromVerifiedSlot(cross(cur), marketId)
+	})
+	// A zero block is not a binding: the header registry refuses block zero.
+	opened := MarketCount()
+	mustAbortWith(t, "zero block", "block number is zero", func() {
 		CreateStorageMarket(cross(cur), uniqueLabel("zero block"), 137, snapshot.Account, snapshot.SlotKeys[0], 0,
 			GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
 	})
+	if MarketCount() != opened || StorageMarketCount() != 0 {
+		t.Fatal("a refused binding opened a market")
+	}
 	// A proof bound market takes no relayer report, so a registered relayer cannot
 	// settle it against the proof.
 	bound, _ := CreateStorageMarket(cross(cur), uniqueLabel("bound"), 137, snapshot.Account, snapshot.SlotKeys[0],
@@ -409,5 +412,134 @@ func TestRenderShowsStorageMarkets(cur realm, t *testing.T) {
 	}
 	if !strings.Contains(out, snapshot.Account) {
 		t.Fatal("the render does not name the contract")
+	}
+	// The view names the one block of the market.
+	block := "- block: " + strconv.FormatUint(snapshot.BlockNumber, 10) + "\n"
+	if !strings.Contains(out, block) || strings.Contains(out, "block at least") {
+		t.Fatalf("the render does not show the block of the market: %s", out)
+	}
+}
+
+// A storage market settles on the value of its slot at its own block, from a
+// proof or from the cache, and never at another height. The pair's cumulative
+// price of token0 (slot 9) grows from block A to block B, so a market that asks
+// for at least the value at B is NO at A and YES at B. Under a minimum block, the
+// market bound to A would have settled YES from block B.
+func TestStorageMarketSettlesOnlyAtItsBlock(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPairHeaders(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+
+	a := proofs.EthereumPairA
+	b := proofs.EthereumPairB
+	slot := a.SlotKeys[1]
+	const valueA = "774168411270518163307919531754413518112652274629228"
+	const valueB = "774169056186985241479507557821145631980925484986488"
+	// The slot cache of the state oracle outlives the tests of this package, and
+	// no other test verifies this slot.
+	if _, found := stateoracle.ReadSlot(1, a.BlockNumber, a.Account, slot); found {
+		t.Fatal("another test verified slot 9 at block A, so the cache check below proves nothing")
+	}
+	open := func(label string, block uint64) string {
+		id, _ := CreateStorageMarket(cross(cur), uniqueLabel(label), 1, a.Account, slot, block, GTE,
+			math.ParseDecimal(valueB), uint256.Zero(), nowUnix()+7200, 0, true)
+		return id
+	}
+	atA := open("cumulative price at block A", a.BlockNumber)
+	atB := open("cumulative price at block B", b.BlockNumber)
+	// No header is registered for the block after B.
+	afterB := open("cumulative price after block B", b.BlockNumber+1)
+
+	// Only the value at block B is in the slot cache.
+	stateoracle.VerifyAndStoreSlot(cross(cur), 1, b.BlockNumber, b.Account, slot, b.AccountProof, b.SlotProof(slot))
+	for _, id := range []string{atA, afterB} {
+		mustAbortWith(t, "cached value of another block", "not verified at the block of the market", func() {
+			ResolveFromVerifiedSlot(cross(cur), id)
+		})
+	}
+	// A proof of block B does not verify against the header of block A, and the
+	// block after B has no header to verify against.
+	mustAbortWith(t, "proof of another block", "PROOF", func() {
+		ResolveFromStateOracle(cross(cur), atA, b.AccountProof, b.SlotProof(slot))
+	})
+	mustAbortWith(t, "block without a header", "header is not registered", func() {
+		ResolveFromStateOracle(cross(cur), afterB, b.AccountProof, b.SlotProof(slot))
+	})
+	for _, id := range []string{atA, afterB} {
+		if resolved, _ := pamm.ResolvedOf(id); resolved {
+			t.Fatal("a market settled on the value of another block")
+		}
+	}
+
+	if !ResolveFromVerifiedSlot(cross(cur), atB) {
+		t.Fatal("the value at block B meets the threshold")
+	}
+	if ResolveFromStateOracle(cross(cur), atA, a.AccountProof, a.SlotProof(slot)) {
+		t.Fatal("the value at block A is below the threshold")
+	}
+	for _, c := range []struct {
+		id    string
+		block uint64
+		value string
+		yes   bool
+	}{{atA, a.BlockNumber, valueA, false}, {atB, b.BlockNumber, valueB, true}} {
+		condition, _ := StorageConditionOf(c.id)
+		if !condition.Settled || condition.BlockNumber != c.block || condition.Value.String() != c.value {
+			t.Fatalf("the market of block %d settled at block %d on %s, want %s", c.block,
+				condition.BlockNumber, condition.Value.String(), c.value)
+		}
+		if resolved, yes := pamm.ResolvedOf(c.id); !resolved || yes != c.yes {
+			t.Fatalf("the collateral market of block %d resolved %v with YES %v", c.block, resolved, yes)
+		}
+	}
+	// The proof entry caches the value it verified at the block of the market.
+	if value, found := stateoracle.ReadSlot(1, a.BlockNumber, a.Account, slot); !found || value.String() != valueA {
+		t.Fatal("the proof did not cache the value at the block of the market")
+	}
+}
+
+// A fixed term storage market settles from its close on, through either entry,
+// and not one second before.
+func TestStorageMarketSettlesAtItsClose(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPolygonHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+
+	snapshot := proofsPolygon()
+	slot := snapshot.SlotKeys[0]
+	closeAt := nowUnix() + 600
+	open := func(label string) string {
+		id, _ := CreateStorageMarket(cross(cur), uniqueLabel(label), 137, snapshot.Account, slot,
+			snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(), closeAt, 0, false)
+		return id
+	}
+	fromProof := open("fixed term liquidity, from a proof")
+	fromCache := open("fixed term liquidity, from the cache")
+	stateoracle.VerifyAndStoreSlot(cross(cur), 137, snapshot.BlockNumber, snapshot.Account, slot,
+		snapshot.AccountProof, snapshot.SlotProof(slot))
+
+	setTime(closeAt - 1)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "proof before the close", "TIMING market is not closed yet", func() {
+		ResolveFromStateOracle(cross(cur), fromProof, snapshot.AccountProof, snapshot.SlotProof(slot))
+	})
+	mustAbortWith(t, "cache before the close", "TIMING market is not closed yet", func() {
+		ResolveFromVerifiedSlot(cross(cur), fromCache)
+	})
+
+	setTime(closeAt)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	if !ResolveFromStateOracle(cross(cur), fromProof, snapshot.AccountProof, snapshot.SlotProof(slot)) {
+		t.Fatal("the market should resolve YES from a proof at its close")
+	}
+	if !ResolveFromVerifiedSlot(cross(cur), fromCache) {
+		t.Fatal("the market should resolve YES from the cache at its close")
+	}
+	for _, id := range []string{fromProof, fromCache} {
+		if resolved, yes := pamm.ResolvedOf(id); !resolved || !yes || pamm.CloseOf(id) != closeAt {
+			t.Fatal("a market did not resolve YES at its scheduled close")
+		}
 	}
 }
