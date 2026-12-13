@@ -271,16 +271,17 @@ func TestWithdrawBeforeAnyFill(cur realm, t *testing.T) {
 	checkInvariants(t, marketId)
 }
 
-// TestExitDepletedAskPool covers the escape hatch of a pool that is fully filled
-// and can therefore not be withdrawn through the share path.
+// TestExitDepletedAskPool covers a level that a fill emptied: it takes a new
+// deposit at once, and the exit of the old provider still pays exactly what its
+// cycle earned and leaves the new cycle alone.
 //
 // A panic that crosses a realm boundary is observed with revive, which does not
-// roll back the mutations made before it, so the abort cases run on a market of
-// their own and the verified lifecycle runs on a clean one.
+// roll back the mutations made before it, so the abort case runs on a market of
+// its own and the verified lifecycle runs on a clean one.
 func TestExitDepletedAskPool(cur realm, t *testing.T) {
 	resetRealm()
 
-	// Market A holds the abort cases.
+	// Market A holds the abort case.
 	marketA := newMarket(cur, t, "Orderbook depleted ask abort")
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(100)
@@ -291,18 +292,11 @@ func TestExitDepletedAskPool(cur realm, t *testing.T) {
 
 	// Withdrawing from a depleted pool has no share to return.
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	mustAbort(t, "withdraw from a depleted pool", func() {
+	mustAbortWith(t, "withdraw from a depleted pool", "no shares to withdraw", func() {
 		WithdrawFromPool(cross(cur), marketA, false, 5000, uint256.Zero(), alice())
 	})
 
-	// A new provider cannot price units against an exhausted pool.
-	testing.SetRealm(testing.NewUserRealm(carol()))
-	fundBook(10)
-	mustAbort(t, "deposit into a depleted pool", func() {
-		MintAndPool(cross(cur), marketA, 10, true, 5000, carol())
-	})
-
-	// Market B verifies the exit and the reuse of the level.
+	// Market B verifies the refill and the exit.
 	marketB := newMarket(cur, t, "Orderbook depleted ask exit")
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(100)
@@ -311,15 +305,23 @@ func TestExitDepletedAskPool(cur realm, t *testing.T) {
 	fundBook(50)
 	FillAsk(cross(cur), marketB, false, 5000, 100, 0, bob(), 0)
 
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	eqUint(t, "exit claim", ExitDepletedAskPool(cross(cur), marketB, false, 5000, alice()), 50)
-	_, scaled, _ := AskInfo(marketB, false, 5000)
-	eqUint(t, "scaled after exit", scaled, 0)
-
+	// A new provider joins before the old one exits.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(10)
 	MintAndPool(cross(cur), marketB, 10, true, 5000, carol())
 	eqUint(t, "new provider shares", AskDepth(marketB, false, 5000), 10)
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	eqUint(t, "exit claim", ExitDepletedAskPool(cross(cur), marketB, false, 5000, alice()), 50)
+	scaled, withdrawable, pending, paid := AskPositionOf(marketB, false, 5000, alice())
+	eqUint(t, "old provider units", scaled, 0)
+	eqUint(t, "old provider withdrawable", withdrawable, 0)
+	eqUint(t, "old provider pending", pending, 0)
+	eqUint(t, "old provider paid", paid, 50)
+	_, units, _ := AskInfo(marketB, false, 5000)
+	eqUint(t, "units of the new cycle", units, 10)
+	_, withdrawable, _, _ = AskPositionOf(marketB, false, 5000, carol())
+	eqUint(t, "new provider withdrawable", withdrawable, 10)
 	checkInvariants(t, marketB)
 }
 

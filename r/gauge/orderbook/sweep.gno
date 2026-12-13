@@ -51,10 +51,10 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
 				break
 			}
 			p := existingAskPool(marketId, isYes, level.PriceBps)
-			if p == nil || p.TotalShares.IsZero() {
+			if p == nil || p.Account.Inventory.IsZero() {
 				continue
 			}
-			depth := p.TotalShares
+			depth := p.Account.Inventory
 			costToFill := math.MulDivUp(depth, math.I64(level.PriceBps), math.I64(Bps))
 			toBuy := zero()
 			cost := zero()
@@ -76,10 +76,6 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
 				continue
 			}
 			fillAsk(p, toBuy, cost)
-			adjustOwed(marketId, cost, false)
-			if p.TotalShares.IsZero() {
-				markLevel(marketId, isYes, true, level.PriceBps, false)
-			}
 			sharesOut = math.Add(sharesOut, toBuy)
 			remaining = math.Sub(remaining, cost)
 			levelsFilled++
@@ -134,10 +130,10 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
 				break
 			}
 			p := existingBidPool(marketId, isYes, level.PriceBps)
-			if p == nil || p.TotalCollateral.IsZero() {
+			if p == nil || p.Account.Inventory.IsZero() {
 				continue
 			}
-			depth := p.TotalCollateral
+			depth := p.Account.Inventory
 			maxShares := math.MulDiv(depth, math.I64(Bps), math.I64(level.PriceBps))
 			if maxShares.IsZero() {
 				continue
@@ -155,10 +151,6 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
 				continue
 			}
 			fillBid(p, toSell, toReceive)
-			adjustOwed(marketId, toReceive, true)
-			if p.TotalCollateral.IsZero() {
-				markLevel(marketId, isYes, false, level.PriceBps, false)
-			}
 			collateralOut = math.Add(collateralOut, toReceive)
 			remaining = math.Sub(remaining, toSell)
 			levelsFilled++
