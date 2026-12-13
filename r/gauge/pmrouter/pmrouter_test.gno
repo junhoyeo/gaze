@@ -67,7 +67,6 @@ var newMarket = func(cur realm, t *testing.T, desc string, seed int64) string {
 		coins := chain.NewCoins(chain.NewCoin(Denom, seed))
 		testing.IssueCoins(collateralAddr(), coins)
 		testing.SetOriginSend(coins)
-		pamm.Deposit(cross(cur), seed)
 		pamm.SplitAndAddLiquidity(cross(cur), marketId, seed, "30", 0, 0, 0, alice(), 0)
 	} else {
 		pamm.EnsurePool(cross(cur), marketId, "30")
@@ -81,7 +80,6 @@ var mintShares = func(cur realm, t *testing.T, marketId string, amount int64, to
 	coins := chain.NewCoins(chain.NewCoin(Denom, amount))
 	testing.IssueCoins(collateralAddr(), coins)
 	testing.SetOriginSend(coins)
-	pamm.Deposit(cross(cur), amount)
 	pamm.Split(cross(cur), marketId, amount, to)
 }
 

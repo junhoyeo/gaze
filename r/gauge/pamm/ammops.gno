@@ -3,6 +3,7 @@ package pamm
 import (
 	"gno.land/p/gauge/errors"
 	"chain"
+	"chain/runtime"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -37,7 +38,8 @@ func checkDeadline(deadline int64) {
 	}
 }
 
-// SplitAndAddLiquidity splits collateral and seeds the pool in one call.
+// SplitAndAddLiquidity splits collateral and seeds the pool in one call. The
+// caller pays the collateral as takePayment describes.
 func SplitAndAddLiquidity(
 	cur realm, marketId string, collateralIn int64, feeId string,
 	amount0Min, amount1Min, minLiquidity int64, to address, deadline int64,
@@ -54,12 +56,29 @@ func SplitAndAddLiquidity(
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
+	if collateral.IsZero() {
+		errors.Fail(errors.Validation, "amount is zero")
+	}
+	userPaid := takePayment(cur, collateral)
+	split, liquidity := addSplitLiquidity(cur, m, collateral, feeId, min0, min1, minLp, to)
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
+	return split, liquidity
+}
+
+// addSplitLiquidity splits collateral the caller paid and adds both legs to
+// the market pool.
+func addSplitLiquidity(
+	cur realm, m *Market, collateral *uint256.Uint, feeId string,
+	amount0Min, amount1Min, minLiquidity *uint256.Uint, to address,
+) (*uint256.Uint, *uint256.Uint) {
 	split := splitToSelf(cur, m, collateral)
-	EnsurePool(cur, marketId, feeId)
+	EnsurePool(cur, m.Id, feeId)
 	id0, id1, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	used0, used1, liquidity := amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
-		split, split, min0, min1, to, nowUnix())
-	if liquidity.Lt(minLp) {
+		split, split, amount0Min, amount1Min, to, nowUnix())
+	if liquidity.Lt(minLiquidity) {
 		errors.Fail(errors.Liquidity, "insufficient liquidity minted")
 	}
 	// The AMM returns unused shares to its payer, which is this realm. Send
@@ -75,13 +94,28 @@ func SplitAndAddLiquidity(
 	return split, liquidity
 }
 
-// CreateMarketAndSeed creates a market and posts the first liquidity.
+// CreateMarketAndSeed creates a market and posts the first liquidity. The
+// caller pays the collateral as takePayment describes.
 func CreateMarketAndSeed(
 	cur realm, description string, resolver address, collateral string, close int64, canClose bool,
 	collateralIn int64, feeId string, minLiquidity int64, to address, deadline int64,
 ) (string, string, *uint256.Uint) {
+	amount := math.Amount("collateralIn", collateralIn)
+	minLp := math.Amount("minLiquidity", minLiquidity)
+	checkDeadline(deadline)
+	if to == (address("")) {
+		errors.Fail(errors.Validation, "invalid receiver")
+	}
+	if amount.IsZero() {
+		errors.Fail(errors.Validation, "amount is zero")
+	}
+	userPaid := takePayment(cur, amount)
 	marketId, noId := CreateMarket(cur, description, resolver, collateral, close, canClose)
-	_, liquidity := SplitAndAddLiquidity(cur, marketId, collateralIn, feeId, 0, 0, minLiquidity, to, deadline)
+	_, liquidity := addSplitLiquidity(cur, getMarket(marketId), amount, feeId, uint256.Zero(),
+		uint256.Zero(), minLp, to)
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return marketId, noId, liquidity
 }
 
@@ -177,7 +211,8 @@ func RemoveLiquidityToCollateral(
 	return collateralOut, leftoverYes, leftoverNo
 }
 
-// BuyYes splits collateral and swaps the NO leg for YES.
+// BuyYes splits collateral and swaps the NO leg for YES. The caller pays the
+// collateral as takePayment describes.
 func BuyYes(
 	cur realm, marketId string, collateralIn, minYesOut, minSwapOut int64,
 	feeId string, to address, deadline int64,
@@ -193,6 +228,10 @@ func BuyYes(
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
+	if collateral.IsZero() {
+		errors.Fail(errors.Validation, "amount is zero")
+	}
+	userPaid := takePayment(cur, collateral)
 	split := splitToSelf(cur, m, collateral)
 	poolId := EnsurePool(cur, marketId, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
@@ -205,10 +244,14 @@ func BuyYes(
 	}
 	shares.Move(cross(cur), thisAddr(), to, m.Id, yesOut)
 	chain.Emit("Bought", "to", to.String(), "id", m.Id, "amount", yesOut.String())
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return yesOut
 }
 
-// BuyNo splits collateral and swaps the YES leg for NO.
+// BuyNo splits collateral and swaps the YES leg for NO. The caller pays the
+// collateral as takePayment describes.
 func BuyNo(
 	cur realm, marketId string, collateralIn, minNoOut, minSwapOut int64,
 	feeId string, to address, deadline int64,
@@ -224,6 +267,10 @@ func BuyNo(
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
+	if collateral.IsZero() {
+		errors.Fail(errors.Validation, "amount is zero")
+	}
+	userPaid := takePayment(cur, collateral)
 	split := splitToSelf(cur, m, collateral)
 	poolId := EnsurePool(cur, marketId, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
@@ -236,6 +283,9 @@ func BuyNo(
 	}
 	shares.Move(cross(cur), thisAddr(), to, m.NoId, noOut)
 	chain.Emit("Bought", "to", to.String(), "id", m.NoId, "amount", noOut.String())
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return noOut
 }
 

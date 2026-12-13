@@ -39,7 +39,7 @@ func TestUnclaimedWinningsAreNotSplittable(cur realm, t *testing.T) {
 	bobBefore := coinOf(bob())
 	b, _ := CreateMarket(cross(cur), "Split against the winnings", bob(), CollateralUgnot,
 		nowUnix()+7200, false)
-	mustAbortWith(t, "unpaid split", "collateral not deposited", func() {
+	mustAbortWith(t, "unpaid split", "exactly the collateral", func() {
 		Split(cross(cur), b, 500_000, bob())
 	})
 	if gained := coinOf(bob()) - bobBefore; gained != 0 {
@@ -63,7 +63,7 @@ func TestUnpaidBuyCannotTakeUnclaimedWinnings(cur realm, t *testing.T) {
 		nowUnix()+7200, false)
 	seedLiquidity(cur, t, b, 1_000_000, "30")
 	noFunds()
-	mustAbortWith(t, "unpaid BuyYes", "collateral not deposited", func() {
+	mustAbortWith(t, "unpaid BuyYes", "exactly the collateral", func() {
 		BuyYes(cross(cur), b, 100_000, 0, 0, "30", bob(), 0)
 	})
 	if !shares.BalanceOf(bob(), b).IsZero() {
@@ -80,9 +80,48 @@ func TestUnpaidSeedCannotTakeUnclaimedWinnings(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	noFunds()
-	mustAbortWith(t, "unpaid CreateMarketAndSeed", "collateral not deposited", func() {
+	mustAbortWith(t, "unpaid CreateMarketAndSeed", "exactly the collateral", func() {
 		CreateMarketAndSeed(cross(cur), "Seed against the winnings", bob(), CollateralUgnot,
 			nowUnix()+7200, false, 500_000, "30", 0, bob(), 0)
 	})
 	aliceClaims(cur, t, a)
+}
+
+// The second reproduction of the review: Alice deposited, and Bob split and
+// merged her deposit before she spent it. A payment now arrives with the call
+// that spends it. Coins that reach the realm any other way never enter the
+// reserve, so nobody can mint against them.
+func TestPaymentIsNotSharedReserve(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	a, _ := CreateMarket(cross(cur), "Paid in the same call", alice(), CollateralUgnot,
+		nowUnix()+7200, false)
+	fund(cur, t, 300_000)
+	noFunds()
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	b, _ := CreateMarket(cross(cur), "Mint against another payment", bob(), CollateralUgnot,
+		nowUnix()+7200, false)
+	mustAbortWith(t, "unpaid split", "exactly the collateral", func() {
+		Split(cross(cur), b, 300_000, bob())
+	})
+	mustAbortWith(t, "unpaid BuyYes", "exactly the collateral", func() {
+		BuyYes(cross(cur), b, 300_000, 0, 0, "30", bob(), 0)
+	})
+	mustAbortWith(t, "unpaid CreateMarketAndSeed", "exactly the collateral", func() {
+		CreateMarketAndSeed(cross(cur), "Seed against another payment", bob(), CollateralUgnot,
+			nowUnix()+7200, false, 300_000, "30", 0, bob(), 0)
+	})
+	if got := ReserveOf(CollateralUgnot); got != 0 {
+		t.Fatalf("reserve: %d", got)
+	}
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fund(cur, t, 300_000)
+	Split(cross(cur), a, 300_000, alice())
+	noFunds()
+	eqUint(t, "alice's market locked", GetMarket(a).CollateralLocked, 300_000)
+	if got := ReserveOf(CollateralUgnot); got != 300_000 {
+		t.Fatalf("reserve: %d", got)
+	}
 }

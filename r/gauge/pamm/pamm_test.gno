@@ -42,14 +42,19 @@ func bob() address {
 	return address("g1bob000000000000000000000000000000000000")
 }
 
-// fund sends coins from the test origin into the realm and records them as the
-// message send, which is how a user funds a realm call.
+// fund sets up a MsgCall from the current user that sends amount: the realm
+// holds the coins, as the chain credits them before execution, and OriginSend
+// reports them. The next call that mints spends them, and it must mint exactly
+// amount.
+//
+// runtime.AssertOriginCall counts named call frames, so a paid entry point
+// must be called straight from the test function. Test helpers that make such
+// a call are function values: a closure of this realm adds no frame.
 var fund = func(cur realm, t *testing.T, amount int64) {
 	t.Helper()
 	coins := chain.NewCoins(chain.NewCoin("ugnot", amount))
 	testing.IssueCoins(pammAddr(), coins)
 	testing.SetOriginSend(coins)
-	Deposit(cross(cur), amount)
 }
 
 func noFunds() {
@@ -81,7 +86,7 @@ func TestCreateAndSplit(cur realm, t *testing.T) {
 		t.Fatal("no id derivation mismatch")
 	}
 
-	fund(cur, t, 1_000_000)
+	fund(cur, t, 500_000)
 	Split(cross(cur), marketId, 500_000, alice())
 	if shares.BalanceOf(alice(), marketId).String() != "500000" {
 		t.Fatalf("yes balance: %s", shares.BalanceOf(alice(), marketId).String())
@@ -111,7 +116,7 @@ func TestMergeReturnsCollateral(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 3600
 	marketId, noId := CreateMarket(cross(cur), "Merge market", alice(), "ugnot", closeAt, false)
-	fund(cur, t, 1_000_000)
+	fund(cur, t, 400_000)
 	Split(cross(cur), marketId, 400_000, alice())
 
 	before := realmBalance()
@@ -138,7 +143,7 @@ func TestResolveAndClaimWithFee(cur realm, t *testing.T) {
 	marketId, noId := CreateMarket(cross(cur), "Claim market", alice(), "ugnot", closeAt, false)
 	SetResolverFeeBps(cross(cur), 250)
 
-	fund(cur, t, 1_000_000)
+	fund(cur, t, 300_000)
 	Split(cross(cur), marketId, 300_000, alice())
 
 	// Move past the close time: five seconds per block.
@@ -171,7 +176,7 @@ func TestClaimRejectsLoser(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 5
 	marketId, _ := CreateMarket(cross(cur), "Loser market", alice(), "ugnot", closeAt, false)
-	fund(cur, t, 1_000_000)
+	fund(cur, t, 100_000)
 	Split(cross(cur), marketId, 100_000, bob())
 	testing.SkipHeights(2)
 	Resolve(cross(cur), marketId, true)
@@ -188,7 +193,7 @@ func TestTradingStopsAfterClose(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 5
 	marketId, _ := CreateMarket(cross(cur), "Closing market", alice(), "ugnot", closeAt, true)
-	fund(cur, t, 1_000_000)
+	fund(cur, t, 100_000)
 	Split(cross(cur), marketId, 100_000, alice())
 	testing.SkipHeights(2)
 	if TradingOpen(marketId) {
@@ -216,7 +221,7 @@ func TestSplitAndAddLiquidity(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 3600
 	marketId, _ := CreateMarket(cross(cur), "Liquidity market", alice(), "ugnot", closeAt, false)
-	fund(cur, t, 2_000_000)
+	fund(cur, t, 1_000_000)
 	sharesOut, liquidity := SplitAndAddLiquidity(cross(cur), marketId, 1_000_000, "30", 0, 0, 0, alice(), 0)
 	if sharesOut.String() != "1000000" {
 		t.Fatalf("shares: %s", sharesOut.String())

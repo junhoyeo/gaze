@@ -23,28 +23,19 @@ func mustAbortWith(t *testing.T, label, want string, fn func()) {
 	}
 }
 
-// depositNested calls Deposit from a named function, so the call is not the
-// entry of the message.
-func depositNested(cur realm, amount int64) {
-	Deposit(cross(cur), amount)
-}
-
-// The review's reproduction: Bob deposits without paying to raise the reserve,
-// then splits and merges in his own market for the collateral market A locked.
-func TestUnpaidDepositCannotTakeLockedCollateral(cur realm, t *testing.T) {
+// The review's earlier reproduction: Bob raised the reserve without paying,
+// then split and merged in his own market for the collateral market A locked.
+func TestUnpaidSplitCannotTakeLockedCollateral(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	fund(cur, t, 500_000)
 	a, _ := CreateMarket(cross(cur), "Victim market", alice(), CollateralUgnot, nowUnix()+7200, false)
+	fund(cur, t, 500_000)
 	Split(cross(cur), a, 500_000, alice())
 	noFunds()
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	mustAbortWith(t, "unpaid Deposit", "exactly the collateral", func() {
-		Deposit(cross(cur), 500_000)
-	})
 	b, _ := CreateMarket(cross(cur), "Attacker market", bob(), CollateralUgnot, nowUnix()+7200, false)
-	mustFatal(t, "unbacked split", func() {
+	mustAbortWith(t, "unpaid split", "exactly the collateral", func() {
 		Split(cross(cur), b, 500_000, bob())
 	})
 	if got := ReserveOf(CollateralUgnot); got != 500_000 {
@@ -56,47 +47,77 @@ func TestUnpaidDepositCannotTakeLockedCollateral(cur realm, t *testing.T) {
 	eqUint(t, "market A locked", GetMarket(a).CollateralLocked, 500_000)
 }
 
-// Deposit takes only a direct user call that sends exactly the amount in the
-// collateral denom, and only as the entry of the message.
-func TestDepositChecksThePayment(cur realm, t *testing.T) {
+// callNested runs a paid call from a named function, so the call is not the
+// entry of the message.
+func callNested(call func()) {
+	call()
+}
+
+// mint is one call of an entry point that mints and spends 10,000 of
+// collateral.
+type mint struct {
+	name string
+	call func()
+}
+
+// Each entry point that mints takes its collateral only from a direct user
+// call that sends exactly the amount in ugnot, as the entry of the message,
+// or from a deployment realm. Every other payment aborts before the reserve
+// moves.
+func TestMintsCheckThePayment(cur realm, t *testing.T) {
 	resetRealm()
-	testing.IssueCoins(pammAddr(), chain.NewCoins(chain.NewCoin(CollateralUgnot, 10_000)))
-	paid := chain.NewCoins(chain.NewCoin(CollateralUgnot, 1_000))
-
-	testing.SetRealm(runtime.NewRealm(bob(), "gno.land/e/"+bob().String()+"/run"))
-	testing.SetOriginSend(paid)
-	mustAbortWith(t, "Deposit from a script", "direct user call", func() {
-		Deposit(cross(cur), 1_000)
-	})
-
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 999)))
-	mustAbortWith(t, "Deposit paying less", "exactly the collateral", func() {
-		Deposit(cross(cur), 1_000)
-	})
-	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 1_001)))
-	mustAbortWith(t, "Deposit paying more", "exactly the collateral", func() {
-		Deposit(cross(cur), 1_000)
-	})
-	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 1_000),
-		chain.NewCoin("uatom", 5)))
-	mustAbortWith(t, "Deposit with another coin", "other than the collateral", func() {
-		Deposit(cross(cur), 1_000)
-	})
-	if got := ReserveOf(CollateralUgnot); got != 0 {
-		t.Fatalf("reserve after refused deposits: %d", got)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	m, _ := CreateMarket(cross(cur), "Paid mints", alice(), CollateralUgnot, nowUnix()+3600, false)
+	seedLiquidity(cur, t, m, 1_000_000, "30")
+	// The realm holds the coins of every attempt, so only the payment checks
+	// stop the mints.
+	testing.IssueCoins(pammAddr(), chain.NewCoins(chain.NewCoin(CollateralUgnot, 100_000)))
+	seeds := 0
+	mints := []mint{
+		{"Split", func() { Split(cross(cur), m, 10_000, bob()) }},
+		{"BuyYes", func() { BuyYes(cross(cur), m, 10_000, 0, 0, "30", bob(), 0) }},
+		{"BuyNo", func() { BuyNo(cross(cur), m, 10_000, 0, 0, "30", bob(), 0) }},
+		{"SplitAndAddLiquidity", func() {
+			SplitAndAddLiquidity(cross(cur), m, 10_000, "30", 0, 0, 0, bob(), 0)
+		}},
+		{"CreateMarketAndSeed", func() {
+			seeds++
+			CreateMarketAndSeed(cross(cur), "Paid seed "+math.FormatI64(int64(seeds)), bob(),
+				CollateralUgnot, nowUnix()+3600, false, 10_000, "30", 0, bob(), 0)
+		}},
 	}
+	paid := chain.NewCoins(chain.NewCoin(CollateralUgnot, 10_000))
+	reserve := ReserveOf(CollateralUgnot)
+	for _, mt := range mints {
+		testing.SetRealm(runtime.NewRealm(bob(), "gno.land/e/"+bob().String()+"/run"))
+		testing.SetOriginSend(paid)
+		mustAbortWith(t, mt.name+" from a script", "direct user call or a deployment realm", mt.call)
+		testing.SetRealm(testing.NewCodeRealm("gno.land/r/demo/other"))
+		mustAbortWith(t, mt.name+" from another realm", "direct user call or a deployment realm", mt.call)
 
-	testing.SetOriginSend(paid)
-	Deposit(cross(cur), 1_000)
-	if got := ReserveOf(CollateralUgnot); got != 1_000 {
-		t.Fatalf("reserve after a paid deposit: %d", got)
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		noFunds()
+		mustAbortWith(t, mt.name+" without coins", "exactly the collateral", mt.call)
+		testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 9_999)))
+		mustAbortWith(t, mt.name+" paying less", "exactly the collateral", mt.call)
+		testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 10_001)))
+		mustAbortWith(t, mt.name+" paying more", "exactly the collateral", mt.call)
+		testing.SetOriginSend(chain.NewCoins(chain.NewCoin(CollateralUgnot, 10_000),
+			chain.NewCoin("uatom", 5)))
+		mustAbortWith(t, mt.name+" with another coin", "other than the collateral", mt.call)
+	}
+	if got := ReserveOf(CollateralUgnot); got != reserve {
+		t.Fatalf("refused payments moved the reserve from %d to %d", reserve, got)
 	}
 	// The origin check runs last, and the chain reverts the whole message when
 	// it fails. revive does not revert, so only the abort is checked here.
-	mustAbortWith(t, "nested Deposit", "invalid non-origin call", func() {
-		depositNested(cur, 1_000)
-	})
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	for _, mt := range mints {
+		testing.SetOriginSend(paid)
+		mustAbortWith(t, "nested "+mt.name, "invalid non-origin call", func() {
+			callNested(mt.call)
+		})
+	}
 	noFunds()
 }
 
@@ -116,15 +137,40 @@ func TestCreditFromADeploymentRealm(cur realm, t *testing.T) {
 	}
 }
 
-// MsgCall passes the deposit as int64, and a negative one aborts.
-func TestDepositRejectsANegativeAmount(cur realm, t *testing.T) {
+// A deployment realm pays a mint with the credit it made in the same call.
+// Without a credit its mint aborts, even while the realm holds collateral that
+// a market locked, and neither a user nor an unlisted realm can spend the
+// credit.
+func TestDeploymentRealmSpendsItsCredit(cur realm, t *testing.T) {
 	resetRealm()
-	testing.SetRealm(testing.NewUserRealm(bob()))
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	m, _ := CreateMarket(cross(cur), "Credited mints", alice(), CollateralUgnot, nowUnix()+3600, false)
+	fund(cur, t, 5_000)
+	Split(cross(cur), m, 5_000, alice())
 	noFunds()
-	mustAbortWith(t, "negative Deposit", "VALIDATION amount is negative", func() {
-		Deposit(cross(cur), -1)
+
+	router := testing.NewCodeRealm(shares.RouterPath).Address()
+	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
+	mustAbortWith(t, "uncredited split", "collateral not deposited", func() {
+		Split(cross(cur), m, 1_000, router)
 	})
-	if got := ReserveOf(CollateralUgnot); got != 0 {
+	testing.IssueCoins(pammAddr(), chain.NewCoins(chain.NewCoin(CollateralUgnot, 1_000)))
+	Credit(cross(cur), math.I64(1_000))
+
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/demo/other"))
+	mustAbortWith(t, "split by an unlisted realm", "direct user call or a deployment realm", func() {
+		Split(cross(cur), m, 1_000, bob())
+	})
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "unpaid split by a user", "exactly the collateral", func() {
+		Split(cross(cur), m, 1_000, bob())
+	})
+
+	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
+	Split(cross(cur), m, 1_000, router)
+	eqUint(t, "router YES", shares.BalanceOf(router, m), 1_000)
+	eqUint(t, "market locked", GetMarket(m).CollateralLocked, 6_000)
+	if got := ReserveOf(CollateralUgnot); got != 6_000 {
 		t.Fatalf("reserve: %d", got)
 	}
 }
