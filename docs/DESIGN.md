@@ -62,8 +62,11 @@ where a single call can observe them.
    everything owed, is zero after every message. There is no separate
    `Deposit`, whose unspent deposits anyone could split and merge out.
 2. Share conservation. A transferred balance moves between two accounts without
-   changing total supply. Only the market realms and the escrow realm may mint or
-   burn.
+   changing total supply. Only the realm that issued an id mints or burns it. pm,
+   pamm, and the AMM derive their ids under their own package paths, and the
+   share ledger records the first realm that minted each id and refuses a mint or
+   burn of it by any other realm, so no realm creates or destroys the shares
+   that another realm pays out.
 3. Pair redemption. A merge burns equal amounts of YES and NO and returns exactly
    that amount of collateral, so a holder can always exit at par.
 4. Pot conservation. In a parimutuel market the pot equals the sum of open
@@ -270,6 +273,18 @@ act on its own position, while a deployment realm may act for a position it
 services, and the pool realm checks which case applies before it moves shares.
 The resolver accepts reports only from the keys that its owner registered, and a
 report cannot settle a market until its dispute window has passed.
+
+Every realm that mints into the share ledger derives its ids in its own domain.
+`ledger.DeriveId` hashes the package path of the realm, a tag, and the fields of
+the id, each written with its length, so a list of fields has one encoding and
+the ids of two realms can only meet through a keccak256 collision. The Solidity
+helpers pack the fields back to back, and in one ledger that let a pm market take
+the ids of a pamm market. The ledger also records the first realm that mints an
+id as its issuer: only the issuer mints or burns that id, and only the issuer or
+a custodian (the AMM, the router, the orderbook, and pmrouter, which hold shares
+that pamm issued) moves it. The derivation keeps the realms apart, and the
+issuer record still stops one realm from creating or destroying another realm's
+shares if two derivations ever overlap.
 
 Six realms have an administrator, and each realm records it once, in `init`, as
 the account that deployed the package. `init` runs in the deployment

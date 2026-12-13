@@ -66,9 +66,31 @@ fixed separators so that range iteration is possible. The composite keys are:
 - vault positions: `marketId/user`
 - market index: zero padded creation index
 
-Market ids remain keccak256 hashes, encoded as hex. `GetMarketId` and `GetNoId`
-produce the same values as the Solidity helpers, because `crypto/keccak256` in
-Gno computes the EVM variant of the hash.
+Market ids remain keccak256 hashes, encoded as hex, but they are not the values
+of the Solidity helpers. `PM.sol` and `PAMM.sol` hash `"PMARKET:YES"` and the
+fields packed back to back, and the NO id hashes `"PMARKET:NO"` and the YES id.
+In the port, pm, pamm, and the AMM mint into the one ledger of `r/gauge/shares`,
+and the packed encoding let their ids meet: the pm market with the description
+of a pamm market followed by its resolver, and the resolver string `"ugnot"`,
+had that pamm market's YES and NO ids, so pm sold at par from its own pot the
+shares that pamm paid out. Inside pamm, a market whose description ended with an
+address shared its ids with a market that moved that address into the resolver
+and the old resolver into the collateral.
+
+`ledger.DeriveId(domain, fields...)` therefore hashes the domain and every field,
+each written as its length in bytes in decimal, a colon, and its bytes, so a list
+of fields has one encoding. Each realm passes its package path as the domain:
+
+- `pamm.GetMarketId`: `gno.land/r/gauge/pamm`, `YES`, description, resolver,
+  collateral; `pamm.GetNoId`: `gno.land/r/gauge/pamm`, `NO`, YES id
+- `pm.GetMarketId`: `gno.land/r/gauge/pm`, `YES`, description, resolver;
+  `pm.GetNoId`: `gno.land/r/gauge/pm`, `NO`, YES id
+- `amm.PoolIdOf`: `gno.land/r/gauge/amm`, `POOL`, token0 id, token1 id, fee tier,
+  which replaces the ids and fee tier joined by `|`; the LP token id is still the
+  pool id with the prefix `lp:`
+
+The NO id still derives from the YES id, as in the source, and the tags keep the
+two sides apart. `crypto/keccak256` in Gno computes the EVM variant of the hash.
 
 ## Realm boundaries
 
@@ -76,9 +98,12 @@ A Gno realm cannot reach into the storage of another realm, so three pieces that
 inside the Solidity contracts were split out.
 
 1. The ERC6909 ledger that `PAMM` inherits and that `ZAMM` deposits into becomes
-   `r/gauge/shares`. The market realm, the pool realm, the parimutuel realm, the
-   router, and the metric factory are the only realms allowed to mint or burn,
-   and the list is a compile time constant.
+   `r/gauge/shares`. A compile time list of deployment realms are the only
+   callers of `Mint`, `Burn`, and `Move`. Several of them mint into the ledger,
+   so it records the first realm that mints an id as the issuer of that id
+   (`IssuerOf`). Only the issuer mints or burns the id afterwards, and only the
+   issuer or a custodian moves it: the AMM, the router, the orderbook, and
+   pmrouter hold shares that pamm issued.
 2. Pool inventory lives with `r/gauge/amm`, because the pool realm must hold the
    shares it quotes against. `amm.GetPool` returns a copy of a pool. A method of
    a package type runs with the storage of the realm that owns its receiver, so

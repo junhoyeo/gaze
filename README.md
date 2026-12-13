@@ -186,7 +186,7 @@ of each realm follows the custody of the assets it accounts for.
 
 | Realm | Role | Principal entry points |
 | --- | --- | --- |
-| `r/gauge/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply` |
+| `r/gauge/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms, each id only by the realm that issued it | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply`, `IssuerOf` |
 | `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, cumulative price accumulator, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `TwapBps`, `Cumulative0` |
 | `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
 | `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
@@ -206,7 +206,7 @@ realm stores and calls, so it can be tested without a chain.
 | --- | --- |
 | `p/gauge/math` | Checked 256 bit arithmetic on top of `gno.land/p/onbloc/uint256/v0`: `Add`, `Sub`, `Mul`, `Div`, `MulDiv`, `MulDivUp`, basis point helpers, `Sqrt` by Newton iteration, absolute difference, decimal parsing, and formatting |
 | `p/gauge/errors` | The failure vocabulary shared by every realm. Every first party abort reads `gauge: <CODE> <detail>`, and `CodeOf` extracts the code |
-| `p/gauge/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id |
+| `p/gauge/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id, plus `DeriveId`, the length prefixed hash behind every share id |
 | `p/gauge/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the cumulative price accumulator |
 | `p/gauge/feehook` | The dynamic fee policy that replaces `PMFeeHook.sol`: bootstrap decay on four curves, skew protection, asymmetric imbalance, volatility, the four close window modes, fee cap, and the price impact limit |
 | `p/gauge/router` | Pure routing math: the quadratic merge solver `CalcSwapAmountForMerge` with its seven overflow guards, `OptimalSplit`, `CollateralFromMerge`, and `VaultQuote` |
@@ -217,11 +217,12 @@ realm stores and calls, so it can be tested without a chain.
 
 Gno realms must not keep unbounded native maps, so every growable collection is an
 `avl.Tree` keyed by a string. Market ids and pool ids stay keccak256 hashes
-encoded as hex, which preserves the identity scheme of the Solidity contracts and
-gives `O(log n)` reads. The composite keys are `id/owner` for a share balance,
-`id` for supply, `owner/operator` for an operator, `owner/operator/id` for an
-allowance, `marketId/user` for a vault position, and a zero padded creation index
-for the market tables.
+encoded as hex, which gives `O(log n)` reads. Each realm that mints shares hashes
+its own package path and length prefixed fields, so the ids differ from those of
+the Solidity helpers (section 2.5, Share ids). The composite keys are `id/owner`
+for a share balance, `id` for supply, `owner/operator` for an operator,
+`owner/operator/id` for an allowance, `marketId/user` for a vault position, and a
+zero padded creation index for the market tables.
 
 Gno integers are 64 bit and wrap on overflow, so every amount is a `uint256.Uint`
 and every operation that Solidity 0.8 checks is checked here. The paid entry
@@ -234,7 +235,8 @@ zero before the square root.
 
 ### 2.5 Trust boundaries
 
-The realms that may mint shares are a compile time list. A user realm may act only
+The realms that may mint shares are a compile time list, and only the realm that
+issued an id mints or burns it (Share ids below). A user realm may act only
 on its own position, a deployment realm may act for a position it services, and
 the share ledger and the pool realm check which case applies before they move
 shares. Collateral custody stays with `r/gauge/pamm`, which tracks a reserve per
@@ -378,6 +380,37 @@ the former holder then loses it. `r/gauge/shares`, `r/gauge/amm`,
 
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.
+
+#### Share ids
+
+`r/gauge/pamm`, `r/gauge/pm`, and `r/gauge/amm` mint into the one ledger of
+`r/gauge/shares`. Each derives its ids with `ledger.DeriveId`: the keccak256 hash
+of its package path, a tag, and the fields, where each of them is written as its
+length in bytes in decimal, a colon, and its bytes.
+
+| Id | Hashed after the package path |
+| --- | --- |
+| pamm YES (`pamm.GetMarketId`) | `YES`, description, resolver, collateral |
+| pamm NO (`pamm.GetNoId`) | `NO`, YES id |
+| pm YES (`pm.GetMarketId`) | `YES`, description, resolver |
+| pm NO (`pm.GetNoId`) | `NO`, YES id |
+| pool (`amm.PoolIdOf`) | `POOL`, token0 id, token1 id, fee tier; the LP token id is the pool id with the prefix `lp:` |
+
+A list of fields has exactly one encoding, so two realms, or two markets of one
+realm, share an id only through a keccak256 collision. The Solidity helpers hash
+`PMARKET:YES` and the fields packed back to back. In one ledger that let the ids
+meet: a pm market whose description was a pamm market's description followed by
+its resolver, and whose resolver was the string `ugnot`, had that pamm market's
+YES and NO ids. pm sold those shares at par from its own pot and pamm paid
+winnings for them.
+
+The ledger also records the issuer of every id, the first realm that minted it,
+and `IssuerOf` returns it. Afterwards only the issuer mints or burns the id. A
+`Move` of the id is refused to every other realm except the custodians that hold
+shares another realm issued: `r/gauge/amm` for pool inventory, `r/gauge/router`
+for vaults, and `r/gauge/orderbook` and `r/gauge/pmrouter` for escrow.
+`Transfer`, `TransferFrom`, `Approve`, and `SetOperator` act for the calling
+account and have no such check.
 
 ### 2.6 Failure codes and events
 
