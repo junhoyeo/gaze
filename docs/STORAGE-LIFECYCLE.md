@@ -99,8 +99,24 @@ payout.
 `tools/storage_counts.sh` copies the router package, from the working tree or
 from a given revision, adds `tools/storage_counts_test.gno` and runs it with
 `gno test`. The measurement is a set of Gno realm tests, not node
-transactions. It is not part of the regular suite; each run takes about two
-minutes.
+transactions. It is not part of the regular suite; a run takes one to two
+minutes. It prints STORAGE lines with the counts below and MONEY lines with
+the collateral each account received and the YES, NO and LP shares it holds at
+the end of a test. Given two revisions it runs both and fails unless their
+MONEY lines are identical.
+
+The comparison runs the same test file on two revisions:
+
+- Inputs: the same calls in the same order, with the same accounts, amounts,
+  block times and market descriptions. Market ids follow from the creator and
+  the fields, so both revisions open the same markets and pools.
+- Revisions: 481ad23, which has the creator ids, the checked integer entry
+  points and the routing of the integration but not D8, and the integrated D8
+  tree, whose production code is that of the merge 008815e.
+- Outputs: the STORAGE counts, and 42 MONEY lines for 14 accounts (the nine
+  providers, the buyer, the treasury, the router, pamm and the AMM) at points A
+  and B of the history run and at the end of the activity run. The MONEY lines
+  are identical at both revisions. Among the counts only the positions differ.
 
 Each market of a run is seeded with 10,000,000 collateral and has nine
 providers. The dormant provider keeps a YES deposit. The pending provider
@@ -133,7 +149,7 @@ snapshot per block, after a swap.
 
 Closed markets accumulate (16 refill rounds per market):
 
-| Point | Markets | Positions created | Stored at 0ca25d3 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed | Checkpoints | Occupied pool snapshot slots | Issuer records | Router share balances | Pools |
+| Point | Markets | Positions created | Stored at 481ad23 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed | Checkpoints | Occupied pool snapshot slots | Issuer records | Router share balances | Pools |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | A | 1 | 9 | 9 (6) | 3 | 6 | 28 / 22 | 3 | 10 | 3 | 1 | +1 |
 | A | 2 | 18 | 18 (12) | 6 | 12 | 56 / 44 | 6 | 20 | 6 | 2 | +2 |
@@ -143,7 +159,7 @@ Closed markets accumulate (16 refill rounds per market):
 
 Activity within one market:
 
-| Rounds | Point | Stored at 0ca25d3 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed / below the oldest snapshot | Checkpoints | Occupied pool snapshot slots |
+| Rounds | Point | Stored at 481ad23 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed / below the oldest snapshot | Checkpoints | Occupied pool snapshot slots |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | A | 9 (6) | 3 | 6 | 4 / 4 / 0 | 3 | 0 |
 | 0 | B | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 0 |
@@ -176,8 +192,8 @@ refiller leaves at the end:
 Reading the counts:
 
 - With D8 a market keeps only the positions that still hold a right: three of
-  nine at point A. At 0ca25d3 every position stayed, including the six that
-  were collected. At point B all 72 positions are removed with D8; at 0ca25d3
+  nine at point A. At 481ad23 every position stayed, including the six that
+  were collected. At point B all 72 positions are removed with D8; at 481ad23
   all 72 stay.
 - Only the position counts differ between the two revisions. Scale records,
   checkpoints, occupied snapshot slots, issuer records, router balances and
@@ -191,6 +207,29 @@ Reading the counts:
   keeps its ten slots: eight occupied after eight rounds, all ten after more,
   whatever the activity.
 
+Money at point B of the history run, eight markets, identical at 481ad23 and
+with D8:
+
+| Account | Collateral received | YES shares | NO shares | LP shares |
+| --- | --- | --- | --- | --- |
+| dormant | 30,360 | 0 | 8,000 | 0 |
+| pending | 526,280 | 16,000 | 16,000 | 0 |
+| unrealized | 710,488 | 24,000 | 24,000 | 0 |
+| early | 947,312 | 32,000 | 32,000 | 0 |
+| refiller | 582,082,928 | 0 | 1,151,872,128 | 0 |
+| late1 | 303,640 | 0 | 80,000 | 0 |
+| late2 | 303,640 | 0 | 80,000 | 0 |
+| late3 | 2,631,432 | 80,000 | 80,000 | 0 |
+| late4 | 2,631,432 | 80,000 | 80,000 | 0 |
+| buyer | 0 | 1,152,167,992 | 0 | 79,992,000 |
+| treasury | 172 | 0 | 0 | 0 |
+| router | 0 | 4 | 0 | 0 |
+| pamm | 1,232,336,380 | 0 | 0 | 0 |
+| amm | 0 | 79,936,384 | 80,064,256 | 0 |
+
+The router keeps one YES floor share in each of the four markets where YES
+lost, and the treasury received 172 in total from the finalizations.
+
 ## 5. Verification
 
 | Property | Where |
@@ -203,7 +242,7 @@ Reading the counts:
 | A provider on both sides keeps its position until both sides are collected | `TestCollectedPositionIsRemovedAtTheLastClaim`, `TestRemovalLeavesPayoutsUnchanged` |
 | Finalizing before or after collection, repeated finalization and extra claims change no payout and no treasury amount | `TestRemovalLeavesPayoutsUnchanged` |
 | After removal every view reads the account as absent and the entry points abort | `readsAbsent` in `vaultclose_test.gno` |
-| The event carries the final scores of both sides that `ScoreOf` showed, and nothing is paid | `r/gauge/router/vaultclose_filetest.gno` |
+| The event carries the final scores of both sides that `ScoreOf` showed, and nothing is paid; the market id and the creator of the `Created` event follow from the router's caller | `r/gauge/router/vaultclose_filetest.gno` |
 | `HasUnrealizedReward` is false while trading and for an absent account; from the close on, before and after the freeze, it is true for a zero and for a positive unrealized part; a withdrawal of the side or a claim makes it false, also with pending collateral left or after removal; no read changes the vault | `TestUnrealizedRewardView`; `vaultclose_filetest.gno` |
 
 ## 6. Reproduce
@@ -211,7 +250,7 @@ Reading the counts:
 ```sh
 export GNOROOT=$HOME/gnolang/gno PATH=$HOME/go/bin:$PATH
 tools/storage_counts.sh            # the working tree
-tools/storage_counts.sh 0ca25d3    # the revision before D8
+tools/storage_counts.sh 481ad23 .  # before D8 against the working tree; fails if a MONEY line differs
 gno test ./r/gauge/router -run 'TestCollectedPosition|TestWithdrawalRemoves|TestPositionsWithRights|TestRemovalLeaves|TestUnrealizedRewardView'
 gno test ./r/gauge/router -run '^\.$/^r$/^gauge$/^router$/^vaultclose'   # the event filetest
 ```
