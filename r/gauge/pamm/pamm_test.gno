@@ -195,6 +195,40 @@ func TestResolveAndClaimWithFee(cur realm, t *testing.T) {
 	}
 }
 
+// TestClaimAmountTakesWalletAmounts covers the int64 amount of ClaimAmount: a
+// negative or zero amount and an amount above the winning balance abort before
+// anything moves, and a valid amount redeems exactly that many shares.
+func TestClaimAmountTakesWalletAmounts(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	marketId, _ := CreateMarket(cross(cur), "Wallet claim market", alice(), "ugnot", nowUnix()+5, false)
+	fund(cur, t, 100_000)
+	Split(cross(cur), marketId, 100_000, alice())
+	testing.SkipHeights(2)
+	Resolve(cross(cur), marketId, true)
+
+	mustAbortWith(t, "negative amount", "VALIDATION amount is negative", func() {
+		ClaimAmount(cross(cur), marketId, -1, alice())
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "zero amount", "VALIDATION amount is zero", func() {
+		ClaimAmount(cross(cur), marketId, 0, alice())
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "amount above the balance", "insufficient winning shares", func() {
+		ClaimAmount(cross(cur), marketId, 100_001, alice())
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	before := realmBalance()
+	claimed, payout := ClaimAmount(cross(cur), marketId, 40_000, alice())
+	if claimed.String() != "40000" || payout.String() != "40000" || before-realmBalance() != 40_000 {
+		t.Fatalf("claimed %s and paid %s", claimed.String(), payout.String())
+	}
+	if shares.BalanceOf(alice(), marketId).String() != "60000" {
+		t.Fatalf("winning shares left: %s", shares.BalanceOf(alice(), marketId).String())
+	}
+}
+
 func TestClaimRejectsLoser(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))

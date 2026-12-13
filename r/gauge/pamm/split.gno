@@ -95,11 +95,12 @@ func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint
 
 // ClaimAmount redeems exactly amount winning shares. A realm holding shares
 // for several providers can settle one position without disturbing the rest.
-func ClaimAmount(cur realm, marketId string, amount *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
-	if amount == nil || amount.IsZero() {
+func ClaimAmount(cur realm, marketId string, amount int64, to address) (*uint256.Uint, *uint256.Uint) {
+	units := math.Amount("amount", amount)
+	if units.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
-	return claimSingle(cur, marketId, amount, to)
+	return claimSingle(cur, marketId, units, to)
 }
 
 func claimSingle(cur realm, marketId string, amount *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
