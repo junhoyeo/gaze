@@ -239,4 +239,5 @@ increase lookup costs even when the same number of orders is visited.
 - The price-level orderbook in `r/gauge/orderbook` keeps its own level index.
 - The index has no cap on the number of listed orders. Placement costs grow with
   the logarithm of the number of orders an index lists.
-- `SwapShares` still takes `uint256` arguments, so a `MsgCall` cannot call it.
+- `SwapShares` is a direct AMM operation, not an order route. It accepts
+  checked `int64` inputs and does not visit the live index.

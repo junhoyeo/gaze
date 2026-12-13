@@ -431,6 +431,12 @@ What one run proves:
 12. A market without providers sends its 25,000 ugnot budget to the treasury
     once. The router still holds the previous markets' rewards, and the
     first market's two inventories have not changed.
+13. Using direct `MsgCall` messages, the signer sells 70 parimutuel shares,
+    reports a metric and sets a resolver threshold of
+    `123456789012345678901234567890`, sets a 100-share allowance and revokes
+    it, and deposits 100 YES. An immediate withdrawal fails with
+    `WITHDRAWAL_TOO_SOON` and leaves the deposit intact. `CreatorOf` identifies
+    the signer on markets opened through each of the three factories.
 
 The script uses measured chain times. Pot splits can differ across runs.
 These transactions exercise earned rights, not the later withdrawal or
@@ -461,7 +467,8 @@ Both deposits and both rewards remained on the books after finalization;
 repeating it paid zero and emitted no second terminal event.
 
 Selected output from the earlier 192-check run (amounts in base units).
-The current script also requires the 46 checks in step 8b, for 238 total:
+The current script also requires 46 checks in step 8b and 20 in step 13,
+for 258 total:
 
 ```text
 == 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot

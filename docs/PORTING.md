@@ -81,9 +81,9 @@ and the old resolver into the collateral.
 each written as its length in bytes in decimal, a colon, and its bytes, so a list
 of fields has one encoding. Each realm passes its package path as the domain:
 
-- `pamm.GetMarketId`: `gno.land/r/gauge/pamm`, `YES`, description, resolver,
+- `pamm.GetMarketId`: `gno.land/r/gauge/pamm`, `YES`, creator, description, resolver,
   collateral; `pamm.GetNoId`: `gno.land/r/gauge/pamm`, `NO`, YES id
-- `pm.GetMarketId`: `gno.land/r/gauge/pm`, `YES`, description, resolver;
+- `pm.GetMarketId`: `gno.land/r/gauge/pm`, `YES`, creator, description, resolver;
   `pm.GetNoId`: `gno.land/r/gauge/pm`, `NO`, YES id
 - `amm.PoolIdOf`: `gno.land/r/gauge/amm`, `POOL`, token0 id, token1 id, fee tier,
   which replaces the ids and fee tier joined by `|`; the LP token id is still the
@@ -177,8 +177,9 @@ canonical address, as the next paragraph describes.
 The source router sends ownerless value to a constant DAO address; here the
 treasury starts as the deployer. `pmrouter.Register` sets the fee tier that the
 orders of a market trade against, so only the administrator calls it. The
-alternative, the creator of the market, would need `r/gauge/pamm` to record
-creators, which it does not.
+[creator](MARKET-IDENTITY.md) is recorded for identity, not authorization.
+Only the router, gaspm and resolver can name another creator when opening a
+market for their caller through `pamm.CreateMarketFor`.
 
 A MsgCall passes an address argument as a string that the VM does not check,
 and `address.IsValid` accepts more than one spelling of an address: it decodes
@@ -193,7 +194,7 @@ to. The check decodes and encodes in Gno and costs about 5.6 million gas per
 call. `SetTreasury` first refused only the empty address, so a typo or the upper
 case spelling of the treasury locked the role. The router applies the same
 check to every account it credits with a vault deposit, in `depositHeld`, where
-`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity` and
+`DepositToVault`, `MintAndVault`, `ProvideLiquidity` and
 the mint fallback of `Buy` or `BuyWithSweep` all end. Only the deposit owner
 can withdraw it.
 An inactive receiver retains its own rights after finalization. The canonical
@@ -261,31 +262,20 @@ market close broke the accumulator at the close after 2106.
 ## Routers
 
 `PMHookRouter.sol` and `MasterRouter.sol` use `msg.value` accumulation and
-transient guards to support several operations in one transaction. The port
-splits this in two.
-
-- Paid operations compose as several MsgCalls in one transaction. A gno.land
-  transaction carries a list of messages, each `MsgCall` carries its own send,
-  and the transaction is atomic: if one message fails, every message reverts,
-  including the coins they sent. Each paid entry point takes MsgCall arguments,
-  so it is called directly with its exact send. The overflow guard of the
-  Solidity envelope becomes the exact send of each message.
-- Unpaid operations compose in `router.Multicall`, a typed operation list,
-  because Gno has no calldata. A `[]Op` argument cannot be passed by a MsgCall,
-  so `Multicall` is called from a `gnokey maketx run` script, whose coins never
-  leave its caller. It therefore takes no payment: the kinds are `sell`,
-  `deposit`, `withdraw`, `merge`, `claim`, `ask`, and `sellBid`, and the paid
-  kinds of the source (`buy`, `split`, `bid`, `fillAsk`) abort as unknown
-  operations.
-- Every operation acts for the caller of `Multicall`: sells, deposits, asks
-  and bid sales take the caller's shares, and a withdrawal redeems the caller's
-  vault position.
+transient guards for several operations in one transaction. Gno transactions
+already contain a list of messages, each with its own send. A wallet submits
+individual `MsgCall` messages in one atomic transaction. The former
+`router.Multicall` and its `[]Op` argument have been removed. For example,
+`router.Sell` spends the caller's shares and `router.WithdrawFromVault`
+withdraws the caller's own deposit. A failure in any message reverts all the
+messages and their sends. The [wallet guide](WALLET-MESSAGES.md) records the
+individual calls and their zero-amount rules.
 
 A MsgCall converts its arguments only into types whose base is a primitive
-(bool, string, integers, floats) or a byte slice or array, so no paid entry
-point takes a `*uint256.Uint`. Amounts, minimum outputs, limits and ceilings are
-`int64`, and market thresholds and bounds are decimal strings parsed by
-`math.ParseDecimal`. Each entry point converts them to `uint256.Uint` at its
+(bool, string, integers, floats) or a byte slice or array. Individual trade
+amounts, minimum outputs, limits and ceilings are `int64`. Market thresholds,
+report values and allowances are decimal strings parsed by `math.ParseDecimal`.
+Each entry point converts its amounts to `uint256.Uint` at its
 boundary, so the accounting is unchanged. A negative amount and a malformed
 decimal abort with a `VALIDATION` error. When the router pays the orderbook as a
 deployment realm, it converts the amount back to `int64` with an overflow check.
@@ -352,13 +342,13 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   `RedeemVaultWinningShares` never redeems a holder's share for the treasury.
 - A deposit credited to another account (`DepositToVault` with a receiver,
   `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy` or
-  `BuyWithSweep`, and `Multicall`) is allowed only if the receiver has no existing position or
+  `BuyWithSweep`) is allowed only if the receiver has no existing position or
   outstanding earnings. Otherwise a third party could restart the
   cooldown that the receiver's withdrawals and claims wait for. Every receiver
   of a deposit must be a canonical address.
 
-Multicall redeems only the user's transferred winning shares via `ClaimAmount`,
-leaving the router's own vault inventory available to its providers.
+`pamm.ClaimAmount` redeems only the specified number of the caller's winning
+shares. `pamm.Claim` redeems the caller's whole winning balance.
 
 **Deployment:** the vault's time indices, position records, finalization flag,
 pool price and depth history, and metric observation index differ from the
@@ -383,8 +373,8 @@ with no viable swap. `mergeByMint` was removed.
 
 ## The orderbook
 
-`MasterRouter.sol` carries two layers. The typed multicast lives in
-`r/gauge/router` and is described above. The price level orderbook is a realm of
+The native transaction replaces the batch in `MasterRouter.sol` as
+described above. The price level orderbook is a realm of
 its own, `r/gauge/orderbook`, because a Gno realm that holds inventory and
 collateral should own the accounting of both, and because the router can then
 treat the book as one venue beside the vault and the AMM.
@@ -621,11 +611,11 @@ vault fill on the same pool state. `GetMarketSummary`,
 views that `PMHookQuoter.sol` serves. The last one reads the per user position
 index that the orderbook keeps.
 
-The multicast of `MasterRouter.sol` covers the market and the book as well. The
-port keeps its unpaid kinds, `merge`, `claim`, `ask`, and `sellBid`, beside the
-router kinds. A bid or an ask fill is paid, so it is its own MsgCall
-(`orderbook.CreateBidPool`, `orderbook.FillAsk`) in the same transaction, and a
-paid mint goes through `router.MintAndVault` or `orderbook.MintAndPool`.
+A bid or ask fill that needs collateral has its own paid message
+(`orderbook.CreateBidPool`, `orderbook.FillAsk`). A paid mint goes through
+`router.MintAndVault` or `orderbook.MintAndPool`. A holder who already owns
+shares can list them with `orderbook.DepositShares` or sell them into a bid
+with `orderbook.SellToBid` without sending coins.
 
 ## Oracle
 
@@ -768,7 +758,8 @@ realm as well as the event name, since several realms emit `ProceedsClaimed`.
 
 | Event | Emitted by | Attributes |
 | --- | --- | --- |
-| `Created` | `pamm` | `marketId`, `noId`, `resolver`, `collateral`, `close` |
+| `Created` | `pamm` | `marketId`, `noId`, `creator`, `resolver`, `collateral`, `close` |
+| `Created` | `pm` | `marketId`, `noId`, `creator`, `resolver` |
 | `Closed` | `pamm` | `marketId`, `closedAt`, `by` |
 | `Resolved` | `pamm` | `marketId`, `outcome` |
 | `Split` | `pamm` | `to`, `marketId`, `shares`, `used` |

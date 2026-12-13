@@ -236,12 +236,11 @@ for a share balance, `id` for supply, `owner/operator` for an operator,
 `owner/operator/id` for an allowance, `marketId/user` for a vault position, and a
 zero padded creation index for the market tables.
 
-Gno integers are 64 bit and wrap on overflow, so every amount is a `uint256.Uint`
-and every operation that Solidity 0.8 checks is checked here. The paid entry
-points are the exception at their boundary: a MsgCall passes only primitive
-arguments, so they take `int64` amounts and decimal string bounds and convert
-them to `uint256.Uint` before any accounting (section 2.5). Two behaviors stay
-deliberately unchecked because the source does the same: the seven overflow guards
+Native integer arithmetic wraps on overflow, so protocol amounts use
+`uint256.Uint` internally. At the wallet boundary, individual trade, transfer
+and liquidity operations take checked `int64` amounts. Metrics, thresholds
+and allowances use decimal strings so they can span the full unsigned range
+(section 2.5). Two behaviors deliberately match the source: the seven overflow guards
 of the merge solver return zero, and the volatility fee clamps its variance at
 zero before the square root.
 
@@ -342,8 +341,8 @@ counts those winnings when it checks a mint. The owner of
 
 #### Paying by MsgCall
 
-Every entry point in the table that a user pays takes only arguments a MsgCall
-can pass. The VM
+Individual trading, liquidity and settlement messages, paid or unpaid, take
+arguments a MsgCall can pass. The VM
 converts MsgCall arguments only into types whose base is a primitive (bool,
 string, integers, floats) or a byte slice or array, so amounts, minimum outputs,
 limits and ceilings are `int64`, and market thresholds and bounds (`threshold`,
@@ -377,11 +376,13 @@ gnokey sign -tx-path tx.json -chainid dev -account-number <n> -account-sequence 
 gnokey broadcast tx.json
 ```
 
-`router.Multicall` takes no payment. Its `[]Op` argument cannot be passed by a
-MsgCall. Use individual realm entry points for unpaid operations. The paid
-kinds `buy`, `split`, `bid` and `fillAsk` are not Multicall operations.
-`tools/node_rollback_check.sh` pays one entry point of every realm by MsgCall on
-a real node; docs/DEMO.md records a run.
+Use native messages for unpaid calls, including `router.DepositToVault`,
+`router.WithdrawFromVault` and `router.Sell`. Omit `-send` for these calls.
+The [wallet guide](docs/WALLET-MESSAGES.md) maps former batch operations to
+messages and lists the remaining structured interfaces. It also distinguishes
+pooled withdrawals, where zero means all, from vault withdrawals, which
+require a positive amount. `tools/node_rollback_check.sh` sends both paid and
+unpaid messages to a local node. See [the check](docs/DEMO.md#node-rollback-check).
 
 The report path of the resolver accepts values only from the Ed25519 keys that
 its owner registered, and refuses to settle before the dispute window of the
@@ -426,7 +427,7 @@ bech32m checksum, which name the same account but never equal the address of a
 call. A role therefore cannot go to a string that no account acts from, and
 `pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver. The router
 applies the same check to every account it credits with a vault deposit
-(`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity`,
+(`DepositToVault`, `MintAndVault`, `ProvideLiquidity`,
 and the mint fallback of `Buy` or `BuyWithSweep`). This checks the spelling,
 not whether a recipient still controls a key. Only the owner can withdraw,
 but finalization does not depend on the owner acting.
@@ -443,11 +444,16 @@ length in bytes in decimal, a colon, and its bytes.
 
 | Id | Hashed after the package path |
 | --- | --- |
-| pamm YES (`pamm.GetMarketId`) | `YES`, description, resolver, collateral |
+| pamm YES (`pamm.GetMarketId`) | `YES`, creator, description, resolver, collateral |
 | pamm NO (`pamm.GetNoId`) | `NO`, YES id |
-| pm YES (`pm.GetMarketId`) | `YES`, description, resolver |
+| pm YES (`pm.GetMarketId`) | `YES`, creator, description, resolver |
 | pm NO (`pm.GetNoId`) | `NO`, YES id |
 | pool (`amm.PoolIdOf`) | `POOL`, token0 id, token1 id, fee tier; the LP token id is the pool id with the prefix `lp:` |
+
+The creator is the immediate caller. The router, gaspm and the resolver
+forward that identity through `pamm.CreateMarketFor`. Creator metadata does
+not authorize closing or resolving a market or setting its fees. Derivations
+without a creator are obsolete; see [market identity](docs/MARKET-IDENTITY.md).
 
 A list of fields has exactly one encoding, so two realms, or two markets of one
 realm, share an id only through a keccak256 collision. The Solidity helpers hash
@@ -1113,6 +1119,9 @@ not change.
 | --- | --- |
 | [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md) | Protocol specification of the header registry, the proof verifier, the average, the realm API, and the mirroring policy |
 | [docs/DEMO.md](docs/DEMO.md) | How to run the live demonstration and a full recorded run with the numbers it printed |
+| [docs/WALLET-MESSAGES.md](docs/WALLET-MESSAGES.md) | Direct calls, integer arguments, atomic transactions and the remaining typed interfaces |
+| [docs/MARKET-IDENTITY.md](docs/MARKET-IDENTITY.md) | Creator-derived ids, factory forwarding and authority |
+| [docs/PROOF-MESSAGES.md](docs/PROOF-MESSAGES.md) | Passing ordered proof nodes as message arguments |
 | [docs/DESIGN.md](docs/DESIGN.md) | Design of the protocol: primitives, invariants, pricing, fee policy, and trust boundaries |
 | [docs/PORTING.md](docs/PORTING.md) | Mapping from each Solidity contract and test file to Gno, and the behaviors that the port deliberately omits |
 | [docs/ORDERBOOK-INVOICES.md](docs/ORDERBOOK-INVOICES.md) | Pooled asks and bids, cumulative rounding and how to quote the next executable lot |
