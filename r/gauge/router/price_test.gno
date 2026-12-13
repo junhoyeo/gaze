@@ -13,7 +13,7 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-// Tests of the vault's price source (VAULT-SPEC D7, section 7 items 20 to 23).
+// Tests of the vault's price source (VAULT-SPEC D7, section 7 items 20 to 25).
 // p is the average of the pool's YES probability accumulator over a window of
 // MinTwapInterval to 2 * MinTwapInterval seconds that starts at a checkpoint.
 // A swap adds to the accumulator only for the seconds it lasts, so a swap that
@@ -45,6 +45,49 @@ var swapChunks = func(cur realm, who address, market string, sellYes bool, total
 		left = math.Sub(left, amount)
 	}
 	return got
+}
+
+// liftYes sells NO from who's shares into a market's pool until the YES spot
+// price reaches target, in swaps that stay under the pool's price impact
+// ceiling of 1200, as a MsgRun can, and returns the NO sold and the YES the
+// pool paid. It is the lift of the bounded price review's reproductions: each
+// swap grows the NO reserve by a fraction that moves the price about 100 basis
+// points, at most 40% of the reserve, halved until its impact is at most 1150.
+var liftYes = func(cur realm, who address, market string, target int64) (*uint256.Uint, *uint256.Uint) {
+	poolId, yesIs0 := poolFor(market)
+	noIn, yesOut := zero(), zero()
+	for yesSpot(market) < target {
+		r0, r1 := amm.Reserves(poolId)
+		noReserve := r1
+		if !yesIs0 {
+			noReserve = r0
+		}
+		// The price moves by about 2 p (1 - p) times the reserve's growth, so
+		// growing the reserve by 10^5 / (2 p (1 - p)) parts in 10^7 moves it
+		// by about 100 basis points.
+		p := yesSpot(market)
+		growth := int64(1_000_000_000) / (2 * p * (math.BPS - p) / 10_000)
+		if growth > 4_000_000 {
+			growth = 4_000_000
+		}
+		amount := math.MulDiv(noReserve, math.I64(growth), math.I64(10_000_000))
+		if amount.IsZero() {
+			amount = math.I64(1)
+		}
+		for amm.PriceImpactOf(poolId, amount, !yesIs0, nowUnix()) > 1150 {
+			amount = math.Div(amount, math.I64(2))
+		}
+		yesOut = math.Add(yesOut, swapPool(cur, who, market, false, amount))
+		noIn = math.Add(noIn, amount)
+	}
+	return noIn, yesOut
+}
+
+// oneBlockShare is the most that a price held for one block can move the
+// average over a window of the given seconds: five seconds' share of 10000
+// basis points, rounded up.
+func oneBlockShare(window int64) int64 {
+	return (5*math.BPS + window - 1) / window
 }
 
 // yesSpot returns the YES price of a market's pool at its current reserves.
@@ -422,4 +465,110 @@ func TestACheckpointRecordedAfterASwapStoresNoPrice(cur realm, t *testing.T) {
 	if got := TwapPriceBps(attacked); got != want {
 		t.Fatalf("price %d, the accumulator gives %d", got, want)
 	}
+}
+
+// Item 24: the pool accumulates the YES probability, which lies in [0, 1], so a
+// swap held for one block moves p by at most one block's share of the window,
+// 10000 * 5 / 1800 basis points rounded up, however far it moves the pool.
+// Lifts of a 1,000,000 pool to YES 7060, 9908 and 9999 sell 552,658, 9.6
+// million and 110.8 million NO into it, and each lasts the block before the
+// first window qualifies. They move p by 5, 13 and 13. The reserve ratio that
+// the pool accumulated before has no bound: the same lifts moved p to 5009,
+// 5650 and 9709.
+func TestASwapHeldForOneBlockMovesPByAtMostItsShareOfTheWindow(cur realm, t *testing.T) {
+	bound := oneBlockShare(MinTwapInterval)
+	for _, target := range []int64{7000, 9900, 9999} {
+		resetRealm()
+		suffix := strconv.FormatInt(target, 10)
+		honest := bootstrap(cur, t, "One block honest "+suffix, 1_000_000)
+		attacked := bootstrap(cur, t, "One block attacked "+suffix, 1_000_000)
+		testing.SkipHeights(MinTwapInterval/5 - 1)
+		splitFor(cur, mallory(), attacked, 400_000_000)
+		sold, _ := liftYes(cur, mallory(), attacked, target)
+		lifted := yesSpot(attacked)
+		extra := math.Mul(math.Sub(yesRate(attacked), yesRate(honest)), math.I64(5))
+		testing.SkipHeights(1)
+		if !math.Sub(yesCumulative(attacked), yesCumulative(honest)).Eq(extra) {
+			t.Fatal("the accumulators differ by more than the lifted rate for five seconds")
+		}
+		pA, pH := TwapPriceBps(attacked), TwapPriceBps(honest)
+		t.Logf("%s NO lift YES to %d for one block: p %d, %d without", sold.String(), lifted, pA, pH)
+		if lifted < target || pH != 5000 || pA <= pH || pA-pH > bound {
+			t.Fatalf("p %d after one block at YES %d, %d without; the bound is %d", pA, lifted, pH, bound)
+		}
+	}
+}
+
+// Item 25: the window lags a real move of the pool, so a vault fill sells a side
+// at the higher of its window price p and its spot price, plus the spread. Five
+// seconds after a trader lifts YES and keeps it, a YES fill pays the spot price
+// and the YES provider earns it. A caller who then pushes the spot below p in
+// the same block pays p. mergeByMint pays the provider the same price as a
+// fill. A sale reaches mergeByMint only when the pool's merge solver swaps
+// nothing for it, which here is a single share whose cost rounds to zero, so
+// the test calls mergeByMint as sellHeld does, with 50,000 shares.
+func TestVaultFillsSellAtTheHigherOfTheWindowAndTheSpotPrice(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "Fill at the spot", 1_000_000)
+	depositSide(cur, bob(), market, true, 300_000)
+	pay(cur, alice(), 100_000)
+	FundBudget(cross(cur), market, 100_000)
+	testing.SetOriginSend(chain.NewCoins())
+	warmUp()
+	v := getVault(market)
+
+	// The real move: Dave sells 400,000 NO into the pool and keeps the YES.
+	splitFor(cur, dave(), market, 400_000)
+	swapChunks(cur, dave(), market, false, math.I64(400_000))
+	testing.SkipHeights(1)
+	p, spot := TwapPriceBps(market), yesSpot(market)
+	t.Logf("five seconds after the move: p %d, spot %d", p, spot)
+	if p > 5010 || spot < 6500 {
+		t.Fatalf("five seconds after the move: p %d, spot %d", p, spot)
+	}
+	price := buyPrice(spot)
+	yesD, earned := v.yes.total.Clone(), v.yes.collateral.Clone()
+	pay(cur, mallory(), 20_000)
+	Buy(cross(cur), market, true, 20_000, 0, mallory())
+	testing.SetOriginSend(chain.NewCoins())
+	fill := sharesForCollateral(math.I64(20_000), price)
+	eqUint(t, "YES sold after the move", math.Sub(yesD, v.yes.total), math.ToInt64(fill))
+	eqUint(t, "YES provider's collateral", math.Sub(v.yes.collateral, earned),
+		math.ToInt64(collateralForShares(fill, price)))
+
+	// Mallory sells YES into the pool until its spot is below p, buys from the
+	// vault and buys the YES back, all in the same block. She pays p plus the
+	// spread, not the spot.
+	splitFor(cur, mallory(), market, 600_000)
+	noGot := swapChunks(cur, mallory(), market, true, math.I64(600_000))
+	if low := yesSpot(market); low >= p {
+		t.Fatalf("the dump left YES at %d, p %d", low, p)
+	}
+	price = buyPrice(p)
+	yesD, earned = v.yes.total.Clone(), v.yes.collateral.Clone()
+	pay(cur, mallory(), 20_000)
+	Buy(cross(cur), market, true, 20_000, 0, mallory())
+	testing.SetOriginSend(chain.NewCoins())
+	fill = sharesForCollateral(math.I64(20_000), price)
+	eqUint(t, "YES sold below p", math.Sub(yesD, v.yes.total), math.ToInt64(fill))
+	eqUint(t, "YES provider's collateral below p", math.Sub(v.yes.collateral, earned),
+		math.ToInt64(collateralForShares(fill, price)))
+	swapChunks(cur, mallory(), market, false, noGot)
+
+	// Erin's 50,000 NO merge with 50,000 YES from the vault, and the budget pays
+	// the YES provider the spot price plus the spread.
+	spot = yesSpot(market)
+	if spot <= p {
+		t.Fatalf("the swap back left YES at %d, p %d", spot, p)
+	}
+	price = buyPrice(spot)
+	splitFor(cur, erin(), market, 50_000)
+	yesD, earned, budget := v.yes.total.Clone(), v.yes.collateral.Clone(), v.Budget.Clone()
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/gauge/router"))
+	pullShares(cur, erin(), market, false, math.I64(50_000))
+	mergeByMint(cur, market, false, math.I64(50_000), erin())
+	cost := math.ToInt64(collateralForShares(math.I64(50_000), price))
+	eqUint(t, "YES the merge took", math.Sub(yesD, v.yes.total), 50_000)
+	eqUint(t, "YES provider's collateral from the merge", math.Sub(v.yes.collateral, earned), cost)
+	eqUint(t, "budget the merge spent", math.Sub(budget, v.Budget), cost)
 }
