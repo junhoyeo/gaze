@@ -1064,7 +1064,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
 8. The price level orderbook: placement, partial and full fills, cancel and claim,
-   proportional rewards, depleted levels, migration, views, and multi level sweeps.
+   dormant payouts, refill cycles, migration, cumulative invoices, views and sweeps.
 9. The escrowed peer to peer layer: placement on both sides, fills, the all or
    nothing flag, exact escrow on the last fill, cancel and claim, discovery views,
    fill then swap, and the escrow guards.
@@ -1110,6 +1110,7 @@ not change.
 | [docs/DEMO.md](docs/DEMO.md) | How to run the live demonstration and a full recorded run with the numbers it printed |
 | [docs/DESIGN.md](docs/DESIGN.md) | Design of the protocol: primitives, invariants, pricing, fee policy, and trust boundaries |
 | [docs/PORTING.md](docs/PORTING.md) | Mapping from each Solidity contract and test file to Gno, and the behaviors that the port deliberately omits |
+| [docs/ORDERBOOK-INVOICES.md](docs/ORDERBOOK-INVOICES.md) | Pooled asks and bids, cumulative rounding and how to quote the next executable lot |
 | [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) | Specification of the vault accounting: the product-sum method, its integer rules, and the required tests |
 | [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md) | Record of how the vault accounting was written and which sources each party saw |
 

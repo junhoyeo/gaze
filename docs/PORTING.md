@@ -395,9 +395,13 @@ The economic model is the one in the source contract.
    late earns only from later fills. The source issues liquidity units priced at
    the ratio of units to inventory; the port keeps the proportions but not the
    units, as described in "Level accounting" below.
-4. An ask fill pays `ceil(shares * price / 10000)`, a bid fill pays
-   `ceil(shares * price / 10000)` from the bidder to the seller, and both round
-   up so that the provider is never shortchanged by a unit of collateral.
+4. A pooled ask charges `ceil(total shares * price / 10000)` per cycle. A
+   bid pays `floor(total shares * price / 10000)` per cycle. Each fill moves
+   the change in that invoice, not a freshly rounded amount. An order with
+   zero consideration cannot execute. The [invoice rules](ORDERBOOK-INVOICES.md)
+   give the inverse quantities, credit bounds and examples. `QuoteFillAsk`
+   returns the direct send. `QuoteAskLevel` and `QuoteBidLevel` return shares
+   and collateral for the part that can execute in a sweep.
 5. Cancelling a position returns its whole units of unfilled inventory and pays
    its pending payout in the same call. A fill that takes all of a level's
    inventory ends the level's cycle, and the next deposit starts a new cycle at
@@ -412,8 +416,9 @@ Three pieces are adapted to Gno.
 1. The price bitmap of the source contract becomes an ordered index per market
    and side, keyed by the zero padded price. Both structures answer the same
    question, which levels are active, and the tree also gives the level order
-   that a sweep needs. A level leaves the index when its inventory reaches zero,
-   so the views never report an empty level.
+   that a sweep needs. A level leaves the index when its inventory reaches zero
+   or a prior ask credit covers the entire remaining lot. That inventory still
+   belongs to its providers. A fresh deposit can make the ask executable again.
 2. The source contract holds the collateral of a message with `msg.value` and
    accounts for it with transient storage. A Gno realm holds coins on its own
    account, so the book verifies that a message delivered what it spends: a
