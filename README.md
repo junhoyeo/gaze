@@ -87,6 +87,13 @@ providers still on the books. It releases only amounts demonstrably unowned.
 Providers can still withdraw their shares and claim their earnings. A later
 call can collect new rounding dust, not the same funds twice.
 
+**What stays after collection.** Only the owner's withdrawal or claim can
+retire a vault position, and only after both sides have no deposit, pending
+collateral or unresolved incentive share. `HasUnrealizedReward` distinguishes
+an outstanding accounting step from a positive payment. The
+[storage study](docs/STORAGE-LIFECYCLE.md) compares records and payouts
+across growing market histories, including a 400-day simulated absence.
+
 #### Known limits
 
 A pool records local trades, not external information. The window cannot
@@ -477,7 +484,7 @@ request. A client branches on the code and a person still reads the detail.
 Events follow one schema. The name is a CamelCase verb phrase, the first argument
 names the subject, and every value is a string, so a client indexes the emitted
 attributes without a decoder. A monitor can follow the vault through
-`VaultDeposit`, `VaultWithdraw`, `BudgetFunded`, `BudgetFrozen`,
+`VaultDeposit`, `VaultWithdraw`, `VaultPositionClosed`, `BudgetFunded`, `BudgetFrozen`,
 `ProceedsClaimed`, `MarketFinalized` and `FinalizeSwept`. Identify the emitting
 realm as well as the event name. Selected events are listed in
 [docs/PORTING.md](docs/PORTING.md#failure-codes-and-events), and the oracle events
@@ -1113,6 +1120,7 @@ not change.
 | [docs/PORTING.md](docs/PORTING.md) | Mapping from each Solidity contract and test file to Gno, and the behaviors that the port deliberately omits |
 | [docs/ORDERBOOK-INVOICES.md](docs/ORDERBOOK-INVOICES.md) | Pooled asks and bids, cumulative rounding and how to quote the next executable lot |
 | [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) | Specification of the vault accounting: the product-sum method, its integer rules, and the required tests |
+| [docs/STORAGE-LIFECYCLE.md](docs/STORAGE-LIFECYCLE.md) | Collected and dormant positions, retained scale history and a two-revision balance comparison |
 | [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md) | Record of how the vault accounting was written and which sources each party saw |
 | [docs/POOLED-EXECUTION.md](docs/POOLED-EXECUTION.md) | Level bounds of the orderbook sweeps and reads, the cursor and truncation contract, and the agreement of the book quotes with the sweeps |
 | [docs/PMROUTER-EXECUTION.md](docs/PMROUTER-EXECUTION.md) | Escrowed orders: the price and time index, cumulative fills, routing limits, views and expiry |

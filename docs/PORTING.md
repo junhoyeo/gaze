@@ -350,6 +350,10 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   true while a holder can still withdraw, claim sale proceeds or collect an
   earned incentive. Only proven dust or unallocated funding can be swept.
   `RedeemVaultWinningShares` never redeems a holder's share for the treasury.
+- After both sides are fully collected the owner's claim or withdrawal emits
+  `VaultPositionClosed` and removes the position. The event retains the
+  scores. Neither finalization nor inactivity removes any claim. See the
+  [record lifetime and comparison](STORAGE-LIFECYCLE.md).
 - A deposit credited to another account (`DepositToVault` with a receiver,
   `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy` or
   `BuyWithSweep`, and `Multicall`) is allowed only if the receiver has no existing position or
@@ -783,6 +787,7 @@ realm as well as the event name, since several realms emit `ProceedsClaimed`.
 | `ProceedsClaimed` | `router` | `marketId`, `user`, `amount` |
 | `VaultDeposit` | `router` | `marketId`, `user`, `isYes`, `shares` |
 | `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `shares` |
+| `VaultPositionClosed` | `router` | `marketId`, `user`, `yesScore`, `noScore` (final scores in 10^-36 share-seconds, no payout) |
 | `BudgetFrozen` | `router` | `marketId`, `priceBps`, `yesPot`, `noPot`, `unallocated` |
 | `BudgetSettled` | `router` | `marketId`, `distributed`, `sharesMerged` (always zero) |
 | `MarketFinalized` | `router` | `marketId`, `toDAO` (one terminal transition) |

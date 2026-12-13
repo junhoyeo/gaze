@@ -3,19 +3,19 @@
 This note lists what the router stores for a vault market, when each record
 goes away, and how many records a growing history keeps. It covers the
 removal of a collected position (VAULT-SPEC D8) and reports counts measured
-with `tools/storage_counts.sh`. Every number here counts stored entries. None
-is a byte count, and none should be turned into one.
+with `tools/storage_counts.sh`. The storage tables count records or occupied
+slots, not bytes. The separate balance table compares collateral and shares.
 
 ## 1. Records and their lifetime
 
 | Record | Created | Removed | Bound |
 | --- | --- | --- | --- |
 | `markets`, `feeIds`, `vaults`, `checkpoints` of a market | `BootstrapMarket` in `r/gauge/router` | never; the views of a closed market read them | one each per market; at most four checkpoints (`recordCheckpoint`), none written after the close |
-| position of a provider in a market | first deposit (`depositHeld` through `getPosition`) | the owner's withdrawal or claim that leaves it collected (`removeCollected`) | one per provider and market while it keeps a right |
+| position of a provider in a market | first deposit (`depositHeld` through `getPosition`) | the owner's withdrawal or claim that leaves it collected (`removeCollected`) | one per provider and market until the owner collects both sides |
 | scale records `sums` and `times` of a side | each rescale in `vaultSide.sale` | all but one each in `vaultSide.reset`, when the side's last deposit leaves (`vaultSide.finish`) | one per scale since the side last emptied; at most three per sale |
 | AMM pool with its vault window and volatility history | when the market opens its pool (`getOrCreatePool` in `r/gauge/amm`) | never; the locked minimum liquidity keeps it, and closed markets read its close accumulator | fixed size: `WindowSlots` (13) window slots in `p/gauge/amm` and `SnapshotCount` (10) snapshot slots in `p/gauge/feehook` |
 | share balances, supplies, allowances, operators | `Ledger` writes in `p/gauge/ledger` | at zero (`setBalance`, `setSupply`, `setAllowance`, `SetOperator`) | nonzero holdings only |
-| issuer record of a share id | first mint of the id (`Mint` in `r/gauge/shares`) | never; it enforces the issuer rule | up to three per market: YES, NO and LP |
+| issuer record of a share id | first mint of the id (`Mint` in `r/gauge/shares`) | never; it enforces the issuer rule | YES, NO and one LP id per pool (one pool per market in this measurement) |
 
 ## 2. Removal of a collected position
 
@@ -84,8 +84,8 @@ payout.
 
 - Positions with a right stay until their owners act, with no deadline.
 - A side that still holds a deposit keeps its scale records. Each remaining
-  deposit needs at most nine records, its snapshot scale and the eight after
-  it, plus the current scale. The others are obsolete but stay: removing them
+  deposit needs at most nine scales, its snapshot scale and the eight after
+  it. The side also needs its current scale. The others are obsolete but stay: removing them
   would need per-scale counts in the product-sum code and, for a deposit from
   the market's start, sparse storage of the indices. The side drops all but
   one record when its last deposit leaves.
@@ -121,7 +121,7 @@ The comparison runs the same test file on two revisions:
 Each market of a run is seeded with 10,000,000 collateral and has nine
 providers. The dormant provider keeps a YES deposit. The pending provider
 withdraws its NO deposit after the close and does not claim. The unrealized
-provider withdraws its NO deposit before the close and never claims. The early
+provider withdraws its NO deposit before the close and defers its claim until point B. The early
 provider leaves before the close and claims after it, and the refiller and four
 other providers collect everything after the close. Before each vault sale the
 refiller refills the YES side with 9,000,000 shares, the vault sells all but
