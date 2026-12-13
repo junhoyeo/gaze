@@ -58,7 +58,9 @@ func fundLayer(amount int64) {
 }
 
 // newMarket creates a market, registers it for orders, and seeds the pool so
-// that the AMM legs have liquidity.
+// that the AMM legs have liquidity. Without a seed, the order layer opens the
+// empty pool, because only a deployment realm may, and alice is the caller again
+// for the helpers that follow.
 var newMarket = func(cur realm, t *testing.T, desc string, seed int64) string {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -70,7 +72,9 @@ var newMarket = func(cur realm, t *testing.T, desc string, seed int64) string {
 		testing.SetOriginSend(coins)
 		pamm.SplitAndAddLiquidity(cross(cur), marketId, seed, "30", 0, 0, 0, alice(), 0)
 	} else {
+		testing.SetRealm(testing.NewCodeRealm(shares.PmRouterPath))
 		pamm.EnsurePool(cross(cur), marketId, "30")
+		testing.SetRealm(testing.NewUserRealm(alice()))
 	}
 	return marketId
 }

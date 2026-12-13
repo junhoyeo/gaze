@@ -35,6 +35,11 @@ const CollateralUgnot = "ugnot"
 // MaxResolverFeeBps is the ceiling a resolver may charge.
 const MaxResolverFeeBps int64 = 1000
 
+// MaxFeeTiers caps the fee tiers, and so the pools, of one market. Resolve and
+// CloseMarket update the pool of every tier in one message, and so does a fee
+// policy change, so the cap bounds the gas of those calls.
+const MaxFeeTiers = 8
+
 // Market is one YES/NO market.
 type Market struct {
 	Id               string
@@ -267,10 +272,20 @@ func feeList(marketId string) []string {
 }
 
 // RegisterFeeId records a pool fee tier used by a market so lifecycle changes
-// reach every pool.
+// reach every pool. Only a deployment realm may call it. The entry points of
+// this realm register the tier of the pool they use through ensurePool.
 func RegisterFeeId(cur realm, marketId, feeId string) {
-	if marketFees == nil {
-		marketFees = avl.NewTree()
+	requireDeploymentRealm(cur)
+	getMarket(marketId)
+	registerFeeId(marketId, feeId)
+}
+
+// registerFeeId adds a fee tier to a market. The registry stores the tiers as one
+// comma separated string, so a fee id must be non empty and free of commas, and a
+// market keeps at most MaxFeeTiers tiers.
+func registerFeeId(marketId, feeId string) {
+	if feeId == "" || strings.Contains(feeId, ",") {
+		errors.Fail(errors.Validation, "invalid fee id")
 	}
 	existing := feeList(marketId)
 	for _, f := range existing {
@@ -278,8 +293,18 @@ func RegisterFeeId(cur realm, marketId, feeId string) {
 			return
 		}
 	}
+	if len(existing) >= MaxFeeTiers {
+		errors.Fail(errors.State, "market has the maximum number of fee tiers")
+	}
 	existing = append(existing, feeId)
 	marketFees.Set(marketId, strings.Join(existing, ","))
+}
+
+// requireDeploymentRealm restricts an entry point to the deployment realms.
+func requireDeploymentRealm(cur realm) {
+	if !isDeploymentRealm(cur.Previous().PkgPath()) {
+		errors.Fail(errors.Unauthorized, "caller is not a deployment realm")
+	}
 }
 
 func syncPools(cur realm, m *Market) {
