@@ -2,9 +2,9 @@
 
 This note describes how the escrowed order layer finds, fills and lists resting
 orders without reading the order history. It covers the live order index, the
-limits of `FillOrdersThenSwap`, expiry, and the views. The fill arithmetic and
-the payment rules are unchanged; [PORTING.md](PORTING.md#the-escrowed-order-layer)
-describes them.
+limits of `FillOrdersThenSwap`, expiry, and the views. The [payment rules](PORTING.md#the-escrowed-order-layer)
+apply to both direct and routed fills. Both directions now carry fractional
+prices from one fill to the next.
 
 ## The live index
 
@@ -82,12 +82,19 @@ index entry in this way:
 The price limit compares the exact price of each order, `collateral / shares`,
 with `limitPriceBps / 10,000`, so an order between two basis points is admitted
 or refused exactly. It applies only to resting orders; the AMM part is bounded
-by `minOut`. A partial fill follows the payment rule of its order: a fill of a
-sell order pays the rounded-up cumulative price minus what earlier fills paid,
-and a fill of a buy order receives the rounded-down price, with the last fill
-taking the rest of the escrow. One partial fill can therefore pay or receive
-up to one unit of collateral more or less than its share of the order's price,
-while the fills of an order add up to its exact total.
+by `minOut`. For a total quantity `q` of shares filled so far, multiply `q` by
+the exact price, round up for a sell order and down for a buy order, then
+subtract the previous total. A fill changes hands only if its payment is
+positive. A partial sell order fill must also leave a positive amount to pay
+for the remaining shares. Each payment differs from the exact price of that
+fill by less than one collateral unit. All fills together exhaust the order's
+escrow exactly when the last share moves.
+
+For example, consider a bid of 12 coins for 20 shares. The first three shares
+pay `floor(3 * 12 / 20) = 1`. One more share pays `floor(4 * 12 / 20) - 1 = 1`,
+even though a single share would not pay a coin on a fresh bid. The quote and
+route count this share. Rounding each sale down separately would leave the
+first sellers short and pay the accumulated difference to the last seller.
 
 ### Where the walk stops
 
@@ -174,9 +181,11 @@ unchanged.
 
 Measured with `gno test` on books of up to 100 orders and no other history.
 The numbers are the gas of that test environment, not a fee estimate on a
-network. "Before" is the parent commit of this change.
+network. The measurements compare the previous order scanner with the live
+index prototype at `6519628`, before the shared AMM solver and cumulative
+bid accounting were integrated.
 
-| Operation | Before | Now |
+| Operation | Previous scanner | Index prototype |
 | --- | ---: | ---: |
 | `MakeOrder` of a sell order, per order | 3.4 million | 4.2 million |
 | Route fill, per order | 2.4 million | 2.8 million |
@@ -192,9 +201,9 @@ network. "Before" is the parent commit of this change.
 
 The block gas limit that `gnoland start` sets is 3 billion. Before this change
 a route read every order the market had ever received and sorted the live
-ones, so its gas grew with the history. Now the history adds nothing: the
-bounds above cap the worst route near 170 million on books of this size, and a
-larger index adds only the logarithmic cost of its lookups.
+ones. The index avoids this scan. The largest measurement above, 170 million,
+is an example, not a gas bound. It excludes any AMM fallback. Larger trees
+increase lookup costs even when the same number of orders is visited.
 
 ## Not covered
 

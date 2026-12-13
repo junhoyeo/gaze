@@ -450,7 +450,7 @@ func fillableShares(o *Order, left *uint256.Uint, isBuy bool) *uint256.Uint {
 			q = math.Sub(maxTotalShares, o.SharesFilled)
 		}
 	} else if left.Lt(q) {
-		if !o.PartialFill || math.MulDiv(left, o.Collateral, o.Shares).IsZero() {
+		if !o.PartialFill || bidPayment(o, left).IsZero() {
 			return zero()
 		}
 		q = left.Clone()

@@ -38,6 +38,44 @@ func TestSellOrderPartialFillsReconcileToTotal(cur realm, t *testing.T) {
 	eqUint(t, "remaining proceeds", claimed, 66)
 }
 
+// Three shares at 12/20 pay 1, but the next single share also pays 1.
+// A route, a direct fill and a claim must use the same cumulative history.
+func TestBuyOrderCarriesRoundingBetweenSellers(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Buy order cumulative payment", 0)
+	mintShares(cur, t, marketId, 3, bob())
+	mintShares(cur, t, marketId, 17, carol())
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundLayer(12)
+	hash := MakeOrder(cross(cur), marketId, true, true, 20, 12, nowUnix()+3600, true, alice())
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	requireQuote(t, "no payment yet", QuoteOrderFills(marketId, true, false, 1, 0, 6000),
+		0, 0, 1, 0, 0, 1, StopEnd)
+	_, paid := FillOrder(cross(cur), hash, 3, bob())
+	eqUint(t, "first seller", paid, 1)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	claimed, _ := ClaimProceeds(cross(cur), hash, alice())
+	eqUint(t, "maker's first shares", claimed, 3)
+
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	requireQuote(t, "carry crosses a coin", QuoteOrderFills(marketId, true, false, 1, 0, 6000),
+		1, 1, 0, 1, 0, 1, StopAmount)
+	total, filled := FillOrdersThenSwap(cross(cur), marketId, true, false, 1, 0, 6000, 1, carol(), 0)
+	eqUint(t, "payment from the book", total, 1)
+	eqUint(t, "sale to the book", filled, 1)
+	for _, q := range []int64{3, 3, 3, 3, 3, 1} {
+		before := GetOrder(hash)
+		_, paid = FillOrder(cross(cur), hash, q, carol())
+		n := math.ToInt64(before.SharesFilled)
+		eqUint(t, "increment", paid, (n+q)*12/20-n*12/20)
+		eqUint(t, "escrow left", GetOrder(hash).EscrowCollateral, 12-(n+q)*12/20)
+	}
+	eqUint(t, "total paid", GetOrder(hash).CollateralFilled, 12)
+	if IsOrderActive(hash) {
+		t.Fatal("filled order is still active")
+	}
+}
+
 func TestSellOrderCarriesRoundingAcrossSmallFills(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := newMarket(cur, t, "Sell order rounding carry", 0)

@@ -430,11 +430,13 @@ Four pieces are adapted to Gno.
    coins stay with its caller even though `OriginSend` reports them. The running obligation of each market
    is kept beside the pools and must never exceed the balance of the realm.
 3. The router reaches the book through `SweepAsks` and `SweepBids`, which walk the
-   levels in price order and report the shares, the collateral, and the number of
-   levels that were touched. A buy sends its collateral to the book and receives
-   the unspent part back, then routes the remainder through the vault, the AMM,
-   and the mint path. A sell moves the position into the router, the book takes
-   only the shares it consumes, and the remainder stays for the other venues.
+   levels in price order, at most `MaxSweepLevels` of them (see
+   [POOLED-EXECUTION.md](POOLED-EXECUTION.md)), and report the shares, the
+   collateral, and the number of levels that were touched. A buy sends its
+   collateral to the book and receives the unspent part back, then routes the
+   remainder through the vault, the AMM, and the mint path. A sell moves the
+   position into the router, the book takes only the shares it consumes, and the
+   remainder stays for the other venues.
 4. A MsgCall passes only primitive arguments, so every entry point of the book
    that changes state takes its amounts as `int64` and converts them with
    `math.Amount` before anything moves. This includes the entry points that
@@ -451,7 +453,7 @@ The views of the source contract map as follows.
 | --- | --- |
 | `getPoolDepths` | `orderbook.AskDepths` |
 | `getBidPoolDepths` | `orderbook.BidDepths` |
-| `getOrderbook` | `orderbook.DepthsAt`, `orderbook.GetOrderbook` |
+| `getOrderbook` | `orderbook.DepthsAt`, `orderbook.GetOrderbook`, with `orderbook.AskPage` and `orderbook.BidPage` for the levels past one read |
 | `getPoolInfo` | `orderbook.AskInfo` |
 | `getBidPoolInfo` | `orderbook.BidInfo` |
 | `getBestAsk` | `orderbook.BestAsk` |
@@ -541,22 +543,27 @@ exactly that budget, and dust the AMM cannot use is refunded to the caller. A
 `MsgRun` script cannot pay. The AMM leg of a buy is internal; no entry point spends the layer's
 collateral without that check.
 
-A buy order pays `mulDiv(shares, collateral, totalShares)` rounded down, with
-the final fill paying the remaining escrow. For an ask, each fill pays the
-difference between the rounded-up cumulative price and what has already been
-paid. Partial fills cannot cost zero or leave an unpriced remainder.
+For a resting order with `S` shares and `C` collateral, let `q` be all shares
+filled to date. A buy order pays `floor(q * C / S)` in total. A sell order
+collects `ceil(q * C / S)` in total. Each fill moves only the increase in
+that total. Claims do not reset it. A partial fill cannot pay zero or leave
+an unpriced remainder. At `q = S` the full price is exactly `C`.
 
-Combined routes match by exact price and then placement order, skipping orders
-that cannot be filled under the remaining budget. The limit bounds successful
-fills, not the scan or sort of the active book. Sales swap part of the remaining
-shares and merge pairs, so both venues contribute collateral to `minOut`.
-A buy produces shares. Unspendable buy dust after a book fill goes back to the
-payer, while unsellable share dust stays with the seller.
+The live index sorts by exact price and then placement time. The route reads
+at most 100 entries and fills at most 50 orders. `limit` sets a smaller fill
+cap. `limitPriceBps` is an inclusive ceiling on resting asks or a floor on
+resting bids. Here zero means no price limit. **In a pooled sweep, zero
+skips the book.** `QuoteOrderFills` reports the amounts and why the book
+walk stopped. Unread orders can beat the AMM price. `minOut` applies to the
+combined result, not each venue. After a book fill, unused buy dust returns
+to the payer and unsellable shares stay with the seller.
 
-The views are `GetOrder`, `IsOrderActive`, `GetMarketOrderCount`,
-`GetUserOrderCount`, `GetMarketOrderHashes`, `GetUserOrderHashes`,
-`GetActiveOrders`, and `GetOrderbook`, which aggregates live orders by price and
-returns bids high to low and asks low to high.
+`GetActiveOrdersPage` continues a live read by cursor. `GetListedOrderCount`
+includes expired orders until a route, a cancellation or `PruneExpiredOrders`
+removes them. Removal from the index does not refund an order. Its maker
+cancels to reclaim the escrow. `GetOrderbook` aggregates a bounded number
+of the best orders on either side. See [PMROUTER-EXECUTION.md](PMROUTER-EXECUTION.md)
+for history pages, price rounding, bounds and cursor semantics.
 
 One piece is adapted. The source hands the escrow to the ZAMM order book and
 lets ZAMM move it during a fill. A Gno realm cannot hand custody of its coins or
@@ -588,9 +595,9 @@ The quote layer answers what a trade would do without executing it:
 `QuoteBootstrapBuy` walks the vault, the AMM, and the mint gate in the order that
 `Buy` uses and reports the shares of each venue and the source label,
 `QuoteSellWithBootstrap` prices a sale, and `QuoteBuyWithSweep` and
-`QuoteSellWithSweep` walk the aggregated book. `QuoteBuy` and
-`QuoteBootstrapBuy` use the same rate and depth gate as a vault fill on the
-same pool state. `GetMarketSummary`,
+`QuoteSellWithSweep` quote the book part of a sweep from the levels the sweep
+walks, using the current invoice at each level. `QuoteBuy` and `QuoteBootstrapBuy` use the same rate and depth gate as a
+vault fill on the same pool state. `GetMarketSummary`,
 `GetLiquidityBreakdown`, `GetUserFullPosition`, `GetUserActivePositions`,
 `GetUserPositionsBatch`, and `GetUserAllLimitOrders` are the portfolio and market
 views that `PMHookQuoter.sol` serves. The last one reads the per user position
@@ -767,6 +774,8 @@ realm as well as the event name, since several realms emit `ProceedsClaimed`.
 | `OrderFilled` | `pmrouter` | `orderHash`, `taker`, `shares`, `collateral`, `to` |
 | `OrderCancelled` | `pmrouter` | `orderHash`, `owner` |
 | `ProceedsClaimed` | `pmrouter` | `orderHash`, `to`, `shares`, `collateral` |
+| `OrdersRouted` | `pmrouter` | `marketId`, `isYes`, `isBuy`, `fills`, `scanned`, `stop` |
+| `OrdersPruned` | `pmrouter` | `marketId`, `isYes`, `isBuy`, `count` |
 | `AskFilled`, `BidFilled` | `orderbook` | `marketId`, `priceBps`, `shares`, `collateral`; direct fills also emit `user` |
 | `ProceedsClaimed` | `orderbook` | `user`, `marketId`, `priceBps`, `collateral` |
 | `Updated` | `gaspm` | `value` |
@@ -811,7 +820,7 @@ realm as well as the event name, since several realms emit `ProceedsClaimed`.
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 536 test functions
+1. `gno test ./...` compiles every package and realm and runs 566 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

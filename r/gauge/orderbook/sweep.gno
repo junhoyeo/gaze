@@ -41,7 +41,7 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
 	sharesOut := zero()
 	levelsFilled := 0
 	if maxPriceBps > 0 && maxPriceBps < Bps {
-		for _, level := range levelsOf(marketId, isYes, true) {
+		for _, level := range SweepAskLevels(marketId, isYes, maxPriceBps) {
 			if remaining.IsZero() {
 				break
 			}
@@ -105,7 +105,7 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn int64,
 	collateralOut := zero()
 	levelsFilled := 0
 	if minPriceBps > 0 && minPriceBps < Bps {
-		for _, level := range levelsOf(marketId, isYes, false) {
+		for _, level := range SweepBidLevels(marketId, isYes, minPriceBps) {
 			if remaining.IsZero() {
 				break
 			}
