@@ -405,6 +405,13 @@ func fillOrder(cur realm, order *Order, sharesToFill *uint256.Uint,
 	return movedShares, movedCollateral, userPaid
 }
 
+// A bid pays the floor of the cumulative price. Rounding each fill down
+// separately would hand the last seller every previous seller's remainder.
+func bidPayment(order *Order, fill *uint256.Uint) *uint256.Uint {
+	total := math.MulDiv(math.Add(order.SharesFilled, fill), order.Collateral, order.Shares)
+	return math.Sub(total, order.CollateralFilled)
+}
+
 // fillAmounts returns the shares and the collateral that a fill of an order
 // moves. FillOrder and the route planner share it, so a planned fill moves
 // exactly what the plan counted.
@@ -412,15 +419,9 @@ func fillAmounts(order *Order, fill *uint256.Uint) (*uint256.Uint, *uint256.Uint
 	remainingShares := math.Sub(order.Shares, order.SharesFilled)
 	movedShares := fill.Clone()
 	if order.IsBuy {
-		movedCollateral := math.MulDiv(fill, order.Collateral, order.Shares)
-		if fill.Eq(remainingShares) {
-			movedCollateral = order.EscrowCollateral.Clone()
-		}
+		movedCollateral := bidPayment(order, fill)
 		if movedCollateral.IsZero() {
 			errors.Fail(errors.Validation, "amount is zero")
-		}
-		if order.EscrowCollateral.Lt(movedCollateral) {
-			movedCollateral = order.EscrowCollateral.Clone()
 		}
 		return movedShares, movedCollateral
 	}
@@ -440,8 +441,7 @@ func fillAmounts(order *Order, fill *uint256.Uint) (*uint256.Uint, *uint256.Uint
 	return movedShares, movedCollateral
 }
 
-// CancelOrder returns the escrow that is left and pays any proceeds that have
-// not been claimed yet.
+// CancelOrder returns the remaining escrow. Proceeds stay available to ClaimProceeds.
 func CancelOrder(cur realm, orderHash string, to address) (*uint256.Uint, *uint256.Uint) {
 	owner := callerAddr()
 	if to == (address("")) {

@@ -534,10 +534,11 @@ exactly that budget, and dust the AMM cannot use is refunded to the caller. A
 `MsgRun` script cannot pay. The AMM leg of a buy is internal; no entry point spends the layer's
 collateral without that check.
 
-A buy order pays `mulDiv(shares, collateral, totalShares)` rounded down, with
-the final fill paying the remaining escrow. For an ask, each fill pays the
-difference between the rounded-up cumulative price and what has already been
-paid. Partial fills cannot cost zero or leave an unpriced remainder.
+For a resting order with `S` shares and `C` collateral, let `q` be all shares
+filled to date. A buy order pays `floor(q * C / S)` in total. A sell order
+collects `ceil(q * C / S)` in total. Each fill moves only the increase in
+that total. Claims do not reset it. A partial fill cannot pay zero or leave
+an unpriced remainder. At `q = S` the full price is exactly `C`.
 
 Combined routes match by exact price and then placement order, skipping orders
 that cannot be filled under the remaining budget. The limit bounds successful
