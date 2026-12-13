@@ -9,12 +9,12 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-// TestCumulativePriceAccumulatesAcrossSwaps covers the price accumulator. ZAMM
-// adds the price multiplied by the elapsed time to the accumulator, so two
-// swaps at different times must leave a larger accumulator than one, and a TWAP
-// that starts from a later checkpoint must still be a valid probability. An
-// implementation that assigns instead of adding passes a single swap test and
-// fails this one.
+// TestCumulativePriceAccumulatesAcrossSwaps covers the YES accumulator. The
+// pool adds the YES probability multiplied by the elapsed time to the
+// accumulator, so two swaps at different times must leave a larger accumulator
+// than one, and a TWAP that starts from a later checkpoint must still be a valid
+// probability. An implementation that assigns instead of adding passes a single
+// swap test and fails this one.
 func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("cum-yes", "cum-no", "cum")
@@ -24,7 +24,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
 	start := nowUnix()
 
-	first := Cumulative0(poolId)
+	first := CumulativeAt(poolId, start)
 	if !first.IsZero() {
 		t.Fatalf("fresh accumulator: %s", first.String())
 	}
@@ -32,7 +32,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	testing.SkipHeights(200)
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
 	firstSwap := nowUnix()
-	afterFirst := Cumulative0(poolId)
+	afterFirst := CumulativeAt(poolId, firstSwap)
 	if afterFirst.IsZero() {
 		t.Fatal("the first swap did not advance the accumulator")
 	}
@@ -40,7 +40,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	// A second swap an hour later must add to the same accumulator.
 	testing.SkipHeights(720)
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
-	afterSecond := Cumulative0(poolId)
+	afterSecond := CumulativeAt(poolId, nowUnix())
 	if !afterSecond.Gt(afterFirst) {
 		t.Fatalf("the accumulator was replaced instead of advanced: %s then %s",
 			afterFirst.String(), afterSecond.String())
@@ -57,8 +57,9 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	if secondLeg < 1 || secondLeg > 9999 {
 		t.Fatalf("twap over the second leg: %d", secondLeg)
 	}
-	// The first swap sells YES into the pool, so the probability of YES must not
-	// rise above the even odds that the pool started at.
+	// The pool has no market, so token0 is YES. The first swap sells it into
+	// the pool, so the probability of YES must not rise above the even odds
+	// that the pool started at.
 	if whole > 5000 {
 		t.Fatalf("twap moved the wrong way: %d", whole)
 	}

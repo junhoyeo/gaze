@@ -79,36 +79,46 @@ func TestRemoveLiquidity(t *testing.T) {
 func TestTwapAccumulator(t *testing.T) {
 	p := NewPool("id0", "id1", "30")
 	p.AddLiquidity(math.I64(1_000_000), math.I64(2_000_000), uint256.Zero(), uint256.Zero(), 1000)
-	checkpoint := p.Price0Cumulative.Clone()
+	checkpoint := p.YesCumulative.Clone()
 	stamp := int64(1000)
 	p.Update(p.Reserve0, p.Reserve1, stamp+3600)
-	twap := p.TwapBps(checkpoint, stamp, stamp+3600)
-	// r1/r0 = 2, so probability of token0 is 2/3 = 6666 bps.
-	if twap < 6660 || twap > 6672 {
-		t.Fatalf("twap: got %d, want about 6666", twap)
+	// A pool without a market treats token0 as YES. Its probability is the
+	// token1 reserve share, 2/3 with 10^18 precision, for 3600 seconds.
+	mustEq(t, "accumulator", p.YesCumulative, "2399999999999999997600")
+	if twap := p.TwapBps(checkpoint, stamp, stamp+3600); twap != 6666 {
+		t.Fatalf("twap: got %d, want 6666", twap)
 	}
 }
 
+// The accumulator adds the YES probability, so the average over a period is the
+// average probability: equal time at 2/3 and 1/2 gives 7/12. The YES token of a
+// market pool may be token1, and the accumulator follows it. Timestamps wrap at
+// 32 bits, and observing an idle pool writes nothing.
 func TestIdleTwapAcrossTimestampWrap(t *testing.T) {
-	p := NewPool("id0", "id1", "30")
-	start := int64(4294967296 - 120)
-	p.Update(math.I64(10_000), math.I64(20_000), start)
-	c0 := p.CurrentCumulative(start+60, true)
-	c1 := p.CurrentCumulative(start+60, false)
-	if !p.Price0Cumulative.IsZero() || !p.Price1Cumulative.IsZero() || p.BlockTimestampLast != start {
-		t.Fatal("observing an idle pool changed the stored checkpoint")
-	}
-	if got := p.TwapBps(c0, start+60, start+120); got != 6666 {
-		t.Fatalf("idle TWAP: got %d, want 6666", got)
-	}
-	// Equal time at odds 2:1 and 1:1 gives 1.5:1 for token0 and 0.75:1
-	// for token1. Averaging reciprocal odds is not the same as inverting.
-	p.Update(math.I64(10_000), math.I64(10_000), start+120)
-	if got := p.TwapBps(c0, start+60, start+180); got != 6000 {
-		t.Fatalf("token0 TWAP: got %d, want 6000", got)
-	}
-	if got := TwapBetween(c1, p.CurrentCumulative(start+180, false), start+60, start+180); got != 4285 {
-		t.Fatalf("token1 TWAP: got %d, want 4285", got)
+	for _, yesIs0 := range []bool{true, false} {
+		p := NewPool("id0", "id1", "30")
+		p.Hook.Active = true
+		p.Hook.YesIsToken0 = yesIs0
+		start := int64(4294967296 - 120)
+		p.Update(math.I64(10_000), math.I64(20_000), start)
+		c := p.CumulativeAt(start + 60)
+		if !p.YesCumulative.IsZero() || p.BlockTimestampLast != start {
+			t.Fatal("observing an idle pool changed the stored accumulator")
+		}
+		want1, want2 := int64(6666), int64(5833)
+		if !yesIs0 {
+			want1, want2 = 3333, 4166
+		}
+		if got := p.TwapBps(c, start+60, start+120); got != want1 {
+			t.Fatalf("YES is token0 %v: idle TWAP %d, want %d", yesIs0, got, want1)
+		}
+		p.Update(math.I64(10_000), math.I64(10_000), start+120)
+		if p.BlockTimestampLast != 0 {
+			t.Fatalf("the clock did not wrap: %d", p.BlockTimestampLast)
+		}
+		if got := p.TwapBps(c, start+60, start+180); got != want2 {
+			t.Fatalf("YES is token0 %v: TWAP %d, want %d", yesIs0, got, want2)
+		}
 	}
 }
 

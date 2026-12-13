@@ -186,8 +186,16 @@ rebalance, the pre-resolution settlement merge of 6.3 and the D6 budget split. A
 one transaction and restore them afterwards, so any price read from the reserves at call time is a price the caller
 chose. A window of at least W seconds forces a distortion to last that long against arbitrage and pool fees.
 - W = 1,800 seconds (MinTwapInterval). A window [t_a, t_b] qualifies when W <= t_b - t_a <= 2W and t_a is a recorded
-  checkpoint. Then p = (C(t_b) - C(t_a)) / (t_b - t_a), where C is the pool's YES price accumulator, converted to basis
-  points and clamped to [1, 9999]. The pool's accumulator advances only with chain time.
+  checkpoint. Then p = (C(t_b) - C(t_a)) / (t_b - t_a), converted to basis points and clamped to [1, 9999]. C is the
+  pool's accumulator of the YES probability. Each pool update adds the YES probability in effect since the previous
+  update, a value in [0, 1] recorded with 10^18 precision, times the elapsed seconds. The pool's accumulator advances
+  only with chain time. Because the probability is bounded, a distortion that lasts d seconds moves p by at most
+  d / (t_b - t_a). An accumulator of the reserve ratio is not bounded, so one large swap held for a single block
+  could dominate its average.
+- Vault fills sell a side at the higher of that side's p and that side's spot probability at the moment of the fill,
+  plus the spread. A caller who lowers the spot cannot buy below p, and a window that lags a real move cannot make the
+  vault sell below the market. mergeByMint, which buys from the vault's providers with budget collateral, uses the
+  same higher price. The D2 rebalance, the settlement merge and the D6 split use p alone.
 - Checkpoints. The router records (time, accumulator) for a market at bootstrap and on later router calls that touch
   the market, at most once per block. It keeps enough recent checkpoints that a qualifying window exists whenever the
   market had a checkpoint at least every W seconds. UpdateTwap is permissionless and adds a checkpoint. A checkpoint
@@ -276,6 +284,11 @@ report a depositor's unclaimed collateral as pending + (gain - claimed).
     checkpoint in [close - 2W, close - W], the settlement merge is skipped and the budget splits at p = 5000.
 23. A checkpoint stores no price: calling UpdateTwap right after a swap that moves the pool changes no later p
     beyond what the accumulator itself recorded for the swap's duration.
+24. Bounded accumulator (D7): a swap that moves the pool to an extreme ratio and is held for one block moves p by at most
+    one block's share of the window, whatever the swap's size.
+25. Fill price (D7): after a real price move, a vault fill sells at the spot probability, not at the lagging window
+    price. A caller who lowers the spot just before a fill pays at least p. mergeByMint pays the providers the same
+    higher price.
 Keep or adapt all existing tests. Delete only tests whose premise no longer exists (closed baskets, units minted at
 a price), and list them in the commit message.
 

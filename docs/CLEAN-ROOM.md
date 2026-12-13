@@ -22,7 +22,7 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
 
 - **Specification author** (the orchestrating agent). It read Liquity v2's `StabilityPool.sol` at
   d262669 on 2026-12-11 to study and test the design. On 2026-12-12 it wrote
-  `docs/VAULT-SPEC.md` in its own words (d406c5f). It amended the spec eight times:
+  `docs/VAULT-SPEC.md` in its own words (d406c5f). It amended the spec nine times:
   - 113b516: the step 2 implementer reported that `ClaimProceeds` shares the withdrawal cooldown,
     and the author found that `FinalizeMarket` left collateral dust without an owner.
   - 77ca6a2: after the independent review of the core, and after comparing the budget split
@@ -37,6 +37,9 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
   - f2083c9: a wording fix to that bound that the third reviewer asked for.
   - fc8a336: a later review showed that the router priced the vault from the pool's spot price. D7 now
     defines the price as an accumulator window that starts at a recorded checkpoint.
+  - b194f0e: the review of that change showed that an accumulator of the reserve ratio lets one block dominate the
+    average and that the window lags real moves. The accumulator now adds the bounded YES probability, and vault fills
+    sell at the higher of the window price and the spot.
 
   The spec has no Liquity v2 code, identifiers or line references. The author wrote no vault code
   and resolved no conflicts inside vault code. It ran the gates and checked every commit.
@@ -74,6 +77,7 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
     earlier sessions on this step stopped before committing; the session that finished reviewed
     their uncommitted edits and kept them.
   - The price source of D7, in a later PR: f476f0f to 6380853.
+  - The bounded probability accumulator and the fill price: 0a666be to 82f86b2.
 - **Reviewers.** Each was a new agent session with the same inputs and restrictions. Helper
   sessions they started had the same restrictions.
   - The first wrote two models from the spec alone, an integer model and an exact-fraction model

@@ -74,11 +74,11 @@ func ageDeposit(marketId string, user address) {
 // fillPrice returns the price a vault fill of one side pays now. It panics when
 // the market has no price window.
 func fillPrice(market string, isYes bool) int64 {
-	mid, ok := midPrice(market, isYes)
+	p, ok := openPrice(market)
 	if !ok {
 		panic("the market has no price window")
 	}
-	return buyPrice(mid)
+	return buyPrice(salePrice(market, isYes, p))
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {

@@ -1,21 +1,26 @@
 // Price source of the vault.
 //
-// Every use of the YES price p in the vault reads it from the pool's price
-// accumulator over a window, never from the reserves at the moment of the call:
-// the vault fill, mergeByMint, the rebalance, the settlement merge and the
-// budget split (VAULT-SPEC D7). A caller can move the reserves inside one
-// transaction and restore them before it ends, so a price read from the
-// reserves at call time is a price the caller chose. The accumulator adds the
-// price times the seconds it held, so a distortion moves the average over a
-// window of at least MinTwapInterval seconds only by its weight in that window.
+// Every use of the YES price p in the vault reads it from the pool's
+// accumulator of the YES probability over a window, never from the reserves at
+// the moment of the call: the vault fill, mergeByMint, the rebalance, the
+// settlement merge and the budget split (VAULT-SPEC D7). A caller can move the
+// reserves inside one transaction and restore them before it ends, so a price
+// read from the reserves at call time is a price the caller chose. The
+// accumulator adds the YES probability, a value in [0, 1], times the seconds it
+// held, so a distortion that lasts d seconds moves the average over a window of
+// L seconds by at most d / L, however far it moves the pool.
 //
 // A window [t_a, t_b] qualifies when t_a is a recorded checkpoint and
 // MinTwapInterval <= t_b - t_a <= 2 * MinTwapInterval. Before the close t_b is
 // the block time; at settlement it is the market's close time. p is
-// (C(t_b) - C(t_a)) / (t_b - t_a), where C is the pool's YES price accumulator,
+// (C(t_b) - C(t_a)) / (t_b - t_a), where C is the pool's YES accumulator,
 // converted to basis points and clamped to [1, 9999]. When several checkpoints
 // qualify, the newest one gives the window, which is the shortest window of at
 // least MinTwapInterval seconds.
+//
+// The window lags a real move of the pool, so vault fills and mergeByMint sell
+// a side at the higher of its p and its spot price, plus the spread. The
+// rebalance, the settlement merge and the budget split use p alone.
 package router
 
 import (
@@ -30,7 +35,7 @@ import (
 )
 
 // checkpoint is one observation of a market's pool: the block time and the YES
-// price accumulator at that time. It holds no price.
+// accumulator at that time. It holds no price.
 type checkpoint struct {
 	Time       int64
 	Cumulative *uint256.Uint
@@ -74,7 +79,7 @@ func recordCheckpoint(marketId string) {
 	if !pamm.TradingOpen(marketId) {
 		return
 	}
-	poolId, yesIs0 := poolFor(marketId)
+	poolId, _ := poolFor(marketId)
 	r0, r1 := amm.Reserves(poolId)
 	if r0.IsZero() || r1.IsZero() {
 		return
@@ -89,7 +94,7 @@ func recordCheckpoint(marketId string) {
 			kept = append(kept, c)
 		}
 	}
-	log.list = append(kept, checkpoint{Time: now, Cumulative: amm.CumulativeAt(poolId, now, yesIs0)})
+	log.list = append(kept, checkpoint{Time: now, Cumulative: amm.CumulativeAt(poolId, now)})
 }
 
 // windowPrice returns p over the newest qualifying window that ends at end,
@@ -114,17 +119,17 @@ func windowPrice(marketId string, end int64, cumulative *uint256.Uint) (int64, b
 // openPrice returns p for a use before the close, over a window that ends at
 // the block time.
 func openPrice(marketId string) (int64, bool) {
-	poolId, yesIs0 := poolFor(marketId)
+	poolId, _ := poolFor(marketId)
 	now := nowUnix()
-	return windowPrice(marketId, now, amm.CumulativeAt(poolId, now, yesIs0))
+	return windowPrice(marketId, now, amm.CumulativeAt(poolId, now))
 }
 
 // closePrice returns p for settlement, over a window that ends at the market's
 // close time. The pool keeps its accumulator at the close even when liquidity
 // moves after it, so trades and checkpoints after the close change nothing.
 func closePrice(marketId string) (int64, bool) {
-	poolId, yesIs0 := poolFor(marketId)
-	return windowPrice(marketId, pamm.GetMarket(marketId).Close, amm.CumulativeAtClose(poolId, yesIs0))
+	poolId, _ := poolFor(marketId)
+	return windowPrice(marketId, pamm.GetMarket(marketId).Close, amm.CumulativeAtClose(poolId))
 }
 
 // requireOpenPrice returns p before the close, or aborts when no window
@@ -139,13 +144,21 @@ func requireOpenPrice(marketId string) int64 {
 	return p
 }
 
-// midPrice returns the price of one side before the close.
-func midPrice(marketId string, isYes bool) (int64, bool) {
-	yes, ok := openPrice(marketId)
-	if !ok || isYes {
-		return yes, ok
+// salePrice returns the price, before the spread, at which the vault sells one
+// side given the YES price p: the higher of the side's p and the side's spot
+// price at the moment of the call. A caller who lowers the spot cannot buy below
+// p, and a window that lags a real move cannot make the vault sell below the
+// pool. The NO side's prices are 10000 minus the YES prices.
+func salePrice(marketId string, isYes bool, p int64) int64 {
+	poolId, yesIs0 := poolFor(marketId)
+	spot := yesSpotPrice(poolId, yesIs0)
+	if !isYes {
+		p, spot = math.BPS-p, math.BPS-spot
 	}
-	return math.BPS - yes, true
+	if spot > p {
+		return spot
+	}
+	return p
 }
 
 // TwapPriceBps returns the YES price p of a market in basis points, in

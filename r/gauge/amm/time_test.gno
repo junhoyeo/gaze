@@ -9,19 +9,26 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-// price0Of returns the price that the accumulator of token0 adds per second at
-// the current reserves.
-func price0Of(poolId string) *uint256.Uint {
+// yesRateOf returns what the YES accumulator adds per second at the current
+// reserves of a pool whose YES token is token0: the token1 reserve over both
+// reserves, with 10^18 precision.
+func yesRateOf(poolId string) *uint256.Uint {
 	r0, r1 := Reserves(poolId)
-	return math.Div(new(uint256.Uint).Lsh(r1, amm.TwapScale), r0)
+	return math.MulDiv(r1, math.I64(amm.ProbabilityScale), math.Add(r0, r1))
 }
 
-// expectAdvance checks that the accumulator grew from before by price for the
+// storedCumulative returns the YES accumulator that a pool stored at its last
+// update.
+func storedCumulative(poolId string) *uint256.Uint {
+	return GetPool(poolId).YesCumulative
+}
+
+// expectAdvance checks that the accumulator grew from before by rate for the
 // given seconds and that the pool recorded the block time as its last update.
-func expectAdvance(t *testing.T, poolId string, before, price *uint256.Uint, seconds int64) {
+func expectAdvance(t *testing.T, poolId string, before, rate *uint256.Uint, seconds int64) {
 	t.Helper()
-	want := math.Add(before, math.Mul(price, math.I64(seconds)))
-	if got := Cumulative0(poolId); !got.Eq(want) {
+	want := math.Add(before, math.Mul(rate, math.I64(seconds)))
+	if got := storedCumulative(poolId); !got.Eq(want) {
 		t.Fatalf("accumulator %s, want %s after %d seconds", got.String(), want.String(), seconds)
 	}
 	if TimestampLast(poolId) != nowUnix() {
@@ -29,13 +36,13 @@ func expectAdvance(t *testing.T, poolId string, before, price *uint256.Uint, sec
 	}
 }
 
-// TestCallerCannotForgeTheAccumulator covers the clock of the price
+// TestCallerCannotForgeTheAccumulator covers the clock of the YES
 // accumulator. A direct swap used to take its time from the caller, so one
 // swap dated a million seconds ahead advanced the accumulator with no real
 // second elapsed and drove the average over the real window to 9999 bps. The
 // pool now reads the block time: a second swap in the same block adds nothing,
 // the last update is the block time, and the average over the real window is
-// the price that held during it.
+// the price that held during it. The pool has no market, so token0 is YES.
 func TestCallerCannotForgeTheAccumulator(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("forge-yes", "forge-no", "30")
@@ -45,12 +52,12 @@ func TestCallerCannotForgeTheAccumulator(cur realm, t *testing.T) {
 	AddLiquidity(cross(cur), alice(), id0, id1, "30",
 		math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), alice())
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(900_000), uint256.Zero(), true, alice())
-	before := Cumulative0(poolId)
+	before := storedCumulative(poolId)
 
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice())
-	if !Cumulative0(poolId).Eq(before) {
+	if !storedCumulative(poolId).Eq(before) {
 		t.Fatalf("the accumulator moved in the same block: %s to %s",
-			before.String(), Cumulative0(poolId).String())
+			before.String(), storedCumulative(poolId).String())
 	}
 	if TimestampLast(poolId) != start {
 		t.Fatalf("last update %d, block time %d", TimestampLast(poolId), start)
@@ -98,11 +105,11 @@ func TestSwapAfterTheCloseIsHalted(cur realm, t *testing.T) {
 	}
 }
 
-// TestAccumulatorAdvancesByTheElapsedBlockTime covers the price accumulator
-// across blocks. Each update adds the price since the previous update times the
-// block seconds in between, the last update is the block time, and the price
-// history keeps one snapshot per block at its block time. A second swap in the
-// same block adds nothing and records no snapshot.
+// TestAccumulatorAdvancesByTheElapsedBlockTime covers the YES accumulator
+// across blocks. Each update adds the YES probability since the previous update
+// times the block seconds in between, the last update is the block time, and
+// the price history keeps one snapshot per block at its block time. A second
+// swap in the same block adds nothing and records no snapshot.
 func TestAccumulatorAdvancesByTheElapsedBlockTime(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("clock-yes", "clock-no", "clock")
@@ -117,27 +124,27 @@ func TestAccumulatorAdvancesByTheElapsedBlockTime(cur realm, t *testing.T) {
 	}
 
 	// Twelve blocks of five seconds pass before the first swap.
-	before, price := Cumulative0(poolId), price0Of(poolId)
+	before, rate := storedCumulative(poolId), yesRateOf(poolId)
 	testing.SkipHeights(12)
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
-	expectAdvance(t, poolId, before, price, 60)
+	expectAdvance(t, poolId, before, rate, 60)
 	firstSwap := nowUnix()
 
-	before, price = Cumulative0(poolId), price0Of(poolId)
+	before, rate = storedCumulative(poolId), yesRateOf(poolId)
 	testing.SkipHeights(1)
 	SwapExactOut(cross(cur), alice(), poolId, math.I64(2_000), math.I64(10_000), false, alice())
-	expectAdvance(t, poolId, before, price, 5)
+	expectAdvance(t, poolId, before, rate, 5)
 	secondSwap := nowUnix()
 
-	before, price = Cumulative0(poolId), price0Of(poolId)
+	before, rate = storedCumulative(poolId), yesRateOf(poolId)
 	testing.SkipHeights(2)
 	AddLiquidity(cross(cur), alice(), id0, id1, "clock",
 		math.I64(10_000), math.I64(10_000), uint256.Zero(), uint256.Zero(), alice())
-	expectAdvance(t, poolId, before, price, 10)
+	expectAdvance(t, poolId, before, rate, 10)
 
-	before = Cumulative0(poolId)
+	before = storedCumulative(poolId)
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(1_000), uint256.Zero(), true, alice())
-	if !Cumulative0(poolId).Eq(before) {
+	if !storedCumulative(poolId).Eq(before) {
 		t.Fatal("a second update in the same block advanced the accumulator")
 	}
 
@@ -158,10 +165,10 @@ func TestAccumulatorAdvancesByTheElapsedBlockTime(cur realm, t *testing.T) {
 	}
 }
 
-// TestAccumulatorAtTheCloseIgnoresLiquidityAfterTheClose covers the
-// accumulators at the market close, which the router prices settlement with.
+// TestAccumulatorAtTheCloseIgnoresLiquidityAfterTheClose covers the YES
+// accumulator at the market close, which the router prices settlement with.
 // Swaps stop at the close, but liquidity can still leave and come back. Each of
-// those updates moves the stored accumulators past the close and changes the
+// those updates moves the stored accumulator past the close and changes the
 // reserves by rounding, so the current state no longer gives the value at the
 // close. The first update after the close keeps it.
 func TestAccumulatorAtTheCloseIgnoresLiquidityAfterTheClose(cur realm, t *testing.T) {
@@ -180,16 +187,14 @@ func TestAccumulatorAtTheCloseIgnoresLiquidityAfterTheClose(cur realm, t *testin
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(9_000), uint256.Zero(), true, alice())
 	r0, r1 := Reserves(poolId)
-	want0 := math.Add(Cumulative0(poolId), math.Mul(price0Of(poolId), math.I64(closeAt-nowUnix())))
-	price1 := math.Div(new(uint256.Uint).Lsh(r0, amm.TwapScale), r1)
-	want1 := math.Add(GetPool(poolId).Price1Cumulative, math.Mul(price1, math.I64(closeAt-nowUnix())))
+	want := math.Add(storedCumulative(poolId), math.Mul(yesRateOf(poolId), math.I64(closeAt-nowUnix())))
 
 	testing.SkipHeights(10)
 	if nowUnix() <= closeAt {
 		t.Fatalf("block time %d is not past the close %d", nowUnix(), closeAt)
 	}
-	if !CumulativeAtClose(poolId, true).Eq(want0) || !CumulativeAtClose(poolId, false).Eq(want1) {
-		t.Fatal("the accumulators at the close do not extend the last price to the close")
+	if !CumulativeAtClose(poolId).Eq(want) {
+		t.Fatal("the accumulator at the close does not extend the last probability to the close")
 	}
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -204,10 +209,7 @@ func TestAccumulatorAtTheCloseIgnoresLiquidityAfterTheClose(cur realm, t *testin
 	if TimestampLast(poolId) <= closeAt {
 		t.Fatal("the pool did not update after the close")
 	}
-	if got := CumulativeAtClose(poolId, true); !got.Eq(want0) {
-		t.Fatalf("token0 accumulator at the close %s, want %s", got.String(), want0.String())
-	}
-	if got := CumulativeAtClose(poolId, false); !got.Eq(want1) {
-		t.Fatalf("token1 accumulator at the close %s, want %s", got.String(), want1.String())
+	if got := CumulativeAtClose(poolId); !got.Eq(want) {
+		t.Fatalf("accumulator at the close %s, want %s", got.String(), want.String())
 	}
 }
