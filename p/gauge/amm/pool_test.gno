@@ -123,6 +123,32 @@ func TestIdleTwapPast2To32Seconds(t *testing.T) {
 	}
 }
 
+// The review's zz_h_wrapclose_test, converted to assert the fix. The pool kept
+// its last update time modulo 2^32 and compared it with the close, which it did
+// not reduce, so past 2^32 seconds every update after the close recomputed the
+// value at the close from a wrapped elapsed time. With a close at 2^32 + 100 the
+// first update after it kept 2,147,483,723 x 10^18 where 75 x 10^18 is right,
+// and the next update changed it again. The pool now keeps full seconds, so
+// both updates keep the right value: even odds for the 150 seconds from the
+// first update to the close.
+func TestValueAtTheClosePast2To32Seconds(t *testing.T) {
+	p := NewPool("id0", "id1", "30")
+	p.Hook.Active = true
+	p.Hook.YesIsToken0 = true
+	wrap := int64(4294967296)
+	p.Hook.State.Close = wrap + 100
+	p.Update(math.I64(10_000), math.I64(10_000), wrap-50, 1)
+	p.Update(math.I64(10_000), math.I64(10_000), wrap+200, 51)
+	first := p.CumulativeAtClose()
+	p.Update(math.I64(10_000), math.I64(30_000), wrap+300, 71)
+	second := p.CumulativeAtClose()
+	want := math.Mul(math.I64(ProbabilityScale/2), math.I64(150))
+	if !first.Eq(want) || !second.Eq(want) {
+		t.Fatalf("value at the close %s after the first update past it and %s after the second, want %s",
+			first.String(), second.String(), want.String())
+	}
+}
+
 func TestHookFeeBootstrapDecays(t *testing.T) {
 	p := NewPool("id0", "id1", "hook")
 	p.Hook.Active = true
