@@ -48,12 +48,17 @@ it keeps the realm graph acyclic, which Gno requires.
 The protocol maintains the following invariants. The tests assert them directly
 where a single call can observe them.
 
-1. Collateral backing. For every unresolved market, the sum of locked collateral
-   never exceeds the collateral the market realm accounts for. A mint is rejected
-   before any share is created if the reserve cannot cover it. The reserve grows
-   only with paid coins: `Deposit` takes a direct user call that sends exactly
-   the amount, and `Credit` takes a listed deployment realm that sent the coins
-   first.
+1. Collateral backing. The reserve the market realm accounts for covers
+   everything it owes: the collateral that unresolved markets lock and the
+   winnings that resolved markets still owe the holders who have not claimed. A
+   mint is rejected before any share is created if the reserve cannot cover it
+   on top of what is owed. The reserve grows only with paid coins, in the call
+   that spends them: a mint paid by a direct user call that sends exactly the
+   collateral raises the reserve by that amount, and a listed deployment realm
+   transfers the coins and calls `Credit` just before its mint. No collateral
+   waits in the reserve between calls, so `FreeReserve`, the reserve minus
+   everything owed, is zero after every message. There is no separate
+   `Deposit`, whose unspent deposits anyone could split and merge out.
 2. Share conservation. A transferred balance moves between two accounts without
    changing total supply. Only the market realms and the escrow realm may mint or
    burn.
@@ -101,7 +106,9 @@ where a single call can observe them.
     whose send carries exactly the amount spent, in ugnot only, or a listed
     deployment realm that transferred them in. An entry point that takes a
     spending ceiling requires exactly the ceiling and refunds the unused part
-    before it returns, so no excess stays in the realm. This covers the router, the orderbook, pmrouter, pamm `Deposit`, pm
+    before it returns, so no excess stays in the realm. This covers the router,
+    the orderbook, pmrouter, the five pamm entry points that mint (`Split`,
+    `BuyYes`, `BuyNo`, `SplitAndAddLiquidity` and `CreateMarketAndSeed`), pm
     buys, and the seeding constructors of the resolver and gaspm. README
     section 2.5 lists each entry point, its payers, and the send it requires.
 11. MsgCall arguments. A paid entry point takes only arguments a MsgCall can

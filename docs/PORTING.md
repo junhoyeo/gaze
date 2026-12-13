@@ -82,19 +82,28 @@ inside the Solidity contracts were split out.
 2. Pool inventory lives with `r/gauge/amm`, because the pool realm must hold the
    shares it quotes against.
 3. Collateral custody stays with `r/gauge/pamm`, which tracks a reserve per
-   denom. A mint is accepted only when the reserve covers every unresolved
-   obligation plus the new one. Payouts decrement the reserve, and the reserve
-   must also cover the transfer, so a payout cannot leave the realm short.
-   Trusted deployment realms credit the reserve with `Credit` after they send
-   coins, and users credit it with `Deposit` in the same message that carries
-   their coins. `Deposit` accepts only a direct user call (`IsUserCall` and
-   `runtime.AssertOriginCall`) whose send equals the amount exactly, in `ugnot`
-   only. Without that check any caller could raise the reserve to the realm's
-   whole balance and mint against collateral that other markets locked.
+   denom. A mint is accepted only when the reserve covers everything the realm
+   owes in the denom plus the new one: the collateral that unresolved markets
+   lock and the winnings that resolved markets still owe. Payouts decrement the
+   reserve, and the reserve must also cover the transfer, so a payout cannot
+   leave the realm short. The five entry points that mint (`Split`, `BuyYes`,
+   `BuyNo`, `SplitAndAddLiquidity` and `CreateMarketAndSeed`) replace
+   `msg.value` with a payment taken in the same call. A direct user call
+   (`IsUserCall` and `runtime.AssertOriginCall`) whose send equals the
+   collateral exactly, in `ugnot` only, raises the reserve by that amount. A
+   trusted deployment realm transfers the coins and credits them with `Credit`
+   just before its mint. Every other caller aborts. The port first let users
+   raise the reserve with a separate `Deposit`, and a deposit that no mint spent
+   in the same call was reserve that anyone could split and merge out; the
+   backing check also skipped resolved markets, so anyone could split their
+   unclaimed winnings. `Deposit` is removed, the check counts every market, and
+   `FreeReserve`, the reserve minus everything owed, is zero after every
+   message.
 4. `r/gauge/pm` holds its pots on its own account. `BuyYes` and `BuyNo` replace
-   `msg.value` with the same check as `Deposit`: a direct user call whose send
-   equals the amount exactly. A buy also needs the realm balance to cover every
-   pot, including what resolved markets still owe winners who have not claimed.
+   `msg.value` with the same check as the pamm mints: a direct user call whose
+   send equals the amount exactly. A buy also needs the realm balance to cover
+   every pot, including what resolved markets still owe winners who have not
+   claimed.
 
 Each entry point takes the acting account explicitly where an operation is
 serviced on behalf of a holder, because `PreviousRealm` identifies the calling
@@ -545,7 +554,7 @@ emitted attributes without a decoder:
 | `MarketCreated` | `pamm`, `pm`, `gaspm` | `marketId`, `description`, `resolver`, `close` |
 | `MarketClosed`, `MarketResolved` | `pamm` | `marketId`, `outcome` |
 | `Split`, `Merged` | `pamm` | `to`, `marketId`, `amount` |
-| `Credited`, `Deposited` | `pamm` | `from`, `amount` |
+| `Credited` | `pamm` | `from`, `amount` |
 | `Bought`, `Sold` | `pamm`, `router` | `marketId`, `buyer`, `shares`, `collateral`, `source` |
 | `VaultDeposit` | `router` | `marketId`, `user`, `isYes`, `shares` |
 | `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `shares` |
