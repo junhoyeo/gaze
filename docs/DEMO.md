@@ -382,17 +382,16 @@ What one run proves:
 4. A MsgRun script that calls `router.Buy` with `-send` is refused ("collateral can
    only be paid by a direct user call"), and nothing changes.
 5. Two paid MsgCalls of `router.MintAndVault` add 100000 shares to each vault side.
-   The market is younger than `MinTwapInterval` (1800 seconds), so
-   `router.TwapPriceBps` reads 0: the vault has no price yet (VAULT-SPEC D7).
+   The pool has less than 1,800 seconds of two-sided history, so the vault
+   offers no shares. This is independent of the informational TWAP view.
 6. A paid MsgCall of `router.Buy` whose `minSharesOut` is one share more than the
    buy delivers fails with "insufficient output". The router's balance, the
    caller's balance apart from the fee, and the vault view are unchanged. A
    simulation of the same call (`-simulate only`, not committed) gives the amount.
 7. The same Buy with `minSharesOut` equal to that amount succeeds and delivers
-   exactly it. Without a price the vault does not sell, so the AMM fills the buy
-   (source `amm`) and the vault's YES side keeps its 100000 shares. A node gives
-   its blocks the wall-clock time, so the check does not wait the 1800 seconds
-   after which the vault would fill first.
+   exactly the quoted output. The AMM fills the buy (source `amm`) and the
+   vault's YES side keeps its 100000 shares. A full history also needs
+   enough depth to make an offer.
 8. One paid MsgCall per realm moves exactly its send: `orderbook.CreateBidPool`,
    `pmrouter.MakeOrder`, `pamm.Split`, `pm.BuyYes`,
    `resolver.CreateNumericMarketAndSeed` (threshold `"100"` as a decimal string)
@@ -406,101 +405,83 @@ What one run proves:
    an address argument as a string that nothing checks, and the share id
    collision between pm and pamm used this resolver. Before the realm checked
    the address, the same MsgCall created the market.
+10. A 60,000-share YES deposit and a 40,000-share NO deposit stay in the
+    router across early close, allocation and finalization. The script derives
+    the expected shares of a 90,000 ugnot pot from the block timestamps. It
+    compares the aggregate and owner scores, allocation, zero merged pairs,
+    original cooldowns, both owners' positions, actual balances and a repeated
+    finalization. One of the two owners never signs a transaction.
+11. A second market resolves NO. Calling `FinalizeMarket` before explicit
+    budget settlement keeps the 50,000-share deposit and the 30,000 ugnot
+    reward. Calling settlement afterwards allocates nothing more.
+12. A market without providers sends its 25,000 ugnot budget to the treasury
+    once. The router still holds the previous markets' rewards, and the
+    first market's two inventories have not changed.
 
-A passing run (gno a9d308e):
+The script uses measured chain times. Pot splits can differ across runs.
+These transactions exercise earned rights, not the later withdrawal or
+claim after six hours. The realm tests advance simulated time for those
+checks and for vault fills after the 30-minute warm-up.
 
-```
-== starting gnodev on 127.0.0.1:46657
-   router address: g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53
-   caller address: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+### Reading the local vault proof
 
-== administrators recorded at deployment
-   resolver.Owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
-   stateoracle.Owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
-   gaspm.Owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
-   pamm.FeeAdmin: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
-   router.Treasury: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
-   pmrouter.Admin: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+`NODE_PORT=36657 tools/check_vault.sh` combines the model, the Gno tests and
+this node run. The node runs the repository's normal market and custody code,
+not a reference implementation or a simulation of the chain clock.
 
+Here is an example from a local `gnodev` run (Gno `a9d308e`). In step 10 the
+first deposit was at chain second 1797168639, the second at 1797168640, and
+trading stopped at 1797168642. The seeded pool remained at even odds.
+
+| Position | Shares | Earned seconds | Share-seconds | Budget (ugnot) |
+| --- | ---: | ---: | ---: | ---: |
+| YES, inactive holder | 60,000 | 3 | 180,000 | 62,307 |
+| NO, signer | 40,000 | 2 | 80,000 | 27,693 |
+
+The YES side receives `floor(90000 * 180000 / 260000) = 62307`. The NO side
+receives the other 27,693. A split by closing inventory alone would instead
+pay 54,000 and 36,000. The node computed the first result. Its two preview
+scores matched the two exposures before settlement. Both deposits and both
+rewards were still recorded after finalization; repeating the call paid zero.
+
+Selected output (amounts are in base units):
+
+```text
 == 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot
-   seeded bootstrap: included at height 3, succeeded
-   market: fecc8ee8c8bbd27fcfa248865eef1d3528b105a66e8b0f8039dccd4268aa7b41
-   bootstrapped markets: 1 (expected 1) ok
-   pamm ugnot: 1000000 (expected 1000000) ok
-   caller ugnot: 9999860499000 (expected 9999860499000) ok
-
 == 2. MsgCall that sends 250000ugnot to the router and aborts
-   UpdateTwap on an unknown market: included at height 5, failed with "market is not bootstrapped"
-   aborted MsgCall: router ugnot: 0 (expected 0) ok
-   aborted MsgCall: caller ugnot: 9999859499000 (expected 9999859499000) ok
-   aborted MsgCall: router Render unchanged ok
-
 == 3. MsgRun that bootstraps a market, pays the router and panics
-   bootstrap then panic: included at height 7, failed with "abort after the effects"
-   panicking MsgRun: router ugnot: 0 (expected 0) ok
-   panicking MsgRun: caller ugnot: 9999858499000 (expected 9999858499000) ok
-   panicking MsgRun: router Render unchanged ok
-
 == 4. MsgRun script that pays router.Buy with -send 250000ugnot
-   script payer: included at height 9, failed with "collateral can only be paid by a direct user call"
-   script payer: router ugnot: 0 (expected 0) ok
-   script payer: caller ugnot: 9999857499000 (expected 9999857499000) ok
-   script payer: router Render unchanged ok
-
 == 5. MsgCalls of router.MintAndVault that deposit 100000 shares on each vault side
-   MintAndVault keeping YES: included at height 11, succeeded
-   MintAndVault keeping NO: included at height 13, succeeded
-   vault yes: 100000 (expected 100000) ok
-   vault no: 100000 (expected 100000) ok
-   pamm ugnot: 1200000 (expected 1200000) ok
-   price before the first window: 0 (expected 0) ok
-
 == 6. paid MsgCall of router.Buy with 250000ugnot and an unreachable minSharesOut
-   simulated Buy: included at height 0, succeeded
-   the Buy delivers 448798 YES shares
-   Buy with minSharesOut 448799: included at height 15, failed with "insufficient output"
-   unreachable Buy: router ugnot: 0 (expected 0) ok
-   unreachable Buy: caller ugnot: 9999851034800 (expected 9999851034800) ok
-   unreachable Buy: router Render unchanged ok
-
+   QuoteBuy shares and vault shares: 448798 0 (expected 448798 0) ok
 == 7. the same Buy with minSharesOut 448798
-   Buy with minSharesOut 448798: included at height 17, succeeded
    Buy output: 448798 (expected 448798) ok
    Buy source: amm (expected amm) ok
    vault yes after the Buy: 100000 (expected 100000) ok
-   caller YES shares: 548798 (expected 548798) ok
-   caller ugnot: 9999849775900 (expected 9999849775900) ok
-
 == 8. one paid MsgCall per realm with the exact -send
-   orderbook.CreateBidPool: included at height 19, succeeded
-   orderbook ugnot: 50000 (expected 50000) ok
-   bid depth at 3000 bps: 50000 (expected 50000) ok
-   pmrouter.Register: included at height 21, succeeded
-   pmrouter.MakeOrder: included at height 23, succeeded
-   pmrouter ugnot: 40000 (expected 40000) ok
-   caller orders: 1 (expected 1) ok
-   pamm.Split: included at height 25, succeeded
-   pamm ugnot: 1520000 (expected 1520000) ok
-   pamm reserve: 1520000 (expected 1520000) ok
-   caller YES shares: 618798 (expected 618798) ok
-   caller NO shares: 170000 (expected 170000) ok
-   pm.CreateMarket: included at height 27, succeeded
-   pm.BuyYes: included at height 29, succeeded
-   pm ugnot: 30000 (expected 30000) ok
-   caller pm YES shares: 30000 (expected 30000) ok
-   resolver.CreateNumericMarketAndSeed: included at height 31, succeeded
-   pamm ugnot: 1580000 (expected 1580000) ok
-   resolver ugnot: 0 (expected 0) ok
-   resolver markets: 1 (expected 1) ok
-   gaspm.CreateMarketAndBuy: included at height 33, succeeded
-   pamm ugnot: 1680000 (expected 1680000) ok
-   gaspm ugnot: 0 (expected 0) ok
-   caller gaspm YES shares: 35903 (expected 35903) ok
    pamm free reserve: 0 (expected 0) ok
-
 == 9. MsgCall of pm.CreateMarket whose resolver argument is not an address
-   pm.CreateMarket with the resolver ugnot: included at height 35, failed with "invalid resolver"
-   pm markets: 1 (expected 1) ok
-
-PASS: every paid MsgCall moved exactly its send, and every failed transaction left the router and the caller unchanged apart from the fee
+== 10. a closable market finalizes while both of its providers keep their deposits
+   bootstrap at 1797168639, YES deposit at 1797168639, NO deposit at 1797168640, close at 1797168642
+   expected pots: YES 62307, NO 27693, unallocated 0
+   pairs merged: 0 (expected 0) ok
+   allocated by the repeat: 0 (expected 0) ok
+   FinalizeMarket: paid to the treasury: 0 (expected 0) ok
+   FinalizeMarket: MarketFinalized events: 1 (expected 1) ok
+   repeated FinalizeMarket: paid to the treasury: 0 (expected 0) ok
+   repeated FinalizeMarket: MarketFinalized events: 0 (expected 0) ok
+   inactive provider's position after the repeat: 60000 0 62307 (expected 60000 0 62307) ok
+   signer's position after the repeat: 0 40000 27693 (expected 0 40000 27693) ok
+== 11. a closable market finalized before any settlement keeps its provider's deposit and reward
+   bootstrap at 1797168646, NO deposit at 1797168647, close at 1797168648
+   FinalizeMarket before any settlement: paid to the treasury: 0 (expected 0) ok
+   FinalizeMarket before any settlement: MarketFinalized events: 1 (expected 1) ok
+   signer's position after the settlement: 0 50000 30000 (expected 0 50000 30000) ok
+== 12. a closable market whose budget no provider earned pays it to the treasury once
+   FinalizeMarket: paid to the treasury: 25000 (expected 25000) ok
+   FinalizeMarket: MarketFinalized events: 1 (expected 1) ok
+   repeated FinalizeMarket: paid to the treasury: 0 (expected 0) ok
+   repeated FinalizeMarket: MarketFinalized events: 0 (expected 0) ok
+   router ugnot held for the rewards of steps 10 and 11: 120000 (expected 120000) ok
+PASS: 186 checks. Every paid MsgCall moved exactly its send, every failed transaction left the router and the caller unchanged apart from the fee, and every finalization kept the deposits and rewards and paid the treasury only what no one owns, once
 ```
