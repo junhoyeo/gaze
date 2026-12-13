@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Node level check of the paid entry points.
+# Node level check of wallet entry points, payments and rollback.
 #
 # Every paid entry point takes only MsgCall arguments: amounts are int64 and
 # market bounds are decimal strings. A user pays with one MsgCall that sends
@@ -91,6 +91,10 @@
 #
 #   export GNOROOT=/path/to/gnolang/gno
 #   tools/node_rollback_check.sh
+#
+#  13. A wallet sells par shares, reports and records a large threshold,
+#      sets and clears an allowance, deposits and attempts early withdrawal.
+#      Factory-created markets record the wallet as creator.
 #
 # Environment overrides: NODE_PORT (default 26657).
 
@@ -874,9 +878,44 @@ compare "router ugnot held for the rewards of steps 10 and 11" \
 compare "vault of the market of step 1" "$first_vault" "$(vault "$MARKET")"
 
 echo
+echo "== 13. ordinary wallet messages use integer amounts and decimal metrics"
+compare "router forwarded the creator" "$DEPLOYER" "$(values pamm "CreatorOf(\"$MARKET\")")"
+compare "metric factory forwarded the creator" "$DEPLOYER" "$(values pamm "CreatorOf(\"$GAS_MARKET\")")"
+
+before="$(balance "$DEPLOYER")"
+unpaidcall "pm.SellYes" pm SellYes "$PM_MARKET" 70 "$DEPLOYER"
+compare "wallet YES at par after sale" "$((PAR - 70))" "$(shares_of "$PM_MARKET")"
+compare "par collateral after sale and fee" "$((before + 70 - $(cost)))" "$(balance "$DEPLOYER")"
+
+# Neither this observation nor this threshold fits in a signed 64-bit integer.
+METRIC=123456789012345678901234567890
+unpaidcall "gaspm.AddReporter" gaspm AddReporter "$DEPLOYER"
+unpaidcall "gaspm.Update" gaspm Update "$METRIC"
+compare "full metric" "$METRIC" "$(values gaspm 'Current()')"
+unpaidcall "resolver.CreateNumericMarket" resolver CreateNumericMarket "Wallet threshold" 3 "$METRIC" "$CLOSE" 0 false
+W_REPORT="$(result 0)"
+compare "resolver forwarded the creator" "$DEPLOYER" "$(values pamm "CreatorOf(\"$W_REPORT\")")"
+compare "full threshold" "$METRIC" "$(values resolver "GetMarket(\"$W_REPORT\").Threshold")"
+
+unpaidcall "shares.Approve" shares Approve "$PMROUTER" "$MARKET" 100
+compare "allowance" 100 "$(values shares "Allowance(address(\"$DEPLOYER\"), address(\"$PMROUTER\"), \"$MARKET\")")"
+unpaidcall "shares.Approve revoke" shares Approve "$PMROUTER" "$MARKET" 0
+compare "allowance after revoke" 0 "$(values shares "Allowance(address(\"$DEPLOYER\"), address(\"$PMROUTER\"), \"$MARKET\")")"
+
+yes_before="$(shares_of "$MARKET")"
+held_before="$(held "$MARKET")"
+unpaidcall "router.DepositToVault" router DepositToVault "$MARKET" true 100 "$DEPLOYER"
+compare "depositor YES" "$((yes_before - 100))" "$(shares_of "$MARKET")"
+compare "router YES" "$((held_before + 100))" "$(held "$MARKET")"
+tx "withdrawal still in cooldown" "WITHDRAWAL_TOO_SOON" call -pkgpath gno.land/r/gauge/router \
+	-func WithdrawFromVault -args "$MARKET" -args true -args 100 -args "$DEPLOYER" \
+	-simulate skip "${TX_FLAGS[@]}" deployer
+compare "router YES after refusal" "$((held_before + 100))" "$(held "$MARKET")"
+
+echo
 # Every check above runs unconditionally, so a run with another count skipped or
 # repeated some of them.
-EXPECTED_CHECKS=192
+EXPECTED_CHECKS=212
 if [ "$FAILURES" -ne 0 ] || [ "$CHECKS" -ne "$EXPECTED_CHECKS" ]; then
 	echo "FAIL: $FAILURES mismatches; $CHECKS checks ran, expected $EXPECTED_CHECKS" >&2
 	exit 1
