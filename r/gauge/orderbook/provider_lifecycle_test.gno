@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -64,14 +63,13 @@ var lifecycleSell = func(cur realm, t *testing.T, marketId string, priceBps, sha
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	if sweep {
-		received, used, _ := SweepBids(cross(cur), marketId, true, math.I64(sharesIn), priceBps,
-			math.I64(proceeds), dave(), 0)
+		received, used, _ := SweepBids(cross(cur), marketId, true, sharesIn, priceBps,
+			proceeds, dave(), 0)
 		eqUint(t, "swept proceeds", received, proceeds)
 		eqUint(t, "swept shares", used, sharesIn)
 		return
 	}
-	sold, received := SellToBid(cross(cur), marketId, true, priceBps, math.I64(sharesIn),
-		math.I64(proceeds), dave(), 0)
+	sold, received := SellToBid(cross(cur), marketId, true, priceBps, sharesIn, proceeds, dave(), 0)
 	eqUint(t, "sold shares", sold, sharesIn)
 	eqUint(t, "seller proceeds", received, proceeds)
 }
@@ -296,7 +294,7 @@ func TestAskLevelCyclesWithTurnoverAndReentry(cur realm, t *testing.T) {
 	requireAskPosition(t, "alice after the first fill", marketId, 4000, alice(), 15, 6)
 	requireAskPosition(t, "bob after the first fill", marketId, 4000, bob(), 5, 2)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 4000, uint256.Zero(), bob())
+	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 4000, 0, bob())
 	eqUint(t, "bob cancel", withdrawn, 5)
 	eqUint(t, "bob proceeds at the cancel", claimed, 2)
 	lifecycleAsk(cur, marketId, carol(), 25, 4000)
@@ -323,12 +321,12 @@ func TestAskLevelCyclesWithTurnoverAndReentry(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	splitTo(cross(cur), t, marketId, 20, carol())
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	DepositShares(cross(cur), marketId, false, math.I64(20), 4000, carol())
+	DepositShares(cross(cur), marketId, false, 20, 4000, carol())
 	requireAskPosition(t, "carol back", marketId, 4000, carol(), 20, 10)
 	lifecycleBuy(cur, t, marketId, 4000, 10, 4, false)
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	before := coinOf(carol())
-	withdrawn, claimed = WithdrawFromPool(cross(cur), marketId, false, 4000, math.I64(5), carol())
+	withdrawn, claimed = WithdrawFromPool(cross(cur), marketId, false, 4000, 5, carol())
 	eqUint(t, "carol cancel", withdrawn, 5)
 	eqUint(t, "carol proceeds at the cancel", claimed, coinOf(carol())-before)
 	lifecycleBuy(cur, t, marketId, 4000, 5, 2, false)
@@ -366,7 +364,7 @@ func TestBidLevelCyclesWithTurnoverAndReentry(cur realm, t *testing.T) {
 	requireBidPosition(t, "alice after the first fill", marketId, 2500, alice(), 15, 60)
 	requireBidPosition(t, "bob after the first fill", marketId, 2500, bob(), 5, 20)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 2500, uint256.Zero(), bob())
+	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 2500, 0, bob())
 	eqUint(t, "bob cancel", withdrawn, 5)
 	eqUint(t, "bob shares at the cancel", claimed, 20)
 	lifecycleBid(cur, marketId, carol(), 25, 2500)
@@ -395,7 +393,7 @@ func TestBidLevelCyclesWithTurnoverAndReentry(cur realm, t *testing.T) {
 	lifecycleSell(cur, t, marketId, 2500, 40, 10, false)
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	before := math.ToInt64(shares.BalanceOf(carol(), marketId))
-	withdrawn, claimed = WithdrawFromBidPool(cross(cur), marketId, true, 2500, math.I64(5), carol())
+	withdrawn, claimed = WithdrawFromBidPool(cross(cur), marketId, true, 2500, 5, carol())
 	eqUint(t, "carol cancel", withdrawn, 5)
 	eqUint(t, "carol shares at the cancel", claimed,
 		math.ToInt64(shares.BalanceOf(carol(), marketId))-before)
@@ -429,8 +427,7 @@ func TestAskRefillByMigrationAndCancels(cur realm, t *testing.T) {
 
 	// Bob refills the sold out level with half of his position at 6000.
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 6000, 5000, math.I64(20),
-		bob())
+	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 6000, 5000, 20, bob())
 	eqUint(t, "bob migrated in", migrated, 20)
 	eqUint(t, "bob proceeds at 6000", claimed, 0)
 	price, depth := BestAsk(marketId, false)
@@ -450,12 +447,11 @@ func TestAskRefillByMigrationAndCancels(cur realm, t *testing.T) {
 	// Carol cancels and bob moves the rest back to 6000, which empties the level
 	// without a fill.
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), carol())
+	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, 0, carol())
 	eqUint(t, "carol cancel", withdrawn, 10)
 	eqUint(t, "carol proceeds at the cancel", claimed, 5)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	migrated, claimed = MigrateAskPosition(cross(cur), marketId, false, 5000, 6000, uint256.Zero(),
-		bob())
+	migrated, claimed = MigrateAskPosition(cross(cur), marketId, false, 5000, 6000, 0, bob())
 	eqUint(t, "bob migrated out", migrated, 10)
 	eqUint(t, "bob proceeds at 5000", claimed, 5)
 	price, depth = BestAsk(marketId, false)
@@ -497,8 +493,7 @@ func TestBidRefillByMigrationAndCancels(cur realm, t *testing.T) {
 
 	// Bob refills the spent level with half of his collateral at 4000.
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	migrated, claimed := MigrateBidPosition(cross(cur), marketId, true, 4000, 5000, math.I64(20),
-		bob())
+	migrated, claimed := MigrateBidPosition(cross(cur), marketId, true, 4000, 5000, 20, bob())
 	eqUint(t, "bob migrated in", migrated, 20)
 	eqUint(t, "bob shares at 4000", claimed, 0)
 	price, depth := BestBid(marketId, true)
@@ -518,13 +513,11 @@ func TestBidRefillByMigrationAndCancels(cur realm, t *testing.T) {
 	// Carol cancels and bob moves the rest back to 4000, which empties the level
 	// without a fill.
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 5000, uint256.Zero(),
-		carol())
+	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 5000, 0, carol())
 	eqUint(t, "carol cancel", withdrawn, 10)
 	eqUint(t, "carol shares at the cancel", claimed, 20)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	migrated, claimed = MigrateBidPosition(cross(cur), marketId, true, 5000, 4000, uint256.Zero(),
-		bob())
+	migrated, claimed = MigrateBidPosition(cross(cur), marketId, true, 5000, 4000, 0, bob())
 	eqUint(t, "bob migrated out", migrated, 10)
 	eqUint(t, "bob shares at 5000", claimed, 20)
 	price, depth = BestBid(marketId, true)

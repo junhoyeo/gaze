@@ -177,8 +177,8 @@ func MintAndSellOther(cur realm, marketId string, collateralIn int64, keepYes bo
 	recovered := zero()
 	sold := zero()
 	if minPriceBps > 0 && minPriceBps < math.BPS {
-		fromBook, used, _ := orderbook.SweepBids(cross(cur), marketId, sellYes, collateral,
-			minPriceBps, uint256.Zero(), to, deadline)
+		fromBook, used, _ := orderbook.SweepBids(cross(cur), marketId, sellYes,
+			math.ToInt64(collateral), minPriceBps, 0, to, deadline)
 		recovered = math.Add(recovered, fromBook)
 		sold = math.Add(sold, used)
 	}

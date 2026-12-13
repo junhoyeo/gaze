@@ -3,7 +3,6 @@ package orderbook
 import (
 	"testing"
 
-	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
@@ -93,7 +92,7 @@ func TestDepositSharesPlacesExisting(cur realm, t *testing.T) {
 	splitTo(cross(cur), t, marketId, 50, bob())
 	eqUint(t, "bob no shares", shares.BalanceOf(bob(), sideId(marketId, false)), 50)
 
-	poolId := DepositShares(cross(cur), marketId, false, math.I64(50), 6000, bob())
+	poolId := DepositShares(cross(cur), marketId, false, 50, 6000, bob())
 	if poolId == "" {
 		t.Fatal("empty pool id")
 	}
@@ -127,7 +126,7 @@ func TestPartialFillThenWithdraw(cur realm, t *testing.T) {
 
 	// The provider cancels the remaining position. The claim comes with it.
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
+	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, 0, alice())
 	eqUint(t, "withdrawn shares", withdrawn, 4)
 	eqUint(t, "claimed proceeds", claimed, 3)
 	eqUint(t, "alice no shares", shares.BalanceOf(alice(), sideId(marketId, false)), 4)
@@ -252,7 +251,7 @@ func DepositSharesFromProvider(cur realm, t *testing.T, marketId string, who add
 	testing.SetRealm(testing.NewUserRealm(who))
 	splitTo(cross(cur), t, marketId, amount, who)
 	testing.SetRealm(testing.NewUserRealm(who))
-	DepositShares(cross(cur), marketId, false, math.I64(amount), priceBps, who)
+	DepositShares(cross(cur), marketId, false, amount, priceBps, who)
 }
 
 // TestWithdrawBeforeAnyFill covers a cancel with no fills at all.
@@ -264,7 +263,7 @@ func TestWithdrawBeforeAnyFill(cur realm, t *testing.T) {
 	fundBook(10)
 	MintAndPool(cross(cur), marketId, 10, true, 5000, alice())
 
-	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
+	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, 0, alice())
 	eqUint(t, "withdrawn", withdrawn, 10)
 	eqUint(t, "claimed", claimed, 0)
 	eqUint(t, "alice no shares", shares.BalanceOf(alice(), sideId(marketId, false)), 10)
@@ -293,7 +292,7 @@ func TestExitDepletedAskPool(cur realm, t *testing.T) {
 	// Withdrawing from a depleted pool has no share to return.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbortWith(t, "withdraw from a depleted pool", "no shares to withdraw", func() {
-		WithdrawFromPool(cross(cur), marketA, false, 5000, uint256.Zero(), alice())
+		WithdrawFromPool(cross(cur), marketA, false, 5000, 0, alice())
 	})
 
 	// Market B verifies the refill and the exit.
@@ -341,8 +340,7 @@ func TestMigrateAskPosition(cur realm, t *testing.T) {
 	FillAsk(cross(cur), marketId, false, 3000, 4, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 3000, 4500,
-		uint256.Zero(), alice())
+	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 3000, 4500, 0, alice())
 	eqUint(t, "migrated shares", migrated, 6)
 	eqUint(t, "claimed proceeds", claimed, 2)
 	eqUint(t, "old level", AskDepth(marketId, false, 3000), 0)
@@ -364,8 +362,7 @@ func TestMigrateAskPositionPartial(cur realm, t *testing.T) {
 	fundBook(10)
 	MintAndPool(cross(cur), marketId, 10, true, 3000, alice())
 
-	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 3000, 7000,
-		math.I64(4), alice())
+	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 3000, 7000, 4, alice())
 	eqUint(t, "migrated shares", migrated, 4)
 	eqUint(t, "claimed proceeds", claimed, 0)
 	eqUint(t, "old level depth", AskDepth(marketId, false, 3000), 6)
@@ -399,12 +396,12 @@ func TestAskRoundTripsThroughMarketLifecycle(cur realm, t *testing.T) {
 		FillAsk(cross(cur), marketId, false, 5000, 10, 0, bob(), 0)
 	})
 	mustAbort(t, "deposit after close", func() {
-		DepositShares(cross(cur), marketId, true, math.I64(1), 5000, bob())
+		DepositShares(cross(cur), marketId, true, 1, 5000, bob())
 	})
 
 	// A provider can still cancel its order and take its shares back.
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	withdrawn, _ := WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
+	withdrawn, _ := WithdrawFromPool(cross(cur), marketId, false, 5000, 0, alice())
 	eqUint(t, "withdrawn after close", withdrawn, 10)
 	checkInvariants(t, marketId)
 	_ = uint256.Zero()

@@ -134,8 +134,8 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut in
 	bookRouted := false
 
 	if minPriceBps > 0 && minPriceBps < math.BPS {
-		got, used, touched := orderbook.SweepBids(cross(cur), marketId, sellYes, shareAmount,
-			minPriceBps, uint256.Zero(), to, deadline)
+		got, used, touched := orderbook.SweepBids(cross(cur), marketId, sellYes,
+			math.ToInt64(shareAmount), minPriceBps, 0, to, deadline)
 		poolCollateral = got
 		levels = touched
 		remaining = math.Sub(shareAmount, used)

@@ -3,7 +3,6 @@ package orderbook
 import (
 	"testing"
 
-	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
@@ -163,8 +162,8 @@ func TestSweepBidsWalksLevels(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 4000, dave())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, math.I64(300),
-		3000, uint256.Zero(), bob(), 0)
+	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, 300,
+		3000, 0, bob(), 0)
 	eqUint(t, "collateral received", collateralOut, 140)
 	eqUint(t, "shares used", sharesUsed, 300)
 	if levels != 2 {
@@ -194,8 +193,8 @@ func TestSweepBidsRespectsFloor(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 3000, dave())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, math.I64(300),
-		4000, uint256.Zero(), bob(), 0)
+	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, 300,
+		4000, 0, bob(), 0)
 	eqUint(t, "collateral received", collateralOut, 100)
 	eqUint(t, "shares used", sharesUsed, 200)
 	if levels != 1 {
@@ -224,8 +223,7 @@ func TestSweepBidsTakesTheHighestPriceFirst(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	collateralOut, _, levels := SweepBids(cross(cur), marketId, true, math.I64(200), 3000,
-		uint256.Zero(), bob(), 0)
+	collateralOut, _, levels := SweepBids(cross(cur), marketId, true, 200, 3000, 0, bob(), 0)
 	eqUint(t, "collateral received", collateralOut, 100)
 	if levels != 1 {
 		t.Fatalf("levels filled: %d", levels)
@@ -249,8 +247,7 @@ func TestSweepBidsWithoutFloor(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, math.I64(100),
-		0, uint256.Zero(), bob(), 0)
+	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, 100, 0, 0, bob(), 0)
 	eqUint(t, "collateral received", collateralOut, 0)
 	eqUint(t, "shares used", sharesUsed, 0)
 	if levels != 0 {
@@ -284,6 +281,6 @@ func TestSweepGuards(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "bid sweep below the minimum collateral", func() {
-		SweepBids(cross(cur), bidMarket, true, math.I64(2), 5000, math.I64(100), bob(), 0)
+		SweepBids(cross(cur), bidMarket, true, 2, 5000, 100, bob(), 0)
 	})
 }
