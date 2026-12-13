@@ -138,6 +138,11 @@ where a single call can observe them.
     close halt. Only `pamm` and `amm` may open the market of a pool, change its
     close or resolution, or change its fee policy. The pool views return
     copies, so no caller can change a pool through a value it received.
+13. Bounded fee tiers. A market keeps at most `MaxFeeTiers`, eight, fee tiers,
+    and only the deployment realms and the entry points of `pamm` add one, each
+    a non empty id without a comma. `Resolve`, `CloseMarket`, and a fee policy
+    change update the pool of every tier in one message, so their gas stays
+    bounded and every market can settle.
 
 ## Vault accounting
 
@@ -292,8 +297,8 @@ transaction, so `unsafe.OriginCaller()` names the deployer there. That is the on
 place where a realm reads the origin caller, and no later caller can claim a
 role. The resolver and the state oracle each have an owner that manages the
 relayers and the signature requirement, and the state oracle owner also sets the
-quorum. The metric factory has an owner that adds reporters and sets the rewards
-and the creation rule. The collateralized market realm has a fee administrator
+quorum. The metric factory has an owner that adds and removes reporters and sets
+the rewards and the creation rule. The collateralized market realm has a fee administrator
 that sets the fee policies. The router has a treasury that receives the value no
 liquidity provider owns. The escrowed order layer has an administrator that
 registers a market and its fee tier. A role moves only when its holder hands it
@@ -314,14 +319,14 @@ their records through unexported accessors such as `getMarket`.
 
 The cross chain state oracle has a different boundary and it is worth stating in
 one place. A header enters the registry with the attestation of the relayer set,
-which the owner of the registry controls and which can require a quorum. Below the
-header, everything is arithmetic: the account proof, the storage proof, and the
-price average are checked against the root, so the settlement of a storage market
-depends on the root and on nothing else. The trust therefore sits in the header
-layer alone, and that layer is the one that a light client or a zero knowledge
-verifier can replace without touching a market. Section 2 of
-`docs/STATE-ORACLE-SPEC.md` states the upgrade path and section 5 states the depth
-policy for a mirrored real money market.
+which the owner of the registry controls and which can require a quorum of
+distinct keys. Below the header, everything is arithmetic: the account proof, the
+storage proof, and the price average are checked against the root, so the
+settlement of a storage market depends on the root and on nothing else. The trust
+therefore sits in the header layer alone, and that layer is the one that a light
+client or a zero knowledge verifier can replace without touching a market. Section
+2 of `docs/STATE-ORACLE-SPEC.md` states the upgrade path and section 5 states the
+depth policy for a mirrored real money market.
 
 ## Reading the code
 

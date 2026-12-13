@@ -265,6 +265,15 @@ The pool realm has three more rules.
   storage of the realm that owns its receiver, so a caller that held the stored
   pool could change it through the pool methods.
 
+The market realm bounds the pools of a market. `Resolve`, `CloseMarket`, and
+every fee policy change of `r/gauge/pamm` update the pool of each fee tier of the
+market in one message, so a market keeps at most `MaxFeeTiers`, eight, tiers.
+Only a deployment realm may call `EnsurePool` or `RegisterFeeId`, the entry
+points of `pamm` open the pool they trade against themselves, and a fee id is
+one non empty tier without a comma. Before these rules anyone could append any
+number of tiers to any market, and about 20,000 of them put `Resolve` above the
+block gas limit.
+
 A view must not return a pointer into the storage of its realm. A caller in
 another realm cannot assign to a field of the record, but it can run a method of
 a `p/` package type on the pointer, such as `SetUint64` of `uint256.Uint`, and
@@ -373,7 +382,7 @@ the former holder then loses it. `r/gauge/shares`, `r/gauge/amm`,
 | --- | --- | --- | --- |
 | `r/gauge/resolver` | owner | `RegisterRelayer`, `RevokeRelayer`, `SetRequireSignature` | `TransferOwnership` |
 | `r/gauge/stateoracle` | owner | `RegisterRelayer`, `RevokeRelayer`, `SetRequireSignature`, `SetThreshold` | `TransferOwnership` |
-| `r/gauge/gaspm` | owner | `AddReporter`, `SetReward`, `SetPublicCreation`, `SetObservationReward`, `Withdraw`, and market creation while public creation is off | `TransferOwnership` |
+| `r/gauge/gaspm` | owner | `AddReporter`, `RemoveReporter`, `SetReward`, `SetPublicCreation`, `SetObservationReward`, `Withdraw`, and market creation while public creation is off | `TransferOwnership` |
 | `r/gauge/pamm` | fee admin | `SetDefaultFeeConfig`, `SetMarketFeeConfig`, `ClearMarketFeeConfig`, `AdjustBootstrapStart` | `SetFeeAdmin` |
 | `r/gauge/router` | treasury | receives the value of a market that no liquidity provider owns | `SetTreasury` |
 | `r/gauge/pmrouter` | admin | `Register`, which enables orders on a market and sets its fee tier | `SetAdmin` |
@@ -383,7 +392,7 @@ A MsgCall passes an `address` argument as a string that the VM does not check.
 `AddReporter` therefore refuse an address that is not valid bech32
 (`address.IsValid`), so a role cannot go to a string that no account controls,
 and `pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver.
-`router.SetTreasury` does not check its argument yet.
+`router.SetTreasury` refuses only the empty address.
 
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.
@@ -464,9 +473,10 @@ root, so a client that formats the payload from a JSON response reproduces the
 signed bytes. `SetThreshold` raises the number of distinct relayers that a header
 needs, and `SubmitHeaderBundle` accepts a comma separated list of
 `address:signature` attestations where every signer must be registered and no
-signer counts twice. `SetRequireSignature(false)` lifts the requirement, which is
-appropriate only on a local chain where the submission path is already controlled,
-and the default keeps the requirement in force.
+key counts twice, even when the owner registered it under two addresses.
+`SetRequireSignature(false)` lifts the requirement, which is appropriate only on a
+local chain where the submission path is already controlled, and the default keeps
+the requirement in force.
 
 The registry rejects a second header for a block that carries a different root and
 treats a repeated header with the same root as a no operation. The first rule
