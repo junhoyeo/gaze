@@ -26,7 +26,6 @@ import (
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
 	"encoding/hex"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -47,6 +46,7 @@ type Order struct {
 	Hash             string
 	Owner            address
 	MarketId         string
+	Index            int // position among the orders of the market, which breaks price ties
 	IsYes            bool
 	IsBuy            bool
 	Shares           *uint256.Uint // total shares of the order
@@ -80,6 +80,7 @@ var (
 	feeIds       *avl.Tree // marketId -> fee id of the canonical pool
 	nonces       *avl.Tree // user -> int, makes every order hash unique
 	tradeTotal   *avl.Tree // marketId -> filled shares, for the market view
+	books        *avl.Tree // marketId + "/" + side + "/" + direction -> live index of that book
 )
 
 func init() {
@@ -91,6 +92,7 @@ func init() {
 	feeIds = avl.NewTree()
 	nonces = avl.NewTree()
 	tradeTotal = avl.NewTree()
+	books = avl.NewTree()
 	// Deployment and init are one transaction, so the origin caller is the
 	// account that deployed the realm.
 	admin = unsafe.OriginCaller()
@@ -299,7 +301,8 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 	}
 
 	orders.Set(hash, order)
-	indexOrder(marketId, hash, to)
+	order.Index = indexOrder(marketId, hash, to)
+	list(order)
 	chain.Emit("OrderPlaced", "orderHash", hash, "marketId", marketId, "owner", to.String(),
 		"isYes", boolString(isYes), "isBuy", boolString(isBuy), "shares", shareAmount.String(),
 		"collateral", collateral.String(), "deadline", math.FormatI64(deadline),
@@ -310,21 +313,16 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 	return hash
 }
 
-func indexOrder(marketId, hash string, owner address) {
+// indexOrder records an order in the history of its market and its owner and
+// returns its position in the market's history.
+func indexOrder(marketId, hash string, owner address) int {
 	mi := treeInt(marketCount, marketId)
 	marketOrders.Set(marketId+"/"+padIndex(mi), hash)
 	marketCount.Set(marketId, mi+1)
 	ui := treeInt(userCount, owner.String())
 	userOrders.Set(owner.String()+"/"+padIndex(ui), hash)
 	userCount.Set(owner.String(), ui+1)
-}
-
-func padIndex(i int) string {
-	s := strconv.Itoa(i)
-	for len(s) < 8 {
-		s = "0" + s
-	}
-	return s
+	return mi
 }
 
 // FillOrder fills an order from the taker side. A buy order is filled by a taker
@@ -333,7 +331,7 @@ func padIndex(i int) string {
 func FillOrder(cur realm, orderHash string, sharesToFill int64,
 	to address) (*uint256.Uint, *uint256.Uint) {
 	fillShares := math.Amount("sharesToFill", sharesToFill)
-	movedShares, movedCollateral, userPaid := fillOrder(cur, orderHash, fillShares, to, true)
+	movedShares, movedCollateral, userPaid := fillOrder(cur, getOrder(orderHash), fillShares, to, true)
 	if userPaid {
 		runtime.AssertOriginCall()
 	}
@@ -344,13 +342,12 @@ func FillOrder(cur realm, orderHash string, sharesToFill int64,
 // checkPayment it checks that the message paid exactly this fill and reports
 // whether a user paid. FillOrdersThenSwap checks its whole budget itself,
 // because one payment covers several fills there.
-func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
+func fillOrder(cur realm, order *Order, sharesToFill *uint256.Uint,
 	to address, checkPayment bool) (*uint256.Uint, *uint256.Uint, bool) {
 	taker := callerAddr()
 	if to == (address("")) {
 		to = taker
 	}
-	order := getOrder(orderHash)
 	if !order.Active {
 		errors.Fail(errors.State, "order is not active")
 	}
@@ -374,48 +371,21 @@ func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 
-	var movedShares *uint256.Uint
-	var movedCollateral *uint256.Uint
+	movedShares, movedCollateral := fillAmounts(order, fill)
 	userPaid := false
-
 	if order.IsBuy {
 		// The taker sells shares and receives collateral from the escrow.
-		movedShares = fill
-		movedCollateral = math.MulDiv(fill, order.Collateral, order.Shares)
-		if fill.Eq(remainingShares) {
-			movedCollateral = order.EscrowCollateral.Clone()
-		}
-		if movedCollateral.IsZero() {
-			errors.Fail(errors.Validation, "amount is zero")
-		}
-		if order.EscrowCollateral.Lt(movedCollateral) {
-			movedCollateral = order.EscrowCollateral.Clone()
-		}
 		shares.Move(cross(cur), taker, thisAddr(), tokenId(order.MarketId, order.IsYes), movedShares)
 		order.EscrowCollateral = math.Sub(order.EscrowCollateral, movedCollateral)
 		order.ClaimableShares = math.Add(order.ClaimableShares, movedShares)
 		sendCoins(cur, to, movedCollateral)
 	} else {
 		// The taker buys shares and pays collateral to the escrow.
-		movedShares = fill
-		// Price the cumulative filled quantity and charge only its increment.
-		// This carries rounding across fills and makes the final total exact.
-		totalFilled := math.Add(order.SharesFilled, fill)
-		totalDue := math.MulDivUp(totalFilled, order.Collateral, order.Shares)
-		movedCollateral = math.Sub(totalDue, order.CollateralFilled)
-		// A partial fill must have a price and leave at least one unit of
-		// collateral for the remaining shares. Otherwise fill the rest together.
-		if !fill.Eq(remainingShares) && (movedCollateral.IsZero() || totalDue.Eq(order.Collateral)) {
-			errors.Fail(errors.Validation, "fill too small or leaves an unpriced remainder")
-		}
 		if selfCoin() < math.ToInt64(movedCollateral) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
 		if checkPayment {
 			userPaid = requirePaid(movedCollateral)
-		}
-		if order.EscrowShares.Lt(movedShares) {
-			movedShares = order.EscrowShares.Clone()
 		}
 		order.EscrowShares = math.Sub(order.EscrowShares, movedShares)
 		order.ClaimableColl = math.Add(order.ClaimableColl, movedCollateral)
@@ -426,12 +396,48 @@ func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 	order.CollateralFilled = math.Add(order.CollateralFilled, movedCollateral)
 	if order.SharesFilled.Eq(order.Shares) {
 		order.Active = false
+		unlist(order)
 	}
 	tradeTotal.Set(order.MarketId, math.Add(treeUint(tradeTotal, order.MarketId), movedShares))
-	chain.Emit("OrderFilled", "orderHash", orderHash, "taker", taker.String(),
+	chain.Emit("OrderFilled", "orderHash", order.Hash, "taker", taker.String(),
 		"shares", movedShares.String(), "collateral", movedCollateral.String(),
 		"to", to.String())
 	return movedShares, movedCollateral, userPaid
+}
+
+// fillAmounts returns the shares and the collateral that a fill of an order
+// moves. FillOrder and the route planner share it, so a planned fill moves
+// exactly what the plan counted.
+func fillAmounts(order *Order, fill *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
+	remainingShares := math.Sub(order.Shares, order.SharesFilled)
+	movedShares := fill.Clone()
+	if order.IsBuy {
+		movedCollateral := math.MulDiv(fill, order.Collateral, order.Shares)
+		if fill.Eq(remainingShares) {
+			movedCollateral = order.EscrowCollateral.Clone()
+		}
+		if movedCollateral.IsZero() {
+			errors.Fail(errors.Validation, "amount is zero")
+		}
+		if order.EscrowCollateral.Lt(movedCollateral) {
+			movedCollateral = order.EscrowCollateral.Clone()
+		}
+		return movedShares, movedCollateral
+	}
+	// Price the cumulative filled quantity and charge only its increment.
+	// This carries rounding across fills and makes the final total exact.
+	totalFilled := math.Add(order.SharesFilled, fill)
+	totalDue := math.MulDivUp(totalFilled, order.Collateral, order.Shares)
+	movedCollateral := math.Sub(totalDue, order.CollateralFilled)
+	// A partial fill must have a price and leave at least one unit of
+	// collateral for the remaining shares. Otherwise fill the rest together.
+	if !fill.Eq(remainingShares) && (movedCollateral.IsZero() || totalDue.Eq(order.Collateral)) {
+		errors.Fail(errors.Validation, "fill too small or leaves an unpriced remainder")
+	}
+	if order.EscrowShares.Lt(movedShares) {
+		movedShares = order.EscrowShares.Clone()
+	}
+	return movedShares, movedCollateral
 }
 
 // CancelOrder returns the escrow that is left and pays any proceeds that have
@@ -455,6 +461,7 @@ func CancelOrder(cur realm, orderHash string, to address) (*uint256.Uint, *uint2
 		order.EscrowShares = zero()
 	}
 	order.Active = false
+	unlist(order)
 	if !refundedCollateral.IsZero() {
 		sendCoins(cur, to, refundedCollateral)
 	}
@@ -578,6 +585,7 @@ func copyOrder(o *Order) Order {
 		Hash:             o.Hash,
 		Owner:            o.Owner,
 		MarketId:         o.MarketId,
+		Index:            o.Index,
 		IsYes:            o.IsYes,
 		IsBuy:            o.IsBuy,
 		Shares:           o.Shares.Clone(),
@@ -625,144 +633,33 @@ func GetUserOrderCount(user address) int {
 	return treeInt(userCount, user.String())
 }
 
-// GetMarketOrderHashes returns a page of the order ids of a market.
+// GetMarketOrderHashes returns a page of the order ids of a market, in the
+// order they were placed. A limit of zero or less returns DefaultViewOrders
+// ids, and a limit above MaxViewOrders returns MaxViewOrders ids.
 func GetMarketOrderHashes(marketId string, offset, limit int) []string {
 	return pageOf(marketOrders, marketId+"/", offset, limit)
 }
 
-// GetUserOrderHashes returns a page of the order ids of a user.
+// GetUserOrderHashes returns a page of the order ids of a user, with the limits
+// of GetMarketOrderHashes.
 func GetUserOrderHashes(user address, offset, limit int) []string {
 	return pageOf(userOrders, user.String()+"/", offset, limit)
 }
 
+// pageOf reads a history page. History keys end in the position of the order,
+// so the page starts at the key of its offset instead of counting the earlier
+// keys.
 func pageOf(t *avl.Tree, prefix string, offset, limit int) []string {
 	out := []string{}
-	if limit <= 0 {
-		limit = 50
+	limit = viewLimit(limit)
+	if offset < 0 {
+		offset = 0
 	}
-	i := 0
-	t.Iterate(prefix, prefix+"\xff", func(key string, value any) bool {
-		if i < offset {
-			i++
-			return false
-		}
+	t.Iterate(prefix+padIndex(offset), prefix+"\xff", func(key string, value any) bool {
 		out = append(out, value.(string))
-		i++
 		return len(out) >= limit
 	})
 	return out
-}
-
-// GetActiveOrders returns up to limit live orders of one side of a market, in
-// the order they were placed.
-func GetActiveOrders(marketId string, isYes, isBuy bool, limit int) []Order {
-	out := []Order{}
-	for _, hash := range GetMarketOrderHashes(marketId, 0, GetMarketOrderCount(marketId)) {
-		o := getOrder(hash)
-		if !o.Active || o.IsYes != isYes || o.IsBuy != isBuy {
-			continue
-		}
-		if nowUnix() > o.Deadline {
-			continue
-		}
-		out = append(out, copyOrder(o))
-		if len(out) >= limit {
-			break
-		}
-	}
-	return out
-}
-
-// priceBpsOf returns the price of an order in basis points of collateral per
-// share.
-func priceBpsOf(o *Order) int64 {
-	if o.Shares.IsZero() {
-		return 0
-	}
-	return math.ToInt64(math.MulDiv(o.Collateral, math.I64(math.BPS), o.Shares))
-}
-
-// GetOrderbook returns the aggregated bid and ask levels of one side of a
-// market. Bids are the buy orders, priced high to low, and asks are the sell
-// orders, priced low to high. Depth orders beyond the limit are ignored.
-func GetOrderbook(marketId string, isYes bool, depth int) ([]Level, []Level) {
-	if depth <= 0 {
-		depth = 50
-	}
-	hashes := GetMarketOrderHashes(marketId, 0, GetMarketOrderCount(marketId))
-	if len(hashes) > depth {
-		hashes = hashes[len(hashes)-depth:]
-	}
-	bids := []Level{}
-	asks := []Level{}
-	for _, hash := range hashes {
-		o := getOrder(hash)
-		if !o.Active || o.IsYes != isYes || nowUnix() > o.Deadline {
-			continue
-		}
-		price := priceBpsOf(o)
-		var size *uint256.Uint
-		if o.IsBuy {
-			size = o.EscrowCollateral.Clone()
-		} else {
-			size = o.EscrowShares.Clone()
-		}
-		if size.IsZero() {
-			continue
-		}
-		if o.IsBuy {
-			bids = addLevel(bids, price, size, o.IsBuy)
-		} else {
-			asks = addLevel(asks, price, size, o.IsBuy)
-		}
-	}
-	sortLevels(bids, false)
-	sortLevels(asks, true)
-	return bids, asks
-}
-
-func addLevel(levels []Level, price int64, size *uint256.Uint, isBuy bool) []Level {
-	for i := 0; i < len(levels); i++ {
-		if levels[i].PriceBps == price {
-			if isBuy {
-				levels[i].Collateral = math.Add(levels[i].Collateral, size)
-			} else {
-				levels[i].Shares = math.Add(levels[i].Shares, size)
-			}
-			levels[i].Count++
-			return levels
-		}
-	}
-	level := Level{PriceBps: price, Shares: zero(), Collateral: zero(), Count: 1}
-	if isBuy {
-		level.Collateral = size
-	} else {
-		level.Shares = size
-	}
-	return append(levels, level)
-}
-
-// sortLevels orders the levels by price. Insertion sort keeps the package free
-// of a dependency and the level count is small.
-func sortLevels(levels []Level, ascending bool) {
-	for i := 1; i < len(levels); i++ {
-		item := levels[i]
-		j := i - 1
-		for j >= 0 {
-			swap := false
-			if ascending {
-				swap = levels[j].PriceBps > item.PriceBps
-			} else {
-				swap = levels[j].PriceBps < item.PriceBps
-			}
-			if !swap {
-				break
-			}
-			levels[j+1] = levels[j]
-			j--
-		}
-		levels[j+1] = item
-	}
 }
 
 // FilledShares returns the shares that orders of a market have traded.
@@ -827,28 +724,6 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint25
 	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, amount, minOut, zeroForOne, to)
 }
 
-// routedOrders keeps the individual order IDs that the aggregated book view
-// discards. Compare the actual ratios so sub-basis-point prices stay distinct.
-type routedOrders []Order
-
-func (r routedOrders) Len() int { return len(r) }
-
-func (r routedOrders) Swap(i, j int) { r[i], r[j] = r[j], r[i] }
-
-func (r routedOrders) Less(i, j int) bool {
-	a, b := r[i], r[j]
-	if a.IsBuy {
-		a, b = b, a // higher bids first
-	}
-	// Compare a.collateral/a.shares < b.collateral/b.shares. Scale down
-	// the larger order so the quotient always fits, rounding toward the
-	// integer on the other side of the strict comparison.
-	if a.Shares.Gte(b.Shares) {
-		return math.MulDiv(a.Collateral, b.Shares, a.Shares).Lt(b.Collateral)
-	}
-	return math.MulDivUp(b.Collateral, a.Shares, b.Shares).Gt(a.Collateral)
-}
-
 // FillOrdersThenSwap fills the orders of one side of a market first and swaps the
 // remainder through the AMM.
 //
@@ -856,13 +731,25 @@ func (r routedOrders) Less(i, j int) bool {
 // filled from the cheapest price and the rest is bought from the AMM with the
 // remaining collateral. When isBuy is false the caller sells shares: the buy
 // orders are filled from the highest price and the rest is sold to the AMM.
-func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, limit, minOut int64,
-	to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+// Equally priced orders fill in the order they were placed.
+//
+// limit caps the number of orders filled: zero means DefaultRouteFills, and a
+// limit above MaxRouteFills aborts. limitPriceBps is the worst price, in basis
+// points of collateral per share, at which a resting order may fill: a ceiling
+// for a buy and a floor for a sale, compared with the exact price of each
+// order. Zero sets no price limit. The price limit applies only to resting
+// orders; minOut bounds the output of the book and the AMM together.
+//
+// The book part visits at most MaxRouteScan entries. It skips an order that
+// the rest of the amount cannot fill, removes an expired order from the index,
+// and ends at the first order beyond the price limit. Whatever it leaves goes
+// to the AMM. The OrdersRouted event reports why the book part stopped, and
+// QuoteOrderFills previews it.
+func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, limit, limitPriceBps,
+	minOut int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	budget := math.Amount("amount", amount)
 	minimum := math.Amount("minOut", minOut)
-	if limit < 0 {
-		errors.Fail(errors.Validation, "limit is negative")
-	}
+	maxFills := routeFills(limit, limitPriceBps)
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -886,41 +773,10 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 	filledShares := zero()
 	filledCollateral := zero()
 	remaining := budget.Clone()
-	maxOrders := 50
-	if limit != 0 {
-		maxOrders = int(limit)
-	}
-
-	// Apply the fill limit after sorting and skipping incompatible orders.
-	// Stable sorting preserves arrival order among equally priced orders.
-	book := routedOrders(GetActiveOrders(marketId, isYes, !isBuy, GetMarketOrderCount(marketId)))
-	sort.Stable(book)
-	for _, o := range book {
-		if maxOrders <= 0 || remaining.IsZero() {
-			break
-		}
-		q := math.Sub(o.Shares, o.SharesFilled)
-		if isBuy {
-			if remaining.Lt(math.Sub(o.Collateral, o.CollateralFilled)) {
-				if !o.PartialFill {
-					continue
-				}
-				// Invert FillOrder's cumulative ceiling to find the largest
-				// total quantity covered by the previous and current payments.
-				paidThrough := math.Add(o.CollateralFilled, remaining)
-				maxTotalShares := math.MulDiv(paidThrough, o.Shares, o.Collateral)
-				q = math.Sub(maxTotalShares, o.SharesFilled)
-			}
-		} else if remaining.Lt(q) {
-			if !o.PartialFill || math.MulDiv(remaining, o.Collateral, o.Shares).IsZero() {
-				continue
-			}
-			q = remaining
-		}
-		if q.IsZero() {
-			continue
-		}
-		movedShares, movedCollateral, _ := fillOrder(cur, o.Hash, q, to, false)
+	plan := planRoute(marketId, isYes, isBuy, budget, maxFills, limitPriceBps)
+	unlistExpired(marketId, isYes, !isBuy, plan.expired)
+	for i, o := range plan.fills {
+		movedShares, movedCollateral, _ := fillOrder(cur, o, plan.quantities[i], to, false)
 		filledShares = math.Add(filledShares, movedShares)
 		filledCollateral = math.Add(filledCollateral, movedCollateral)
 		if isBuy {
@@ -928,8 +784,10 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 		} else {
 			remaining = math.Sub(remaining, movedShares)
 		}
-		maxOrders--
 	}
+	chain.Emit("OrdersRouted", "marketId", marketId, "isYes", boolString(isYes),
+		"isBuy", boolString(isBuy), "fills", itoa(len(plan.fills)), "scanned", itoa(plan.scanned),
+		"stop", plan.stop)
 
 	swapped := zero()
 	if isBuy {
