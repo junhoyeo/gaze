@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 455 test functions across 17 packages, all passing |
+| Test suite | 466 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -115,7 +115,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 455 test functions
+1. `gno test ./...` compiles every package and realm and runs 466 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -980,7 +980,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 455 test functions is:
+The distribution of the 466 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -991,17 +991,17 @@ The distribution of the 455 test functions is:
 | `p/gauge/feehook` | 13 |
 | `p/gauge/router` | 22 |
 | `p/gauge/mpt` | 19 |
-| `r/gauge/shares` | 6 |
-| `r/gauge/amm` | 18 |
-| `r/gauge/pamm` | 45 |
-| `r/gauge/pm` | 15 |
+| `r/gauge/shares` | 7 |
+| `r/gauge/amm` | 19 |
+| `r/gauge/pamm` | 49 |
+| `r/gauge/pm` | 16 |
 | `r/gauge/router` | 108 |
 | `r/gauge/orderbook` | 65 |
-| `r/gauge/pmrouter` | 28 |
-| `r/gauge/resolver` | 39 |
-| `r/gauge/gaspm` | 29 |
-| `r/gauge/stateoracle` | 15 |
-| Total | 455 |
+| `r/gauge/pmrouter` | 29 |
+| `r/gauge/resolver` | 40 |
+| `r/gauge/gaspm` | 30 |
+| `r/gauge/stateoracle` | 16 |
+| Total | 466 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
