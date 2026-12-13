@@ -756,6 +756,64 @@ func TestTheRebalanceWaitsUntilTheWindowCatchesUpWithAMove(cur realm, t *testing
 	}
 }
 
+// Item 27: the guard is inclusive, so the rebalance merges while p and the
+// block-open probability differ by exactly RebalanceToleranceBps. Twin markets
+// hold deposits on both sides, and Dave lifts YES on both to about 5295 once the
+// first window qualifies. p averages from the bootstrap checkpoint, so the gap
+// closes by less than one basis point per block and takes every value on its way
+// down. At a gap of 201 the rebalance aborts on one twin, and at 200 it merges on
+// the other at p. A test keeps the checkpoint of an aborted call, which a chain
+// reverts, so each twin sees one call.
+func TestTheRebalanceGuardIsInclusiveAt200(cur realm, t *testing.T) {
+	resetRealm()
+	a := bootstrap(cur, t, "Guard boundary a", 1_000_000)
+	b := bootstrap(cur, t, "Guard boundary b", 1_000_000)
+	for _, market := range []string{a, b} {
+		depositSide(cur, bob(), market, true, 300_000)
+		depositSide(cur, carol(), market, false, 300_000)
+	}
+	warmUp()
+	for _, market := range []string{a, b} {
+		splitFor(cur, dave(), market, 400_000)
+		liftYes(cur, dave(), market, 5250)
+	}
+	tried201, tried200 := false, false
+	for i := 0; i < 400 && !(tried201 && tried200); i++ {
+		testing.SkipHeights(1)
+		p, open := TwapPriceBps(a), blockOpenBps(a)
+		if TwapPriceBps(b) != p || blockOpenBps(b) != open {
+			t.Fatalf("the twins differ: p %d and %d, block-open %d and %d", p, TwapPriceBps(b), open,
+				blockOpenBps(b))
+		}
+		if open-p < 200 && !tried200 {
+			t.Fatalf("the gap skipped 200: p %d, block-open %d", p, open)
+		}
+		testing.SetRealm(testing.NewUserRealm(mallory()))
+		if open-p == 201 && !tried201 {
+			mustAbortWith(t, "rebalance at a gap of 201", "lags the pool", func() {
+				RebalanceBootstrapVault(cross(cur), a, zero(), 0)
+			})
+			tried201 = true
+		}
+		if open-p == 200 && !tried200 {
+			var merged, yesPart *uint256.Uint
+			if exc := revive(func() {
+				merged, yesPart = RebalanceBootstrapVault(cross(cur), b, zero(), 0)
+			}); exc != nil {
+				t.Fatalf("rebalance at a gap of 200 (p %d, block-open %d): %v", p, open, exc)
+			}
+			t.Logf("gap 200 (p %d, block-open %d): merged %s, YES side %s", p, open, merged.String(),
+				yesPart.String())
+			eqUint(t, "pairs merged", merged, 299_999)
+			eqUint(t, "YES side's part", yesPart, 299_999*p/math.BPS)
+			tried200 = true
+		}
+	}
+	if !tried201 || !tried200 {
+		t.Fatalf("the gap did not reach 201 and 200: %v, %v", tried201, tried200)
+	}
+}
+
 // wideTimes is what TestPricesStayCorrectPast2To32Seconds compares: p before the
 // close, at the close and after liquidity moves after it, the settlement, and
 // whether the pool kept the block time of its last update.

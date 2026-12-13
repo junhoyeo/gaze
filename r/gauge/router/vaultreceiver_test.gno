@@ -135,14 +135,16 @@ func TestReceiverMayAddToItsOwnPosition(cur realm, t *testing.T) {
 }
 
 // TestDepositForAnInvalidReceiverAborts covers the receiver of every entry that
-// credits a vault deposit: DepositToVault, a Multicall deposit, MintAndVault,
-// ProvideLiquidity and the mint fallback of Buy. A MsgCall passes the receiver
-// as a string that nothing checks, and only the owner of a deposit can withdraw
-// it, so a deposit credited to an address that can never act would keep
-// FinalizeMarket waiting forever. Each entry aborts for a typo and for the upper
-// case and the bech32m spellings of Dave's address, which address.IsValid
-// accepts, and no deposit is recorded. Before the change every one of these
-// deposits went through.
+// credits a vault deposit: DepositToVault, DepositToVaultWithDeadline, a
+// Multicall deposit, MintAndVault, ProvideLiquidity and the mint fallbacks of
+// Buy and BuyWithSweep. A MsgCall passes the receiver as a string that nothing
+// checks, and only the owner of a deposit can withdraw it, so a deposit
+// credited to an address that can never act would keep FinalizeMarket waiting
+// forever. Each entry aborts for a typo and for the upper case and the bech32m
+// spellings of Dave's address, which address.IsValid accepts, and no deposit is
+// recorded. Before the change every one of these deposits went through. Every
+// entry is tried, because a check skipped on one path alone, such as the mint
+// fallback of BuyWithSweep, is caught only there.
 func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrap(cur, t, "Invalid receivers", 0)
@@ -157,6 +159,9 @@ func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
 		testing.SetRealm(testing.NewUserRealm(carol()))
 		mustAbortWith(t, "DepositToVault"+label, "invalid receiver address", func() {
 			DepositToVault(cross(cur), market, true, math.I64(1_000), bad)
+		})
+		mustAbortWith(t, "DepositToVaultWithDeadline"+label, "invalid receiver address", func() {
+			DepositToVaultWithDeadline(cross(cur), market, true, math.I64(1_000), bad, nowUnix()+60)
 		})
 		mustAbortWith(t, "Multicall deposit"+label, "invalid receiver address", func() {
 			Multicall(cross(cur), []Op{{Kind: "deposit", MarketId: market, BuyYes: false,
@@ -178,6 +183,10 @@ func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
 		fundRouter(1_000)
 		mustAbortWith(t, "Buy through the mint fallback"+label, "invalid receiver address", func() {
 			Buy(cross(cur), market, true, 1_000, 0, bad)
+		})
+		fundRouter(1_000)
+		mustAbortWith(t, "BuyWithSweep through the mint fallback"+label, "invalid receiver address", func() {
+			BuyWithSweep(cross(cur), market, true, 1_000, 0, 0, bad, 0)
 		})
 		testing.SetOriginSend(chain.NewCoins())
 		if HasYesDeposit(market, bad) || HasNoDeposit(market, bad) {
