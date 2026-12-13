@@ -138,13 +138,18 @@ func hasProofBinding(marketId string) bool {
 	return storageConditions.Has(marketId) || twapConditions.Has(marketId) || payoutConditions.Has(marketId)
 }
 
-// StorageConditionOf returns the storage binding of a market.
+// StorageConditionOf returns a copy of the storage binding of a market. The copy
+// shares no pointer with the stored binding.
 func StorageConditionOf(marketId string) (StorageCondition, bool) {
-	v := storageConditions.Get(marketId)
-	if v == nil {
+	stored, ok := storageConditionPtr(marketId)
+	if !ok {
 		return StorageCondition{}, false
 	}
-	return *v.(*StorageCondition), true
+	condition := *stored
+	condition.Threshold = stored.Threshold.Clone()
+	condition.Upper = stored.Upper.Clone()
+	condition.Value = stored.Value.Clone()
+	return condition, true
 }
 
 // storageConditionPtr returns the binding that the realm stores, so that a
@@ -268,13 +273,19 @@ func CreateTwapMarket(cur realm, description string, chainId uint64, contractAdd
 	return marketId, noId
 }
 
-// TwapConditionOf returns the average binding of a market.
+// TwapConditionOf returns a copy of the average binding of a market. The copy
+// shares no pointer with the stored binding.
 func TwapConditionOf(marketId string) (TwapCondition, bool) {
-	v := twapConditions.Get(marketId)
-	if v == nil {
+	stored, ok := twapConditionPtr(marketId)
+	if !ok {
 		return TwapCondition{}, false
 	}
-	return *v.(*TwapCondition), true
+	condition := *stored
+	condition.Threshold = stored.Threshold.Clone()
+	condition.Upper = stored.Upper.Clone()
+	condition.Average = stored.Average.Clone()
+	condition.Price = stored.Price.Clone()
+	return condition, true
 }
 
 // twapConditionPtr returns the binding that the realm stores.
@@ -368,7 +379,7 @@ func evaluateValue(op Op, value, threshold, upper *uint256.Uint) bool {
 
 // settleMarket closes the collateral market when it is still open and resolves it.
 func settleMarket(cur realm, marketId string, outcome bool) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Finalized {
 		errors.Fail(errors.State, "market already settled")
 	}
