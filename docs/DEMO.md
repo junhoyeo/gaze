@@ -359,6 +359,12 @@ position the call creates. The caller's balance after a successful call is check
 against the send plus the flat fee plus the storage fee the transaction reports.
 It exits non-zero on any mismatch.
 
+Before the numbered steps, the script checks that `resolver.Owner`,
+`stateoracle.Owner`, `gaspm.Owner`, `pamm.FeeAdmin`, `router.Treasury`, and
+`pmrouter.Admin` all return the deployer key. gnodev deploys the packages with
+that key, each realm records its deployer in `init`, and the script signs with
+the same key, so `pmrouter.Register` in step 8 runs as the administrator.
+
 What one run proves:
 
 1. A MsgCall of `router.BootstrapMarket` with `-send 1000000ugnot` and the same
@@ -391,9 +397,17 @@ What one run proves:
 A passing run (gno a9d308e):
 
 ```
-== starting gnodev on 127.0.0.1:36657
+== starting gnodev on 127.0.0.1:56657
    router address: g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53
    caller address: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+
+== administrators recorded at deployment
+   resolver.Owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   stateoracle.Owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   gaspm.Owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   pamm.FeeAdmin: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   router.Treasury: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   pmrouter.Admin: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
 
 == 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot
    seeded bootstrap: included at height 3, succeeded

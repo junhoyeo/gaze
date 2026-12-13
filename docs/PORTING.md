@@ -125,6 +125,33 @@ every `uint256.Uint` cloned, and `pmrouter.GetMarketOrPanic` returns
 `pamm.MarketInfo`, the copy that the market realm makes. The entry points change
 their records through unexported accessors.
 
+## Administration
+
+A Solidity constructor runs in the deployment transaction and can name an owner.
+A Gno realm has no constructor arguments, but its `init` also runs in the
+deployment transaction, so each realm that has an administrator records
+`unsafe.OriginCaller()` there as the account that deployed it. The port reads the
+origin caller nowhere else. During `init` it can name nobody but the deployer.
+An earlier version let the first caller of an `Init` function, of `InitTreasury`,
+or of a fee setting claim the role, which anyone could do before the deployer
+did. Those paths are removed.
+
+| Realm | Role | Handover |
+| --- | --- | --- |
+| `r/gauge/resolver` | owner of the relayers and the signature requirement | `TransferOwnership` |
+| `r/gauge/stateoracle` | owner of the relayers, the signature requirement, and the quorum | `TransferOwnership` |
+| `r/gauge/gaspm` | owner of the reporters, the rewards, the creation rule, and the reserve | `TransferOwnership` |
+| `r/gauge/pamm` | fee administrator of the market pools | `SetFeeAdmin` |
+| `r/gauge/router` | treasury, which receives the value no liquidity provider owns | `SetTreasury` |
+| `r/gauge/pmrouter` | administrator that registers a market and its fee tier | `SetAdmin` |
+
+Only the current holder hands a role over, and the former holder then loses it.
+The source router sends ownerless value to a constant DAO address; here the
+treasury starts as the deployer. `pmrouter.Register` sets the fee tier that the
+orders of a market trade against, so only the administrator calls it. The
+alternative, the creator of the market, would need `r/gauge/pamm` to record
+creators, which it does not.
+
 ## The hook
 
 `PMFeeHook.sol` is an `IZAMMHook` that ZAMM calls before and after every swap. It
@@ -461,7 +488,8 @@ paid mint goes through `router.MintAndVault` or `orderbook.MintAndPool`.
 ratio, boolean, and balance conditions. The port keeps the condition types and
 the comparison operators, and changes the input.
 
-- A relayer registers an ed25519 key.
+- The owner of the resolver registers the ed25519 key of each relayer and can
+  revoke it.
 - A report carries the value, the optional second value for a ratio, and a
   signature when signatures are required.
 - A report enters a dispute window that the market chooses. `Finalize` refuses
@@ -545,9 +573,11 @@ and `GetMarketInfos` page through the factory, and `AverageSinceHeight` keeps th
 height based average.
 
 Ownership, the creation reward with its cooldown, public creation, withdrawal,
-and batch creation are preserved. The batch entry point replaces the `multicall`
-of the Solidity factory. `SetObservationReward` adds the per observation reward
-that the source factory pays a reporter, which no creation path covers.
+and batch creation are preserved. The owner is the account that deployed the
+factory, and only the owner adds reporters. The batch entry point replaces the
+`multicall` of the Solidity factory. `SetObservationReward` adds the per
+observation reward that the source factory pays a reporter, which no creation
+path covers.
 
 ## Failure codes and events
 
@@ -626,7 +656,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 450 test functions
+1. `gno test ./...` compiles every package and realm and runs 455 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
@@ -664,3 +694,13 @@ only for the function that calls it, so a helper that sets the realm and
 returns has no effect on its caller. A check that must run in another realm is
 a file test with its own package path, such as
 `r/gauge/amm/foreign_realm_filetest.gno`.
+
+`gno test` runs the `init` of every package without a signer
+(`gnovm/pkg/test` loads packages with an empty origin caller). Each realm with an
+administrator has an `admin_test.gno` whose `init` calls
+`testing.SetOriginCaller(alice())`. gno runs init functions in file name order,
+so the realm's own `init` then records alice as the deployer. An imported package
+keeps the empty signer, and only the state oracle needs an administrator from
+another package's tests. Its `init` therefore gives the role to the realm's own
+address when there is no signer, which never happens on chain, and the resolver
+tests and the live demo act as that address.

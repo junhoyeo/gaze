@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 450 test functions across 17 packages, all passing |
+| Test suite | 455 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -115,7 +115,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 450 test functions
+1. `gno test ./...` compiles every package and realm and runs 455 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -353,9 +353,31 @@ source (`buy`, `split`, `bid`, `fillAsk`) abort as unknown operations.
 `tools/node_rollback_check.sh` pays one entry point of every realm by MsgCall on
 a real node; docs/DEMO.md records a run.
 
-The report path of the resolver accepts values only from registered Ed25519 keys
-and refuses to settle before the dispute window of the market has passed. The
-proof path has a different boundary, and section 3 states it in one place.
+The report path of the resolver accepts values only from the Ed25519 keys that
+its owner registered, and refuses to settle before the dispute window of the
+market has passed. The proof path has a different boundary, and section 3 states
+it in one place.
+
+#### Administrators
+
+Six realms have an administrator. Each realm records it once, in `init`, as the
+account that deployed the package. Deployment and init run in one transaction,
+so `unsafe.OriginCaller()` in `init` is the deployer, and no later caller can
+claim the role. Only the current holder hands the role to another account, and
+the former holder then loses it. `r/gauge/shares`, `r/gauge/amm`,
+`r/gauge/orderbook`, and `r/gauge/pm` have no administrator.
+
+| Realm | Role | What the role does | Handover |
+| --- | --- | --- | --- |
+| `r/gauge/resolver` | owner | `RegisterRelayer`, `RevokeRelayer`, `SetRequireSignature` | `TransferOwnership` |
+| `r/gauge/stateoracle` | owner | `RegisterRelayer`, `RevokeRelayer`, `SetRequireSignature`, `SetThreshold` | `TransferOwnership` |
+| `r/gauge/gaspm` | owner | `AddReporter`, `SetReward`, `SetPublicCreation`, `SetObservationReward`, `Withdraw`, and market creation while public creation is off | `TransferOwnership` |
+| `r/gauge/pamm` | fee admin | `SetDefaultFeeConfig`, `SetMarketFeeConfig`, `ClearMarketFeeConfig`, `AdjustBootstrapStart` | `SetFeeAdmin` |
+| `r/gauge/router` | treasury | receives the value of a market that no liquidity provider owns | `SetTreasury` |
+| `r/gauge/pmrouter` | admin | `Register`, which enables orders on a market and sets its fee tier | `SetAdmin` |
+
+On a gnodev node the deployer is the gnodev deployer key, and
+`tools/node_rollback_check.sh` checks that every realm names it.
 
 ### 2.6 Failure codes and events
 
@@ -728,6 +750,15 @@ and funds its own coins in the same function. The negative tests use the test
 builtin `revive`, because a panic that crosses a realm boundary is transaction
 fatal and cannot be caught by `defer` and `recover`.
 
+`gno test` also runs the `init` of every package without a signer, so
+`unsafe.OriginCaller()` is empty there. Each realm with an administrator has an
+`admin_test.gno` whose `init` calls `testing.SetOriginCaller`. gno runs init
+functions in file name order, so that call comes before the realm's own `init`,
+which then records the test account as the deployer. A package that a test only
+imports keeps an empty signer. The state oracle then belongs to its own address,
+and the resolver tests and the live demo act as that address to register
+relayers.
+
 ### 4.4 Run a local node and query the realms
 
 ```
@@ -758,7 +789,7 @@ state.
 | `r/gauge/pmrouter` | `# Gauge limit orders` with `markets: 0` |
 | `r/gauge/resolver` | `# Gauge resolver` with `markets: 0`, `relayers: 0`, and the storage and average market sections |
 | `r/gauge/gaspm` | `# Gauge metric markets` with the observation statistics, `public creation: true`, and `markets: 0` |
-| `r/gauge/stateoracle` | `# Gauge state oracle` with `headers: 0`, `verified slots: 0`, `averages: 0`, `relayers: 0`, `signatures required: true`, `threshold: 1`, and the header, slot, and average sections |
+| `r/gauge/stateoracle` | `# Gauge state oracle` with `headers: 0`, `verified slots: 0`, `averages: 0`, `relayers: 0`, `signatures required: true`, `threshold: 1`, the `owner:` that deployed it, and the header, slot, and average sections |
 
 ### 4.5 Run the live mainnet demo
 
@@ -909,7 +940,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 450 test functions is:
+The distribution of the 455 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -922,15 +953,15 @@ The distribution of the 450 test functions is:
 | `p/gauge/mpt` | 19 |
 | `r/gauge/shares` | 6 |
 | `r/gauge/amm` | 18 |
-| `r/gauge/pamm` | 44 |
+| `r/gauge/pamm` | 45 |
 | `r/gauge/pm` | 15 |
 | `r/gauge/router` | 108 |
 | `r/gauge/orderbook` | 65 |
-| `r/gauge/pmrouter` | 27 |
-| `r/gauge/resolver` | 38 |
-| `r/gauge/gaspm` | 28 |
-| `r/gauge/stateoracle` | 14 |
-| Total | 450 |
+| `r/gauge/pmrouter` | 28 |
+| `r/gauge/resolver` | 39 |
+| `r/gauge/gaspm` | 29 |
+| `r/gauge/stateoracle` | 15 |
+| Total | 455 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
