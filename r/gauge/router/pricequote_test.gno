@@ -7,40 +7,40 @@ import (
 	"gno.land/p/gauge/math"
 )
 
-// The block-open review's reproduction of the quote views
-// (zz_i_settle_test.gno), converted to assert the fix. A query runs at the
-// height of the last committed block, and the buy it describes lands in a later
-// block, which opens at the pool's probability at the end of the queried block.
-// QuoteBuy and QuoteBootstrapBuy priced the vault at the block-open probability
-// of the queried block instead, which is the price before that block's trades.
-
-// For each side, Carol moves the pool so that the side rises to about 8000, and
-// a quote of 100,000 for the side runs in the block of the move. The buy runs in
-// the next block, with no trade in between, and gets what the quote reported:
-// the shares from the vault, the collateral the vault takes, the total and the
-// venues. For YES the quote reported 198,019 shares from the vault, at 5000 plus
-// the spread, and the buy got 121,966, at the moved price plus the spread.
+// A query and the buy it describes can run in different blocks. With no trade
+// in between and no state leaving the pool's window, the buy in the next block
+// gets exactly what the quote reported (VAULT-SPEC D7, section 6). For each
+// side, Carol moves the pool so that the side rises to about 8000, and a quote
+// of 100,000 for the side runs in the block of the move. The vault prices the
+// side at the moved price plus half its spread, which the breakdown reports,
+// and the buy in the next block gets the quoted shares from the vault, pays the
+// quoted collateral, and gets the quoted total from the quoted venues.
 func TestAQuoteMatchesTheBuyInTheNextBlock(cur realm, t *testing.T) {
 	for _, isYes := range []bool{true, false} {
 		resetRealm()
-		market := bootstrap(cur, t, "Quote for the next block "+boolString(isYes), 1_000_000)
-		depositSide(cur, victim(), market, isYes, 300_000)
-		warmUp()
-		testing.SetRealm(testing.NewUserRealm(bob()))
-		UpdateTwap(cross(cur), market)
+		market := pooledMarket(cur, t, "Quote for the next block "+boolString(isYes), 1_000_000)
+		depositSide(cur, bob(), market, isYes, 300_000)
 		splitFor(cur, carol(), market, 50_000_000)
 		if isYes {
 			liftYes(cur, carol(), market, 8000)
 		} else {
 			pushYesTo(cur, carol(), market, 2000)
 		}
-		p, open := sideBps(TwapPriceBps(market), isYes), sideBps(blockOpenBps(market), isYes)
+		high, low, _, _ := windowOf(market)
+		sideHigh := high
+		if !isYes {
+			sideHigh = math.BPS - low
+		}
 		spot := sideBps(yesSpot(market), isYes)
-		if open != 5000 || spot < 8000 || p > 5010 {
-			t.Fatalf("after the move: p %d, block-open %d, spot %d", p, open, spot)
+		if spot < 8000 || sideHigh < spot || sideHigh > spot+1 {
+			t.Fatalf("after the move: the side's high %d, spot %d", sideHigh, spot)
 		}
 		_, quotedVault := QuoteBuy(market, isYes, math.I64(100_000))
 		full := QuoteBootstrapBuy(market, isYes, math.I64(100_000))
+		price := GetLiquidityBreakdown(market, isYes).EffectiveBps
+		if price != buyPrice(sideHigh) {
+			t.Fatalf("the breakdown reports %d, the side's high %d", price, sideHigh)
+		}
 
 		testing.SkipHeights(1)
 		side := getVault(market).side(isYes)
@@ -49,11 +49,11 @@ func TestAQuoteMatchesTheBuyInTheNextBlock(cur realm, t *testing.T) {
 		got, source := Buy(cross(cur), market, isYes, 100_000, 0, erin())
 		testing.SetOriginSend(chain.NewCoins())
 		fromVault, paid := math.Sub(total, side.total), math.Sub(side.collateral, earned)
-		t.Logf("YES side %v: p %d, spot %d; quoted %s shares, %s from the vault for %s; the next block's buy got %s (%s), %s from the vault for %s",
-			isYes, p, spot, full.Shares.String(), full.VaultShares.String(), full.VaultUsed.String(), got.String(),
+		t.Logf("YES side %v: spot %d, price %d; quoted %s shares, %s from the vault for %s; the next block's buy got %s (%s), %s from the vault for %s",
+			isYes, spot, price, full.Shares.String(), full.VaultShares.String(), full.VaultUsed.String(), got.String(),
 			source, fromVault.String(), paid.String())
 		if !quotedVault.Eq(fromVault) || !full.VaultShares.Eq(fromVault) || !full.VaultUsed.Eq(paid) ||
-			!full.Shares.Eq(got) || full.Source != source {
+			!full.Shares.Eq(got) || full.Source != source || !fromVault.Eq(sharesForCollateral(math.I64(100_000), price)) {
 			t.Fatalf("QuoteBuy: %s from the vault; QuoteBootstrapBuy: %s, %s from the vault for %s (%s); the buy got %s, %s from the vault for %s (%s)",
 				quotedVault.String(), full.Shares.String(), full.VaultShares.String(), full.VaultUsed.String(),
 				full.Source, got.String(), fromVault.String(), paid.String(), source)
