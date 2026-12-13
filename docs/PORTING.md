@@ -223,7 +223,7 @@ AMM leg, which matches the effect of the post hook reverting the trade.
 An EVM contract reads `block.timestamp` and `block.number` itself, so no caller
 can supply them. The port keeps that property: every state changing entry point
 of `r/gauge/amm` reads the block time and height inside the realm and takes
-neither from its caller, so only chain time feeds the price accumulator, the
+neither from its caller, so only chain time feeds the YES accumulator, the
 volatility history, and the close halt. The views, such as `QuoteExactIn`,
 `CurrentFeeBps`, and `CumulativeAt`, keep a `now` argument because they change
 nothing.
@@ -321,18 +321,27 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   treasury.
 - `FundBudget` is allowed only while the market trades, so the budget cannot
   grow after trading stops, and settlement distributes it once.
-- The price of every vault use comes from the pool's accumulator over a window
+- The price p of every vault use comes from the pool's accumulator over a window
   of `MinTwapInterval` to twice that, starting at a checkpoint the router
   recorded (VAULT-SPEC D7). The source router reads the spot price until its
   first TWAP update and keeps the price of that update for the interval; the
-  port records no price and never reads the reserves for the vault. Checkpoints
-  are recorded at bootstrap, on every router call that acts on the market, at
-  most once per block, and by `UpdateTwap`. Without a qualifying window the
-  vault does not fill, the merge against the opposite side and
-  `RebalanceBootstrapVault` abort, and settlement skips its merge and splits the
-  budget at 5000. Settlement's window ends at the close, and the pool keeps its
-  accumulator at the close because liquidity can still move after it.
-  `TwapPriceBps` reads 0 while no window qualifies.
+  port records no price. ZAMM accumulates the reserve ratio, as Uniswap V2 does.
+  The port's pool accumulates the YES probability with 10^18 precision instead,
+  which lies between 0 and 1, so a swap held for one block moves p by at most
+  that block's share of the window; one block at an extreme ratio moved the
+  price of the ratio's average from 5000 to 9709. Checkpoints are recorded at
+  bootstrap, on every router call that acts on the market, at most once per
+  block, and by `UpdateTwap`. Without a qualifying window the vault does not
+  fill, the merge against the opposite side and `RebalanceBootstrapVault` abort,
+  and settlement skips its merge and splits the budget at 5000. Settlement's
+  window ends at the close, and the pool keeps its accumulator at the close
+  because liquidity can still move after it. `TwapPriceBps` reads 0 while no
+  window qualifies.
+- The window lags a real move of the pool, so a vault fill sells a side at the
+  higher of its p and its spot price, plus the spread, and the merge against
+  the opposite side pays the providers the same price. A caller who lowers the
+  spot cannot buy below p. The rebalance, the settlement merge and the budget
+  split use p alone.
 - Every division rounds down, and no remainder goes to the last provider.
   `FinalizeMarket` sends the unowned remainders, shares and collateral, to the
   treasury after the last deposit leaves and clears D and U of both sides, and pending collateral stays
@@ -348,17 +357,18 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
 Multicall redeems only the user's transferred winning shares via `ClaimAmount`,
 leaving the router's own vault inventory available to its providers.
 
-**Deployment:** the vault position layout and the metric observation index
-differ from the previous storage layout. A new deployment starts empty. An
-existing populated realm needs a separate migration before upgrading. A prior
-32-sample buffer alone cannot reconstruct older observations.
+**Deployment:** the vault position layout, the pool's accumulator and the metric
+observation index differ from the previous storage layout. A new deployment
+starts empty. An existing populated realm needs a separate migration before
+upgrading. A prior 32-sample buffer alone cannot reconstruct older observations.
 
 Three routing paths exist, in the same order as the source.
 
-1. The vault fills from its inventory of the bought side at the time weighted
-   price plus half the spread. The fill is a sale on that side, so its providers
-   give up the shares and earn the collateral. Without a price window the vault
-   does not fill and the next venues take the order.
+1. The vault fills from its inventory of the bought side at the higher of the
+   time weighted price and the spot price, plus half the spread. The fill is a
+   sale on that side, so its providers give up the shares and earn the
+   collateral. Without a price window the vault does not fill and the next
+   venues take the order.
 2. The AMM fills the remainder through the market realm buy helper, which splits
    collateral and swaps the opposite leg.
 3. The mint path splits collateral, delivers the wanted side to the buyer, and
@@ -366,11 +376,13 @@ Three routing paths exist, in the same order as the source.
 
 The sell path uses the quadratic solver for the AMM leg, merges the balanced
 pair, and returns the leftovers. When the solver swaps nothing the router fills
-from the vault inventory of the opposite side at the spread price, paid from the
-rebalance budget. That fill needs a price window. A pool with liquidity has one
-once a checkpoint is old enough, and its solver swaps nothing only for a
-one-share sale. A pool without liquidity never has one, so a sale on a market
-whose pool has no inventory aborts, as one without a vault counterparty does.
+from the vault inventory of the opposite side at the price of a vault fill,
+paid from the rebalance budget. That fill needs a price window. A pool with
+liquidity has one once a checkpoint is old enough, and its solver swaps nothing
+only for a sale too small to swap: a single share near even odds, a few more of
+the likely side of a skewed pool. A pool without liquidity never has one, so a
+sale on a market whose pool has no inventory aborts, as one without a vault
+counterparty does.
 
 ## The orderbook
 

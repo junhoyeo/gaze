@@ -87,20 +87,29 @@ more than the vault holds. The remainders belong to nobody, and `FinalizeMarket`
 sends them to the treasury after the last provider leaves. [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) states the rules, and
 [docs/DESIGN.md](docs/DESIGN.md#vault-accounting) explains how value moves.
 
-The vault takes its YES price from the pool's price accumulator, never from the
-pool's reserves at the moment of a call, which a caller can move and restore
-inside one transaction (VAULT-SPEC D7). The router records checkpoints, a block
-time with the accumulator at that time, at bootstrap and on each call that acts
-on a market, at most one per block and at most four per market. The price is the
-average over a window of 30 to 60 minutes that starts at a checkpoint, so a swap
-moves it only by the share of the window it lasts. Without such a window the
-market has no price: in the first 30 minutes after bootstrap, after a gap of more
-than 30 minutes without a checkpoint, and on a market whose pool never had
-liquidity. The vault then sells nothing, so a buy goes to the AMM and the mint
-path, and a sale that would merge against the vault and `RebalanceBootstrapVault`
-abort. Settlement prices the market over the window that ends at the close; with
-no checkpoint 30 to 60 minutes before the close it skips its merge and splits
-the budget at even odds. `TwapPriceBps` reads 0 while no window qualifies, and
+The vault takes its YES price from the pool's accumulator of the YES
+probability, never from the pool's reserves at the moment of a call, which a
+caller can move and restore inside one transaction (VAULT-SPEC D7). Each pool
+update adds the YES probability since the previous update, with 10^18 precision,
+times the seconds in between. The router records checkpoints, a block time with
+the accumulator at that time, at bootstrap and on each call that acts on a
+market, at most one per block and at most four per market. The price p is the
+average over a window of 30 to 60 minutes that starts at a checkpoint. The
+probability lies between 0 and 1, so a swap moves p by at most the share of the
+window it lasts, however far it moves the pool: one block moves p by at most 28
+basis points. The reserve ratio that the pool used to accumulate has no bound,
+and one block at an extreme ratio moved p from 5000 to 9709. The window lags a
+real move of the pool, so a vault fill sells a side at the higher of its p and
+its spot price, plus the spread, and a sale merged against the vault pays the
+providers the same price. A caller who lowers the spot price cannot buy below p.
+The rebalance and settlement use p alone. Without such a window the market has
+no price: in the first 30 minutes after bootstrap, after a gap of more than 30
+minutes without a checkpoint, and on a market whose pool never had liquidity.
+The vault then sells nothing, so a buy goes to the AMM and the mint path, and a
+sale that would merge against the vault and `RebalanceBootstrapVault` abort.
+Settlement prices the market over the window that ends at the close; with no
+checkpoint 30 to 60 minutes before the close it skips its merge and splits the
+budget at even odds. `TwapPriceBps` reads 0 while no window qualifies, and
 `Render` shows `none`.
 
 ### 1.2 The Gauge native extension
@@ -203,7 +212,7 @@ of each realm follows the custody of the assets it accounts for.
 | Realm | Role | Principal entry points |
 | --- | --- | --- |
 | `r/gauge/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms, each id only by the realm that issued it | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply`, `IssuerOf` |
-| `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, cumulative price accumulator and its value at the market close, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `TwapBps`, `Cumulative0`, `CumulativeAtClose` |
+| `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, accumulator of the YES probability and its value at the market close, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `TwapBps`, `CumulativeAt`, `CumulativeAtClose` |
 | `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
 | `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
 | `r/gauge/router` | Market making router: vault positions, three venue routing, collateral budget, unpaid multicast, checkpoints of the pool accumulator that price the vault, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `Multicall`, `ProvideLiquidity`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps` |
@@ -223,7 +232,7 @@ realm stores and calls, so it can be tested without a chain.
 | `p/gauge/math` | Checked 256 bit arithmetic on top of `gno.land/p/onbloc/uint256/v0`: `Add`, `Sub`, `Mul`, `Div`, `MulDiv`, `MulDivUp`, basis point helpers, `Sqrt` by Newton iteration, absolute difference, decimal parsing, and formatting |
 | `p/gauge/errors` | The failure vocabulary shared by every realm. Every first party abort reads `gauge: <CODE> <detail>`, and `CodeOf` extracts the code |
 | `p/gauge/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id, plus `DeriveId`, the length prefixed hash behind every share id |
-| `p/gauge/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the cumulative price accumulator |
+| `p/gauge/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the accumulator of the YES probability |
 | `p/gauge/feehook` | The dynamic fee policy that replaces `PMFeeHook.sol`: bootstrap decay on four curves, skew protection, asymmetric imbalance, volatility, the four close window modes, fee cap, and the price impact limit |
 | `p/gauge/router` | Pure routing math: the quadratic merge solver `CalcSwapAmountForMerge` with its seven overflow guards, `OptimalSplit`, `CollateralFromMerge`, and `VaultQuote` |
 | `p/gauge/mpt` | RLP decoding and encoding, the hex prefix path encoding, the branch, extension, leaf, and exclusion walk, and the Ethereum account and storage proof helpers that consume the answer of `eth_getProof` |
@@ -274,11 +283,11 @@ The pool realm has three more rules.
   every other caller.
 - Every state change of a pool reads the time and the height of the chain
   inside `r/gauge/amm` and takes neither from its caller. Only chain time feeds
-  the price accumulator behind the router's time weighted price, the volatility
+  the YES accumulator behind the router's time weighted price, the volatility
   history, and the close halt. The views that take a `now` argument, such as
   `QuoteExactIn` and `CumulativeAt`, change nothing. Swaps stop at the close,
   but liquidity can still move after it, so the first update after the close
-  keeps the accumulators at the close, and `CumulativeAtClose` returns them for
+  keeps the accumulator at the close, and `CumulativeAtClose` returns it for
   the router's settlement price.
 - `GetPool` returns a copy of the pool. A method of a package type runs with the
   storage of the realm that owns its receiver, so a caller that held the stored
@@ -996,8 +1005,9 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
    window modes, and volatility.
 3. The merge solver property suite, including all seven overflow guards.
 4. Router vault accounting, order routing, and merge paths.
-5. Time weighted prices, including the vault's price windows and what it refuses
-   without one, unpaid multicast operations, and MsgCall arguments.
+5. Time weighted prices, including the vault's price windows, the bound on a
+   swap held for one block, the fill price after a real move, and what the vault
+   refuses without a window, unpaid multicast operations, and MsgCall arguments.
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
 8. The price level orderbook: placement, partial and full fills, cancel and claim,

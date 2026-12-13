@@ -134,7 +134,7 @@ where a single call can observe them.
     this way on a real node (docs/DEMO.md).
 12. Pool clock and lifecycle. Every state change of a pool reads the block time
     and height inside `r/gauge/amm` and takes neither from its caller, so only
-    chain time feeds the price accumulator, the volatility history, and the
+    chain time feeds the YES accumulator, the volatility history, and the
     close halt. Only `pamm` and `amm` may open the market of a pool, change its
     close or resolution, or change its fee policy. The pool views return
     copies, so no caller can change a pool through a value it received.
@@ -249,15 +249,23 @@ impact limit.
 
 The vault quotes the same probability with a spread of 100 to 500 basis points
 that widens as the pool moves away from even odds. Time weighted prices come from
-the pool accumulator for the YES token in the pool's actual token order. A
-read includes the elapsed time at the last recorded reserves, even when the
-pool has not traded since the previous checkpoint.
+the pool's accumulator of the YES probability. A read includes the elapsed time
+at the last recorded reserves, even when the pool has not traded since the
+previous checkpoint.
 
-Only chain time feeds the accumulator. Each update of a pool adds the price
-since the previous update times the block seconds in between and records the
-block time as the last update. A swap, a deposit, and a withdrawal read that
-time inside `r/gauge/amm`, so a caller cannot date a trade to move the time
-weighted price, and a second update in the same block adds nothing.
+Only chain time feeds the accumulator. Each update of a pool adds the YES
+probability since the previous update, with 10^18 precision, times the block
+seconds in between and records the block time as the last update. A swap, a
+deposit, and a withdrawal read that time inside `r/gauge/amm`, so a caller
+cannot date a trade to move the time weighted price, and a second update in the
+same block adds nothing.
+
+The probability lies between 0 and 1, so a price that holds for d seconds of a
+window of L seconds moves the window's average by at most d / L, however far it
+moves the pool. ZAMM accumulates the reserve ratio instead, as Uniswap V2 does,
+and the ratio has no bound: with that accumulator, YES at 9999 for one block of
+a 30 minute window moved the vault's price from 5000 to 9709, because a ratio
+above 9,999 to 1 for five seconds outweighed 1 to 1 for the rest of the window.
 
 ### The vault's price
 
@@ -266,10 +274,10 @@ from the reserves at the moment of the call (VAULT-SPEC D7). A caller can move
 the reserves inside one transaction and restore them before it ends, so a price
 read from the reserves is a price the caller chose. The accumulator at the
 current time does not change within a block, so a swap that is undone in the
-transaction that reads p moves nothing, and a swap that lasts adds its price
-only for the seconds it lasts. This covers vault fills and their quotes,
-`mergeByMint`, the rebalance, the settlement merge and the budget split. The
-market summary still reports the spot price as `PriceBps`, and nothing reads it.
+transaction that reads p moves nothing, and a swap that lasts adds its
+probability only for the seconds it lasts: one block moves p by at most 28
+basis points. This covers vault fills and their quotes, `mergeByMint`, the
+rebalance, the settlement merge and the budget split.
 
 - A window [t_a, t_b] qualifies when t_a is a checkpoint and W <= t_b - t_a <=
   2W, with W = `MinTwapInterval` = 1800 seconds. p is the average of the YES
@@ -297,18 +305,28 @@ market summary still reports the spot price as `PriceBps`, and nothing reads it.
 - At settlement t_b is the close. Swaps halt at the close, but liquidity can
   still be added and removed, and those updates move the stored accumulator
   past the close and change the reserves by rounding. The pool therefore keeps
-  its accumulators at the close on the first update after it, and the router
-  reads them with `amm.CumulativeAtClose`. Checkpoint attempts and liquidity
+  its accumulator at the close on the first update after it, and the router
+  reads it with `amm.CumulativeAtClose`. Checkpoint attempts and liquidity
   after the close change nothing. With no checkpoint in [close - 2W, close - W]
   the settlement merge is skipped and the budget splits at 5000.
 - `TwapPriceBps` returns p, or 0 while no window qualifies, and after the close
   it returns the settlement price. `MarketSummary.TwapBps` and
   `LiquidityBreakdown.EffectiveBps` follow it, and `Render` shows `none`.
 
+A window lags a real move of the pool, so vault fills and their quotes sell a
+side at the higher of its p and its spot price at the moment of the fill, plus
+the spread, and `mergeByMint` pays the providers the same price. A caller who
+lowers the spot cannot buy below p, and a lagging window cannot make the vault
+sell below the pool. The NO side's prices are 10000 minus the YES prices. The
+rebalance, the settlement merge and the budget split use p alone. The market
+summary reports the spot price as `PriceBps`.
+
 A pool without liquidity has no accumulator, so a market seeded with nothing has
 no price until its pool gets liquidity and a checkpoint is W old. A pool with
-liquidity takes every sale of two shares or more through the swap and merge
-path, so `mergeByMint` now serves only one-share sales.
+liquidity takes every sale through the swap and merge path except one too small
+for the merge solver to swap anything, so `mergeByMint` serves only those: a
+single share near even odds, and a few more of the likely side of a skewed pool
+(about 19 at 95%).
 
 ## Fee policy
 
