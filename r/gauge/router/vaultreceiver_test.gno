@@ -22,7 +22,7 @@ var leavePendingOnly = func(cur realm, t *testing.T, market string, who address,
 	testing.SetOriginSend(chain.NewCoins())
 	testing.SetRealm(testing.NewUserRealm(who))
 	ageDeposit(market, who)
-	WithdrawFromVault(cross(cur), market, isYes, math.I64(100_000), who)
+	WithdrawFromVault(cross(cur), market, isYes, 100_000, who)
 	yesUnits, noUnits, pending := PositionOf(market, who)
 	if !yesUnits.IsZero() || !noUnits.IsZero() || pending.IsZero() {
 		t.Fatal("the provider should hold only pending collateral")
@@ -41,11 +41,10 @@ var depositsForBobAbort = func(cur realm, t *testing.T, market string) bool {
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	mustAbort(t, "DepositToVault for Bob", func() {
-		DepositToVault(cross(cur), market, true, math.I64(1_000), bob())
+		DepositToVault(cross(cur), market, true, 1_000, bob())
 	})
-	mustAbort(t, "Multicall deposit for Bob", func() {
-		Multicall(cross(cur), []Op{{Kind: "deposit", MarketId: market, BuyYes: false,
-			Amount: math.I64(1_000)}}, bob())
+	mustAbort(t, "DepositToVaultWithDeadline of NO for Bob", func() {
+		DepositToVaultWithDeadline(cross(cur), market, false, 1_000, bob(), 0)
 	})
 	fundRouter(1_000)
 	mustAbort(t, "MintAndVault for Bob", func() {
@@ -121,7 +120,7 @@ func TestThirdPartyCannotDepositForAReceiverWithShareTime(cur realm, t *testing.
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	mustAbortWith(t, "DepositToVault for Bob", "receiver already has a vault position", func() {
-		DepositToVault(cross(cur), market, true, math.I64(1_000), bob())
+		DepositToVault(cross(cur), market, true, 1_000, bob())
 	})
 
 	// Bob alone supplied YES, so his share-time earns the whole budget.
@@ -141,7 +140,7 @@ func TestDepositForAFreshReceiverStartsItsCooldown(cur realm, t *testing.T) {
 	market := bootstrap(cur, t, "Fresh receiver", 0)
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	DepositToVault(cross(cur), market, true, math.I64(4_000), dave())
+	DepositToVault(cross(cur), market, true, 4_000, dave())
 	if WithdrawCooldownRemaining(market, dave()) != WithdrawCooldown {
 		t.Fatalf("cooldown: %d", WithdrawCooldownRemaining(market, dave()))
 	}
@@ -149,14 +148,14 @@ func TestDepositForAFreshReceiverStartsItsCooldown(cur realm, t *testing.T) {
 	eqUint(t, "receiver's deposit", yesUnits, 4_000)
 	// Dave now has a position, so Carol cannot add to it.
 	mustAbort(t, "second deposit for Dave", func() {
-		DepositToVault(cross(cur), market, true, math.I64(1_000), dave())
+		DepositToVault(cross(cur), market, true, 1_000, dave())
 	})
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "withdraw inside the cooldown", func() {
-		WithdrawFromVault(cross(cur), market, true, math.I64(4_000), dave())
+		WithdrawFromVault(cross(cur), market, true, 4_000, dave())
 	})
 	ageDeposit(market, dave())
-	out, _ := WithdrawFromVault(cross(cur), market, true, math.I64(4_000), dave())
+	out, _ := WithdrawFromVault(cross(cur), market, true, 4_000, dave())
 	eqUint(t, "receiver's withdrawal", out, 4_000)
 }
 
@@ -167,8 +166,8 @@ func TestReceiverMayAddToItsOwnPosition(cur realm, t *testing.T) {
 	_, _, pending := PositionOf(market, bob())
 	splitFor(cur, bob(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	DepositToVault(cross(cur), market, true, math.I64(3_000), bob())
-	DepositToVault(cross(cur), market, true, math.I64(2_000), address(""))
+	DepositToVault(cross(cur), market, true, 3_000, bob())
+	DepositToVault(cross(cur), market, true, 2_000, address(""))
 	if WithdrawCooldownRemaining(market, bob()) != WithdrawCooldown {
 		t.Fatal("an own deposit did not restart the cooldown")
 	}
@@ -180,16 +179,16 @@ func TestReceiverMayAddToItsOwnPosition(cur realm, t *testing.T) {
 }
 
 // TestDepositForAnInvalidReceiverAborts covers the receiver of every entry that
-// credits a vault deposit: DepositToVault, DepositToVaultWithDeadline, a
-// Multicall deposit, MintAndVault, ProvideLiquidity and the mint fallbacks of
-// Buy and BuyWithSweep. A MsgCall passes the receiver as a string that nothing
-// checks, and only the owner of a deposit can withdraw it or claim what it
-// earns, so a deposit credited to an address that can never act would strand
-// its shares and its earnings. Each entry aborts for a typo and for the upper
-// case and the bech32m spellings of Dave's address, which address.IsValid
-// accepts, and no deposit is recorded. Every entry is tried, because a check
-// skipped on one path alone, such as the mint fallback of BuyWithSweep, is
-// caught only there.
+// credits a vault deposit: DepositToVault on either side,
+// DepositToVaultWithDeadline, MintAndVault, ProvideLiquidity and the mint
+// fallbacks of Buy and BuyWithSweep. A MsgCall passes the receiver as a string
+// that nothing checks, and only the owner of a deposit can withdraw it or claim
+// what it earns, so a deposit credited to an address that can never act would
+// strand its shares and its earnings. Each entry aborts for a typo and for the
+// upper case and the bech32m spellings of Dave's address, which
+// address.IsValid accepts, and no deposit is recorded. Every entry is tried,
+// because a check skipped on one path alone, such as the mint fallback of
+// BuyWithSweep, is caught only there.
 func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrap(cur, t, "Invalid receivers", 0)
@@ -203,14 +202,13 @@ func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
 		label := " for " + bad.String()
 		testing.SetRealm(testing.NewUserRealm(carol()))
 		mustAbortWith(t, "DepositToVault"+label, "invalid receiver address", func() {
-			DepositToVault(cross(cur), market, true, math.I64(1_000), bad)
+			DepositToVault(cross(cur), market, true, 1_000, bad)
 		})
 		mustAbortWith(t, "DepositToVaultWithDeadline"+label, "invalid receiver address", func() {
-			DepositToVaultWithDeadline(cross(cur), market, true, math.I64(1_000), bad, nowUnix()+60)
+			DepositToVaultWithDeadline(cross(cur), market, true, 1_000, bad, nowUnix()+60)
 		})
-		mustAbortWith(t, "Multicall deposit"+label, "invalid receiver address", func() {
-			Multicall(cross(cur), []Op{{Kind: "deposit", MarketId: market, BuyYes: false,
-				Amount: math.I64(1_000)}}, bad)
+		mustAbortWith(t, "DepositToVault of NO"+label, "invalid receiver address", func() {
+			DepositToVault(cross(cur), market, false, 1_000, bad)
 		})
 		// A paid entry that aborts inside revive keeps the coins it moved, so
 		// each one is funded again.

@@ -23,7 +23,7 @@ func useTestTreasury() {
 func exitSide(cur realm, market string, who address, isYes bool) {
 	testing.SetRealm(testing.NewUserRealm(who))
 	ageDeposit(market, who)
-	WithdrawFromVault(cross(cur), market, isYes, math.I64(1<<62), who)
+	WithdrawFromVault(cross(cur), market, isYes, 1<<62, who)
 }
 
 func TestFinalizeSendsCollateralDustAndKeepsPendingClaimable(cur realm, t *testing.T) {
@@ -191,7 +191,7 @@ var exitAndClaim = func(cur realm, t *testing.T, market string, who address) exi
 	out := exitPayout{}
 	for _, isYes := range []bool{true, false} {
 		if !stakeOf(market, who, isYes).amount.IsZero() {
-			got, _ := WithdrawFromVault(cross(cur), market, isYes, math.I64(1<<62), who)
+			got, _ := WithdrawFromVault(cross(cur), market, isYes, 1<<62, who)
 			if isYes {
 				out.yes = math.ToInt64(got)
 			} else {
@@ -339,8 +339,8 @@ func TestExitedProviderCollectsTheBudgetAfterTheClose(cur realm, t *testing.T) {
 	passTime(600)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	WithdrawFromVault(cross(cur), market, true, math.I64(1_000), bob())
-	WithdrawFromVault(cross(cur), market, false, math.I64(500), bob())
+	WithdrawFromVault(cross(cur), market, true, 1_000, bob())
+	WithdrawFromVault(cross(cur), market, false, 500, bob())
 	p := getPositionIfAny(market, bob())
 	if !p.hasPosition(market) || HasYesDeposit(market, bob()) || HasNoDeposit(market, bob()) {
 		t.Fatal("the exited provider's share-time does not count as a position")
@@ -357,7 +357,7 @@ func TestExitedProviderCollectsTheBudgetAfterTheClose(cur realm, t *testing.T) {
 	// (2,000, then 1,500); at 5000 YES gets 10,000 * 1,500 / 3,250.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	ageDeposit(market, carol())
-	WithdrawFromVault(cross(cur), market, true, math.I64(1_000), carol())
+	WithdrawFromVault(cross(cur), market, true, 1_000, carol())
 	frozen, _, yesPot, noPot, _ := IncentiveState(market)
 	if !frozen || !yesPot.Eq(math.I64(4_615)) || !noPot.Eq(math.I64(5_385)) {
 		t.Fatalf("pots %s and %s", yesPot.String(), noPot.String())
@@ -400,7 +400,7 @@ func TestExitedProviderCollectsTheBudgetAfterTheClose(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	ageDeposit(market, dave())
-	_, earned := WithdrawFromVault(cross(cur), market, false, math.I64(1_500), dave())
+	_, earned := WithdrawFromVault(cross(cur), market, false, 1_500, dave())
 	eqUint(t, "Dave's NO reward", earned, 4_615)
 	ClaimProceeds(cross(cur), market, dave())
 	before = coinBalanceOf(treasuryAddr())

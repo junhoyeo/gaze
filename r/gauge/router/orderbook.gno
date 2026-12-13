@@ -102,12 +102,14 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 //
 // It returns the total collateral received, the collateral that came from the
 // book, the number of price levels touched, and the venues that filled the order.
-func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint,
+func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut int64,
 	minPriceBps int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint, int, string) {
+	shareAmount := math.Amount("sharesIn", sharesIn)
+	minimum := math.Amount("minOut", minOut)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	recordCheckpoint(marketId)
-	if sharesIn.IsZero() {
+	if shareAmount.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}
 	if to == (address("")) {
@@ -124,19 +126,19 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut *u
 	if !sellYes {
 		sellId = pamm.GetMarket(marketId).NoId
 	}
-	shares.Move(cross(cur), caller, thisAddr(), sellId, sharesIn)
+	shares.Move(cross(cur), caller, thisAddr(), sellId, shareAmount)
 
 	poolCollateral := zero()
 	levels := 0
-	remaining := sharesIn.Clone()
+	remaining := shareAmount.Clone()
 	bookRouted := false
 
 	if minPriceBps > 0 && minPriceBps < math.BPS {
-		got, used, touched := orderbook.SweepBids(cross(cur), marketId, sellYes, sharesIn,
+		got, used, touched := orderbook.SweepBids(cross(cur), marketId, sellYes, shareAmount,
 			minPriceBps, uint256.Zero(), to, deadline)
 		poolCollateral = got
 		levels = touched
-		remaining = math.Sub(sharesIn, used)
+		remaining = math.Sub(shareAmount, used)
 		bookRouted = true
 	}
 
@@ -149,7 +151,7 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut *u
 	}
 
 	total := math.Add(poolCollateral, rest)
-	if total.Lt(minOut) {
+	if total.Lt(minimum) {
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	if !poolCollateral.IsZero() {

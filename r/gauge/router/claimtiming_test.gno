@@ -101,7 +101,6 @@ func sameLifetimePayouts(t *testing.T, actors []address, base, early []payout,
 // provider supplied, and every provider leaves the side's floor shares in
 // fractions. With extra set, every provider claims after the trades and after
 // settlement.
-
 var floorRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) {
 	resetRealm()
 	market := pricedClosable(cur, t, "Claim timing floor "+boolString(extra))
@@ -235,12 +234,12 @@ var playClaimOp = func(cur realm, market string, op claimOp) {
 		MintAndVault(cross(cur), market, op.amount, !op.isYes, op.who)
 	case 1:
 		ageDeposit(market, op.who)
-		WithdrawFromVault(cross(cur), market, op.isYes, math.I64(op.amount), op.who)
+		WithdrawFromVault(cross(cur), market, op.isYes, op.amount, op.who)
 	case 2:
 		fundRouter(op.amount)
 		Buy(cross(cur), market, op.isYes, op.amount, 0, op.who)
 	case 3:
-		Sell(cross(cur), market, op.isYes, math.I64(op.amount), zero(), op.who)
+		Sell(cross(cur), market, op.isYes, op.amount, 0, op.who)
 	case 4:
 		testing.SkipHeights(op.amount)
 	case 5:

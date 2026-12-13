@@ -8,7 +8,6 @@ import (
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/testutils/v0"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
@@ -209,7 +208,7 @@ func TestVaultDepositAndWithdraw(cur realm, t *testing.T) {
 		t.Fatal("no shares bought")
 	}
 
-	minted := DepositToVault(cross(cur), marketId, true, bought, bob())
+	minted := DepositToVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 	if !minted.Eq(bought) {
 		t.Fatalf("vault shares: %s", minted.String())
 	}
@@ -224,7 +223,7 @@ func TestVaultDepositAndWithdraw(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
 	before := shares.BalanceOf(bob(), marketId)
-	WithdrawFromVault(cross(cur), marketId, true, minted, bob())
+	WithdrawFromVault(cross(cur), marketId, true, math.ToInt64(minted), bob())
 	after := shares.BalanceOf(bob(), marketId)
 	if after.Lte(before) {
 		t.Fatal("shares not returned")
@@ -241,7 +240,7 @@ func TestBuyFillsFromVaultFirst(cur realm, t *testing.T) {
 	fundRouter(200_000)
 	bought, _ := Buy(cross(cur), marketId, true, 200_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	DepositToVault(cross(cur), marketId, true, bought, bob())
+	DepositToVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 
 	// The vault sells once the pool has a full window.
 	warmUp()
@@ -279,7 +278,7 @@ func TestSellUsesAmmAndMerge(cur realm, t *testing.T) {
 	checkFreeReserve(t, "buy through the AMM")
 
 	before := shares.BalanceOf(bob(), marketId)
-	out, source := Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
+	out, source := Sell(cross(cur), marketId, true, math.ToInt64(bought), 0, bob())
 	if out.IsZero() {
 		t.Fatal("no collateral from sale")
 	}
@@ -308,7 +307,7 @@ func TestQuoteSellMatchesExecution(cur realm, t *testing.T) {
 		t.Fatal("quote is zero")
 	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	out, _ := Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
+	out, _ := Sell(cross(cur), marketId, true, math.ToInt64(bought), 0, bob())
 	if !out.Eq(quote) {
 		t.Fatalf("quote %s, execution %s", quote.String(), out.String())
 	}
@@ -353,7 +352,7 @@ func TestMarketWithoutPoolLiquidityHasNoVaultOfferOrSaleRoute(cur realm, t *test
 	coins := routerBalance()
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbortWith(t, "sale without a route", "no route", func() {
-		Sell(cross(cur), marketId, true, math.I64(1_000), uint256.Zero(), bob())
+		Sell(cross(cur), marketId, true, 1_000, 0, bob())
 	})
 	if !shares.BalanceOf(bob(), m.Id).Eq(held) {
 		t.Fatal("the refused sale took the seller's shares")
@@ -374,15 +373,6 @@ func TestPammViewOfRouterMarket(cur realm, t *testing.T) {
 	if info.CollateralLocked.String() != "500000" {
 		t.Fatalf("locked: %s", info.CollateralLocked.String())
 	}
-}
-
-func TestMulticallUnknownOp(cur realm, t *testing.T) {
-	resetRealm()
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundRouter(10_000)
-	mustAbort(t, "unknown operation", func() {
-		Multicall(cross(cur), []Op{{Kind: "teleport", Amount: math.I64(1)}}, bob())
-	})
 }
 
 func TestBuyRespectsPriceImpactLimit(cur realm, t *testing.T) {

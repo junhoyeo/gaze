@@ -31,7 +31,6 @@ import (
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
-	"gno.land/r/gauge/orderbook"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
 )
@@ -350,13 +349,14 @@ func invoiceFor(sharesOut *uint256.Uint, priceBps int64) *uint256.Uint {
 // are compounded shares, so this equals shareAmount. A receiver other than the
 // caller must not hold a vault position yet (requireDepositReceiver), and the
 // deposit starts its withdrawal cooldown.
-func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
+func DepositToVault(cur realm, marketId string, isYes bool, shareAmount int64, receiver address) *uint256.Uint {
 	return DepositToVaultWithDeadline(cur, marketId, isYes, shareAmount, receiver, 0)
 }
 
 // DepositToVaultWithDeadline is DepositToVault with a deadline.
-func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address, deadline int64) *uint256.Uint {
-	return depositFrom(cur, marketId, isYes, shareAmount, callerAddr(), receiver, deadline)
+func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmount int64, receiver address, deadline int64) *uint256.Uint {
+	amount := math.Amount("shareAmount", shareAmount)
+	return depositFrom(cur, marketId, isYes, amount, callerAddr(), receiver, deadline)
 }
 
 // depositFrom pulls shares from the owner and credits them to the receiver as a
@@ -431,14 +431,15 @@ func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, receive
 // on one side, in that side's token. It returns the shares delivered and the
 // collateral newly settled by the withdrawal, which stays available via
 // ClaimProceeds.
-func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares int64, to address) (*uint256.Uint, *uint256.Uint) {
 	return WithdrawFromVaultWithDeadline(cur, marketId, isYes, vaultShares, to, 0)
 }
 
 // WithdrawFromVaultWithDeadline is WithdrawFromVault with a deadline and the
 // withdrawal cooldown of the source router.
-func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
-	return withdrawFor(cur, marketId, isYes, vaultShares, callerAddr(), to, deadline)
+func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vaultShares int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("vaultShares", vaultShares)
+	return withdrawFor(cur, marketId, isYes, amount, callerAddr(), to, deadline)
 }
 
 // withdrawFor takes up to vaultShares of the owner's compounded deposit on one
@@ -690,8 +691,10 @@ func mintDirect(cur realm, marketId string, buyYes bool, collateral *uint256.Uin
 // position for the other side and merges the balanced pair into collateral, and
 // the unmerged shares return to the seller. A sale with no route aborts before
 // it takes a share (requireSellRoute).
-func Sell(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint, to address) (*uint256.Uint, string) {
-	return sellFrom(cur, marketId, sellYes, sharesIn, minOut, callerAddr(), to)
+func Sell(cur realm, marketId string, sellYes bool, sharesIn, minOut int64, to address) (*uint256.Uint, string) {
+	shareAmount := math.Amount("sharesIn", sharesIn)
+	minimum := math.Amount("minOut", minOut)
+	return sellFrom(cur, marketId, sellYes, shareAmount, minimum, callerAddr(), to)
 }
 
 // sellFrom pulls a position from the seller and sells it.
@@ -992,23 +995,6 @@ func priceText(bps int64) string {
 	return strconv.FormatInt(bps, 10)
 }
 
-// Op is one operation in a multicast. Gno realms cannot accept raw calldata, so
-// the master router multicall is expressed as a typed operation list. It holds
-// only the unpaid operations of MasterRouter.sol's multicall.
-//
-// The kinds are "sell", "deposit", and "withdraw" for the vault and the router
-// venues; "merge" and "claim" for the collateral market; and "ask" and
-// "sellBid" for the order book. PriceBps carries the price of the order book
-// kinds and is zero otherwise.
-type Op struct {
-	Kind     string
-	MarketId string
-	BuyYes   bool
-	Amount   *uint256.Uint
-	MinOut   *uint256.Uint
-	PriceBps int64
-}
-
 func originSendOf(denom string) *uint256.Uint {
 	for _, coin := range unsafe.OriginSend() {
 		if coin.Denom == denom {
@@ -1041,90 +1027,4 @@ func requirePayment(cur realm, amount *uint256.Uint) {
 	if !originSendOf(Denom).Eq(amount) {
 		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
 	}
-}
-
-// mergeForCaller pulls a balanced pair from the caller and merges it into
-// collateral for the recipient.
-func mergeForCaller(cur realm, marketId string, amount *uint256.Uint, to address) {
-	if amount.IsZero() {
-		errors.Fail(errors.Validation, "zero amount")
-	}
-	caller := callerAddr()
-	m := pamm.GetMarket(marketId)
-	shares.Move(cross(cur), caller, thisAddr(), m.Id, amount)
-	shares.Move(cross(cur), caller, thisAddr(), m.NoId, amount)
-	pamm.Merge(cross(cur), marketId, amount, to)
-}
-
-// claimForCaller moves the winning shares of the caller to the router and claims
-// them for the recipient.
-func claimForCaller(cur realm, marketId string, to address) {
-	caller := callerAddr()
-	m := pamm.GetMarket(marketId)
-	if !m.Resolved {
-		errors.Fail(errors.State, "market not resolved")
-	}
-	winId := m.NoId
-	if m.Outcome {
-		winId = m.Id
-	}
-	held := shares.BalanceOf(caller, winId)
-	if held.IsZero() {
-		errors.Fail(errors.State, "nothing to claim")
-	}
-	shares.Move(cross(cur), caller, thisAddr(), winId, held)
-	// The router may also hold winning inventory for vault providers.
-	pamm.ClaimAmount(cross(cur), marketId, held, to)
-}
-
-// Multicall executes a list of unpaid operations for the caller. It takes no
-// payment: its []Op argument cannot be passed by a MsgCall, and the coins a
-// MsgRun script sends stay with the script's caller. A paid call composes as its
-// own MsgCall in the same transaction, so the buy, split, bid, and fillAsk
-// operations are not accepted here and abort as unknown operations.
-//
-// Every operation acts for the caller: shares come from the caller's balance
-// and withdrawals redeem the caller's vault position. A deposit credited to a
-// recipient other than the caller requires that the recipient holds no vault
-// position (requireDepositReceiver): no deposit, no collateral to claim, and no
-// share-time or reward, also from a deposit it already withdrew. The orderbook
-// takes shares from the router, so the ask and sellBid operations move the
-// caller's shares to the router first.
-//
-// It returns the shares and the collateral the operations delivered. No
-// remaining operation buys shares, so the shares total is zero.
-func Multicall(cur realm, ops []Op, to address) (*uint256.Uint, *uint256.Uint) {
-	caller := callerAddr()
-	if to == (address("")) {
-		to = caller
-	}
-	totalShares := zero()
-	totalCollateral := zero()
-
-	for _, op := range ops {
-		switch op.Kind {
-		case "sell":
-			collateralOut, _ := sellFrom(cur, op.MarketId, op.BuyYes, op.Amount, op.MinOut, caller, to)
-			totalCollateral = math.Add(totalCollateral, collateralOut)
-		case "deposit":
-			depositFrom(cur, op.MarketId, op.BuyYes, op.Amount, caller, to, 0)
-		case "withdraw":
-			withdrawFor(cur, op.MarketId, op.BuyYes, op.Amount, caller, to, 0)
-		case "merge":
-			mergeForCaller(cur, op.MarketId, op.Amount, to)
-		case "claim":
-			claimForCaller(cur, op.MarketId, to)
-		case "ask":
-			pullShares(cur, caller, op.MarketId, op.BuyYes, op.Amount)
-			orderbook.DepositShares(cross(cur), op.MarketId, op.BuyYes, op.Amount, op.PriceBps, to)
-		case "sellBid":
-			pullShares(cur, caller, op.MarketId, op.BuyYes, op.Amount)
-			_, sold := orderbook.SellToBid(cross(cur), op.MarketId, op.BuyYes, op.PriceBps,
-				op.Amount, uint256.Zero(), to, 0)
-			totalCollateral = math.Add(totalCollateral, sold)
-		default:
-			errors.Fail(errors.NotFound, "unknown multicast operation")
-		}
-	}
-	return totalShares, totalCollateral
 }

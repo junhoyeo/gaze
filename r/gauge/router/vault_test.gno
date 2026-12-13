@@ -41,7 +41,7 @@ func TestVaultDepositAfterPartialSale(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	WithdrawFromVault(cross(cur), market, false, first, bob())
+	WithdrawFromVault(cross(cur), market, false, math.ToInt64(first), bob())
 	eqUint(t, "first provider NO", shares.BalanceOf(bob(), noId), 50_000)
 	before := coinBalanceOf(bob())
 	ClaimProceeds(cross(cur), market, bob())
@@ -50,7 +50,7 @@ func TestVaultDepositAfterPartialSale(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	ageDeposit(market, carol())
-	WithdrawFromVault(cross(cur), market, false, second, carol())
+	WithdrawFromVault(cross(cur), market, false, math.ToInt64(second), carol())
 	eqUint(t, "new provider NO", shares.BalanceOf(carol(), noId), 50_001)
 	eqUint(t, "remaining proceeds", GetUserFullPosition(market, carol()).Claimable, 0)
 }
@@ -75,14 +75,14 @@ func TestDepletedVaultReopensBeforeOldHolderExits(cur realm, t *testing.T) {
 	eqUint(t, "fresh units", fresh, 40_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	out, _ := WithdrawFromVault(cross(cur), market, false, old, bob())
+	out, _ := WithdrawFromVault(cross(cur), market, false, math.ToInt64(old), bob())
 	// The sale took all but the floor share, which stays Bob's.
 	eqUint(t, "old provider's last share", out, 1)
 	eqUint(t, "old provider NO", shares.BalanceOf(bob(), noId), 1)
 	eqUint(t, "old proceeds", ClaimProceeds(cross(cur), market, bob()), 50_500)
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	ageDeposit(market, carol())
-	WithdrawFromVault(cross(cur), market, false, fresh, carol())
+	WithdrawFromVault(cross(cur), market, false, math.ToInt64(fresh), carol())
 	eqUint(t, "fresh deposit returned", shares.BalanceOf(carol(), noId), 40_000)
 	eqUint(t, "remaining inventory", shares.BalanceOf(routerAddr(), noId), 0)
 }
@@ -169,7 +169,7 @@ func exitAll(cur realm, who address, market string) (int64, int64) {
 	// A deposit that holds only a fraction of a share is removed by a withdrawal
 	// of one share that pays nothing.
 	if !stakeOf(market, who, false).amount.IsZero() {
-		WithdrawFromVault(cross(cur), market, false, math.Max(units, math.I64(1)), who)
+		WithdrawFromVault(cross(cur), market, false, math.MaxInt64(math.ToInt64(units), 1), who)
 	}
 	if _, _, pending := PositionOf(market, who); !pending.IsZero() {
 		ClaimProceeds(cross(cur), market, who)
@@ -253,13 +253,13 @@ func TestWithdrawRemovesADepositThatCompoundedToZero(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	out, _ := WithdrawFromVault(cross(cur), market, false, math.I64(1), bob())
+	out, _ := WithdrawFromVault(cross(cur), market, false, 1, bob())
 	eqUint(t, "shares paid", out, 0)
 	if getVault(market).no.deposits != 1 || !invariantOk(market) {
 		t.Fatal("the zero deposit was not removed")
 	}
 	mustAbort(t, "withdraw with no deposit", func() {
-		WithdrawFromVault(cross(cur), market, false, math.I64(1), bob())
+		WithdrawFromVault(cross(cur), market, false, 1, bob())
 	})
 	exitAll(cur, carol(), market)
 	if getVault(market).no.deposits != 0 {
