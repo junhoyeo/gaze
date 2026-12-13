@@ -405,6 +405,15 @@ What one run proves:
    the resolver and gaspm constructors receive reach the market realm, and
    neither keeps any. After the last call the market realm's free reserve
    (`pamm.FreeReserve`) is zero.
+   Step **8b** then uses this same signer as maker and taker. It checks that
+   a 12-ugnot bid for 20 YES shares ranks ahead of the existing bid. A routed
+   sale of three shares pays 1, and a direct sale of one more pays 1. The
+   maker claims four shares and gets 10 ugnot back on cancellation. In the
+   pooled book a five-share ask at 4,000 bps first sells one share for 1.
+   A sweep buys the remaining four for 1, returns 1 of its 2 ugnot and
+   leaves the provider 2 to claim. The script checks the quotes, balances,
+   live index and fill events. These are accounting checks, not trades
+   between independent parties.
 9. A MsgCall of `pm.CreateMarket` whose resolver argument is `ugnot` fails with
    "invalid resolver", and the pm market count does not change. The chain passes
    an address argument as a string that nothing checks, and the share id
@@ -451,7 +460,8 @@ The first settlement allocated those exact amounts and merged zero pairs.
 Both deposits and both rewards remained on the books after finalization;
 repeating it paid zero and emitted no second terminal event.
 
-Selected output (amounts are in base units):
+Selected output from the earlier 192-check run (amounts in base units).
+The current script also requires the 46 checks in step 8b, for 238 total:
 
 ```text
 == 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot

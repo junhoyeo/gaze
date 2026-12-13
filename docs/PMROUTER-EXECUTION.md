@@ -109,21 +109,50 @@ and the route reports it in the `OrdersRouted` event.
 | `price` | The next order is beyond the price limit. |
 | `end` | No listed order is left, which includes an empty book. |
 
-Whatever the book part leaves goes to the AMM, as before: a buy splits the rest
-of the budget and swaps the opposite side, and a sale swaps part of the rest of
-its shares and merges the pairs. Buy dust that the AMM cannot use after a book
-fill goes back to the payer, and share dust that cannot form a pair stays with
-the seller. When the walk stops at `scan` or `limit`, orders that the walk did
-not read can have better prices than the AMM. The route does not hide this: the
-event and the quote report the reason, and `minOut` bounds the total. A caller
-that needs those orders can read them with `GetActiveOrdersPage` and fill them
-with `FillOrder`, or call the route again after expired orders are removed.
+Whatever the book part leaves goes to the AMM: a buy splits the rest of the
+budget and swaps the opposite side, as before, and a sale swaps part of the rest
+of its shares and merges the pairs, as
+[The AMM part of a sale](#the-amm-part-of-a-sale) describes. Buy dust that the
+AMM cannot use after a book fill goes back to the payer, and shares that the AMM
+part of a sale does not use stay with the seller. When the walk stops at `scan`
+or `limit`, orders that the walk did not read can have better prices than the
+AMM. The route does not hide this: the event and the quote report the reason,
+and `minOut` bounds the total. A caller that needs those orders can read them
+with `GetActiveOrdersPage` and fill them with `FillOrder`, or call the route
+again after expired orders are removed.
 
 `QuoteOrderFills(marketId, isYes, isBuy, amount, limit, limitPriceBps)` runs
 the same plan as a view. It returns the shares and the collateral that the
 resting orders would trade, the part of the amount left for the AMM, the number
 of fills, the expired orders the route would remove, the entries it would read,
 and the stop reason. It does not check that the market is trading.
+
+### The AMM part of a sale
+
+The rest of a sale is planned by `MergeSwap` of `p/gauge/router`, which plans
+the sales of `r/gauge/router` as well. The route reads the pool's reserves, its
+current fee and `amm.PriceImpactCeilingBps` once, and the plan is the swap that
+merges the most pairs with the shares it leaves unswapped.
+
+- The plan prices each swap with the pool's own quote, so the swap returns
+  exactly the planned output, rounded as the pool rounds it.
+- A swap counts only if its price impact, by the pool's rule, is within the
+  ceiling that the pool enforces. A policy whose price impact flag is off, or
+  whose limit is zero, sets no ceiling. A sale whose best swap would breach the
+  ceiling takes the most output the ceiling allows. It used to abort the whole
+  route, book fills included.
+- Of the swaps that merge the most pairs, the plan takes the smallest, which
+  leaves the seller the most shares.
+- The plan runs at most three binary searches, each of at most 63 steps,
+  because the amount enters as an int64.
+
+The route swaps the planned shares, takes from the seller only as many more
+shares as merge, merges the pairs into collateral for the recipient, and returns
+the output above the pairs to the seller. The seller keeps the shares the plan
+does not use, and a rest that merges no pair sells nothing. `minOut` bounds the
+book and the AMM together, and a sale that receives nothing from either aborts.
+`r/gauge/router` uses the same plan with its own rule for that case: its `Sell`
+aborts a sale that merges no pair before it takes a share.
 
 ## Expiry
 

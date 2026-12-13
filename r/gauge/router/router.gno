@@ -824,6 +824,9 @@ func QuoteBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.
 
 // A buy keeps one side of a split and swaps the opposite side into it.
 // Use the pool's quote so execution and both router views round identically.
+// The pool refuses a swap above the price impact ceiling it enforces
+// (amm.PriceImpactCeilingBps), so such a buy has no AMM leg. A limit that the
+// policy configures with the price impact flag off is not a ceiling.
 func quoteAmmBuy(marketId string, buyYes bool, collateral *uint256.Uint) *uint256.Uint {
 	if collateral.IsZero() {
 		return zero()
@@ -835,8 +838,8 @@ func quoteAmmBuy(marketId string, buyYes bool, collateral *uint256.Uint) *uint25
 	if swapped.IsZero() {
 		return zero()
 	}
-	limit := amm.MaxPriceImpactBps(poolId)
-	if limit != 0 && amm.PriceImpactOf(poolId, collateral, zeroForOne, now) > limit {
+	ceiling := amm.PriceImpactCeilingBps(poolId)
+	if ceiling != 0 && amm.PriceImpactOf(poolId, collateral, zeroForOne, now) > ceiling {
 		return zero()
 	}
 	return math.Add(collateral, swapped)

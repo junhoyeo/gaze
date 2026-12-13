@@ -221,7 +221,7 @@ realm stores and calls, so it can be tested without a chain.
 | `p/gauge/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id, plus `DeriveId`, the length prefixed hash behind every share id |
 | `p/gauge/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the accumulator of the YES probability |
 | `p/gauge/feehook` | The dynamic fee policy that replaces `PMFeeHook.sol`: bootstrap decay on four curves, skew protection, asymmetric imbalance, volatility, the four close window modes, fee cap, and the price impact limit |
-| `p/gauge/router` | Pure routing math: the quadratic merge solver `CalcSwapAmountForMerge` with its seven overflow guards, `OptimalSplit`, `CollateralFromMerge`, and `VaultQuote` |
+| `p/gauge/router` | Routing math: `MergeSwap` plans integer sales for both routers using the pool quote and the enabled impact ceiling. `CalcSwapAmountForMerge` supplies a starting estimate. Other helpers: `OptimalSplit`, `CollateralFromMerge`, `VaultQuote` |
 | `p/gauge/mpt` | RLP decoding and encoding, the hex prefix path encoding, the branch, extension, leaf, and exclusion walk, and the Ethereum account and storage proof helpers that consume the answer of `eth_getProof` |
 | `p/gauge/mpt/proofs` | Data only package of captures taken from live chains, so the verifier is tested against bytes that a real chain produced without a network connection |
 

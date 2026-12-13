@@ -1,12 +1,14 @@
-// Package router holds the pure math that the Gauge router uses to split an
+// Package router holds the pure math that the Gauge routers use to split an
 // order between the vault, the AMM, and a mint.
 //
-// The central routine is CalcSwapAmountForMerge, the quadratic solver of
-// PMHookRouter. Given a quantity of shares that a seller wants to convert into
-// collateral, it returns how many shares should be swapped on the AMM so that
-// the remaining shares can be merged with the AMM output into collateral. Every
-// overflow guard of the Solidity assembly is preserved and returns zero instead
-// of reverting, so the router degrades to the mint or the vault path.
+// MergeSwap plans the AMM leg of a sale for r/gauge/router and
+// r/gauge/pmrouter: the swap that merges the most pairs with the shares it
+// leaves unswapped, by the pool's own quote and price impact rule. It starts
+// its search at CalcSwapAmountForMerge, the quadratic solver of PMHookRouter,
+// which returns how many shares to swap so that the remaining shares merge
+// with the AMM output, before the pool rounds the fee and the output. Every
+// overflow guard of the Solidity assembly is preserved and returns zero
+// instead of reverting.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). The economic design is theirs; the Gno

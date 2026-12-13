@@ -235,8 +235,13 @@ seeds of 1,001 ugnot, after which the creator's tier and pmrouter's
 `EnsurePool` were refused.
 
 The reentrancy guard disappears because a Gno realm call cannot reenter the same
-message. The price impact limit is enforced by the router before it executes an
-AMM leg, which matches the effect of the post hook reverting the trade.
+message. The pool enforces the active price impact limit on the swap. Both
+routers plan sales with `amm.PriceImpactCeilingBps` and the same integer
+`MergeSwap` calculation. For a given sale size, it maximizes the number of
+pairs the seller can merge within the limit, choosing the smallest swap on a
+tie. Shares it does not use stay with the seller. The router also checks the
+active limit when it quotes the AMM part of a buy: a configured value is not
+a ceiling when the policy has its impact flag off.
 
 An EVM contract reads `block.timestamp` and `block.number` itself, so no caller
 can supply them. The port keeps that property: every state changing entry point
@@ -479,17 +484,22 @@ accounting in `r/gauge/orderbook/cycle.gno`.
   withdrawal folds the fills since the previous one into a product P, the part
   of a deposit that the fills left, and a sum S, the payout per unit of deposit
   weighted by P. A position records its deposit d in fine units of 10^-18 with
-  the P and S of its snapshot. It holds d*(P/P_d)*(D/D_s), where D_s is the
-  inventory at the last fold, and it has earned d*(S-S_d)/P_d plus its part of
-  the fills since that fold. P starts at 10^45 and is multiplied by 10^9 when it
-  falls below 10^36, with S kept per scale, so precision does not decay and
-  every operation does a bounded amount of work.
-- Reading a position rounds down. A fold rounds P and S up, by less than one
-  part in 10^36, so a deposit or a withdrawal never lowers what another
-  position reads. A withdrawal takes at most the level's inventory, and a cycle
-  never credits more payout than its fills paid. A position whose snapshot
-  follows the last fold reads with one rounding, so whole-number shares read
-  exactly.
+  the P and S of its snapshot. Read after folding the open segment the way the
+  next deposit or withdrawal would, it holds d*P/P_d and has earned
+  d*(S-S_d)/P_d. P starts at 10^45 and is multiplied by 10^9 when it falls
+  below 10^36, with S kept per scale, so precision does not decay; a position
+  reads at most three scales past its own, and every operation does a bounded
+  amount of work.
+- Every value that stands for a provider's share rounds up: a fold rounds P
+  and S up, and a position's inventory and gain round up to a fine unit when
+  they are read or recorded. Only the whole units withdrawn or paid round
+  down. A whole-number share therefore reads exactly, whatever deposits and
+  withdrawals of others fall between the fills, and a view shows what the
+  action does. The upward rounding is less than one fine unit per read or
+  snapshot and less than one part in 10^36 per fold, so a provider reads a
+  unit above its exact share only when that share lies within this margin
+  below a whole unit. A withdrawal takes at most the level's inventory, and a
+  payment at most the payout the level holds unpaid.
 - Claims take no snapshot and fold nothing, so the time of a claim never
   changes a payout. Payouts are paid in whole units, and the fraction stays
   with the position.
@@ -499,6 +509,14 @@ accounting in `r/gauge/orderbook/cycle.gno`.
   keeps them and counts them in its custody checks, no position can take them,
   and the level starts a new cycle. The uncredited payout of an ended cycle is
   reserved the same way once its last dormant position has settled.
+- Limits. A provider whose exact share lies within the rounding margin below a
+  whole unit reads and can take that unit; the caps keep the level solvent,
+  and the shortfall, at most that unit, falls on whoever acts last. A position
+  more than three scales behind the level reads no inventory and earns nothing
+  more; for a deposit below 2^63 units it holds less than 10^-8 of a unit by
+  then. Withdrawing every whole unit gives up the inventory fraction, and a
+  payout fraction is paid only once later payouts complete it. A read looks up
+  at most four sums, and a rescale stores nothing.
 - The views keep their shapes. The second value of `AskInfo` and `BidInfo` and
   the first value of `AskPositionOf` and `BidPositionOf` are liquidity units:
   the inventory, or the position's deposit, measured at the start of the cycle,
