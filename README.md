@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 424 test functions across 17 packages, all passing |
+| Test suite | 432 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -115,14 +115,15 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 424 test functions
+1. `gno test ./...` compiles every package and realm and runs 432 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
    renders all ten realms through the RPC endpoint.
-3. `tools/demo_state_oracle.sh` fetches a fresh proof from a public node, runs the
-   attestation, verification, average, and settlement path against those bytes,
-   and asks the node for the realm views.
+3. `tools/demo_state_oracle.sh` fetches fresh proofs from public nodes, runs the
+   attestation, verification, average, and settlement path against those bytes in
+   `gno test`, then settles the same markets as transactions in a gnodev node and
+   reads the settled markets back from the node.
 
 ## 2. Architecture and module reference
 
@@ -499,9 +500,16 @@ divided by W, and it pays the swap fee on the full size of the move. An attacker
 that wants to shift the average by one percent over a thirty minute window must
 hold the distorted price for about eighteen seconds of accumulated weight and pay
 the fee and the slippage of the trades that produce it. The cost grows with the
-window, which is why a market that settles on an average states a window of at
-least thirty minutes and why the realm records the window in seconds next to the
-average.
+window, so a market that settles on an average should choose blocks at least
+thirty minutes apart. The realm does not enforce a minimum window. It records the
+window in seconds next to the average, and a client should check it before
+trading.
+
+The window is measured by the pair's own clock: it runs from the last update that
+the pair recorded at or before block A to the last update at or before block B.
+When the pair trades rarely, that interval can differ from the time between the
+two blocks. In the recorded demo run the blocks were 228 seconds apart and the
+average covered 720 seconds.
 
 ### 3.4 Settlement in the resolver
 
@@ -511,37 +519,68 @@ market from a verified value.
 | Function | Effect |
 | --- | --- |
 | `CreateStorageMarket(cur, description, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one storage slot, with the lowest accepted block and the comparison |
-| `RegisterStorageCondition(cur, marketId, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper)` | Binds an existing market to a slot |
 | `ResolveFromStateOracle(cur, marketId, blockNumber, accountProof, storageProof)` | Verifies the slot against a registered header and settles the market |
-| `ResolveFromVerifiedSlot(cur, marketId, blockNumber)` | Settles from the slot cache, so the second and later markets on one slot pay nothing |
+| `ResolveFromVerifiedSlot(cur, marketId, blockNumber)` | Settles from the slot cache, so the second and later markets on one slot need no proof |
 | `CreateTwapMarket(cur, description, chainId, contractAddr, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one average over two blocks |
-| `ResolveTwapFromStateOracle(cur, marketId, accountProofA, cumulativeProofA, timestampProofA, accountProofB, cumulativeProofB, timestampProofB)` | Verifies both blocks, computes the average, and settles the market |
+| `ResolveTwapFromStateOracle(cur, marketId, accountProofA, cumulativeProofA, timestampProofA, accountProofB, cumulativeProofB, timestampProofB)` | Verifies both blocks, computes and records the average, and settles the market |
+| `ResolveTwapFromVerifiedAverage(cur, marketId)` | Settles from the average that is already recorded for the same contract, slots, and blocks, with no proof |
+| `CreatePayoutMarket(cur, description, chainId, contractAddr, conditionId, blockNumberMin, threshold, close, dispute, canClose)` | Opens a market on the payout that a ConditionalTokens contract records for one condition |
+| `ResolvePayoutFromStateOracle(cur, marketId, blockNumber, accountProof, numeratorProof, denominatorProof)` | Verifies the YES numerator and the denominator at one block and settles, refusing a condition with no reported payout |
 
 The operator is the same set that the report path uses: `EQ`, `GT`, `LT`, `GTE`,
 `LTE`, and `NEQ`. A condition with a non zero upper bound also requires the value
 to stay at or below it, which expresses a range. The market stores the block and
 the value that the proof established, so a second settlement cannot use a
 different block or a different value. The proof path needs no report and no
-dispute window, because the value is a cryptographic fact about the root. The
-report path keeps its dispute window for the condition types that have no slot to
-prove.
+dispute window, because the value is a cryptographic fact about the root. A market
+with a proof binding refuses `SubmitReport` and `ResolveExpiredFalse`, so neither a
+relayer report nor the close time can settle it against the proof. After its close
+it waits for a proof. The report path keeps its dispute window for the condition
+types that have no slot to prove.
+
+The average record is keyed by the chain, the contract, the two slots, and the two
+blocks. Every slot is keyed by its 32 byte word, so `0xa` and its zero padded form
+name the same slot. Only `ResolveTwapFromVerifiedAverage` skips the proofs. The
+proof entry `ResolveTwapFromStateOracle` verifies all six proofs on every call,
+even when the average is already recorded. Measured in `gno test` with the
+captured Ethereum pair:
+
+| Settlement | Gas |
+| --- | ---: |
+| First market on a range, from six proofs | 415,087,819 |
+| Second market on the range, from six proofs again | 410,676,220 |
+| Third market on the range, from the recorded average | 9,241,565 |
 
 ### 3.5 Mirroring a Polymarket market
 
-Polymarket settles on Polygon through a conditional token framework and a UMA
-adapter. A Gauge market mirrors such a market by reading the payout that the
-`UmaCtfAdapter` recorded, which turns a market that depends on a Polygon relayer
-into a market that depends on a Polygon header.
+Polymarket settles a binary market on Polygon when its oracle, the UMA adapter or
+the `NegRiskAdapter`, calls `reportPayouts` on the ConditionalTokens contract at
+`0x4D97DCd97eC945f40cF65F87097ACe5EA0476045`. The adapter keeps only its own
+question records and does not store the answer. ConditionalTokens stores it in
+`payoutNumerators` (slot 3) and `payoutDenominator` (slot 4), keyed by the
+condition id, so a mirror binds to ConditionalTokens.
 
-1. Read the condition id of the Polymarket market, and compute the storage slot of
-   its payout entry in the adapter, which is the mapping slot of the payout table
-   at the position of the condition id.
-2. Open a storage market with `CreateStorageMarket` on chain 137, on the adapter
-   address, on that slot, with `BlockNumberMin` set to the earliest source block
-   eligible under the market terms.
-3. When the adapter records the payout, any holder supplies the account proof and
-   the storage proof of the adapter at a block at or above the minimum, and the
-   market resolves on the value.
+One slot cannot carry the answer, because an open condition reads zero in every
+slot and a one slot market would settle it as NO. A payout market proves the YES
+numerator and the denominator at the same block and refuses to settle while the
+denominator is zero.
+
+1. Read the market from the Polymarket Gamma API and check its `version` field.
+   Only a `v1` market resolves through ConditionalTokens. Markets created on
+   Polymarket Protocol V2 since 2026-11-23 resolve through a separate oracle, and a
+   payout market on such a condition never settles.
+2. Take the `conditionId` of the market. Open the mirror with
+   `CreatePayoutMarket` on chain 137, on ConditionalTokens, on that condition id,
+   with `BlockNumberMin` set to the earliest source block that the market terms
+   accept. `PayoutSlots` derives the two slots.
+3. After the oracle reports, any holder supplies the account proof and the proofs
+   of the two slots at a registered block at or above the minimum, and calls
+   `ResolvePayoutFromStateOracle`. The market resolves YES when the YES share of
+   the payout, scaled by 1e18, is at or above the threshold.
+
+A payout market is a binary market on the payout ratio. A 50-50 resolution writes
+`[1, 1]`, which resolves YES at a threshold of 5e17 and NO above it, while a
+Polymarket position on the same split pays half to each side.
 
 The following assumptions matter when evaluating a mirror:
 
@@ -549,17 +588,26 @@ The following assumptions matter when evaluating a mirror:
    must verify finality independently before submitting the root.
 2. Settlement timing. Storage proofs do not enter the signed-report dispute
    window. Once a valid proof settles a market, the result cannot be challenged
-   or superseded by a later proof.
-3. Adapter change. A proxy upgrade can move the payout table, so the market text
-   names the adapter implementation, and a deployment re-derives the binding after
-   an upgrade rather than reusing it.
-4. Monitoring. `SlotVerified`, `StorageMarketResolved`, and `HeaderSubmitted` carry
-   the chain, block, contract, slot, and value, so a monitor compares every
+   or superseded by a later proof. The close time of the market ends trading, and
+   the market then stays open for settlement until a proof arrives; the expiry
+   path that settles a report market NO does not apply to it.
+3. No outcome. When the source never reports, the market never settles. The
+   market realm has no cancellation or refund path today, so a holder can only
+   merge a YES and NO pair back into collateral.
+4. Oracle replacement. ConditionalTokens is not a proxy, and it writes a payout
+   once. Polymarket replaces an adapter with a new deployment, which changes the
+   condition id of new markets, so the condition id must come from the market.
+5. Monitoring. `SlotVerified`, `PayoutMarketResolved`, and `HeaderSubmitted` carry
+   the chain, block, contract, slots, and values, so a monitor compares every
    settlement with a second provider. Monitoring does not delay payout.
+
+Section 5 of [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md) gives the slot
+derivation and the sources. `proofs.PolygonCTF` replays a resolved YES condition,
+a resolved NO condition, and an open condition from one Polygon block.
 
 ### 3.6 Recorded evidence
 
-`p/gauge/mpt/proofs` holds five captures taken from public nodes with
+`p/gauge/mpt/proofs` holds six captures taken from public nodes with
 `tools/fetch_eth_proof.py`. The test suite verifies them with the same code that a
 realm runs.
 
@@ -570,14 +618,19 @@ realm runs.
 | `EthereumWETH` | Ethereum (1) | 26603419 | WETH9 storage, keyed by the keccak hash of a holder and slot 3 |
 | `PolygonPool` | Polygon (137) | 98829170 | Uniswap V3 USDC/WETH slot 4, which holds the liquidity, and the exclusion of the empty slot 6 |
 | `EthereumAbsent` | Ethereum (1) | 26603469 | Exclusion of an address that holds no account |
+| `PolygonCTF` | Polygon (137) | 98850642 | Polymarket ConditionalTokens: the YES numerator and the denominator of a resolved YES condition, a resolved NO condition, and an open condition |
 
 One recorded run of the live demo on 2026-12-11 produced the following numbers.
-The pair timestamps moved 84 seconds between block 26603514 and block 26603518, the
-average was `7569677003652612321897238` in Q112.112, and the decoded price was
-`1457866761067401377643` scaled by 1e18, which is 1457.866761067401377643 USDC per
-WETH. The storage market asked whether the Polygon liquidity was above one unit,
-and the average market asked whether the price was above 1400 USDC. Both resolved
-YES. The full log is in [docs/DEMO.md](docs/DEMO.md#a-recorded-run).
+The pair recorded updates 720 seconds apart at or before block 26606467 and block
+26606486, whose headers were 228 seconds apart. The average was
+`7561949179640622834754697` in Q112.112, and the decoded price was
+`1456378436300436851760` scaled by 1e18, which is 1456.378436300436851760 USDC per
+WETH. The storage market asked whether the Polygon liquidity was at least one
+unit, and resolved YES. The average market asked whether the price was at or
+above 1400 USDC, and resolved YES. In the node, a second average market on the
+same range asked whether the price was below 1400 USDC, settled from the recorded
+average without a proof, and resolved NO. The full log is in
+[docs/DEMO.md](docs/DEMO.md#a-recorded-run).
 
 The specification has a second worked example over a 180 second window in which
 the average equals the spot price to the last digit and a threshold of 1400 USDC
@@ -687,10 +740,12 @@ export GNOROOT=/path/to/gnolang/gno
 tools/demo_state_oracle.sh
 ```
 
-The script takes about two minutes, most of which is the wait for an Ethereum
+The script takes two to three minutes, most of which is the wait for an Ethereum
 block in which the pair actually updated its counters. When the pair does not
 update within the gap, the fetch retries, so a run can take several minutes. It
-performs five steps.
+needs `gno`, `gnodev`, and `gnokey` on the path and no node listening at
+`NODE_RPC`, because it starts a fresh gnodev node for the transactions. It
+performs six steps.
 
 1. Fetches `eth_getProof` for slot 4 and slot 6 of the Polygon Uniswap V3
    USDC/WETH pool, together with the header that roots the answer.
@@ -698,50 +753,61 @@ performs five steps.
    V2 USDC/WETH pair at two blocks, and waits for a pair update between them.
 3. Signs the three headers with one fresh Ed25519 key, so the run exercises the
    attested path of the registry.
-4. Writes the captures into a throwaway package under `live/`, which is ignored by
-   git, and runs `gno test ./live -v`. The test registers the relayer, submits three
-   headers, verifies two storage slots, verifies the average, opens a storage market
-   and an average market, and settles both.
-5. Starts `gnodev` when no node is listening, asks the node for `Render("")` on all
-   ten realms, and asks the node to verify one live slot through
-   `r/gauge/stateoracle.VerifyHex`.
+4. Runs `gno test ./live -v` on a throwaway package under `live/`, which is
+   ignored by git. The test registers the relayer, submits three headers, verifies
+   two storage slots and the average, and settles a storage market and an average
+   market. The expected outcomes come from the verified liquidity and price, so
+   the test passes whether WETH averages above or below 1400 USDC.
+5. Starts gnodev and sends three `gnokey maketx run` transactions built from
+   `tools/demo_node`: the headers and a storage market settled from its proof, an
+   average market settled from six proofs, and the opposite average market on the
+   same range settled from the recorded average with no proof.
+6. Reads the market, resolver, and state oracle views back from the node, asks
+   the node to verify one live slot through `r/gauge/stateoracle.VerifyHex`, and
+   exits non zero unless the node holds three resolved markets, two average
+   markets with opposite outcomes, one recorded average, and a verified slot.
 
 A condensed excerpt of the recorded run follows.
 
 ```
-== fetching live proofs
-block 98829928  ts 1796950401  root 0x47a4...
-  account 0x45dDa9cb7c25131DF268515131f647d726f50608  accountProof nodes 9
-  slot 0x0000...0004 = 0x1a5df3260f5be5  proof nodes 6
-  slot 0x0000...0006 = 0x0  proof nodes 5
-block 26603514  ts 1796950391  root 0xffed...
-  slot 0x0000...0008 = 0x6b1b4953...071f03938b97  proof nodes 6
-  slot 0x0000...0009 = 0x211b5f5e...ce4b5135824  proof nodes 5
-  slot 0x0000...000a = 0x78e89d07...c82e  proof nodes 5
-block 26603518  ts 1796950439  root 0x324f...
-  slot 0x0000...0008 = 0x6b1b49a7...071f0394a281  proof nodes 6
-  slot 0x0000...0009 = 0x211b6034...ebe48c2934  proof nodes 5
-
 == running the settlement path against the live proofs
-slot 0x0000...0004 of 0x45dD...0608 at Polygon block 98829928 = 7421648291453925
+slot 0x0000...0004 of 0x45dD...0608 at Polygon block 98853696 = 7420371570418134
 slot 0x0000...0006 of 0x45dD...0608 is empty, verified value 0
-TWAP of 0xB4e1...c9dc slot 0x0000...000a over 84 seconds: Q112 7569677003652612321897238
-TWAP price: 1457866761067401377643 (scaled by 1e18)
+TWAP of 0xB4e1...c9dc slot 0x0000...000a over 720 seconds: Q112 7561949179640622834754697
+TWAP price: 1456378436300436851760 (scaled by 1e18)
 storage market cca02508...d43ed7 resolved=true outcome=true
 average market 25951e33...5f1e6c resolved=true outcome=true
---- PASS: TestLiveStateOracle (0.46s)
-ok      ./live   3.09s
+--- PASS: TestLiveStateOracle
+
+== settling the same markets in a gnodev node at http://127.0.0.1:26657
+   headers_and_storage
+      storage market 0324aaa7...78afb7c0 value 7420371570418134 outcome true
+   average_from_proofs
+      average market 35dc3e14...c55eadda price 1456378436300436851760 outcome true
+   average_from_record
+      average market fb29ea62...d535546e2 settled from the record, outcome false
+
+== reading the settled state from the node
+   markets: 3
+   - Polygon pool liquidity above one at block 98853696
+     status: resolved true
+   - USDC/WETH average at or above 1400 USDC between the pair updates recorded at blocks 26606467 and 26606486
+     status: resolved true
+   - USDC/WETH average below 1400 USDC, same range as 35dc3e14...c55eadda
+     status: resolved false
+   VerifyHex -> ("7420371570418134" string) (true bool)
+   node state checked: 3 resolved markets, opposite average outcomes, 1 recorded average
 ```
 
 The Polygon slot 4 of a Uniswap V3 pool is the active liquidity, and the run proves
-it twice: once inside the test against the header that the test submitted, and once
-inside the node against the root that the script fetched. Both reads return the
-same number because both use the same block. Slot 6 is empty, and the run proves
-that as well, which exercises the exclusion path.
+it twice: once inside the test and once inside the node, against the same header.
+Slot 6 is empty, and the test proves that as well, which exercises the exclusion
+path.
 
-The script accepts environment overrides. `SKIP_NODE=1` stops after the test,
-`GAP_SECONDS` sets the wait between the two Ethereum blocks, `ETH_RPC` and
-`POL_RPC` point at other nodes, and `NODE_RPC` points at another node endpoint.
+The script accepts environment overrides. `SKIP_NODE=1` stops after the test and
+then needs only `gno`, `GAP_SECONDS` sets the wait between the two Ethereum
+blocks, `ETH_RPC` and `POL_RPC` point at other nodes, and `NODE_RPC` sets the
+address that the started node listens on.
 
 ### 4.6 Refresh the checked in fixtures
 
@@ -756,9 +822,14 @@ python3 tools/fetch_eth_proof.py \
   --gno-out /tmp/pair.gno --gno-package proofs --gno-var EthereumPair
 ```
 
+`proofs.PolygonCTF` is produced the same way from the ConditionalTokens contract,
+with one `--slot` per payout slot. Section 5 of `docs/STATE-ORACLE-SPEC.md` gives
+the slot derivation. Only the `var` block of a generated file goes into
+`proofs.gno`, because the package already declares `Snapshot`.
+
 A refresh changes the block numbers and the values, so the expected values in
-`p/gauge/mpt/mpt_test.gno` and `r/gauge/stateoracle/stateoracle_test.gno` must be
-updated in the same commit. The assertions state exact numbers on purpose: a
+`p/gauge/mpt/mpt_test.gno`, `r/gauge/stateoracle/stateoracle_test.gno`, and
+`r/gauge/resolver/payout_test.gno` must be updated in the same commit. The assertions state exact numbers on purpose: a
 verifier that returns a plausible value has not been tested.
 
 ## 5. Repository layout
@@ -809,7 +880,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 424 test functions is:
+The distribution of the 432 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -827,10 +898,10 @@ The distribution of the 424 test functions is:
 | `r/gauge/router` | 108 |
 | `r/gauge/orderbook` | 65 |
 | `r/gauge/pmrouter` | 26 |
-| `r/gauge/resolver` | 26 |
+| `r/gauge/resolver` | 34 |
 | `r/gauge/gaspm` | 27 |
 | `r/gauge/stateoracle` | 14 |
-| Total | 424 |
+| Total | 432 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier.

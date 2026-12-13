@@ -87,22 +87,25 @@ func TestLiveStateOracle(cur realm, t *testing.T) {
 		poly.AccountProof, poly.SlotProof(liquiditySlot))
 	resolved, yes := pamm.ResolvedOf(marketId)
 	t.Logf("storage market %s resolved=%v outcome=%v", marketId, resolved, yes)
-	if !outcome || !resolved {
-		t.Fatal("the storage market did not settle from the live proof")
+	if !resolved || outcome != liquidity.Gte(math.I64(1)) || yes != outcome {
+		t.Fatal("the storage market did not settle on the verified liquidity")
 	}
 
-	// 5. A market settles from the verified average.
+	// 5. A market settles from the verified average. The price moves between runs,
+	// so the test derives the expected answer from the verified price and checks
+	// that the market agrees, whichever side that is.
+	threshold := math.ParseDecimal("1400000000000000000000")
 	twapMarketId, _ := resolver.CreateTwapMarket(cross(cur),
 		"Live demo: USDC/WETH average above 1400 USDC", pairA.ChainId, pairA.Account,
 		cumulativeSlot, timestampSlot, pairA.BlockNumber, pairB.BlockNumber, 12, resolver.GTE,
-		math.ParseDecimal("1400000000000000000000"), uint256.Zero(), nowPlus(7200), 0, true)
+		threshold, uint256.Zero(), nowPlus(7200), 0, true)
 	twapOutcome := resolver.ResolveTwapFromStateOracle(cross(cur), twapMarketId,
 		pairA.AccountProof, pairA.SlotProof(cumulativeSlot), pairA.SlotProof(timestampSlot),
 		pairB.AccountProof, pairB.SlotProof(cumulativeSlot), pairB.SlotProof(timestampSlot))
 	resolvedTwap, yesTwap := pamm.ResolvedOf(twapMarketId)
 	t.Logf("average market %s resolved=%v outcome=%v", twapMarketId, resolvedTwap, yesTwap)
-	if !twapOutcome || !resolvedTwap {
-		t.Fatal("the average market did not settle from the live proofs")
+	if !resolvedTwap || twapOutcome != price.Gte(threshold) || yesTwap != twapOutcome {
+		t.Fatal("the average market did not settle on the verified price")
 	}
 
 	// 6. The realm views that a client reads.

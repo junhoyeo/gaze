@@ -1,0 +1,248 @@
+package resolver
+
+import (
+	"strings"
+	"testing"
+
+	"gno.land/p/gauge/math"
+	"gno.land/p/gauge/mpt/proofs"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/pamm"
+	"gno.land/r/gauge/stateoracle"
+)
+
+// The conditions below are real Polymarket conditions on Polygon, and
+// proofs.PolygonCTF holds their payout slots at one block.
+const (
+	// "Will Ethan Klein livestream again on YouTube in 2026?", resolved [1, 0].
+	resolvedYesCondition = "0xe51e725d61e0c9975386b8c024c12274ebe2441f750e4ab9d754d8251db36e85"
+	// A neg risk question on the next Claude Opus release date, resolved [0, 1].
+	resolvedNoCondition = "0x3205d60e28b79e3b7194465c9357f4c164879d66ceccc735306efbf9097cf722"
+	// "Will Bitcoin reach $250,000 by December 31, 2026?", open at the block.
+	openCondition = "0x6fefc0438c7598b23531457c8c60541990d0786bd4bd9dfc3eabc8d95c291092"
+)
+
+func submitCTFHeader(cur realm) {
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	ctf := proofs.PolygonCTF
+	stateoracle.SubmitHeader(cross(cur), ctf.ChainId, ctf.BlockNumber, ctf.Timestamp, ctf.StateRoot, "")
+}
+
+func openPayoutMarket(cur realm, label, conditionId string) string {
+	ctf := proofs.PolygonCTF
+	marketId, _ := CreatePayoutMarket(cross(cur), uniqueLabel(label), ctf.ChainId, ctf.Account, conditionId,
+		ctf.BlockNumber, math.Q(), nowUnix()+7200, 0, true)
+	return marketId
+}
+
+func resolvePayout(cur realm, marketId string) bool {
+	condition, _ := PayoutConditionOf(marketId)
+	ctf := proofs.PolygonCTF
+	return ResolvePayoutFromStateOracle(cross(cur), marketId, ctf.BlockNumber, ctf.AccountProof,
+		ctf.SlotProof(condition.NumeratorSlot), ctf.SlotProof(condition.DenominatorSlot))
+}
+
+func TestPayoutSlotsMatchTheCapture(cur realm, t *testing.T) {
+	// The capture took its slots from keccak over the condition id, computed off
+	// chain, and the realm must derive the same words.
+	ctf := proofs.PolygonCTF
+	conditions := []string{resolvedYesCondition, resolvedNoCondition, openCondition}
+	for i, conditionId := range conditions {
+		numerator, denominator := PayoutSlots(conditionId)
+		if numerator != ctf.SlotKeys[2*i] || denominator != ctf.SlotKeys[2*i+1] {
+			t.Fatalf("condition %d derived %s and %s", i, numerator, denominator)
+		}
+	}
+}
+
+// The live capture holds only [1, 0] and [0, 1] payouts, so the split boundaries
+// are checked on the decision itself. The UMA adapter reports a 50-50 split as
+// [1, 1], and an oracle may report any vector with the same ratio.
+func TestPayoutOutcomeAtTheSplit(t *testing.T) {
+	half := math.ParseDecimal("500000000000000000")
+	justAboveHalf := math.Add(half, math.I64(1))
+	cases := []struct {
+		numerator, denominator int64
+		threshold              *uint256.Uint
+		yes                    bool
+	}{
+		{1, 2, half, true},
+		{1, 2, justAboveHalf, false},
+		{1, 2, math.Q(), false},
+		{1_000_000, 2_000_000, half, true},
+		{1, 1, math.Q(), true},
+		{0, 1, math.I64(1), false},
+	}
+	for i, c := range cases {
+		if got := payoutOutcome(math.I64(c.numerator), math.I64(c.denominator), c.threshold); got != c.yes {
+			t.Fatalf("case %d: %d of %d at threshold %s resolved %v", i, c.numerator, c.denominator,
+				c.threshold.String(), got)
+		}
+	}
+}
+
+func TestPayoutMarketResolvesYes(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitCTFHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	marketId := openPayoutMarket(cur, "Mirror: Ethan Klein livestreams again in 2026", resolvedYesCondition)
+	seedPool(cross(cur), marketId, math.I64(10_000), "30")
+	buySide(cross(cur), marketId, true, math.I64(1_000), "30")
+	if !resolvePayout(cur, marketId) {
+		t.Fatal("a [1, 0] payout should resolve the mirror to YES")
+	}
+	condition, _ := PayoutConditionOf(marketId)
+	if condition.Numerator.String() != "1" || condition.Denominator.String() != "1" {
+		t.Fatalf("the market settled on %s of %s", condition.Numerator.String(), condition.Denominator.String())
+	}
+	if resolved, yes := pamm.ResolvedOf(marketId); !resolved || !yes {
+		t.Fatal("the collateral market did not resolve to YES")
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	if _, payout := pamm.Claim(cross(cur), marketId, alice()); payout.IsZero() {
+		t.Fatal("the winning side paid nothing")
+	}
+	mustAbort(t, "second settlement", func() {
+		resolvePayout(cur, marketId)
+	})
+}
+
+func TestPayoutMarketResolvesNo(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitCTFHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	marketId := openPayoutMarket(cur, "Mirror: Claude Opus release date question", resolvedNoCondition)
+	if resolvePayout(cur, marketId) {
+		t.Fatal("a [0, 1] payout should resolve the mirror to NO")
+	}
+	if resolved, yes := pamm.ResolvedOf(marketId); !resolved || yes {
+		t.Fatal("the collateral market did not resolve to NO")
+	}
+}
+
+// An open condition proves a zero numerator, which a one slot market would read
+// as NO. The payout market refuses it because the denominator is still zero.
+func TestPayoutMarketRefusesAnOpenCondition(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitCTFHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	marketId := openPayoutMarket(cur, "Mirror: Bitcoin reaches 250k in 2026", openCondition)
+	mustAbort(t, "open condition", func() {
+		resolvePayout(cur, marketId)
+	})
+	if resolved, _ := pamm.ResolvedOf(marketId); resolved {
+		t.Fatal("an open condition settled the mirror")
+	}
+	// The proof of the other condition's denominator does not stand in for this one.
+	ctf := proofs.PolygonCTF
+	condition, _ := PayoutConditionOf(marketId)
+	mustAbort(t, "borrowed denominator proof", func() {
+		ResolvePayoutFromStateOracle(cross(cur), marketId, ctf.BlockNumber, ctf.AccountProof,
+			ctf.SlotProof(condition.NumeratorSlot), ctf.SlotProof(ctf.SlotKeys[1]))
+	})
+	mustAbort(t, "block below the minimum", func() {
+		ResolvePayoutFromStateOracle(cross(cur), marketId, ctf.BlockNumber-1, ctf.AccountProof,
+			ctf.SlotProof(condition.NumeratorSlot), ctf.SlotProof(condition.DenominatorSlot))
+	})
+}
+
+func TestPayoutMarketGuardsAndRender(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+	ctf := proofs.PolygonCTF
+	mustAbort(t, "zero threshold", func() {
+		CreatePayoutMarket(cross(cur), uniqueLabel("zero threshold"), ctf.ChainId, ctf.Account, openCondition,
+			ctf.BlockNumber, math.I64(0), nowUnix()+7200, 0, true)
+	})
+	mustAbort(t, "threshold above one", func() {
+		CreatePayoutMarket(cross(cur), uniqueLabel("threshold above one"), ctf.ChainId, ctf.Account, openCondition,
+			ctf.BlockNumber, math.Add(math.Q(), math.I64(1)), nowUnix()+7200, 0, true)
+	})
+	mustAbort(t, "short condition id", func() {
+		CreatePayoutMarket(cross(cur), uniqueLabel("short condition id"), ctf.ChainId, ctf.Account, "0x1234",
+			ctf.BlockNumber, math.Q(), nowUnix()+7200, 0, true)
+	})
+	mustAbort(t, "bad contract", func() {
+		CreatePayoutMarket(cross(cur), uniqueLabel("bad contract"), ctf.ChainId, "0x1234", openCondition,
+			ctf.BlockNumber, math.Q(), nowUnix()+7200, 0, true)
+	})
+	openPayoutMarket(cur, "Mirror: rendered", openCondition)
+	out := Render("")
+	if !strings.Contains(out, "## Payout markets") || !strings.Contains(out, openCondition) {
+		t.Fatalf("the render has no payout market: %s", out)
+	}
+}
+
+
+// A proof bound market never takes a report, so the expiry path must not settle
+// it NO at the close. Each kind stays pending past its close and then settles
+// from a valid proof.
+func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPolygonHeader(cur)
+	submitPairHeaders(cur)
+	submitCTFHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	poly := proofsPolygon()
+	a := proofs.EthereumPairA
+	b := proofs.EthereumPairB
+	ctf := proofs.PolygonCTF
+	closeAt := nowUnix() + 60
+	storageId, _ := CreateStorageMarket(cross(cur), uniqueLabel("fixed term liquidity"), 137, poly.Account,
+		poly.SlotKeys[0], poly.BlockNumber, GTE, math.I64(1), uint256.Zero(), closeAt, 0, false)
+	twapId, _ := CreateTwapMarket(cross(cur), uniqueLabel("fixed term average"), 1, a.Account,
+		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE,
+		math.ParseDecimal("1400000000000000000000"), uint256.Zero(), closeAt, 0, false)
+	payoutId, _ := CreatePayoutMarket(cross(cur), uniqueLabel("fixed term mirror"), ctf.ChainId, ctf.Account,
+		resolvedYesCondition, ctf.BlockNumber, math.Q(), closeAt, 0, false)
+	ids := []string{storageId, twapId, payoutId}
+
+	// Before the close a fixed term market cannot settle, even from a valid proof.
+	mustAbort(t, "proof before the close", func() {
+		ResolveFromStateOracle(cross(cur), storageId, poly.BlockNumber, poly.AccountProof,
+			poly.SlotProof(poly.SlotKeys[0]))
+	})
+
+	testing.SkipHeights(100)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	for _, id := range ids {
+		mustAbort(t, "expiry of a proof market", func() {
+			ResolveExpiredFalse(cross(cur), id)
+		})
+		if resolved, _ := pamm.ResolvedOf(id); resolved {
+			t.Fatal("a proof market resolved at its close without a proof")
+		}
+	}
+
+	if !ResolveFromStateOracle(cross(cur), storageId, poly.BlockNumber, poly.AccountProof,
+		poly.SlotProof(poly.SlotKeys[0])) {
+		t.Fatal("the storage market should resolve YES after the close")
+	}
+	if !ResolveTwapFromStateOracle(cross(cur), twapId,
+		a.AccountProof, a.SlotProof(a.SlotKeys[2]), a.SlotProof(a.SlotKeys[0]),
+		b.AccountProof, b.SlotProof(a.SlotKeys[2]), b.SlotProof(a.SlotKeys[0])) {
+		t.Fatal("the average market should resolve YES after the close")
+	}
+	if !resolvePayout(cur, payoutId) {
+		t.Fatal("the payout market should resolve YES after the close")
+	}
+	for _, id := range ids {
+		if resolved, yes := pamm.ResolvedOf(id); !resolved || !yes {
+			t.Fatal("a proof market did not resolve YES after the close")
+		}
+	}
+}

@@ -83,13 +83,6 @@ func CreateStorageMarket(cur realm, description string, chainId uint64, contract
 	return marketId, noId
 }
 
-// RegisterStorageCondition binds an existing market to a foreign storage slot.
-func RegisterStorageCondition(cur realm, marketId string, chainId uint64, contractAddr, storageSlot string,
-	blockNumberMin uint64, op Op, threshold, upper *uint256.Uint) {
-	GetMarket(marketId)
-	registerStorage(marketId, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper)
-}
-
 func registerStorage(marketId string, chainId uint64, contractAddr, storageSlot string,
 	blockNumberMin uint64, op Op, threshold, upper *uint256.Uint) {
 	if storageConditions.Has(marketId) {
@@ -117,6 +110,12 @@ func registerStorage(marketId string, chainId uint64, contractAddr, storageSlot 
 	}
 	storageConditions.Set(marketId, condition)
 	storageIndex = append(storageIndex, marketId)
+}
+
+// hasProofBinding reports whether a market settles from a state proof. Such a
+// market never takes a relayer report, because the proof is its only source.
+func hasProofBinding(marketId string) bool {
+	return storageConditions.Has(marketId) || twapConditions.Has(marketId) || payoutConditions.Has(marketId)
 }
 
 // StorageConditionOf returns the storage binding of a market.
@@ -170,10 +169,10 @@ func ResolveFromStateOracle(cur realm, marketId string, blockNumber uint64,
 	value := stateoracle.VerifyAndStoreSlot(cross(cur), condition.ChainId, blockNumber,
 		condition.Contract, condition.Slot, accountProof, storageProof)
 	outcome := evaluateValue(condition.Op, value, condition.Threshold, condition.Upper)
+	settleMarket(cross(cur), marketId, outcome)
 	condition.Value = value.Clone()
 	condition.BlockNumber = blockNumber
 	condition.Settled = true
-	settleMarket(cross(cur), marketId, outcome)
 	chain.Emit("StorageMarketResolved", "marketId", marketId, "blockNumber",
 		strconv.FormatUint(blockNumber, 10), "value", value.String(), "outcome", boolString(outcome))
 	return outcome
@@ -198,10 +197,10 @@ func ResolveFromVerifiedSlot(cur realm, marketId string, blockNumber uint64) boo
 		errors.Fail(errors.NotFound, "slot is not verified at that block")
 	}
 	outcome := evaluateValue(condition.Op, value, condition.Threshold, condition.Upper)
+	settleMarket(cross(cur), marketId, outcome)
 	condition.Value = value.Clone()
 	condition.BlockNumber = blockNumber
 	condition.Settled = true
-	settleMarket(cross(cur), marketId, outcome)
 	chain.Emit("StorageMarketResolved", "marketId", marketId, "blockNumber",
 		strconv.FormatUint(blockNumber, 10), "value", value.String(), "outcome", boolString(outcome))
 	return outcome
@@ -288,14 +287,38 @@ func ResolveTwapFromStateOracle(cur realm, marketId string,
 		condition.TimestampSlot,
 		accountProofA, cumulativeProofA, timestampProofA,
 		accountProofB, cumulativeProofB, timestampProofB)
+	return settleTwap(cur, condition, average, seconds)
+}
+
+// ResolveTwapFromVerifiedAverage settles an average bound market from an average
+// that the oracle realm already recorded for the same contract, slots, and blocks.
+// The first market on a range pays for the six proofs, and every later market on
+// that range settles without reading a proof.
+func ResolveTwapFromVerifiedAverage(cur realm, marketId string) bool {
+	condition, ok := twapConditionPtr(marketId)
+	if !ok {
+		errors.Fail(errors.NotFound, "market has no average binding")
+	}
+	if condition.Settled {
+		errors.Fail(errors.State, "market already settled")
+	}
+	average, seconds, found := stateoracle.TwapOf(condition.ChainId, condition.BlockA, condition.BlockB,
+		condition.Contract, condition.CumulativeSlot, condition.TimestampSlot)
+	if !found {
+		errors.Fail(errors.NotFound, "average is not recorded for that range")
+	}
+	return settleTwap(cur, condition, average, seconds)
+}
+
+func settleTwap(cur realm, condition *TwapCondition, average *uint256.Uint, seconds int64) bool {
 	price := stateoracle.TwapPrice(average, condition.Decimals)
 	outcome := evaluateValue(condition.Op, price, condition.Threshold, condition.Upper)
+	settleMarket(cross(cur), condition.MarketId, outcome)
 	condition.Average = average.Clone()
 	condition.Price = price.Clone()
 	condition.Seconds = seconds
 	condition.Settled = true
-	settleMarket(cross(cur), marketId, outcome)
-	chain.Emit("TwapMarketResolved", "marketId", marketId, "average", average.String(),
+	chain.Emit("TwapMarketResolved", "marketId", condition.MarketId, "average", average.String(),
 		"price", price.String(), "seconds", strconv.FormatInt(seconds, 10), "outcome", boolString(outcome))
 	return outcome
 }

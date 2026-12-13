@@ -32,6 +32,8 @@ func resetStorage() {
 	twapConditions = avl.NewTree()
 	storageIndex = make([]string, 0, 16)
 	twapIndex = make([]string, 0, 16)
+	payoutConditions = avl.NewTree()
+	payoutIndex = make([]string, 0, 16)
 }
 
 // resetBoth clears the report side and the proof side of the realm.
@@ -254,6 +256,57 @@ func TestTwapMarketResolvesFalse(cur realm, t *testing.T) {
 	}
 }
 
+// One average market on a range pays for the six proofs. Every other market on the
+// same range settles from the recorded average without reading a proof.
+func TestTwapMarketSettlesFromRecordedAverage(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitPairHeaders(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundResolver(100_000)
+
+	a := proofs.EthereumPairA
+	b := proofs.EthereumPairB
+	cumulativeSlot := a.SlotKeys[2]
+	timestampSlot := a.SlotKeys[0]
+	open := func(label, threshold string) string {
+		id, _ := CreateTwapMarket(cross(cur), uniqueLabel(label), 1, a.Account,
+			cumulativeSlot, timestampSlot, a.BlockNumber, b.BlockNumber, 12, GTE,
+			math.ParseDecimal(threshold), uint256.Zero(), nowUnix()+7200, 0, true)
+		return id
+	}
+	above1400 := open("USDC/WETH average above 1400 USDC", "1400000000000000000000")
+	above1500 := open("USDC/WETH average above 1500 USDC", "1500000000000000000000")
+
+	// A range that no caller has proven is refused by the proof free entry. The
+	// record is keyed by the timestamp slot too, so the same blocks with another
+	// timestamp slot are such a range.
+	unproven, _ := CreateTwapMarket(cross(cur), uniqueLabel("USDC/WETH average, other timestamp slot"), 1,
+		a.Account, cumulativeSlot, a.SlotKeys[1], a.BlockNumber, b.BlockNumber, 12, GTE,
+		math.ParseDecimal("1400000000000000000000"), uint256.Zero(), nowUnix()+7200, 0, true)
+	mustAbort(t, "average not recorded", func() {
+		ResolveTwapFromVerifiedAverage(cross(cur), unproven)
+	})
+	if !ResolveTwapFromStateOracle(cross(cur), above1400,
+		a.AccountProof, a.SlotProof(cumulativeSlot), a.SlotProof(timestampSlot),
+		b.AccountProof, b.SlotProof(cumulativeSlot), b.SlotProof(timestampSlot)) {
+		t.Fatal("the first market should resolve to YES")
+	}
+	if ResolveTwapFromVerifiedAverage(cross(cur), above1500) {
+		t.Fatal("the second market should resolve to NO")
+	}
+	condition, _ := TwapConditionOf(above1500)
+	if !condition.Settled || condition.Price.String() != "1449200760480787426257" || condition.Seconds != 180 {
+		t.Fatalf("the second market settled on price %s over %d seconds", condition.Price.String(), condition.Seconds)
+	}
+	if resolved, yes := pamm.ResolvedOf(above1500); !resolved || yes {
+		t.Fatal("the collateral market did not resolve to NO")
+	}
+	mustAbort(t, "second settlement", func() {
+		ResolveTwapFromVerifiedAverage(cross(cur), above1500)
+	})
+}
+
 func TestStorageMarketGuards(cur realm, t *testing.T) {
 	resetBoth()
 	bootstrapOracle(cur)
@@ -271,13 +324,16 @@ func TestStorageMarketGuards(cur realm, t *testing.T) {
 		CreateStorageMarket(cross(cur), uniqueLabel("zero block"), 137, snapshot.Account, snapshot.SlotKeys[0], 0,
 			GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
 	})
-	// The same market cannot carry two bindings.
+	// A proof bound market takes no relayer report, so a registered relayer cannot
+	// settle it against the proof.
 	bound, _ := CreateStorageMarket(cross(cur), uniqueLabel("bound"), 137, snapshot.Account, snapshot.SlotKeys[0],
 		snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero(), nowUnix()+7200, 0, true)
-	mustAbort(t, "double binding", func() {
-		RegisterStorageCondition(cross(cur), bound, 137, snapshot.Account, snapshot.SlotKeys[1],
-			snapshot.BlockNumber, GTE, math.I64(1), uint256.Zero())
+	RegisterRelayer(cross(cur), bob(), "0000000000000000000000000000000000000000000000000000000000000000")
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbort(t, "report on a proof bound market", func() {
+		SubmitReport(cross(cur), bound, uint256.Zero(), uint256.Zero(), "")
 	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	// A reversed average window is refused.
 	mustAbort(t, "reversed window", func() {
 		CreateTwapMarket(cross(cur), uniqueLabel("reversed"), 1, proofs.EthereumPairA.Account,

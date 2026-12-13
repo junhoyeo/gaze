@@ -322,24 +322,44 @@ func TestTwapAcrossTwoBlocks(cur realm, t *testing.T) {
 		t.Fatalf("the price is %s", price.String())
 	}
 	// The recorded average is readable without the proofs.
-	recorded, recordedSeconds, ok := TwapOf(1, a.BlockNumber, b.BlockNumber, a.Account, cumulativeSlot)
+	recorded, recordedSeconds, ok := TwapOf(1, a.BlockNumber, b.BlockNumber, a.Account, cumulativeSlot, timestampSlot)
 	if !ok || recordedSeconds != 180 || !recorded.Eq(average) {
 		t.Fatalf("the record is wrong: ok=%v seconds=%d", ok, recordedSeconds)
 	}
 	if TwapCount() != 1 {
 		t.Fatalf("average count is %d", TwapCount())
 	}
-	scaled, ok := TwapPriceOf(1, a.BlockNumber, b.BlockNumber, a.Account, cumulativeSlot, 12)
+	scaled, ok := TwapPriceOf(1, a.BlockNumber, b.BlockNumber, a.Account, cumulativeSlot, timestampSlot, 12)
 	if !ok || !scaled.Eq(price) {
 		t.Fatal("the price view disagrees with the computation")
 	}
-	// The same range computed twice returns the stored value.
+	// The same range computed twice returns the stored value, and the second call
+	// still checks its proofs.
 	again, againSeconds := VerifyAndComputeTwap(cross(cur), 1, a.BlockNumber, b.BlockNumber, a.Account,
 		cumulativeSlot, timestampSlot,
 		a.AccountProof, a.SlotProof(cumulativeSlot), a.SlotProof(timestampSlot),
 		b.AccountProof, b.SlotProof(cumulativeSlot), b.SlotProof(timestampSlot))
 	if againSeconds != 180 || !again.Eq(average) || TwapCount() != 1 {
 		t.Fatal("a repeated computation changed the record")
+	}
+	mustAbort(t, "recorded range without proofs", func() {
+		VerifyAndComputeTwap(cross(cur), 1, a.BlockNumber, b.BlockNumber, a.Account,
+			cumulativeSlot, timestampSlot, nil, nil, nil, nil, nil, nil)
+	})
+	// A slot reads the same in any spelling of its word, as the proof walk does.
+	if short, seconds, ok := TwapOf(1, a.BlockNumber, b.BlockNumber, a.Account, "0xa", "0x08"); !ok || seconds != 180 || !short.Eq(average) {
+		t.Fatal("the record was not found under the short form of the slots")
+	}
+	if _, ok := ReadSlot(1, a.BlockNumber, a.Account, "0xA"); !ok {
+		t.Fatal("the slot was not found under the short form of its word")
+	}
+	if !sameSlot("0xa", cumulativeSlot) {
+		t.Fatal("the short and the padded form of one slot compare as different")
+	}
+	// The record belongs to its timestamp slot, so the same cumulative slot with
+	// another timestamp slot finds nothing.
+	if _, _, ok := TwapOf(1, a.BlockNumber, b.BlockNumber, a.Account, cumulativeSlot, a.SlotKeys[1]); ok {
+		t.Fatal("an average was found under a timestamp slot that was never proven")
 	}
 }
 
