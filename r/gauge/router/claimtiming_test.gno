@@ -101,7 +101,6 @@ func sameLifetimePayouts(t *testing.T, actors []address, base, early []payout,
 // provider supplied, and every provider leaves the side's floor shares in
 // fractions. With extra set, every provider claims after the trades and after
 // settlement.
-
 var floorRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) {
 	resetRealm()
 	market := pricedClosable(cur, t, "Claim timing floor "+boolString(extra))
