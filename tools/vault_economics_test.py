@@ -216,7 +216,7 @@ class Replay(unittest.TestCase):
             self.assertLessEqual(design["window_s"], self.fixture["selection"]["warmup_s"])
 
     def test_order_flow_is_deterministic(self):
-        flow = self.config["flow"]
+        flow = self.config["flows"]["baseline"]
         w = self.fixture["windows"]["quiet"]
         orders = ve.order_flow(0, w["start"], w["end"], flow)
         self.assertEqual(orders, ve.order_flow(0, w["start"], w["end"], flow))
@@ -240,11 +240,13 @@ class Replay(unittest.TestCase):
                 pool.arbitrage(mid, t)
                 self.assertEqual(ve.window_state(pool.y, pool.n)[:2], (mid, mid))
 
-    def check_run(self, window, pool_cfg, design, behavior, refill_s, seed):
+    def check_run(self, window, pool_cfg, design, behavior, refill_s, seed, flow="baseline", lag_s=0):
+        """Replays one case and checks every order and the per-side accounting."""
         w = self.fixture["windows"][window]
+        series = self.series[window]
         log = []
-        m = ve.replay(self.series[window], w["start"], w["end"], pool_cfg, design, behavior, refill_s,
-                      self.config["flow"], seed, self.config["replay"]["markout_s"], log)
+        m = ve.replay(series, w["start"], w["end"], pool_cfg, design, behavior, refill_s,
+                      self.config["flows"][flow], seed, self.config["replay"]["markout_s"], lag_s=lag_s, log=log)
         self.assertEqual(m["collateral"], m["vault_collateral"] + m["amm_collateral"] + m["unrouted_collateral"])
         self.assertEqual(m["sold"], m["vault_shares"])
         self.assertEqual(m["orders"], len(log))
@@ -252,29 +254,56 @@ class Replay(unittest.TestCase):
             self.assertEqual(m["deposited"], 0)
         for prev, record in zip(log, log[1:]):
             self.assertGreaterEqual(record["t"], prev["t"])
+        end = series.at(w["end"])
+        for side in (True, False):
+            name = "yes" if side else "no"
+            fills = [r for r in log if r["yes"] == side and r["fill"]]
+            end_mark = end if side else BPS - end
+            self.assertEqual(m[f"{name}_receipts"], sum(r["cost"] for r in fills))
+            self.assertEqual(m[f"{name}_sold"], sum(r["fill"] for r in fills))
+            self.assertEqual(m[f"{name}_premium_at_sale_bps"], sum(r["cost"] * BPS - r["fill"] * r["mark"] for r in fills))
+            self.assertEqual(m[f"{name}_sale_to_end_bps"], sum(r["fill"] * (r["mark"] - end_mark) for r in fills))
+            self.assertEqual(m[f"{name}_vs_hold_bps"], m[f"{name}_premium_at_sale_bps"] + m[f"{name}_sale_to_end_bps"]
+                             + m[f"{name}_refill_to_end_bps"])
+            if not refill_s:
+                self.assertEqual(m[f"{name}_refill_to_end_bps"], 0)
+        whole = design["depth"] != "none" and not design.get("partial")
         for r in log:
             high, low, depth, ready = r["window"]
             self.assertTrue(ready)
             self.assertLessEqual(r["inventory_before"], pool_cfg["inventory"])
-            if r["reason"] == "depth":
+            sellable = r["inventory_before"] - 1
+            if design["depth"] == "spot":
+                depth = None
+            if r["reason"] == "depth" and depth is not None:
                 self.assertEqual(r["available"], 0)
-                if design["depth"] == "window":
-                    self.assertLess(depth * BPS, (r["inventory_before"] - 1) * design["depth_bps"])
+                self.assertLess(depth * BPS // design["depth_bps"], sellable if whole else 1)
+            if r["reason"] == "turnover":
+                self.assertGreaterEqual(r["recent_before"], depth)
             if not r["available"]:
                 self.assertEqual(r["fill"], 0)
                 continue
-            self.assertEqual(r["available"], r["inventory_before"] - 1)
             self.assertLessEqual(r["price"], BPS)
-            if design["depth"] == "window":
-                self.assertGreaterEqual(depth * BPS, r["available"] * design["depth_bps"])
+            self.assertLessEqual(r["available"], sellable)
+            if r["reason"] is None:
+                self.assertEqual(r["available"], sellable)
+            if depth is not None and design["depth"] != "none":
+                self.assertLessEqual(r["available"] * design["depth_bps"], depth * BPS)
+                if whole:
+                    self.assertGreaterEqual(depth * BPS, sellable * design["depth_bps"])
+            if design.get("turnover_allowance"):
+                self.assertLessEqual(r["available"] + r["recent_before"], depth)
             if design["price"] == "high":
                 self.assertEqual(r["price"], ve.buy_price(high if r["yes"] else BPS - low))
-                self.assertGreaterEqual(r["price"], min(r["mark"] + 50, BPS))
+                if lag_s == 0:
+                    # The pool takes every candle at once, so its window holds the mark.
+                    self.assertGreaterEqual(r["price"], min(r["mark"] + 50, BPS))
             if r["fill"]:
                 self.assertEqual(r["fill"], min(ve.shares_for(r["collateral"], r["price"]), r["available"]))
                 self.assertEqual(r["cost"], ve.invoice_for(r["fill"], r["price"]))
                 self.assertLessEqual(r["cost"], r["collateral"])
                 self.assertGreaterEqual(r["cost"] * BPS, r["fill"] * r["price"])
+        return m, log
 
     def test_fills_follow_the_invoice_and_depth_rules(self):
         designs = self.config["designs"]
@@ -286,6 +315,40 @@ class Replay(unittest.TestCase):
                             self.check_run(window, pool, designs[name], behavior, 0, 0)
         for refill_s in (3600, 21600):
             self.check_run("volatile", self.config["pools"]["thin"], designs["d7"], "router", refill_s, 1)
+        for lag_s in (60, 300):
+            self.check_run("volatile", self.config["pools"]["liquid"], designs["d7"], "router", 3600, 2, lag_s=lag_s)
+
+    def test_stress_case_exercises_partial_depth_and_the_allowance(self):
+        designs, pools = self.config["designs"], self.config["pools"]
+        m, log = self.check_run("volatile", pools["thin_large"], designs["d7_partial_turnover"], "router", 300, 0,
+                                flow="stress")
+        self.assertGreater(m["no_offer_turnover"], 0)
+        self.assertTrue(any(r["reason"] == "capped" and r["available"] == r["window"][2] for r in log))
+        self.assertLessEqual(m["peak_recent_sales_over_depth"], 1)
+        m, _ = self.check_run("volatile", pools["thin_large"], designs["d7_partial"], "router", 300, 0, flow="stress")
+        self.assertGreater(m["peak_recent_sales_over_depth"], 1)
+        m, _ = self.check_run("volatile", pools["thin_large"], designs["d7"], "router", 300, 0, flow="stress")
+        self.assertEqual(m["vault_orders"], 0)
+
+    def test_lag_moves_the_window_off_the_mark(self):
+        # A synthetic mid that steps from 50 to 60 percent, a pool too deep for
+        # the orders to move it, and a vault too large to sell out.
+        rows = [[t, 4900, 5100] if t < 9000 else [t, 5900, 6100] for t in range(0, 12601, 60)]
+        series = ve.Series(rows)
+        pool = {"liquidity": 10**15, "inventory": 10**13}
+        flow = dict(self.config["flows"]["baseline"], mean_interarrival_s=20)
+        for lag_s in (0, 300):
+            log = []
+            ve.replay(series, 7200, 10800, pool, self.config["designs"]["d7"], "router", 0, flow, 0, 0,
+                      lag_s=lag_s, log=log)
+            for r in log:
+                self.assertLessEqual(abs(r["pool_bps"] - series.at(r["t"] - lag_s)), 1)
+            below = [r for r in log if r["fill"] and r["price"] < r["mark"]]
+            if lag_s == 0:
+                self.assertEqual(below, [])
+            else:
+                self.assertTrue(below)
+                self.assertTrue(all(9000 <= r["t"] < 9000 + lag_s and r["yes"] for r in below))
 
     def test_baseline_replays_to_the_committed_results(self):
         results = ve.run_config(self.config, self.fixture)

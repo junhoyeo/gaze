@@ -9,9 +9,14 @@ separates what was measured from what is modeled:
             hourly candles for the window selection, captured from Kalshi's
             public market-data API (tools/vault_economics/kalshi_pres2024_djt.json).
   modeled   a Gauge pool that arbitrage moves to the measured mid-quote at
-            every candle, its depth, the vault inventory and refills, the
-            arrival times, sides and sizes of buy orders, and how buyers choose
-            between the router and the AMM.
+            every candle, at once or after a fixed lag, its depth, the vault
+            inventory and refills, the arrival times, sides and sizes of buy
+            orders, and how buyers choose between the router and the AMM.
+
+Every price is compared with the measured mid only. Besides the D7 rule, the
+replay runs TWAP and spot prices, other window lengths, other depth checks, a
+partial offer, a rolling per-side turnover allowance and refills, and it
+compares each vault side with holding its inventory to the end of the window.
 
 The router and pool rules are mirrored from r/gauge/router/router.gno
 (spreadFor, buyPrice, sharesForCollateral, invoiceFor, quoteVaultBuy and the
@@ -30,7 +35,9 @@ Commands, from the repository root:
 """
 import argparse
 import bisect
+import collections
 import hashlib
+import itertools
 import json
 import math
 import sys
@@ -72,9 +79,16 @@ def invoice_for(shares, price):
     return -(-shares * price // BPS)
 
 
-# The measured reference that LP receipts are also compared with: the
+# The measured reference that vault receipts are also compared with: the
 # time-weighted mid-quote over the last 30 minutes.
 REFERENCE_TWAP_S = 1800
+
+# The rolling period of the per-side turnover allowance and of the peak sales
+# measure: the D7 window.
+TURNOVER_WINDOW_S = 1800
+
+# Base units of collateral per unit in the per-side report.
+UNIT = 1_000_000
 
 # Pool rules, p/gauge/amm/pool.gno and p/gauge/feehook.
 PROBABILITY_SCALE = 10**18
@@ -279,12 +293,14 @@ def order_flow(seed, t0, t1, flow):
 
 
 class Side:
-    """One vault side as the replay needs it: whole-share inventory, sales and refills."""
+    """One vault side as the replay needs it: whole-share inventory, its sales and refills."""
 
     def __init__(self, inventory, t0):
         self.inventory = inventory
-        self.target = inventory
-        self.sold = self.deposited = self.area = 0
+        self.initial = inventory
+        self.sold = self.refilled = self.area = 0
+        self.receipts = self.mark_value_bps = self.refill_cost_bps = 0
+        self.sales = collections.deque()
         self.t = t0
 
     def advance(self, now):
@@ -295,20 +311,40 @@ class Side:
         """All but one share (VAULT-SPEC 3.5 and D3)."""
         return self.inventory - 1 if self.inventory > 1 else 0
 
+    def recent_sales(self, now):
+        """Shares sold in (now - TURNOVER_WINDOW_S, now]."""
+        while self.sales and self.sales[0][0] <= now - TURNOVER_WINDOW_S:
+            self.sales.popleft()
+        return sum(shares for _, shares in self.sales)
+
 
 def vault_offer(design, pool, side, yes, now):
-    """vaultOffer under a design: (price, shares, reason). The D7 design is
-    price "high", depth "window" at 10,000 bps (1:1) over 1,800 seconds."""
+    """vaultOffer under a design: (price, shares, reason, depth). The D7 design
+    is price "high" over 1,800 seconds with the whole-offer depth check at
+    10,000 bps (1:1). A "partial" design offers at most the depth instead of
+    nothing, and a "turnover_allowance" design also keeps the side's sales in
+    the last TURNOVER_WINDOW_S seconds within the depth. reason is None for a
+    full offer, "capped" for a smaller one, and the cause of a zero offer."""
     available = side.for_sale()
     if available == 0:
-        return 0, 0, "empty"
+        return 0, 0, "empty", 0
     high, low, depth, ready = pool.window.read(window_state(pool.y, pool.n), now)
     if not ready:
-        return 0, 0, "not_ready"
+        return 0, 0, "not_ready", 0
     if design["depth"] == "spot":
         depth = min(pool.y, pool.n)
-    if design["depth"] != "none" and depth * BPS < available * design["depth_bps"]:
-        return 0, 0, "depth"
+    offer = available
+    if design["depth"] != "none":
+        cap = depth * BPS // design["depth_bps"]
+        if cap < available and not design.get("partial"):
+            return 0, 0, "depth", depth
+        offer = min(offer, cap)
+        if offer == 0:
+            return 0, 0, "depth", depth
+    if design.get("turnover_allowance"):
+        offer = min(offer, max(depth - side.recent_sales(now), 0))
+        if offer == 0:
+            return 0, 0, "turnover", depth
     if design["price"] == "high":
         price = high if yes else BPS - low
     elif design["price"] == "twap":
@@ -319,21 +355,27 @@ def vault_offer(design, pool, side, yes, now):
         price = spot if yes else BPS - spot
     else:
         raise ValueError(f"unknown price rule {design['price']}")
-    return buy_price(price), available, None
+    return buy_price(price), offer, None if offer == available else "capped", depth
 
 
+SIDE_METRICS = ("sold", "receipts", "refilled", "premium_at_sale_bps", "sale_to_end_bps", "refill_to_end_bps",
+                "vs_hold_bps", "start_value_bps")
 METRICS = (
     "orders", "collateral", "vault_collateral", "vault_shares", "vault_orders", "amm_collateral",
-    "unrouted_collateral", "offered_orders", "no_offer_empty", "no_offer_depth", "declined_orders",
-    "mark_value_bps", "twap_value_bps", "markout_value_bps", "yes_collateral", "yes_shares",
-    "yes_mark_value_bps", "touched_shares", "touched_amm_only_shares", "inventory_area", "sold",
-    "deposited", "initial_inventory", "seconds",
-)
+    "unrouted_collateral", "offered_orders", "capped_orders", "no_offer_empty", "no_offer_depth",
+    "no_offer_turnover", "declined_orders", "below_mid_fills", "mark_value_bps", "twap_value_bps",
+    "markout_value_bps", "touched_shares", "touched_amm_only_shares", "inventory_area", "sold", "deposited",
+    "initial_inventory", "seconds",
+) + tuple(f"{s}_{k}" for s in ("yes", "no") for k in SIDE_METRICS)
 
 
-def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, markout_s, log=None):
-    """One deterministic run. Returns the metric sums of METRICS and the lowest
-    premium of a single fill over its mark. With a list as log, appends one
+def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, markout_s, lag_s=0, log=None):
+    """One deterministic run. Returns the sums of METRICS, the lowest premium of
+    a single fill over its mark, and the highest ratio of a side's sales in the
+    last TURNOVER_WINDOW_S seconds to the depth at a fill. The pool applies each
+    candle lag_s seconds after it; marks stay the measured mid at the fill time.
+    Each side is compared with holding its starting inventory to t1, with
+    refills bought at the mark of their time. With a list as log, appends one
     record per order for the validation suite."""
     if behavior not in ("router", "compare"):
         raise ValueError(f"unknown buyer behavior {behavior}")
@@ -341,9 +383,10 @@ def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, mar
     sides = {True: Side(pool_cfg["inventory"], t0), False: Side(pool_cfg["inventory"], t0)}
     m = dict.fromkeys(METRICS, 0)
     m["lowest_premium_bps"] = None
+    m["peak_recent_sales_over_depth"] = 0
     m["initial_inventory"] = 2 * pool_cfg["inventory"]
     m["seconds"] = t1 - t0
-    events = [(t, 0, mid) for t, mid in zip(series.t[1:], series.mid[1:]) if t < t1]
+    events = [(t + lag_s, 0, mid) for t, mid in zip(series.t[1:], series.mid[1:]) if t + lag_s < t1]
     if refill_s:
         events += [(t, 1, None) for t in range(t0 + refill_s, t1, refill_s)]
     events += [(t, 2, (yes, size)) for t, yes, size in order_flow(seed, t0, t1, flow)]
@@ -355,17 +398,18 @@ def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, mar
         if kind == 0:
             pool.arbitrage(payload, t)
             continue
+        mid = series.at(t)
         if kind == 1:
-            for side in sides.values():
-                top_up = max(side.target - side.inventory, 0)
+            for yes, side in sides.items():
+                top_up = max(side.initial - side.inventory, 0)
                 side.inventory += top_up
-                side.deposited += top_up
+                side.refilled += top_up
+                side.refill_cost_bps += top_up * (mid if yes else BPS - mid)
             continue
         yes, collateral = payload
         side = sides[yes]
-        mid = series.at(t)
         mark = mid if yes else BPS - mid
-        price, available, reason = vault_offer(design, pool, side, yes, t)
+        price, available, reason, depth = vault_offer(design, pool, side, yes, t)
         fill = min(shares_for(collateral, price), available) if available else 0
         cost = invoice_for(fill, price) if fill else 0
         rest = pool.buy(collateral - cost, yes) if collateral > cost else (0, pool.y, pool.n)
@@ -376,31 +420,36 @@ def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, mar
         m["orders"] += 1
         m["collateral"] += collateral
         m["offered_orders"] += available > 0
+        m["capped_orders"] += reason == "capped"
         m["no_offer_empty"] += reason == "empty"
         m["no_offer_depth"] += reason == "depth"
+        m["no_offer_turnover"] += reason == "turnover"
         if log is not None:
             log.append({"t": t, "yes": yes, "collateral": collateral, "price": price, "available": available,
                         "reason": reason, "fill": fill if use_vault else 0, "cost": cost if use_vault else 0,
-                        "inventory_before": side.inventory, "mark": mark,
-                        "window": pool.window.read(window_state(pool.y, pool.n), t)})
+                        "inventory_before": side.inventory, "recent_before": side.recent_sales(t),
+                        "mark": mark, "window": pool.window.read(window_state(pool.y, pool.n), t),
+                        "pool_bps": yes_bps(pool.y, pool.n)})
         if use_vault:
             side.inventory -= fill
             side.sold += fill
+            side.receipts += cost
+            side.mark_value_bps += fill * mark
+            side.sales.append((t, fill))
+            m["peak_recent_sales_over_depth"] = max(m["peak_recent_sales_over_depth"],
+                                                    side.recent_sales(t) / depth if depth else 0)
+            premium = (cost * BPS - fill * mark) / fill
+            if m["lowest_premium_bps"] is None or premium < m["lowest_premium_bps"]:
+                m["lowest_premium_bps"] = premium
+            m["below_mid_fills"] += premium < 0
             later = series.at(t + markout_s)
+            twap = series.twap(t, REFERENCE_TWAP_S)
             m["vault_collateral"] += cost
             m["vault_shares"] += fill
             m["vault_orders"] += 1
             m["mark_value_bps"] += fill * mark
-            premium = (cost * BPS - fill * mark) / fill
-            if m["lowest_premium_bps"] is None or premium < m["lowest_premium_bps"]:
-                m["lowest_premium_bps"] = premium
-            twap = series.twap(t, REFERENCE_TWAP_S)
             m["twap_value_bps"] += fill * (twap if yes else BPS - twap)
             m["markout_value_bps"] += fill * (later if yes else BPS - later)
-            if yes:
-                m["yes_collateral"] += cost
-                m["yes_shares"] += fill
-                m["yes_mark_value_bps"] += fill * mark
             m["touched_shares"] += router_shares
             m["touched_amm_only_shares"] += only_shares
             leg, amm_in = rest, collateral - cost
@@ -413,19 +462,32 @@ def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, mar
                 m["amm_collateral"] += amm_in
             else:
                 m["unrouted_collateral"] += amm_in
-    for side in sides.values():
+    start_mid, end_mid = series.at(t0), series.at(t1)
+    for yes, side in sides.items():
         side.advance(t1)
+        s = "yes" if yes else "no"
+        start, end = (start_mid, end_mid) if yes else (BPS - start_mid, BPS - end_mid)
         m["inventory_area"] += side.area
         m["sold"] += side.sold
-        m["deposited"] += side.deposited
+        m["deposited"] += side.refilled
+        m[f"{s}_sold"] = side.sold
+        m[f"{s}_receipts"] = side.receipts
+        m[f"{s}_refilled"] = side.refilled
+        m[f"{s}_premium_at_sale_bps"] = side.receipts * BPS - side.mark_value_bps
+        m[f"{s}_sale_to_end_bps"] = side.mark_value_bps - side.sold * end
+        m[f"{s}_refill_to_end_bps"] = side.refilled * end - side.refill_cost_bps
+        m[f"{s}_vs_hold_bps"] = (side.receipts * BPS + side.inventory * end - side.refill_cost_bps
+                                 - side.initial * end)
+        m[f"{s}_start_value_bps"] = side.initial * start
     return m
 
 
 def summarize(per_seed):
-    """Pooled ratios over the seeds, with the range of the per-seed fill rate and premium.
-    Premiums are bps per share sold; receipts are percent above the value of the
-    shares sold at the reference price."""
+    """Pooled ratios over the seeds, with the range of the per-seed fill rate and
+    premium. Premiums are gross receipts above the mark at sale, in bps per share
+    sold; per-side values are collateral units per run."""
     s = {k: sum(p[k] for p in per_seed) for k in METRICS}
+    runs = len(per_seed)
 
     def premium(collateral, shares, value):
         return round((collateral * BPS - value) / shares, 1) if shares else None
@@ -434,15 +496,16 @@ def summarize(per_seed):
         return round((s["vault_collateral"] * BPS / value - 1) * 100, 2) if value else None
 
     def pct(part, whole, digits=1):
-        return round(part / whole * 100, digits)
+        return round(part / whole * 100, digits) if whole else None
+
+    def units(value_bps):
+        return round(value_bps / BPS / UNIT / runs, 1)
 
     fill = [pct(p["vault_collateral"], p["collateral"]) for p in per_seed]
     prem = [premium(p["vault_collateral"], p["vault_shares"], p["mark_value_bps"])
             for p in per_seed if p["vault_shares"]]
     lowest = [p["lowest_premium_bps"] for p in per_seed if p["lowest_premium_bps"] is not None]
-    no_shares = s["vault_shares"] - s["yes_shares"]
-    seconds = s["seconds"] / len(per_seed)
-    return {
+    result = {
         "orders": s["orders"],
         "vault_fill_pct": pct(s["vault_collateral"], s["collateral"]),
         "vault_fill_pct_range": [min(fill), max(fill)],
@@ -450,15 +513,17 @@ def summarize(per_seed):
         "amm_fallback_pct": pct(s["amm_collateral"], s["collateral"]),
         "unrouted_pct": pct(s["unrouted_collateral"], s["collateral"], 2),
         "offered_pct": pct(s["offered_orders"], s["orders"]),
+        "capped_pct": pct(s["capped_orders"], s["orders"]),
         "no_offer_depth_pct": pct(s["no_offer_depth"], s["orders"]),
+        "no_offer_turnover_pct": pct(s["no_offer_turnover"], s["orders"]),
         "no_offer_empty_pct": pct(s["no_offer_empty"], s["orders"]),
         "declined_pct": pct(s["declined_orders"], s["orders"]),
         "premium_vs_mid_bps": premium(s["vault_collateral"], s["vault_shares"], s["mark_value_bps"]),
         "premium_vs_mid_bps_range": [min(prem), max(prem)] if prem else None,
         "lowest_premium_bps": round(min(lowest), 1) if lowest else None,
-        "premium_yes_bps": premium(s["yes_collateral"], s["yes_shares"], s["yes_mark_value_bps"]),
-        "premium_no_bps": premium(s["vault_collateral"] - s["yes_collateral"], no_shares,
-                                  s["mark_value_bps"] - s["yes_mark_value_bps"]),
+        "fills_below_mid_pct": pct(s["below_mid_fills"], s["vault_orders"]),
+        "premium_yes_bps": round(s["yes_premium_at_sale_bps"] / s["yes_sold"], 1) if s["yes_sold"] else None,
+        "premium_no_bps": round(s["no_premium_at_sale_bps"] / s["no_sold"], 1) if s["no_sold"] else None,
         "receipts_vs_mid_pct": above(s["mark_value_bps"]),
         "receipts_vs_twap30_pct": above(s["twap_value_bps"]),
         "markout_1h_bps": premium(s["vault_collateral"], s["vault_shares"], s["markout_value_bps"]),
@@ -466,8 +531,22 @@ def summarize(per_seed):
         if s["touched_amm_only_shares"] else None,
         "sold_vs_initial": round(s["sold"] / s["initial_inventory"], 3),
         "refill_vs_initial": round(s["deposited"] / s["initial_inventory"], 3),
-        "turnover": round(s["sold"] * seconds / s["inventory_area"], 2) if s["inventory_area"] else None,
+        "turnover": round(s["sold"] * (s["seconds"] / runs) / s["inventory_area"], 2) if s["inventory_area"] else None,
+        "peak_30m_sales_over_depth": round(max(p["peak_recent_sales_over_depth"] for p in per_seed), 2),
     }
+    for side in ("yes", "no"):
+        initial = s["initial_inventory"] / 2
+        result[side] = {
+            "sold_vs_initial": round(s[f"{side}_sold"] / initial, 3),
+            "refilled_vs_initial": round(s[f"{side}_refilled"] / initial, 3),
+            "gross_receipts": round(s[f"{side}_receipts"] / UNIT / runs, 1),
+            "premium_at_sale": units(s[f"{side}_premium_at_sale_bps"]),
+            "sale_to_end": units(s[f"{side}_sale_to_end_bps"]),
+            "refill_to_end": units(s[f"{side}_refill_to_end_bps"]),
+            "vs_hold": units(s[f"{side}_vs_hold_bps"]),
+            "vs_hold_pct": pct(s[f"{side}_vs_hold_bps"], s[f"{side}_start_value_bps"], 2),
+        }
+    return result
 
 
 def load_fixture(path=FIXTURE):
@@ -475,26 +554,30 @@ def load_fixture(path=FIXTURE):
         return json.load(f)
 
 
+def run_key(window, pool, flow, behavior, refill_s, lag_s, design):
+    return f"{window}/{pool}/{flow}/{behavior}/refill{refill_s}/lag{lag_s}/{design}"
+
+
+GROUP_AXES = ("windows", "pools", "flows", "behaviors", "refill_s", "lag_s", "designs")
+
+
 def run_config(config, fixture):
-    """Every run of the config, keyed by window/pool/behavior/refill/design."""
+    """Every run of the config, keyed by run_key. Each group replays the product
+    of its axes, every case over the same seeds."""
     series = {name: Series(w["rows"]) for name, w in fixture["windows"].items()}
-    flow, replay_cfg = config["flow"], config["replay"]
+    markout_s = config["replay"]["markout_s"]
     results = {}
     for group in config["groups"]:
-        for window in group["windows"]:
+        for case in itertools.product(*(group[axis] for axis in GROUP_AXES)):
+            key = run_key(*case)
+            if key in results:
+                continue
+            window, pool, flow, behavior, refill_s, lag_s, design = case
             w = fixture["windows"][window]
-            for pool in group["pools"]:
-                for behavior in group["behaviors"]:
-                    for refill_s in group["refill_s"]:
-                        for design in group["designs"]:
-                            key = f"{window}/{pool}/{behavior}/refill{refill_s}/{design}"
-                            if key in results:
-                                continue
-                            results[key] = summarize([
-                                replay(series[window], w["start"], w["end"], config["pools"][pool],
-                                       config["designs"][design], behavior, refill_s, flow, seed,
-                                       replay_cfg["markout_s"])
-                                for seed in range(config["seeds"])])
+            results[key] = summarize([
+                replay(series[window], w["start"], w["end"], config["pools"][pool], config["designs"][design],
+                       behavior, refill_s, config["flows"][flow], seed, markout_s, lag_s)
+                for seed in range(config["seeds"])])
     return results
 
 
@@ -504,38 +587,63 @@ COLUMNS = {
     "orders": ("orders filled %", "vault_orders_pct"),
     "amm": ("AMM %", "amm_fallback_pct"),
     "offered": ("offer %", "offered_pct"),
+    "capped": ("offer capped %", "capped_pct"),
     "depth": ("no offer, depth %", "no_offer_depth_pct"),
+    "turnover_refusal": ("no offer, allowance %", "no_offer_turnover_pct"),
     "empty": ("no offer, sold out %", "no_offer_empty_pct"),
     "declined": ("declined %", "declined_pct"),
-    "premium": ("premium bps", "premium_vs_mid_bps"),
+    "premium": ("premium vs mid bps", "premium_vs_mid_bps"),
     "premium_range": ("premium bps by seed", "premium_vs_mid_bps_range"),
     "lowest": ("lowest single-fill premium bps", "lowest_premium_bps"),
+    "below": ("fills below mid %", "fills_below_mid_pct"),
     "premium_yes": ("YES premium bps", "premium_yes_bps"),
     "premium_no": ("NO premium bps", "premium_no_bps"),
-    "receipts_mid": ("receipts vs mid %", "receipts_vs_mid_pct"),
-    "receipts_twap": ("receipts vs TWAP30 %", "receipts_vs_twap30_pct"),
+    "receipts_mid": ("gross receipts vs mid %", "receipts_vs_mid_pct"),
+    "receipts_twap": ("gross receipts vs TWAP30 %", "receipts_vs_twap30_pct"),
     "markout": ("1h markout bps", "markout_1h_bps"),
     "buyer": ("buyer shares vs AMM %", "buyer_shares_vs_amm_pct"),
     "sold": ("sold / starting inventory", "sold_vs_initial"),
     "refill": ("refilled / starting inventory", "refill_vs_initial"),
     "turnover": ("sold / mean inventory", "turnover"),
+    "peak": ("peak 30-min sales / depth", "peak_30m_sales_over_depth"),
 }
 
-# The tables of docs/VAULT-ECONOMICS.md: title, designs, refill intervals, columns.
+# The tables of docs/VAULT-ECONOMICS.md. A row is a case of the view's designs,
+# refills, lags and flows, and of its pools and buyer behaviors when it names
+# them; the scenario names the window, pool, flow and buyers.
 VIEWS = (
-    ("D7 rule of #14", ["d7"], [0],
-     ["fill", "fill_range", "orders", "amm", "offered", "declined", "premium", "premium_range", "lowest",
-      "receipts_mid", "receipts_twap", "markout", "buyer", "sold"]),
-    ("Price rule", ["d7", "twap30", "spot"], [0],
-     ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "lowest", "receipts_mid",
-      "receipts_twap", "markout", "buyer"]),
-    ("Window length of the recent high and the depth window", ["high5", "high15", "d7", "high60", "high120"],
-     [0], ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "buyer"]),
-    ("Depth rule", ["depth_none", "depth_half", "d7", "depth_double", "depth_spot"], [0],
-     ["fill", "amm", "offered", "depth", "empty", "declined", "premium", "sold"]),
-    ("Refills", ["d7", "twap30"], [0, 21600, 3600],
-     ["fill", "amm", "empty", "declined", "premium", "sold", "refill", "turnover"]),
+    {"title": "D7 rule of #14", "designs": ["d7"], "refills": [0], "lags": [0], "flows": ["baseline"],
+     "columns": ["fill", "fill_range", "orders", "amm", "offered", "declined", "premium", "premium_range",
+                 "lowest", "receipts_mid", "receipts_twap", "markout", "buyer", "sold"]},
+    {"title": "Price rule", "designs": ["d7", "twap30", "spot"], "refills": [0], "lags": [0], "flows": ["baseline"],
+     "pools": ["liquid", "thin"], "columns": ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "lowest", "below",
+                 "receipts_mid", "receipts_twap", "markout", "buyer"]},
+    {"title": "Window length of the recent high and the depth window",
+     "designs": ["high5", "high15", "d7", "high60", "high120"], "refills": [0], "lags": [0], "flows": ["baseline"],
+     "columns": ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "buyer"]},
+    {"title": "Depth rule", "designs": ["depth_none", "depth_half", "d7", "depth_double", "depth_spot"],
+     "refills": [0], "lags": [0], "flows": ["baseline"],
+     "columns": ["fill", "amm", "offered", "depth", "empty", "declined", "premium", "sold"]},
+    {"title": "Refills", "designs": ["d7", "twap30"], "refills": [0, 21600, 3600], "lags": [0],
+     "flows": ["baseline"],
+     "columns": ["fill", "amm", "depth", "empty", "declined", "premium", "sold", "refill", "turnover", "peak"]},
+    {"title": "Pool lag", "designs": ["d7", "twap30"], "refills": [0], "lags": [0, 60, 300], "flows": ["baseline"],
+     "pools": ["liquid", "thin"], "columns": ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "below", "lowest",
+                 "receipts_mid", "markout", "buyer"]},
+    {"title": "Partial depth and the turnover allowance",
+     "designs": ["d7", "d7_turnover", "d7_partial", "d7_partial_turnover"], "refills": [3600, 300], "lags": [0],
+     "flows": ["baseline", "stress"], "pools": ["thin", "thin_large"], "behaviors": ["router"],
+     "columns": ["fill", "amm", "offered", "capped", "depth", "turnover_refusal", "empty", "premium", "sold",
+                 "peak"]},
 )
+
+# Per-side comparison with holding the starting inventory to the window end.
+SIDE_VIEW = {"title": "Each side against holding to the window end", "designs": ["d7"], "refills": [0, 3600],
+             "lags": [0, 300], "flows": ["baseline"], "behaviors": ["router"], "pools": ["liquid", "thin"]}
+SIDE_COLUMNS = (("sold / starting inventory", "sold_vs_initial"), ("refilled / starting inventory", "refilled_vs_initial"),
+                ("gross receipts", "gross_receipts"), ("premium at sale", "premium_at_sale"),
+                ("sold shares, mark change to end", "sale_to_end"), ("refills, mark change to end", "refill_to_end"),
+                ("vs holding", "vs_hold"), ("vs holding, % of starting value", "vs_hold_pct"))
 
 
 def cell(value):
@@ -546,28 +654,58 @@ def cell(value):
     return str(value)
 
 
-def report(config, results):
-    """Markdown tables of the results, one per view, rows by scenario."""
-    scenarios = []
+def scenarios(config):
+    """(window, pool, flow, behavior) in the order the groups first name them."""
+    seen = []
     for group in config["groups"]:
-        for scenario in [(w, p, b) for w in group["windows"] for p in group["pools"] for b in group["behaviors"]]:
-            if scenario not in scenarios:
-                scenarios.append(scenario)
+        for scenario in itertools.product(group["windows"], group["pools"], group["flows"], group["behaviors"]):
+            if scenario not in seen:
+                seen.append(scenario)
+    return seen
+
+
+def rule_label(design, refill_s, lag_s):
+    parts = [design]
+    if refill_s:
+        parts.append(f"refill {refill_s // 3600} h" if refill_s % 3600 == 0 else f"refill {refill_s // 60} min")
+    if lag_s:
+        parts.append(f"lag {lag_s} s")
+    return ", ".join(parts)
+
+
+def report(config, results):
+    """Markdown tables of the results: one per view, rows by scenario, and the per-side table."""
     parts = []
-    for title, designs, refills, columns in VIEWS:
-        cols = [COLUMNS[c] for c in columns]
+    for view in VIEWS:
+        cols = [COLUMNS[c] for c in view["columns"]]
         lines = ["| scenario | rule | " + " | ".join(c[0] for c in cols) + " |",
                  "| --- | --- | " + " | ".join("---:" for _ in cols) + " |"]
-        for window, pool, behavior in scenarios:
-            for refill_s in refills:
-                for design in designs:
-                    key = f"{window}/{pool}/{behavior}/refill{refill_s}/{design}"
-                    if key not in results:
-                        continue
-                    rule = f"{design}, refill {refill_s // 3600}h" if refill_s else design
-                    lines.append(f"| {window} {pool} {behavior} | {rule} | "
+        for window, pool, flow, behavior in scenarios(config):
+            if (flow not in view["flows"] or pool not in view.get("pools", [pool])
+                    or behavior not in view.get("behaviors", [behavior])):
+                continue
+            for refill_s, lag_s, design in itertools.product(view["refills"], view["lags"], view["designs"]):
+                key = run_key(window, pool, flow, behavior, refill_s, lag_s, design)
+                if key in results:
+                    lines.append(f"| {window} {pool} {flow} {behavior} | {rule_label(design, refill_s, lag_s)} | "
                                  + " | ".join(cell(results[key][c[1]]) for c in cols) + " |")
-        parts.append(f"### {title}\n\n" + "\n".join(lines) + "\n")
+        parts.append(f"### {view['title']}\n\n" + "\n".join(lines) + "\n")
+    view = SIDE_VIEW
+    lines = ["| scenario | rule | side | " + " | ".join(c[0] for c in SIDE_COLUMNS) + " |",
+             "| --- | --- | --- | " + " | ".join("---:" for _ in SIDE_COLUMNS) + " |"]
+    for window, pool, flow, behavior in scenarios(config):
+        if (flow not in view["flows"] or pool not in view.get("pools", [pool])
+                or behavior not in view.get("behaviors", [behavior])):
+            continue
+        for refill_s, lag_s, design in itertools.product(view["refills"], view["lags"], view["designs"]):
+            key = run_key(window, pool, flow, behavior, refill_s, lag_s, design)
+            if key not in results:
+                continue
+            for side in ("yes", "no"):
+                lines.append(f"| {window} {pool} {flow} {behavior} | {rule_label(design, refill_s, lag_s)} | "
+                             f"{side.upper()} | " + " | ".join(cell(results[key][side][c[1]]) for c in SIDE_COLUMNS)
+                             + " |")
+    parts.append(f"### {view['title']}\n\n" + "\n".join(lines) + "\n")
     return "\n".join(parts)
 
 
