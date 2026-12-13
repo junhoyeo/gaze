@@ -25,7 +25,7 @@ import (
 var swapPool = func(cur realm, who address, market string, sellYes bool, amount *uint256.Uint) *uint256.Uint {
 	testing.SetRealm(testing.NewUserRealm(who))
 	poolId, yesIs0 := poolFor(market)
-	return amm.SwapExactIn(cross(cur), who, poolId, amount, uint256.Zero(), sellYes == yesIs0, who)
+	return amm.SwapExactIn(cross(cur), who, poolId, math.ToInt64(amount), 0, sellYes == yesIs0, who)
 }
 
 // swapChunks sells total in eight swaps, each below the pool's price impact
@@ -290,11 +290,11 @@ func TestTheTwapAfterTheCloseEndsAtTheClose(cur realm, t *testing.T) {
 	poolId, _ := poolFor(market)
 	lp := shares.BalanceOf(alice(), amm.LpId(poolId))
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.Div(lp, math.I64(3)), zero(), zero(), alice())
+	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.ToInt64(math.Div(lp, math.I64(3))), 0, 0, alice())
 	testing.SkipHeights(1_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	amm.AddLiquidity(cross(cur), alice(), m.Id, m.NoId, FeeIdOf(market), math.I64(12_345), math.I64(12_345),
-		zero(), zero(), alice())
+	amm.AddLiquidity(cross(cur), alice(), m.Id, m.NoId, FeeIdOf(market), 12_345, 12_345,
+		0, 0, alice())
 	if yesRate(market).Eq(rate) {
 		t.Fatal("the liquidity moves kept the reserve ratio, so the test shows nothing")
 	}
@@ -379,11 +379,11 @@ var wideTimeRun = func(cur realm, t *testing.T, desc string) wideTimes {
 	lp := shares.BalanceOf(alice(), amm.LpId(poolId))
 	testing.SkipHeights(1)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.Div(lp, math.I64(3)), zero(), zero(), alice())
+	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.ToInt64(math.Div(lp, math.I64(3))), 0, 0, alice())
 	testing.SkipHeights(1_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	amm.AddLiquidity(cross(cur), alice(), m.Id, m.NoId, FeeIdOf(market), math.I64(12_345), math.I64(12_345),
-		zero(), zero(), alice())
+	amm.AddLiquidity(cross(cur), alice(), m.Id, m.NoId, FeeIdOf(market), 12_345, 12_345,
+		0, 0, alice())
 	out.fullTime = amm.TimestampLast(poolId) == nowUnix()
 	out.afterMoves = TwapPriceBps(market)
 	out.allocated, _ = SettleRebalanceBudget(cross(cur), market)

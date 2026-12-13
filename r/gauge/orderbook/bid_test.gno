@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -84,8 +83,7 @@ func TestSellToBidBasic(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	sold, received := SellToBid(cross(cur), marketId, true, 5000, math.I64(50), uint256.Zero(),
-		bob(), 0)
+	sold, received := SellToBid(cross(cur), marketId, true, 5000, 50, 0, bob(), 0)
 	eqUint(t, "shares sold", sold, 50)
 	eqUint(t, "collateral received", received, 25)
 	eqUint(t, "seller shares left", shares.BalanceOf(bob(), marketId), 50)
@@ -110,8 +108,7 @@ func TestSellToBidFillsLevelCompletely(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 40, true, 4000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	sold, received := SellToBid(cross(cur), marketId, true, 4000, math.I64(100), uint256.Zero(),
-		bob(), 0)
+	sold, received := SellToBid(cross(cur), marketId, true, 4000, 100, 0, bob(), 0)
 	eqUint(t, "shares sold", sold, 100)
 	eqUint(t, "collateral received", received, 40)
 	eqUint(t, "pool collateral", BidDepth(marketId, true, 4000), 0)
@@ -136,7 +133,7 @@ func TestSellToBidRejectsOversizedOrder(cur realm, t *testing.T) {
 	// Ten units of collateral buy at most twenty shares at fifty percent.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "sell beyond the level depth", func() {
-		SellToBid(cross(cur), marketId, true, 5000, math.I64(50), uint256.Zero(), bob(), 0)
+		SellToBid(cross(cur), marketId, true, 5000, 50, 0, bob(), 0)
 	})
 }
 
@@ -153,7 +150,7 @@ func TestClaimBidSharesBasic(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(50), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 50, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	eqUint(t, "claimed shares", ClaimBidShares(cross(cur), marketId, true, 5000, alice()), 50)
@@ -179,7 +176,7 @@ func TestClaimBidSharesProportional(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 200, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(60), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 60, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	eqUint(t, "alice claimed", ClaimBidShares(cross(cur), marketId, true, 5000, alice()), 20)
@@ -201,13 +198,13 @@ func TestClaimBidSharesAcrossFills(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(40), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 40, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	eqUint(t, "first claim", ClaimBidShares(cross(cur), marketId, true, 5000, alice()), 40)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(60), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 60, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	eqUint(t, "second claim", ClaimBidShares(cross(cur), marketId, true, 5000, alice()), 60)
@@ -224,8 +221,7 @@ func TestWithdrawBidPoolBasic(cur realm, t *testing.T) {
 	fundBook(100)
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, alice())
 
-	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 5000, math.I64(50),
-		alice())
+	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 5000, 50, alice())
 	eqUint(t, "withdrawn", withdrawn, 50)
 	eqUint(t, "claimed", claimed, 0)
 	eqUint(t, "level depth", BidDepth(marketId, true, 5000), 50)
@@ -244,7 +240,7 @@ func TestWithdrawBidPoolAll(cur realm, t *testing.T) {
 	fundBook(100)
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, alice())
 
-	withdrawn, _ := WithdrawFromBidPool(cross(cur), marketId, true, 5000, uint256.Zero(), alice())
+	withdrawn, _ := WithdrawFromBidPool(cross(cur), marketId, true, 5000, 0, alice())
 	eqUint(t, "withdrawn", withdrawn, 100)
 	eqUint(t, "level depth", BidDepth(marketId, true, 5000), 0)
 	checkInvariants(t, marketId)
@@ -264,14 +260,13 @@ func TestWithdrawBidPoolAfterFill(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(40), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 40, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	_, withdrawable, _, _ := BidPositionOf(marketId, true, 5000, alice())
 	eqUint(t, "withdrawable", withdrawable, 80)
 
-	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 5000,
-		uint256.Zero(), alice())
+	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 5000, 0, alice())
 	eqUint(t, "withdrawn", withdrawn, 80)
 	eqUint(t, "claimed shares", claimed, 40)
 	eqUint(t, "alice yes shares", shares.BalanceOf(alice(), marketId), 40)
@@ -296,10 +291,10 @@ func TestWithdrawBidPoolIndependentUsers(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 200, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(100), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 100, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	WithdrawFromBidPool(cross(cur), marketId, true, 5000, uint256.Zero(), alice())
+	WithdrawFromBidPool(cross(cur), marketId, true, 5000, 0, alice())
 
 	// Carol still owns half of the remaining collateral and half of the fill.
 	_, carolWithdrawable, carolPending, _ := BidPositionOf(marketId, true, 5000, carol())
@@ -323,7 +318,7 @@ func TestBidLateJoinerFairness(cur realm, t *testing.T) {
 
 	// First fill: 40 shares for 20 collateral, all of it earned by alice.
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(40), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 40, 0, bob(), 0)
 
 	// Bob joins after the first fill.
 	testing.SetRealm(testing.NewUserRealm(carol()))
@@ -331,7 +326,7 @@ func TestBidLateJoinerFairness(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(40), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 40, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	aliceClaimed := ClaimBidShares(cross(cur), marketId, true, 5000, alice())
@@ -370,8 +365,8 @@ func TestBidSharesConservation(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 150, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(80), uint256.Zero(), bob(), 0)
-	SellToBid(cross(cur), marketId, true, 5000, math.I64(70), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 80, 0, bob(), 0)
+	SellToBid(cross(cur), marketId, true, 5000, 70, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	aliceClaimed := ClaimBidShares(cross(cur), marketId, true, 5000, alice())
@@ -403,14 +398,13 @@ func TestBidCollateralConservation(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	_, received := SellToBid(cross(cur), marketId, true, 5000, math.I64(100), uint256.Zero(),
-		bob(), 0)
+	_, received := SellToBid(cross(cur), marketId, true, 5000, 100, 0, bob(), 0)
 	eqUint(t, "seller received", received, 50)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	aliceOut, _ := WithdrawFromBidPool(cross(cur), marketId, true, 5000, uint256.Zero(), alice())
+	aliceOut, _ := WithdrawFromBidPool(cross(cur), marketId, true, 5000, 0, alice())
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	carolOut, _ := WithdrawFromBidPool(cross(cur), marketId, true, 5000, uint256.Zero(), carol())
+	carolOut, _ := WithdrawFromBidPool(cross(cur), marketId, true, 5000, 0, carol())
 
 	out := math.Add(math.Add(received, aliceOut), carolOut)
 	eqUint(t, "collateral out", out, 200)
@@ -434,7 +428,7 @@ func TestBidForNoSide(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, false, 4000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, false, 4000, math.I64(50), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, false, 4000, 50, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	eqUint(t, "claimed no shares", ClaimBidShares(cross(cur), marketId, false, 4000, alice()), 50)
@@ -445,12 +439,13 @@ func TestBidForNoSide(cur realm, t *testing.T) {
 	checkInvariants(t, marketId)
 }
 
-// TestExitDepletedBidPool covers the escape hatch of a bid level that spent all
-// of its collateral.
+// TestExitDepletedBidPool covers a bid level that a sale emptied: it takes a
+// new bid at once, and the exit of the old bidder still hands over exactly the
+// shares its cycle acquired.
 func TestExitDepletedBidPool(cur realm, t *testing.T) {
 	resetRealm()
 
-	// Market A holds the abort cases, which revive cannot roll back.
+	// Market A holds the abort case, which revive cannot roll back.
 	marketA := newMarket(cur, t, "Orderbook depleted bid abort")
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, marketA, 100, bob())
@@ -458,19 +453,14 @@ func TestExitDepletedBidPool(cur realm, t *testing.T) {
 	fundBook(50)
 	CreateBidPool(cross(cur), marketA, 50, true, 5000, alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketA, true, 5000, math.I64(100), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketA, true, 5000, 100, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	mustAbort(t, "withdraw from a depleted bid level", func() {
-		WithdrawFromBidPool(cross(cur), marketA, true, 5000, uint256.Zero(), alice())
-	})
-	testing.SetRealm(testing.NewUserRealm(carol()))
-	fundBook(10)
-	mustAbort(t, "join a depleted bid level", func() {
-		CreateBidPool(cross(cur), marketA, 10, true, 5000, carol())
+	mustAbortWith(t, "withdraw from a depleted bid level", "no collateral to withdraw", func() {
+		WithdrawFromBidPool(cross(cur), marketA, true, 5000, 0, alice())
 	})
 
-	// Market B verifies the exit and the reuse of the level.
+	// Market B verifies the refill and the exit.
 	marketB := newMarket(cur, t, "Orderbook depleted bid exit")
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, marketB, 100, bob())
@@ -478,17 +468,22 @@ func TestExitDepletedBidPool(cur realm, t *testing.T) {
 	fundBook(50)
 	CreateBidPool(cross(cur), marketB, 50, true, 5000, alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketB, true, 5000, math.I64(100), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketB, true, 5000, 100, 0, bob(), 0)
 
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	eqUint(t, "exit claimed", ExitDepletedBidPool(cross(cur), marketB, true, 5000, alice()), 100)
-	_, scaled, _ := BidInfo(marketB, true, 5000)
-	eqUint(t, "scaled after exit", scaled, 0)
-
+	// A new bidder joins before the old one exits.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(10)
 	CreateBidPool(cross(cur), marketB, 10, true, 5000, carol())
 	eqUint(t, "new level depth", BidDepth(marketB, true, 5000), 10)
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	eqUint(t, "exit claimed", ExitDepletedBidPool(cross(cur), marketB, true, 5000, alice()), 100)
+	eqUint(t, "alice yes shares", shares.BalanceOf(alice(), marketB), 100)
+	_, units, _ := BidInfo(marketB, true, 5000)
+	eqUint(t, "units of the new cycle", units, 10)
+	_, withdrawable, pending, _ := BidPositionOf(marketB, true, 5000, carol())
+	eqUint(t, "new bidder withdrawable", withdrawable, 10)
+	eqUint(t, "new bidder pending", pending, 0)
 	checkInvariants(t, marketB)
 }
 
@@ -506,11 +501,10 @@ func TestMigrateBidPosition(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 100, true, 4000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 4000, math.I64(50), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 4000, 50, 0, bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	migrated, claimed := MigrateBidPosition(cross(cur), marketId, true, 4000, 6000,
-		math.I64(60), alice())
+	migrated, claimed := MigrateBidPosition(cross(cur), marketId, true, 4000, 6000, 60, alice())
 	eqUint(t, "migrated collateral", migrated, 60)
 	eqUint(t, "claimed shares", claimed, 50)
 	eqUint(t, "old level depth", BidDepth(marketId, true, 4000), 20)

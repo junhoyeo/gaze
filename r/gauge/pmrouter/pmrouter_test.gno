@@ -25,6 +25,7 @@ func resetRealm() {
 	feeIds = avl.NewTree()
 	nonces = avl.NewTree()
 	tradeTotal = avl.NewTree()
+	books = avl.NewTree()
 }
 
 func orderLayerAddr() address {
@@ -405,7 +406,7 @@ func TestSwapShares(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	before := shares.BalanceOf(bob(), noId)
-	out := SwapShares(cross(cur), marketId, true, math.I64(1_000), uint256.Zero(), bob())
+	out := SwapShares(cross(cur), marketId, true, 1_000, 0, bob())
 	if out.IsZero() {
 		t.Fatal("the swap returned nothing")
 	}
@@ -413,6 +414,29 @@ func TestSwapShares(cur realm, t *testing.T) {
 		t.Fatalf("bob no: %s", shares.BalanceOf(bob(), noId).String())
 	}
 	eqUint(t, "bob yes left", shares.BalanceOf(bob(), marketId), 0)
+}
+
+// TestSwapSharesTakesWalletAmounts covers the int64 amounts of SwapShares: a
+// negative amount or minimum aborts before a share moves, and the largest
+// minimum reaches the AMM whole.
+func TestSwapSharesTakesWalletAmounts(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orders wallet swap market", 500_000)
+	mintShares(cur, t, marketId, 1_000, bob())
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "negative amount", "VALIDATION amount is negative", func() {
+		SwapShares(cross(cur), marketId, true, -1_000, 0, bob())
+	})
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "negative minimum", "VALIDATION minOut is negative", func() {
+		SwapShares(cross(cur), marketId, true, 1_000, -1, bob())
+	})
+	eqUint(t, "bob yes kept", shares.BalanceOf(bob(), marketId), 1_000)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "largest minimum", "output below minimum", func() {
+		SwapShares(cross(cur), marketId, true, 1_000, 1<<63-1, bob())
+	})
 }
 
 // TestFillOrdersThenSwap covers the combined entry: the book fills first at the
@@ -431,7 +455,7 @@ func TestFillOrdersThenSwap(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundLayer(100)
 	total, fromBook := FillOrdersThenSwap(cross(cur), marketId, true, true, 100,
-		0, 0, bob(), nowUnix()+60)
+		0, 0, 0, bob(), nowUnix()+60)
 	if fromBook.IsZero() {
 		t.Fatal("the book did not fill")
 	}

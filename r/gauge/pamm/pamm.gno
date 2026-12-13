@@ -40,10 +40,12 @@ const MaxResolverFeeBps int64 = 1000
 // policy change, so the cap bounds the gas of those calls.
 const MaxFeeTiers = 8
 
-// Market is one YES/NO market.
+// Market is one YES/NO market. Creator is the account that opened it and has no
+// right over it: only the resolver closes and resolves the market.
 type Market struct {
 	Id               string
 	NoId             string
+	Creator          address
 	Description      string
 	Resolver         address
 	Collateral       string
@@ -91,13 +93,15 @@ func nowUnix() int64 {
 	return time.Now().Unix()
 }
 
-// GetMarketId derives the YES share id of a market from its description,
-// resolver, and collateral. The Solidity helper hashes the three fields packed
-// back to back. Here the hash also covers the package path of this realm, and
-// each field carries its length, so no other pamm market, and no market of
-// another realm that mints into the share ledger, has the same id.
-func GetMarketId(description string, resolver address, collateral string) string {
-	return ledger.DeriveId(shares.PammPath, "YES", description, resolver.String(), collateral)
+// GetMarketId derives the YES share id of the market that creator opens with a
+// description, resolver, and collateral. The Solidity helper hashes the last
+// three fields packed back to back. Here the hash also covers the package path
+// of this realm and the creator, and each field carries its length, so no other
+// pamm market, and no market of another realm that mints into the share ledger,
+// has the same id. Two creators that open markets with the same fields get two
+// markets, and one creator gets one.
+func GetMarketId(creator address, description string, resolver address, collateral string) string {
+	return ledger.DeriveId(shares.PammPath, "YES", creator.String(), description, resolver.String(), collateral)
 }
 
 // GetNoId derives the NO share id from the YES id.
@@ -153,12 +157,38 @@ func SetResolverFeeBps(cur realm, bps int64) {
 	chain.Emit("ResolverFeeSet", "resolver", caller.String(), "bps", math.FormatI64(bps))
 }
 
-// CreateMarket opens a market. Any caller may create one for itself as the
-// resolver. The resolver must be a canonical address (errors.RequireAddress):
-// a MsgCall passes an address argument as a string that nothing checks, and no
-// account could resolve a market for any other string.
+// CreateMarket opens a market whose creator is the caller. A call from another
+// entry point of this realm keeps the caller of that entry point. Any caller may
+// create one for itself as the resolver. The resolver must be a canonical
+// address (errors.RequireAddress): a MsgCall passes an address argument as a
+// string that nothing checks, and no account could resolve a market for any
+// other string.
 func CreateMarket(
 	cur realm, description string, resolver address, collateral string, close int64, canClose bool,
+) (string, string) {
+	return createMarket(cur, cur.Previous().Address(), description, resolver, collateral, close, canClose)
+}
+
+// CreateMarketFor opens a market whose creator is the account that called a
+// market factory: the router, gaspm or the resolver. The factory passes its own
+// caller, and the market is the one that account would have opened with
+// CreateMarket. Every other caller aborts, and the creator must be a canonical
+// address.
+func CreateMarketFor(
+	cur realm, creator address, description string, resolver address, collateral string, close int64,
+	canClose bool,
+) (string, string) {
+	if !isMarketFactory(cur.Previous().PkgPath()) {
+		errors.Fail(errors.Unauthorized, "caller is not a market factory")
+	}
+	errors.RequireAddress("creator", creator)
+	return createMarket(cur, creator, description, resolver, collateral, close, canClose)
+}
+
+// createMarket opens a market for creator.
+func createMarket(
+	cur realm, creator address, description string, resolver address, collateral string, close int64,
+	canClose bool,
 ) (string, string) {
 	errors.RequireAddress("resolver", resolver)
 	if close <= nowUnix() {
@@ -167,7 +197,7 @@ func CreateMarket(
 	if collateral == "" {
 		errors.Fail(errors.Validation, "invalid collateral")
 	}
-	marketId := GetMarketId(description, resolver, collateral)
+	marketId := GetMarketId(creator, description, resolver, collateral)
 	if markets.Has(marketId) {
 		errors.Fail(errors.State, "market exists")
 	}
@@ -175,6 +205,7 @@ func CreateMarket(
 	m := &Market{
 		Id:               marketId,
 		NoId:             noId,
+		Creator:          creator,
 		Description:      description,
 		Resolver:         resolver,
 		Collateral:       collateral,
@@ -188,8 +219,8 @@ func CreateMarket(
 	marketIndex.Set(indexKey(marketCount), marketId)
 	marketCount++
 	bindShareIds(cur, marketId, noId)
-	chain.Emit("Created", "marketId", marketId, "noId", noId, "resolver", resolver.String(),
-		"collateral", collateral, "close", math.FormatI64(close))
+	chain.Emit("Created", "marketId", marketId, "noId", noId, "creator", creator.String(),
+		"resolver", resolver.String(), "collateral", collateral, "close", math.FormatI64(close))
 	return marketId, noId
 }
 
@@ -390,6 +421,16 @@ func isDeploymentRealm(path string) bool {
 	switch path {
 	case shares.RouterPath, shares.GaspPath, shares.PammPath, shares.OrderbookPath,
 		shares.PmRouterPath, shares.ResolverPath:
+		return true
+	}
+	return false
+}
+
+// isMarketFactory reports whether a package path is one of the deployment
+// realms that open markets for their callers with CreateMarketFor.
+func isMarketFactory(path string) bool {
+	switch path {
+	case shares.RouterPath, shares.GaspPath, shares.ResolverPath:
 		return true
 	}
 	return false

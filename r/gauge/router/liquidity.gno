@@ -86,7 +86,7 @@ func ProvideLiquidity(cur realm, marketId string, collateral int64, vaultYesShar
 	pamm.EnsurePool(cross(cur), marketId, feeId)
 	if !lpAmount.IsZero() {
 		usedYes, usedNo, ammLiquidity = amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
-			lpAmount, lpAmount, min0, min1, to)
+			math.ToInt64(lpAmount), math.ToInt64(lpAmount), math.ToInt64(min0), math.ToInt64(min1), to)
 		// AddLiquidity returns amounts in canonical pool order.
 		if _, yesIs0 := poolFor(marketId); !yesIs0 {
 			usedYes, usedNo = usedNo, usedYes
@@ -177,8 +177,8 @@ func MintAndSellOther(cur realm, marketId string, collateralIn int64, keepYes bo
 	recovered := zero()
 	sold := zero()
 	if minPriceBps > 0 && minPriceBps < math.BPS {
-		fromBook, used, _ := orderbook.SweepBids(cross(cur), marketId, sellYes, collateral,
-			minPriceBps, uint256.Zero(), to, deadline)
+		fromBook, used, _ := orderbook.SweepBids(cross(cur), marketId, sellYes,
+			math.ToInt64(collateral), minPriceBps, 0, to, deadline)
 		recovered = math.Add(recovered, fromBook)
 		sold = math.Add(sold, used)
 	}

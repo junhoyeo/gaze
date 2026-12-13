@@ -33,11 +33,11 @@ func TestExactCollateralSaleAfterPoolPriceMoves(cur realm, t *testing.T) {
 		beforeCoins := coinOf(bob())
 		var spent, out *uint256.Uint
 		if sellYes {
-			spent, out = SellYesForExactCollateral(cross(cur), marketId, math.I64(10_000), math.I64(100_000),
-				uint256.Zero(), "30", bob(), 0)
+			spent, out = SellYesForExactCollateral(cross(cur), marketId, 10_000, 100_000,
+				0, "30", bob(), 0)
 		} else {
-			spent, out = SellNoForExactCollateral(cross(cur), marketId, math.I64(10_000), math.I64(100_000),
-				uint256.Zero(), "30", bob(), 0)
+			spent, out = SellNoForExactCollateral(cross(cur), marketId, 10_000, 100_000,
+				0, "30", bob(), 0)
 		}
 		eqUint(t, "exact output after price movement", out, 10_000)
 		if coinOf(bob())-beforeCoins != 10_000 {
@@ -99,7 +99,7 @@ func createOrderedMarket(cur realm, t *testing.T, yesFirst bool, label string) s
 	t.Helper()
 	for i := int64(0); i < 128; i++ {
 		description := label + " " + math.FormatI64(i)
-		id := GetMarketId(description, alice(), CollateralUgnot)
+		id := GetMarketId(alice(), description, alice(), CollateralUgnot)
 		if (id < GetNoId(id)) == yesFirst {
 			marketId, _ := CreateMarket(cross(cur), description, alice(), CollateralUgnot, nowUnix()+86400, true)
 			return marketId
@@ -146,8 +146,8 @@ func TestLiquidityRemovalPreservesOutcomeOrientation(cur realm, t *testing.T) {
 			beforeCoins := coinOf(alice())
 			beforeYes := shares.BalanceOf(alice(), marketId)
 			beforeNo := shares.BalanceOf(alice(), noId)
-			out, dustYes, dustNo := RemoveLiquidityToCollateral(cross(cur), marketId, "30", lp,
-				uint256.Zero(), uint256.Zero(), wantCollateral, alice(), 0)
+			out, dustYes, dustNo := RemoveLiquidityToCollateral(cross(cur), marketId, "30", math.ToInt64(lp),
+				0, 0, math.ToInt64(wantCollateral), alice(), 0)
 			if !out.Eq(wantCollateral) || !dustYes.Eq(wantYes) || !dustNo.Eq(wantNo) {
 				t.Fatalf("wrong oriented removal amounts: %s %s %s", out.String(), dustYes.String(), dustNo.String())
 			}

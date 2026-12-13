@@ -3,8 +3,6 @@ package gaspm
 import (
 	"strings"
 	"testing"
-
-	"gno.land/p/gauge/math"
 )
 
 // gno test runs the init of a package without a signer, so unsafe.OriginCaller()
@@ -29,16 +27,16 @@ func TestDeployerOwnsTheFactory(cur realm, t *testing.T) {
 		AddReporter(cross(cur), bob())
 	})
 	mustAbort(t, "a stranger sets the creation reward", func() {
-		SetReward(cross(cur), math.I64(100), 60)
+		SetReward(cross(cur), 100, 60)
 	})
 	mustAbort(t, "a stranger restricts creation", func() {
 		SetPublicCreation(cross(cur), false)
 	})
 	mustAbort(t, "a stranger sets the observation reward", func() {
-		SetObservationReward(cross(cur), math.I64(1))
+		SetObservationReward(cross(cur), 1)
 	})
 	mustAbort(t, "a stranger withdraws", func() {
-		Withdraw(cross(cur), bob(), math.I64(1))
+		Withdraw(cross(cur), bob(), 1)
 	})
 	mustAbort(t, "a stranger takes the factory", func() {
 		TransferOwnership(cross(cur), bob())
@@ -93,7 +91,7 @@ func TestOwnerRemovesAReporter(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddReporter(cross(cur), bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	Update(cross(cur), math.I64(100))
+	Update(cross(cur), "100")
 	mustAbort(t, "a reporter removes a reporter", func() {
 		RemoveReporter(cross(cur), bob())
 	})
@@ -109,7 +107,7 @@ func TestOwnerRemovesAReporter(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	testing.SkipHeights(1)
 	mustAbort(t, "a removed reporter records an observation", func() {
-		Update(cross(cur), math.I64(999_999))
+		Update(cross(cur), "999999")
 	})
 	if Current().String() != "100" {
 		t.Fatalf("current value: %s", Current().String())

@@ -5,9 +5,10 @@
 // providers earn by the inventory they supply over time (settlement.gno). A
 // buyer is filled by the vault first, at the pool's recent high and only while
 // the pool's depth covers the offer (price.gno), then by the AMM, then by a mint
-// fallback. A seller is filled by the AMM: the quadratic solver of package
-// p/gauge/router swaps part of the position and merges the balanced pair into
-// collateral. A sale with no such route is refused, and nothing else pays for
+// fallback. A seller is filled by the AMM: the router swaps the part of the
+// position that merges the most pairs with the rest, by the pool's own quote
+// and price impact rule (MergeSwap of package p/gauge/router), and merges the
+// balanced pair into collateral. A sale with no such route is refused, and nothing else pays for
 // it.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
@@ -266,11 +267,13 @@ func selfCoin() int64 {
 	return banker.NewReadonlyBanker().GetCoin(thisAddr(), Denom)
 }
 
-// BootstrapMarket creates a market through the market realm, seeds the pool, and
-// registers the vault of the market, its first price checkpoint and the start
-// of its budget clock. A market seeded with no collateral has an empty pool and
-// gets its first checkpoint once the pool has liquidity. The vault sells
-// nothing until the pool has held liquidity for a full price window (price.gno).
+// BootstrapMarket creates a market for its caller through the market realm,
+// seeds the pool, and registers the vault of the market, its first price
+// checkpoint and the start of its budget clock. The caller is the creator of
+// the market (pamm.CreateMarketFor). A market seeded with no collateral has an
+// empty pool and gets its first checkpoint once the pool has liquidity. The
+// vault sells nothing until the pool has held liquidity for a full price window
+// (price.gno).
 func BootstrapMarket(
 	cur realm, description string, resolver address, close int64, canClose bool,
 	feeId string, collateralForLP int64, to address,
@@ -279,7 +282,8 @@ func BootstrapMarket(
 	if !seed.IsZero() {
 		requirePayment(cur, seed)
 	}
-	marketId, noId := pamm.CreateMarket(cross(cur), description, resolver, Denom, close, canClose)
+	marketId, noId := pamm.CreateMarketFor(cross(cur), cur.Previous().Address(), description, resolver, Denom,
+		close, canClose)
 	if !seed.IsZero() {
 		fundPamm(cur, seed)
 		pamm.SplitAndAddLiquidity(cross(cur), marketId, math.ToInt64(seed), feeId, 0, 0, 0, to, 0)
@@ -733,35 +737,24 @@ func sellFrom(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 	return sellHeld(cur, marketId, sellYes, sharesIn, minOut, seller, to)
 }
 
-// sellRoute plans the AMM leg of a sale of one side: the shares the merge
-// solver swaps, the direction of the swap in pool token order, and the pairs
-// the sale merges into collateral, the smaller of the unswapped shares and the
-// swap's output. A sale has no route, and merged is zero, when the pool lacks
-// two-sided liquidity or is halted, when the solver swaps nothing, when the swap
-// exceeds the pool's price impact ceiling, or when no pair would merge.
+// sellRoute plans the AMM leg of a sale of one side: the shares to swap, the
+// direction of the swap in pool token order, and the pairs the sale merges into
+// collateral, the smaller of the unswapped shares and the swap's output. It
+// reads the pool's reserves and fee once and picks the swap with
+// rmath.MergeSwap. A sale has no route, and merged is zero, when the pool is
+// halted or lacks two-sided liquidity, when no swap within the pool's price
+// impact ceiling merges a pair, or when it sells more than 2^63 - 1 shares.
 func sellRoute(marketId string, sellYes bool, sharesIn *uint256.Uint) (*uint256.Uint, *uint256.Uint, bool) {
 	poolId, yesIsId0 := poolFor(marketId)
 	zeroForOne := sellYes == yesIsId0
-	r0, r1 := amm.Reserves(poolId)
-	rIn, rOut := r1, r0
-	if zeroForOne {
-		rIn, rOut = r0, r1
-	}
-	now := nowUnix()
-	fee := amm.CurrentFeeBps(poolId, now)
+	fee := amm.CurrentFeeBps(poolId, nowUnix())
 	if fee > math.BPS {
 		return zero(), zero(), zeroForOne
 	}
-	swapAmount := rmath.CalcSwapAmountForMerge(sharesIn, rIn, rOut, fee)
-	if swapAmount.IsZero() {
-		return zero(), zero(), zeroForOne
-	}
-	limit := amm.MaxPriceImpactBps(poolId)
-	if limit != 0 && amm.PriceImpactOf(poolId, swapAmount, zeroForOne, now) > limit {
-		return zero(), zero(), zeroForOne
-	}
-	out := amm.QuoteExactIn(poolId, swapAmount, zeroForOne, now)
-	return swapAmount, math.Min(math.Sub(sharesIn, swapAmount), out), zeroForOne
+	r0, r1 := amm.Reserves(poolId)
+	swapAmount, merged := rmath.MergeSwap(sharesIn, r0, r1, zeroForOne, yesIsId0, fee,
+		amm.PriceImpactCeilingBps(poolId))
+	return swapAmount, merged, zeroForOne
 }
 
 // requireSellRoute returns the route of a sale (sellRoute), or aborts when the
@@ -787,7 +780,7 @@ func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 	seller, to address) (*uint256.Uint, string) {
 	swapAmount, _, zeroForOne := requireSellRoute(marketId, sellYes, sharesIn)
 	poolId, _ := poolFor(marketId)
-	amountOut := amm.SwapExactIn(cross(cur), thisAddr(), poolId, swapAmount, uint256.Zero(),
+	amountOut := amm.SwapExactIn(cross(cur), thisAddr(), poolId, math.ToInt64(swapAmount), 0,
 		zeroForOne, thisAddr())
 	remaining := math.Sub(sharesIn, swapAmount)
 	merged := math.Min(remaining, amountOut)
@@ -816,7 +809,7 @@ func mergePair(cur realm, marketId string, amount *uint256.Uint, to address) *ui
 	if amount.IsZero() {
 		return zero()
 	}
-	merged, out := pamm.Merge(cross(cur), marketId, amount, to)
+	merged, out := pamm.Merge(cross(cur), marketId, math.ToInt64(amount), to)
 	_ = out
 	return merged
 }
@@ -850,6 +843,9 @@ func QuoteBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.
 
 // A buy keeps one side of a split and swaps the opposite side into it.
 // Use the pool's quote so execution and both router views round identically.
+// The pool refuses a swap above the price impact ceiling it enforces
+// (amm.PriceImpactCeilingBps), so such a buy has no AMM leg. A limit that the
+// policy configures with the price impact flag off is not a ceiling.
 func quoteAmmBuy(marketId string, buyYes bool, collateral *uint256.Uint) *uint256.Uint {
 	if collateral.IsZero() {
 		return zero()
@@ -861,8 +857,8 @@ func quoteAmmBuy(marketId string, buyYes bool, collateral *uint256.Uint) *uint25
 	if swapped.IsZero() {
 		return zero()
 	}
-	limit := amm.MaxPriceImpactBps(poolId)
-	if limit != 0 && amm.PriceImpactOf(poolId, collateral, zeroForOne, now) > limit {
+	ceiling := amm.PriceImpactCeilingBps(poolId)
+	if ceiling != 0 && amm.PriceImpactOf(poolId, collateral, zeroForOne, now) > ceiling {
 		return zero()
 	}
 	return math.Add(collateral, swapped)

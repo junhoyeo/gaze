@@ -19,8 +19,8 @@ func TestGetMarketReturnsACopy(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	RegisterRelayer(cross(cur), alice(), "0000000000000000000000000000000000000000000000000000000000000000")
 	marketId, _ := CreateMarket(cross(cur), uniqueLabel("Copied oracle record"), Range, GTE,
-		math.I64(100), math.I64(200), nowUnix()+3600, 0, true)
-	SubmitReport(cross(cur), marketId, math.I64(150), math.I64(7), "")
+		"100", "200", nowUnix()+3600, 0, true)
+	SubmitReport(cross(cur), marketId, "150", "7", "")
 
 	testing.SetRealm(testing.NewCodeRealm(readerRealm))
 	m := GetMarket(marketId)
@@ -43,7 +43,7 @@ func TestStorageConditionOfReturnsACopy(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	snapshot := proofsPolygon()
 	marketId, _ := CreateStorageMarket(cross(cur), uniqueLabel("Copied storage binding"), 137,
-		snapshot.Account, snapshot.SlotKeys[0], snapshot.BlockNumber, GTE, math.I64(1), math.I64(2),
+		snapshot.Account, snapshot.SlotKeys[0], snapshot.BlockNumber, GTE, "1", "2",
 		nowUnix()+7200, 0, true)
 
 	testing.SetRealm(testing.NewCodeRealm(readerRealm))
@@ -65,7 +65,7 @@ func TestTwapConditionOfReturnsACopy(cur realm, t *testing.T) {
 	a := proofs.EthereumPairA
 	b := proofs.EthereumPairB
 	marketId, _ := CreateTwapMarket(cross(cur), uniqueLabel("Copied average binding"), 1, a.Account,
-		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE, math.I64(3), math.I64(4),
+		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE, "3", "4",
 		nowUnix()+7200, 0, true)
 
 	testing.SetRealm(testing.NewCodeRealm(readerRealm))

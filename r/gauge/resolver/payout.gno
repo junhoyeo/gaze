@@ -16,6 +16,15 @@
 // market is therefore a binary market on the payout ratio, not a copy of the
 // Polymarket position. See docs/STATE-ORACLE-SPEC.md section 5 for the slot
 // derivation.
+//
+// Unlike a storage market, a payout market binds a lowest block rather than one
+// exact block. The oracle reports at a block that nobody knows when the mirror
+// opens, so an exact block would leave a mirror unable to settle when the report
+// comes later. The lower bound keeps the result determinate: reportPayouts writes
+// the numerators and the denominator once, in one transaction, and refuses a
+// second report, so every block at which the denominator is set holds the same
+// payout, and every earlier block is refused. This relies on the bound contract
+// being ConditionalTokens, which is not a proxy.
 package resolver
 
 import (
@@ -39,6 +48,8 @@ const (
 )
 
 // PayoutCondition binds a market to the reported payout of one condition.
+// BlockNumberMin is the lowest block whose proof the market accepts, and
+// BlockNumber records the block whose proof settled it.
 type PayoutCondition struct {
 	MarketId        string
 	ChainId         uint64
@@ -90,9 +101,11 @@ func mappingKey(key []byte, slot byte) []byte {
 // CreatePayoutMarket opens a market that settles from the payout that a
 // conditional token contract recorded for one condition. The threshold is the
 // YES share of the payout scaled by 1e18, and it must be above zero and at most
-// 1e18.
+// 1e18. blockNumberMin is the lowest block whose proof the market accepts; a
+// proof at any later block with a reported payout settles the market.
 func CreatePayoutMarket(cur realm, description string, chainId uint64, contractAddr, conditionId string,
-	blockNumberMin uint64, threshold *uint256.Uint, close int64, dispute int64, canClose bool) (string, string) {
+	blockNumberMin uint64, thresholdText string, close int64, dispute int64, canClose bool) (string, string) {
+	threshold := math.ParseDecimal(thresholdText)
 	requireBinding(chainId, contractAddr)
 	if blockNumberMin == 0 {
 		errors.Fail(errors.Validation, "block number is zero")
@@ -101,7 +114,7 @@ func CreatePayoutMarket(cur realm, description string, chainId uint64, contractA
 		errors.Fail(errors.Validation, "threshold must be above zero and at most 1e18")
 	}
 	numeratorSlot, denominatorSlot := PayoutSlots(conditionId)
-	marketId, noId := CreateMarket(cross(cur), description, Scalar, GTE, threshold, uint256.Zero(), close, dispute, canClose)
+	marketId, noId := createMarket(cur, description, Scalar, GTE, threshold, uint256.Zero(), close, dispute, canClose)
 	condition := &PayoutCondition{
 		MarketId:        marketId,
 		ChainId:         chainId,
@@ -117,7 +130,8 @@ func CreatePayoutMarket(cur realm, description string, chainId uint64, contractA
 	payoutConditions.Set(marketId, condition)
 	payoutIndex = append(payoutIndex, marketId)
 	chain.Emit("PayoutMarketCreated", "marketId", marketId, "chainId", strconv.FormatUint(chainId, 10),
-		"contract", contractAddr, "conditionId", conditionId)
+		"contract", contractAddr, "conditionId", conditionId,
+		"blockNumberMin", strconv.FormatUint(blockNumberMin, 10))
 	return marketId, noId
 }
 
@@ -150,9 +164,10 @@ func PayoutMarketAt(i int) (string, bool) {
 }
 
 // ResolvePayoutFromStateOracle settles a payout bound market. The caller supplies
-// the account proof of the contract and the storage proofs of the YES numerator
-// and of the denominator at one registered block. The market refuses to settle
-// while the denominator is zero, because the oracle has not reported yet.
+// a registered block at or above the minimum of the market, the account proof of
+// the contract, and the storage proofs of the YES numerator and of the
+// denominator at that block. The market refuses to settle while the denominator
+// is zero, because the oracle has not reported yet.
 func ResolvePayoutFromStateOracle(cur realm, marketId string, blockNumber uint64,
 	accountProof, numeratorProof, denominatorProof []string) bool {
 	v := payoutConditions.Get(marketId)

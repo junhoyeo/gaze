@@ -18,6 +18,7 @@ import (
 	"chain/runtime/unsafe"
 
 	"gno.land/p/gauge/ledger"
+	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 )
@@ -115,29 +116,36 @@ func Allowance(owner, spender address, id string) *uint256.Uint {
 }
 
 // Transfer moves shares from the caller to receiver.
-func Transfer(cur realm, receiver address, id string, amount *uint256.Uint) {
+func Transfer(cur realm, receiver address, id string, amount int64) {
+	units := math.Amount("amount", amount)
+	errors.RequireAddress("receiver", receiver)
 	caller := unsafe.PreviousRealm().Address()
 	if caller == receiver {
 		return
 	}
-	led.Transfer(caller, receiver, id, amount)
+	led.Transfer(caller, receiver, id, units)
 }
 
 // TransferFrom moves shares on behalf of sender after an operator or allowance
 // check.
-func TransferFrom(cur realm, sender, receiver address, id string, amount *uint256.Uint) {
+func TransferFrom(cur realm, sender, receiver address, id string, amount int64) {
+	errors.RequireAddress("sender", sender)
+	errors.RequireAddress("receiver", receiver)
 	caller := unsafe.PreviousRealm().Address()
-	led.TransferFrom(caller, sender, receiver, id, amount)
+	led.TransferFrom(caller, sender, receiver, id, math.Amount("amount", amount))
 }
 
-// Approve sets the spender allowance for id.
-func Approve(cur realm, spender address, id string, amount *uint256.Uint) {
+// Approve takes a decimal allowance so a wallet can set the full uint256
+// range, including the ledger's unlimited allowance of 2^256 - 1.
+func Approve(cur realm, spender address, id string, amount string) {
+	errors.RequireAddress("spender", spender)
 	owner := unsafe.PreviousRealm().Address()
-	led.Approve(owner, spender, id, amount)
+	led.Approve(owner, spender, id, math.ParseDecimal(amount))
 }
 
 // SetOperator authorizes or revokes an operator.
 func SetOperator(cur realm, operator address, approved bool) {
+	errors.RequireAddress("operator", operator)
 	owner := unsafe.PreviousRealm().Address()
 	led.SetOperator(owner, operator, approved)
 }

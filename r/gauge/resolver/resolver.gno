@@ -5,6 +5,7 @@
 // condition types are evaluated against values that a registered relayer signs
 // and reports. Every report enters a dispute window before it can settle a
 // market, which adds the challenge period the Solidity contract does not have.
+// A market that receives no report by its close plus an expiry grace settles NO.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). The economic design is theirs; the Gno
@@ -41,6 +42,13 @@ const (
 	// Range checks that a value falls inside an inclusive interval.
 	Range
 )
+
+// MinExpiryGrace is the shortest reporting window after the close of a report
+// market, in seconds. A market keeps taking a first report for its dispute
+// window after the close, and for at least this long, so a market with a zero
+// or short dispute window still leaves the relayers an hour to report the value
+// at the close before ResolveExpiredFalse may settle it NO.
+const MinExpiryGrace int64 = 3600
 
 // Comparison operators.
 type Op int
@@ -178,19 +186,31 @@ func IsRelayer(relayer address) bool {
 	return relayers.Has(relayer.String())
 }
 
-// CreateMarket opens a conditional market and the matching collateral market.
+// CreateMarket opens a conditional market and the matching collateral market
+// for its caller, who is the creator of the market (pamm.CreateMarketFor). The
+// other constructors of this realm call it in their own frame, so their caller
+// is the creator.
 func CreateMarket(
+	cur realm, description string, kind Kind, op Op, threshold, upper string,
+	close int64, dispute int64, canClose bool,
+) (string, string) {
+	return createMarket(cur, description, kind, op, math.ParseDecimal(threshold), math.ParseDecimal(upper),
+		close, dispute, canClose)
+}
+
+func createMarket(
 	cur realm, description string, kind Kind, op Op, threshold, upper *uint256.Uint,
 	close int64, dispute int64, canClose bool,
 ) (string, string) {
 	if close <= nowUnix() {
 		errors.Fail(errors.Validation, "invalid close time")
 	}
-	validateThreshold(kind, threshold)
+	validateCondition(kind, op, threshold, upper)
 	if dispute < 0 {
 		errors.Fail(errors.Timing, "invalid dispute window")
 	}
-	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), pamm.CollateralUgnot, close, canClose)
+	marketId, noId := pamm.CreateMarketFor(cross(cur), cur.Previous().Address(), description, thisAddr(),
+		pamm.CollateralUgnot, close, canClose)
 	m := &Market{
 		MarketId:  marketId,
 		Kind:      kind,
@@ -233,8 +253,11 @@ func getMarket(marketId string) *Market {
 
 // SubmitReport records an observation for a market. When signatures are required the
 // caller must present a signature from a registered relayer over the report
-// payload.
-func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signature string) {
+// payload. A market takes its first report until its reporting window ends, at
+// its close plus its expiry grace, which is when ResolveExpiredFalse may settle
+// it instead. A report that replaces an earlier one is accepted until the
+// market settles, and its dispute window starts again.
+func SubmitReport(cur realm, marketId, first, second, signature string) {
 	m := getMarket(marketId)
 	if m.Finalized {
 		errors.Fail(errors.State, "market already settled")
@@ -242,6 +265,10 @@ func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signa
 	if hasProofBinding(marketId) {
 		errors.Fail(errors.State, "market settles from a state proof")
 	}
+	if !m.Reported && reportWindowEnded(m, pamm.CloseOf(marketId), nowUnix()) {
+		errors.Fail(errors.Timing, "the reporting window has ended")
+	}
+	value, valueB := math.ParseDecimal(first), math.ParseDecimal(second)
 	relayer := callerAddr()
 	if requireSig {
 		if signature == "" {
@@ -267,10 +294,36 @@ func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signa
 	m.Reported = true
 }
 
-func validateThreshold(kind Kind, threshold *uint256.Uint) {
+func validateCondition(kind Kind, op Op, threshold, upper *uint256.Uint) {
+	if kind < Scalar || kind > Range {
+		errors.Fail(errors.Validation, "unknown condition kind")
+	}
+	if op < EQ || op > NEQ {
+		errors.Fail(errors.Validation, "unknown comparison operator")
+	}
+	if kind == Range && threshold.Gt(upper) {
+		errors.Fail(errors.Validation, "range lower bound exceeds upper bound")
+	}
 	if kind == Boolean && threshold.Gt(uint256.One()) {
 		errors.Fail(errors.Validation, "boolean threshold must be zero or one")
 	}
+}
+
+// expiryGrace returns how long after its close a report market keeps taking a
+// first report: its dispute window, and at least MinExpiryGrace.
+func expiryGrace(m *Market) int64 {
+	if m.Dispute > MinExpiryGrace {
+		return m.Dispute
+	}
+	return MinExpiryGrace
+}
+
+// reportWindowEnded reports whether the expiry grace of a market has passed since
+// its close. It compares the time since the close with the grace instead of
+// adding the grace to the close, which would overflow for a close or a dispute
+// window near the largest int64.
+func reportWindowEnded(m *Market, close, now int64) bool {
+	return now >= close && now-close >= expiryGrace(m)
 }
 
 // Early close is an opt-in for a positive observation. A negative report
@@ -417,6 +470,9 @@ func Render(path string) string {
 	b.WriteString("- threshold: " + m.Threshold.String() + "\n")
 	b.WriteString("- upper: " + m.Upper.String() + "\n")
 	b.WriteString("- dispute window: " + strconv.FormatInt(m.Dispute, 10) + "\n")
+	if !hasProofBinding(path) {
+		b.WriteString("- expiry grace: " + strconv.FormatInt(expiryGrace(m), 10) + "\n")
+	}
 	b.WriteString("- reported: " + boolString(m.Reported) + "\n")
 	b.WriteString("- finalized: " + boolString(m.Finalized) + "\n")
 	return b.String()

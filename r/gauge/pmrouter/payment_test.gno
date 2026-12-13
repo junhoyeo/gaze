@@ -86,7 +86,7 @@ func TestRoutedBuyTakesTheBudgetAndRefundsTheRest(cur realm, t *testing.T) {
 	for _, sent := range []int64{22, 20} {
 		fundLayer(sent)
 		mustAbortWith(t, "routed buy paid "+math.FormatI64(sent), "exactly", func() {
-			FillOrdersThenSwap(cross(cur), marketId, true, true, 21, 0,
+			FillOrdersThenSwap(cross(cur), marketId, true, true, 21, 0, 0,
 				100, bob(), 0)
 		})
 	}
@@ -94,7 +94,7 @@ func TestRoutedBuyTakesTheBudgetAndRefundsTheRest(cur realm, t *testing.T) {
 	start := layerBalance()
 	before := coinOf(bob())
 	fundLayer(21)
-	FillOrdersThenSwap(cross(cur), marketId, true, true, 21, 0, 100,
+	FillOrdersThenSwap(cross(cur), marketId, true, true, 21, 0, 0, 100,
 		carol(), 0)
 	eqUint(t, "maker proceeds", GetOrder(hash).ClaimableColl, 20)
 	if got := coinOf(bob()) - before; got != 1 {
@@ -136,12 +136,12 @@ func TestPaidEntryPointsRejectNegativeAmounts(cur realm, t *testing.T) {
 		FillOrder(cross(cur), "missing", -1, alice())
 	})
 	mustAbortWith(t, "negative budget", "VALIDATION amount is negative", func() {
-		FillOrdersThenSwap(cross(cur), marketId, true, true, -40, 0, 0, alice(), 0)
+		FillOrdersThenSwap(cross(cur), marketId, true, true, -40, 0, 0, 0, alice(), 0)
 	})
 	mustAbortWith(t, "negative limit", "VALIDATION limit is negative", func() {
-		FillOrdersThenSwap(cross(cur), marketId, true, true, 40, -1, 0, alice(), 0)
+		FillOrdersThenSwap(cross(cur), marketId, true, true, 40, -1, 0, 0, alice(), 0)
 	})
 	mustAbortWith(t, "negative minimum", "VALIDATION minOut is negative", func() {
-		FillOrdersThenSwap(cross(cur), marketId, true, true, 40, 0, -1, alice(), 0)
+		FillOrdersThenSwap(cross(cur), marketId, true, true, 40, 0, 0, -1, alice(), 0)
 	})
 }

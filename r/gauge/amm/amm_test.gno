@@ -6,7 +6,6 @@ import (
 	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -47,7 +46,7 @@ func TestPoolRegistryAndLiquidity(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	used0, used1, liquidity := AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 	if used0.String() != "500000" || used1.String() != "500000" {
 		t.Fatalf("used: %s %s", used0.String(), used1.String())
 	}
@@ -74,13 +73,13 @@ func TestSwapMovesInventory(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 2_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), alice())
+		1_000_000, 1_000_000, 0, 0, alice())
 
 	out := QuoteExactIn(poolId, math.I64(10_000), true, nowUnix())
 	if out.IsZero() {
 		t.Fatal("quote is zero")
 	}
-	got := SwapExactIn(cross(cur), alice(), poolId, math.I64(10_000), uint256.Zero(), true, alice())
+	got := SwapExactIn(cross(cur), alice(), poolId, 10_000, 0, true, alice())
 	if !got.Eq(out) {
 		t.Fatalf("execution %s differs from quote %s", got.String(), out.String())
 	}
@@ -103,12 +102,12 @@ func TestPayerAuthorization(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 
 	// A user may not act for another holder.
 	testing.SetRealm(testing.NewUserRealm(address("g1mallory0000000000000000000000000000000")))
 	mustAbort(t, "act for another account", func() {
-		SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice())
+		SwapExactIn(cross(cur), alice(), poolId, 100, 0, true, alice())
 	})
 }
 
@@ -118,9 +117,9 @@ func TestRemoveLiquidityReturnsShares(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	_, _, liquidity := AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(400_000), math.I64(400_000), uint256.Zero(), uint256.Zero(), alice())
+		400_000, 400_000, 0, 0, alice())
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	a0, a1 := RemoveLiquidity(cross(cur), alice(), poolId, liquidity, uint256.Zero(), uint256.Zero(), alice())
+	a0, a1 := RemoveLiquidity(cross(cur), alice(), poolId, math.ToInt64(liquidity), 0, 0, alice())
 	if a0.IsZero() || a1.IsZero() {
 		t.Fatal("no shares returned")
 	}
@@ -137,7 +136,7 @@ func TestMarketLifecycleHooksHaltsSwaps(cur realm, t *testing.T) {
 	OpenMarket(cross(cur), id0, id1, "hook", "market-1", nowUnix()+3600, true, feeDefault())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "hook",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 	fee := CurrentFeeBps(poolId, nowUnix())
 	if fee <= 0 || fee > 300 {
 		t.Fatalf("fee: %d", fee)
@@ -146,7 +145,7 @@ func TestMarketLifecycleHooksHaltsSwaps(cur realm, t *testing.T) {
 	SyncMarket(cross(cur), poolId, nowUnix()+3600, true)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "swap after resolve", func() {
-		SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice())
+		SwapExactIn(cross(cur), alice(), poolId, 100, 0, true, alice())
 	})
 }
 
@@ -156,14 +155,14 @@ func TestRenderAndTwapViews(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "30",
-		math.I64(400_000), math.I64(400_000), uint256.Zero(), uint256.Zero(), alice())
+		400_000, 400_000, 0, 0, alice())
 	start := nowUnix()
 	if TimestampLast(poolId) != start {
 		t.Fatalf("timestamp: %d", TimestampLast(poolId))
 	}
 	checkpoint := CumulativeAt(poolId)
 	testing.SkipHeights(720)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 4_000, 0, true, alice())
 	twap := twapSince(poolId, checkpoint, start)
 	if twap < 1 || twap > 9999 {
 		t.Fatalf("twap: %d", twap)

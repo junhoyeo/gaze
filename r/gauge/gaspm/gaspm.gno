@@ -166,7 +166,7 @@ func IsReporter(reporter address) bool {
 }
 
 // Update records a metric observation. Only one observation per block is taken.
-func Update(cur realm, value *uint256.Uint) {
+func Update(cur realm, value string) {
 	if !IsReporter(callerAddr()) {
 		errors.Fail(errors.Unauthorized, "caller is not a reporter")
 	}
@@ -174,9 +174,10 @@ func Update(cur realm, value *uint256.Uint) {
 	if sampleCount > 0 && blockAt(sampleCount-1, 1).Last.Height == height {
 		errors.Fail(errors.State, "already updated in this block")
 	}
-	recordObservation(Observation{Value: value.Clone(), Timestamp: nowUnix(), Height: height})
+	sample := math.ParseDecimal(value)
+	recordObservation(Observation{Value: sample, Timestamp: nowUnix(), Height: height})
 	payObservationReward(cur, callerAddr())
-	chain.Emit("Updated", "value", value.String())
+	chain.Emit("Updated", "value", sample.String())
 }
 
 // Current returns the most recent value.
@@ -231,14 +232,14 @@ func Spread(n int) *uint256.Uint {
 }
 
 // SetReward configures the creation reward and its cooldown.
-func SetReward(cur realm, amount *uint256.Uint, cooldown int64) {
+func SetReward(cur realm, amount, cooldown int64) {
 	requireOwner()
 	if cooldown <= 0 {
 		errors.Fail(errors.Validation, "invalid cooldown")
 	}
-	rewardAmount = amount.Clone()
+	rewardAmount = math.Amount("amount", amount)
 	rewardCooldown = cooldown
-	chain.Emit("RewardConfigured", "amount", amount.String(), "cooldown", math.FormatI64(cooldown))
+	chain.Emit("RewardConfigured", "amount", rewardAmount.String(), "cooldown", math.FormatI64(cooldown))
 }
 
 // SetPublicCreation toggles whether anyone may create markets.
@@ -258,22 +259,26 @@ func TransferOwnership(cur realm, next address) {
 }
 
 // Withdraw sends factory collateral to the owner.
-func Withdraw(cur realm, to address, amount *uint256.Uint) {
+func Withdraw(cur realm, to address, amount int64) {
 	requireOwner()
-	n := math.ToInt64(amount)
+	errors.RequireAddress("to", to)
+	if amount <= 0 {
+		errors.Fail(errors.Validation, "withdrawal must be positive")
+	}
 	have := banker.NewReadonlyBanker().GetCoin(thisAddr(), Denom)
-	if have < n {
+	if have < amount {
 		errors.Fail(errors.Transfer, "balance below withdrawal")
 	}
 	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), to,
-		chain.NewCoins(chain.NewCoin(Denom, n)))
+		chain.NewCoins(chain.NewCoin(Denom, amount)))
 }
 
 // CreateMarket opens a metric market with the supplied condition.
 func CreateMarket(
-	cur realm, description string, kind Kind, threshold, upper *uint256.Uint, window int, close int64,
+	cur realm, description string, kind Kind, threshold, upper string, window int, close int64,
 ) (string, string) {
-	return createMetric(cur, description, kind, threshold, upper, window, close, false)
+	return createMetric(cur, description, kind, math.ParseDecimal(threshold),
+		math.ParseDecimal(upper), window, close, false)
 }
 
 // payReward sends the configured creation reward to the creator when the

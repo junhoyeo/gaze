@@ -130,20 +130,20 @@ func TestAskListsTheCallersShares(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "ask without shares", func() {
-		orderbook.DepositShares(cross(cur), market, false, math.I64(100_000), 9000, dave())
+		orderbook.DepositShares(cross(cur), market, false, 100_000, 9000, dave())
 	})
 	eqUint(t, "ask depth", orderbook.AskDepth(market, false, 9000), 0)
 	checkProvider(t, market, false, 100_000)
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	orderbook.DepositShares(cross(cur), market, false, math.I64(10_000), 9000, carol())
+	orderbook.DepositShares(cross(cur), market, false, 10_000, 9000, carol())
 	eqUint(t, "ask depth", orderbook.AskDepth(market, false, 9000), 10_000)
 	eqUint(t, "seller shares", shares.BalanceOf(carol(), noId), 0)
 	checkProvider(t, market, false, 100_000)
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	orderbook.WithdrawFromPool(cross(cur), market, false, 9000, zero(), carol())
+	orderbook.WithdrawFromPool(cross(cur), market, false, 9000, 0, carol())
 	eqUint(t, "seller shares", shares.BalanceOf(carol(), noId), 10_000)
 	providerExits(cur, t, market, false, 100_000)
 }
@@ -186,7 +186,7 @@ func TestSaleToABidTakesTheCallersShares(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "sell to a bid without shares", func() {
-		orderbook.SellToBid(cross(cur), market, true, 5000, math.I64(50_000), zero(), dave(), 0)
+		orderbook.SellToBid(cross(cur), market, true, 5000, 50_000, 0, dave(), 0)
 	})
 	if coinBalanceOf(dave()) != 0 {
 		t.Fatalf("attacker collateral: %d", coinBalanceOf(dave()))
@@ -196,12 +196,59 @@ func TestSaleToABidTakesTheCallersShares(cur realm, t *testing.T) {
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	orderbook.SellToBid(cross(cur), market, true, 5000, math.I64(10_000), zero(), carol(), 0)
+	orderbook.SellToBid(cross(cur), market, true, 5000, 10_000, 0, carol(), 0)
 	if coinBalanceOf(carol()) != 5_000 {
 		t.Fatalf("seller collateral: %d", coinBalanceOf(carol()))
 	}
 	eqUint(t, "seller shares", shares.BalanceOf(carol(), market), 0)
 	eqUint(t, "bid depth", orderbook.BidDepth(market, true, 5000), 25_000)
+	checkProvider(t, market, true, 100_000)
+	providerExits(cur, t, market, true, 100_000)
+}
+
+// A sweep takes only the shares that its caller holds and the levels consume.
+// A negative amount aborts before any level fills, and the largest int64 is an
+// offer that sells only what the level takes.
+func TestSweepSaleTakesTheCallersShares(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "Caller's sweep sale", 0)
+	depositSide(cur, bob(), market, true, 100_000)
+	placeBid(cur, t, market, alice(), 3_000, 5000)
+	testing.SetOriginSend(chain.NewCoins())
+
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	mustAbortWith(t, "negative sweep sale", "VALIDATION sharesIn is negative", func() {
+		orderbook.SweepBids(cross(cur), market, true, -1, 5000, 0, dave(), 0)
+	})
+	mustAbortWith(t, "negative sweep minimum", "VALIDATION minCollateralOut is negative", func() {
+		orderbook.SweepBids(cross(cur), market, true, 6_000, 5000, -1, dave(), 0)
+	})
+	eqUint(t, "bid depth", orderbook.BidDepth(market, true, 5000), 3_000)
+	checkProvider(t, market, true, 100_000)
+
+	splitFor(cur, carol(), market, 10_000)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	got, used, _ := orderbook.SweepBids(cross(cur), market, true, 1<<63-1, 5000, 3_000, carol(), 0)
+	eqUint(t, "sweep proceeds", got, 3_000)
+	eqUint(t, "shares swept", used, 6_000)
+	if coinBalanceOf(carol()) != 3_000 {
+		t.Fatalf("seller collateral: %d", coinBalanceOf(carol()))
+	}
+	eqUint(t, "seller shares", shares.BalanceOf(carol(), market), 4_000)
+	eqUint(t, "bid depth", orderbook.BidDepth(market, true, 5000), 0)
+	checkProvider(t, market, true, 100_000)
+
+	// The level fills before the transfer of the caller's shares aborts, and
+	// revive keeps that fill, so no later step reads the book.
+	placeBid(cur, t, market, alice(), 3_000, 5000)
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	mustAbortWith(t, "sweep sale without shares", "transfer exceeds balance", func() {
+		orderbook.SweepBids(cross(cur), market, true, 6_000, 5000, 0, dave(), 0)
+	})
+	if coinBalanceOf(dave()) != 0 {
+		t.Fatalf("attacker collateral: %d", coinBalanceOf(dave()))
+	}
 	checkProvider(t, market, true, 100_000)
 	providerExits(cur, t, market, true, 100_000)
 }
@@ -214,7 +261,7 @@ func TestMergeTakesTheCallersPair(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "merge without a pair", func() {
-		pamm.Merge(cross(cur), market, math.I64(10_000), dave())
+		pamm.Merge(cross(cur), market, 10_000, dave())
 	})
 	if coinBalanceOf(dave()) != 0 {
 		t.Fatalf("attacker collateral: %d", coinBalanceOf(dave()))
@@ -223,7 +270,7 @@ func TestMergeTakesTheCallersPair(cur realm, t *testing.T) {
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	merged, _ := pamm.Merge(cross(cur), market, math.I64(4_000), carol())
+	merged, _ := pamm.Merge(cross(cur), market, 4_000, carol())
 	eqUint(t, "pairs merged", merged, 4_000)
 	if coinBalanceOf(carol()) != 4_000 {
 		t.Fatalf("merger collateral: %d", coinBalanceOf(carol()))

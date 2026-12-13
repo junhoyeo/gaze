@@ -24,7 +24,7 @@ func TestPmMarketCannotTakePammShareIds(cur realm, t *testing.T) {
 	Split(cross(cur), yesId, 1_000_000, alice())
 	noFunds()
 
-	pmYes := pm.GetMarketId(desc+alice().String(), address(CollateralUgnot))
+	pmYes := pm.GetMarketId(bob(), desc+alice().String(), address(CollateralUgnot))
 	pmNo := pm.GetNoId(pmYes)
 	for _, id := range []string{pmYes, pmNo} {
 		if id == yesId || id == noId {

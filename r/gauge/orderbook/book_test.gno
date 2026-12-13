@@ -3,9 +3,6 @@ package orderbook
 import (
 	"strings"
 	"testing"
-
-	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 )
 
 // TestPoolIdsAreDistinct covers the id derivation: the side, the price, and the
@@ -117,7 +114,7 @@ func TestZeroedLevelsLeaveTheBook(cur realm, t *testing.T) {
 
 	// Cancelling the last provider of the top level removes it as well.
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
+	WithdrawFromPool(cross(cur), marketId, false, 5000, 0, alice())
 	book = GetOrderbook(marketId, false)
 	if len(book.Asks) != 1 || book.Asks[0].PriceBps != 3000 {
 		t.Fatalf("ask levels after the cancel: %d", len(book.Asks))
@@ -212,7 +209,7 @@ func TestUserPositionView(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), marketId, 20, true, 4000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	SellToBid(cross(cur), marketId, true, 4000, math.I64(20), uint256.Zero(), bob(), 0)
+	SellToBid(cross(cur), marketId, true, 4000, 20, 0, bob(), 0)
 
 	scaled, withdrawable, pending, debt = BidPositionOf(marketId, true, 4000, carol())
 	eqUint(t, "bid scaled", scaled, 20)

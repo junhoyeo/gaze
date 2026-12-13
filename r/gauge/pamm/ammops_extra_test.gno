@@ -39,8 +39,8 @@ func TestSellYesForExactCollateral(cur realm, t *testing.T) {
 	eqUint(t, "bob yes", shares.BalanceOf(bob(), marketId), 100_000)
 
 	before := coinOf(bob())
-	yesIn, out := SellYesForExactCollateral(cross(cur), marketId, math.I64(20_000),
-		math.I64(100_000), uint256.Zero(), "30", bob(), 0)
+	yesIn, out := SellYesForExactCollateral(cross(cur), marketId, 20_000,
+		100_000, 0, "30", bob(), 0)
 	eqUint(t, "collateral out", out, 20_000)
 	if coinOf(bob())-before != 20_000 {
 		t.Fatalf("bob received %d", coinOf(bob())-before)
@@ -62,8 +62,8 @@ func TestSellNoForExactCollateral(cur realm, t *testing.T) {
 	fund(cur, t, 100_000)
 	Split(cross(cur), marketId, 100_000, bob())
 
-	_, out := SellNoForExactCollateral(cross(cur), marketId, math.I64(10_000),
-		math.I64(100_000), uint256.Zero(), "30", bob(), 0)
+	_, out := SellNoForExactCollateral(cross(cur), marketId, 10_000,
+		100_000, 0, "30", bob(), 0)
 	eqUint(t, "collateral out", out, 10_000)
 	if shares.BalanceOf(bob(), noId).Gte(math.I64(100_000)) {
 		t.Fatal("the NO position was not spent")
@@ -84,8 +84,8 @@ func TestExactCollateralGuards(cur realm, t *testing.T) {
 
 	// A maximum input below the collateral itself can never succeed.
 	mustFatal(t, "input bound below the output", func() {
-		SellYesForExactCollateral(cross(cur), marketId, math.I64(20_000), math.I64(10_000),
-			uint256.Zero(), "30", bob(), 0)
+		SellYesForExactCollateral(cross(cur), marketId, 20_000, 10_000,
+			0, "30", bob(), 0)
 	})
 }
 
