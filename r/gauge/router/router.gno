@@ -1,12 +1,14 @@
 // Package router is the market making router of Gauge.
 //
 // It ports PMHookRouter and PMRouter. Each bootstrapped market gets a vault of
-// shares that liquidity providers deposit, a collateral budget that pays the
-// scarce side, and checkpoints of the pool's price accumulator that price the
-// vault (price.gno). A buyer is filled by the vault first, then by the AMM, then
-// by a mint fallback. A seller is filled by the vault when selling the scarce
-// side, otherwise by the AMM, and whatever remains is merged into collateral
-// with the quadratic solver of package p/gauge/router.
+// shares that liquidity providers deposit and an incentive budget that the
+// providers earn by the inventory they supply over time (settlement.gno). A
+// buyer is filled by the vault first, at the pool's recent high and only while
+// the pool's depth covers the offer (price.gno), then by the AMM, then by a mint
+// fallback. A seller is filled by the AMM: the quadratic solver of package
+// p/gauge/router swaps part of the position and merges the balanced pair into
+// collateral. A sale with no such route is refused, and nothing else pays for
+// it.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). The economic design is theirs; the Gno
@@ -45,61 +47,84 @@ const (
 )
 
 // Withdrawal cooldown of the source router: six hours after a normal deposit and
-// twenty four hours when the deposit landed within twelve hours of the close.
+// twenty four hours when the deposit landed within twelve hours of the close
+// then scheduled. The deposit stores its cooldown (startCooldown), so an early
+// close does not change it.
 const (
 	WithdrawCooldown     int64 = 6 * 3600
 	LateWithdrawCooldown int64 = 24 * 3600
 	LateDepositWindow    int64 = 12 * 3600
 )
 
-// requireWithdrawCooldown rejects a withdrawal or a harvest that comes too soon
-// after the last deposit of the position.
-func requireWithdrawCooldown(marketId string, user address) {
-	p := getPositionIfAny(marketId, user)
-	if p == nil || p.LastDeposit == 0 {
-		return
-	}
+// depositCooldown returns the cooldown that a deposit landing now starts, from
+// the market's close as currently scheduled.
+func depositCooldown(marketId string) int64 {
 	closeAt := pamm.GetMarket(marketId).Close
-	required := WithdrawCooldown
-	if p.LastDeposit > closeAt || closeAt-p.LastDeposit < LateDepositWindow {
-		required = LateWithdrawCooldown
+	now := nowUnix()
+	if now > closeAt || closeAt-now < LateDepositWindow {
+		return LateWithdrawCooldown
 	}
-	if nowUnix()-p.LastDeposit < required {
+	return WithdrawCooldown
+}
+
+// startCooldown records a deposit that lands now with the given cooldown. A
+// cooldown already running ends no sooner than it did, so a later deposit never
+// shortens it.
+func (p *Position) startCooldown(cooldown int64) {
+	now := nowUnix()
+	if left := p.cooldownLeft(now); left > cooldown {
+		cooldown = left
+	}
+	p.LastDeposit = now
+	p.Cooldown = cooldown
+}
+
+// cooldownLeft returns the seconds of the position's cooldown left at now. It is
+// the one rule of WithdrawCooldownRemaining, withdrawals and claims.
+func (p *Position) cooldownLeft(now int64) int64 {
+	left := p.LastDeposit + p.Cooldown - now
+	if left < 0 {
+		return 0
+	}
+	return left
+}
+
+// requireWithdrawCooldown rejects a withdrawal or a claim that comes before the
+// cooldown of the position's last deposit has elapsed.
+func requireWithdrawCooldown(marketId string, user address) {
+	if WithdrawCooldownRemaining(marketId, user) > 0 {
 		errors.Fail(errors.State, "WITHDRAWAL_TOO_SOON the withdrawal cooldown has not elapsed")
 	}
 }
 
 // WithdrawCooldownRemaining returns the seconds left before a position may be
-// withdrawn or harvested.
+// withdrawn or claimed.
 func WithdrawCooldownRemaining(marketId string, user address) int64 {
 	p := getPositionIfAny(marketId, user)
-	if p == nil || p.LastDeposit == 0 {
+	if p == nil {
 		return 0
 	}
-	closeAt := pamm.GetMarket(marketId).Close
-	required := WithdrawCooldown
-	if p.LastDeposit > closeAt || closeAt-p.LastDeposit < LateDepositWindow {
-		required = LateWithdrawCooldown
-	}
-	elapsed := nowUnix() - p.LastDeposit
-	if elapsed >= required {
-		return 0
-	}
-	return required - elapsed
+	return p.cooldownLeft(nowUnix())
 }
 
 // Vault is the share inventory of a market: a YES side and a NO side, each
-// holding only its own token, and the rebalance budget.
+// holding only its own token, the incentive budget that is not allocated yet,
+// the clock of the share-time the budget is allocated by, and whether the
+// market is finalized (settlement.gno).
 type Vault struct {
 	yes, no      *vaultSide
 	LastActivity int64
 	Budget       *uint256.Uint
+	budgetClock  budgetState
+	finalized    bool
 }
 
-// Position is one provider's stake in each side of the vault.
+// Position is one provider's stake in each side of the vault, the time of its
+// last deposit and the cooldown that deposit started.
 type Position struct {
 	yes, no     *sideStake
 	LastDeposit int64
+	Cooldown    int64
 }
 
 var (
@@ -228,9 +253,10 @@ func selfCoin() int64 {
 }
 
 // BootstrapMarket creates a market through the market realm, seeds the pool, and
-// registers the vault of the market and its first price checkpoint. A market
-// seeded with no collateral has an empty pool and gets its first checkpoint once
-// the pool has liquidity.
+// registers the vault of the market, its first price checkpoint and the start
+// of its budget clock. A market seeded with no collateral has an empty pool and
+// gets its first checkpoint once the pool has liquidity. The vault sells
+// nothing until the pool has held liquidity for a full price window (price.gno).
 func BootstrapMarket(
 	cur realm, description string, resolver address, close int64, canClose bool,
 	feeId string, collateralForLP int64, to address,
@@ -256,6 +282,7 @@ func BootstrapMarket(
 	})
 	checkpoints.Set(marketId, &checkpointLog{})
 	recordCheckpoint(marketId)
+	startBudget(marketId)
 	if !seed.IsZero() {
 		runtime.AssertOriginCall()
 	}
@@ -270,10 +297,8 @@ func poolFor(marketId string) (string, bool) {
 }
 
 // yesSpotPrice returns the pool's YES price from its reserves at the moment of
-// the call. The market summary reports it, and the quote views floor the vault's
-// price at it as the price the next block opens at. Vault fills never read it:
-// they price from the accumulator window and the block-open probability, which a
-// caller cannot move within its transaction (price.gno).
+// the call. The market summary reports it. No vault fill or quote reads it: the
+// vault prices from the pool's trailing window (price.gno).
 func yesSpotPrice(poolId string, yesIs0 bool) int64 {
 	r0, r1 := amm.Reserves(poolId)
 	if yesIs0 {
@@ -293,15 +318,14 @@ func spreadFor(priceBps int64) int64 {
 	return math.ClampInt64(spread, MinSpreadBps, MaxSpreadBps)
 }
 
-// spreadPrice applies the spread to a probability so that the buyer pays the
-// worse side of the spread.
+// buyPrice adds half the spread to the price of the side a buyer takes, so that
+// the buyer pays the worse side of the spread, and caps the result at par.
 func buyPrice(priceBps int64) int64 {
-	spread := spreadFor(priceBps)
-	price := priceBps + spread/2
-	return math.ClampInt64(price, 1, 9999)
+	return math.MinInt64(priceBps+spreadFor(priceBps)/2, math.BPS)
 }
 
-// sharesForCollateral converts collateral to shares at a probability price.
+// sharesForCollateral converts collateral to whole shares at a probability
+// price, rounding down.
 func sharesForCollateral(collateral *uint256.Uint, priceBps int64) *uint256.Uint {
 	if priceBps <= 0 {
 		return uint256.Zero()
@@ -309,15 +333,22 @@ func sharesForCollateral(collateral *uint256.Uint, priceBps int64) *uint256.Uint
 	return math.MulDiv(collateral, math.I64(math.BPS), math.I64(priceBps))
 }
 
-// collateralForShares converts shares to collateral at a probability price.
+// collateralForShares converts shares to collateral at a probability price,
+// rounding down.
 func collateralForShares(sharesIn *uint256.Uint, priceBps int64) *uint256.Uint {
 	return math.MulDiv(sharesIn, math.I64(priceBps), math.I64(math.BPS))
+}
+
+// invoiceFor returns what a buyer pays for whole shares at a probability price:
+// the collateral at that price rounded up, so that a sale is never below it.
+func invoiceFor(sharesOut *uint256.Uint, priceBps int64) *uint256.Uint {
+	return math.MulDivUp(sharesOut, math.I64(priceBps), math.I64(math.BPS))
 }
 
 // DepositToVault moves shares of one side into the vault as a deposit of the
 // receiver. It returns the shares added to the receiver's deposit; vault units
 // are compounded shares, so this equals shareAmount. A receiver other than the
-// caller must not hold a vault deposit or pending collateral yet, and the
+// caller must not hold a vault position yet (requireDepositReceiver), and the
 // deposit starts its withdrawal cooldown.
 func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
 	return DepositToVaultWithDeadline(cur, marketId, isYes, shareAmount, receiver, 0)
@@ -359,14 +390,15 @@ func pullShares(cur realm, owner address, marketId string, isYes bool, amount *u
 }
 
 // requireDepositReceiver lets a payer deposit for another receiver only while
-// the receiver has no deposit and no pending collateral on either side.
+// the receiver holds no position (Position.hasPosition): no deposit and nothing
+// earned on either side, including a reward from time it supplied earlier.
 // Otherwise the payer could restart the cooldown that the receiver's
 // withdrawals and claims wait for.
 func requireDepositReceiver(marketId string, payer, receiver address) {
 	if receiver == payer {
 		return
 	}
-	if p := getPositionIfAny(marketId, receiver); p != nil && p.hasPosition() {
+	if p := getPositionIfAny(marketId, receiver); p != nil && p.hasPosition(marketId) {
 		errors.Fail(errors.Unauthorized, "receiver already has a vault position; only the receiver can add to it")
 	}
 }
@@ -374,20 +406,20 @@ func requireDepositReceiver(marketId string, payer, receiver address) {
 // depositHeld credits a deposit whose shares the router already holds, which is
 // the case when the router splits collateral itself. Every entry that credits a
 // vault deposit ends here, and the receiver must be a canonical address
-// (errors.RequireAddress): only the owner of a deposit can withdraw it, and
-// FinalizeMarket waits for every deposit, so a deposit credited to a spelling
-// that no account acts from, such as a typo or an upper case address, would keep
-// the market from finalizing. The check cannot tell whether anyone controls a
-// canonical address, and a deposit for one that nobody controls holds
-// FinalizeMarket all the same (docs/DESIGN.md, Known limits). The deposit starts
-// the receiver's withdrawal cooldown. Callers check requireDepositReceiver
-// first.
+// (errors.RequireAddress): only the owner of a deposit can withdraw it and claim
+// what it earns, so a deposit credited to a spelling that no account acts from,
+// such as a typo or an upper case address, would strand its shares and its
+// earnings. The check cannot tell whether anyone controls a canonical address
+// (docs/DESIGN.md, Known limits). The budget clock accrues the share-time up to
+// now before the side changes (syncBudget), and the deposit starts the
+// receiver's withdrawal cooldown. Callers check requireDepositReceiver first.
 func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
 	errors.RequireAddress("receiver", receiver)
 	v := getVault(marketId)
 	p := getPosition(marketId, receiver)
+	syncBudget(marketId)
 	v.side(isYes).deposit(p.stake(isYes), shareAmount)
-	p.LastDeposit = nowUnix()
+	p.startCooldown(depositCooldown(marketId))
 	v.LastActivity = nowUnix()
 	chain.Emit("VaultDeposit", "marketId", marketId, "user", receiver.String(),
 		"isYes", boolString(isYes), "shares", shareAmount.String())
@@ -434,7 +466,9 @@ func withdrawFor(cur realm, marketId string, isYes bool, vaultShares *uint256.Ui
 		errors.Fail(errors.State, "no vault deposit on this side")
 	}
 	// A deposit that compounded to zero pays no shares, but the withdrawal still
-	// settles its collateral and removes it from the side.
+	// settles its collateral and removes it from the side. The budget clock
+	// accrues the share-time up to now before the side changes.
+	syncBudget(marketId)
 	before := st.pending.Clone()
 	out := v.side(isYes).withdraw(st, vaultShares)
 	earned := math.Sub(st.pending, before)
@@ -459,11 +493,13 @@ func moveOut(cur realm, marketId string, to address, yesOut, noOut *uint256.Uint
 	}
 }
 
-// ClaimProceeds pays the collateral a position earned from vault sales and
-// budget distributions on both sides. It does not settle: the deposits, their
-// snapshots and the vault sides stay as they are, so the time of a claim does
-// not change what any provider earns later, and a claim never removes a
-// deposit.
+// ClaimProceeds pays the collateral a position earned on both sides: its sale
+// proceeds and its incentive reward, which a provider keeps after it withdraws.
+// It does not settle: the deposits, their snapshots and the vault sides stay as
+// they are, so the time of a claim does not change what any provider earns
+// later, and a claim never removes a deposit. The budget clock accrues first
+// (syncBudget), which after the close freezes the share-time the budget is
+// allocated by.
 func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	requireBootstrapped(marketId)
 	recordCheckpoint(marketId)
@@ -476,11 +512,15 @@ func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	if p == nil {
 		errors.Fail(errors.State, "nothing to claim")
 	}
+	syncBudget(marketId)
 	v := getVault(marketId)
-	v.yes.claim(p.yes)
-	v.no.claim(p.no)
+	// Both sides are claimed. A side's claim also realizes the stake's part of
+	// the incentive pot after the close, and realizing a part of zero accounts
+	// for the stake's share-time, so such a claim succeeds and pays nothing.
+	yesRealized := v.yes.claim(p.yes)
+	noRealized := v.no.claim(p.no)
 	total := math.Add(p.yes.pending, p.no.pending)
-	if total.IsZero() {
+	if total.IsZero() && !yesRealized && !noRealized {
 		errors.Fail(errors.State, "nothing to claim")
 	}
 	p.yes.pending = zero()
@@ -490,49 +530,44 @@ func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	return total
 }
 
-// Apply the spread after selecting the buyer's side. A complement of the
-// spread-adjusted YES price would give the NO buyer a discount instead. The
-// vault sells the side at the higher of its window price and its price at open
-// (salePrice), where open is the YES probability that floors the price: the
-// block-open probability for a fill, and the probability the next block opens
-// at for a quote. It offers what the side has for sale: all but one share while
-// it has a deposit. Without a price window it sells nothing, and the buy goes to
-// the AMM and the mint path.
-func quoteVaultBuy(marketId string, buyYes bool, collateral *uint256.Uint, open int64) (*uint256.Uint, *uint256.Uint) {
-	available := getVault(marketId).side(buyYes).forSale()
+// quoteVaultBuy returns the shares the vault sells a buyer of one side for the
+// collateral and the collateral it takes, the one rule of the quote views and
+// the fill. The side sells at its offer price (vaultOffer, price.gno): the
+// collateral buys the whole shares it affords at that price, at most what the
+// side has for sale, and pays their invoice rounded up, which never exceeds the
+// collateral. A side that the pool's window does not price or cover sells
+// nothing, and the buy goes on to the AMM and the mint path.
+func quoteVaultBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
+	price, available := vaultOffer(marketId, buyYes)
 	if available.IsZero() || collateral.IsZero() {
 		return zero(), zero()
 	}
-	p, ok := openPrice(marketId)
-	if !ok {
-		return zero(), zero()
-	}
-	price := buyPrice(salePrice(buyYes, p, open))
 	fill := math.Min(sharesForCollateral(collateral, price), available)
-	cost := collateralForShares(fill, price)
-	if cost.IsZero() {
+	if fill.IsZero() {
 		return zero(), zero()
 	}
-	return fill, cost
+	return fill, invoiceFor(fill, price)
 }
 
 // sellToVault fills a buyer from the vault inventory of the bought side. The
 // fill is a sale on that side: its depositors give up the shares and earn the
-// collateral.
+// collateral. The budget clock accrues the share-time up to now before the side
+// changes.
 func sellToVault(cur realm, marketId string, buyYes bool, collateralIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
-	fillShares, usedCollateral := quoteVaultBuy(marketId, buyYes, collateralIn, blockOpenYesBps(marketId))
+	fillShares, cost := quoteVaultBuy(marketId, buyYes, collateralIn)
 	if fillShares.IsZero() {
 		return zero(), zero()
 	}
+	syncBudget(marketId)
 	v := getVault(marketId)
 	id := pamm.GetMarket(marketId).NoId
 	if buyYes {
 		id = marketId
 	}
-	v.side(buyYes).sale(fillShares, usedCollateral)
+	v.side(buyYes).sale(fillShares, cost)
 	v.LastActivity = nowUnix()
 	shares.Move(cross(cur), thisAddr(), to, id, fillShares)
-	return fillShares, usedCollateral
+	return fillShares, cost
 }
 
 // Buy executes a buy order with vault first ordering. When the mint fallback
@@ -650,8 +685,10 @@ func mintDirect(cur realm, marketId string, buyYes bool, collateral *uint256.Uin
 	return collateral
 }
 
-// Sell executes a sell order: AMM first, then merge, with a vault OTC leg when
-// the seller holds the scarce side.
+// Sell executes a sell order through the AMM: the merge solver swaps part of the
+// position for the other side and merges the balanced pair into collateral, and
+// the unmerged shares return to the seller. A sale with no route aborts before
+// it takes a share (requireSellRoute).
 func Sell(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint, to address) (*uint256.Uint, string) {
 	return sellFrom(cur, marketId, sellYes, sharesIn, minOut, callerAddr(), to)
 }
@@ -668,77 +705,86 @@ func sellFrom(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 	if to == (address("")) {
 		to = seller
 	}
+	requireSellRoute(marketId, sellYes, sharesIn)
 	pullShares(cur, seller, marketId, sellYes, sharesIn)
 	return sellHeld(cur, marketId, sellYes, sharesIn, minOut, seller, to)
 }
 
-// sellHeld routes a position that the router already holds for the seller
-// through the AMM, the merge solver, and the vault inventory. Collateral goes to
-// the recipient and unmerged shares return to the seller. The orderbook sweep
-// calls it for the part of an order that the price levels did not take.
-func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint,
-	seller, to address) (*uint256.Uint, string) {
+// sellRoute plans the AMM leg of a sale of one side: the shares the merge
+// solver swaps, the direction of the swap in pool token order, and the pairs
+// the sale merges into collateral, the smaller of the unswapped shares and the
+// swap's output. A sale has no route, and merged is zero, when the pool lacks
+// two-sided liquidity or is halted, when the solver swaps nothing, when the swap
+// exceeds the pool's price impact ceiling, or when no pair would merge.
+func sellRoute(marketId string, sellYes bool, sharesIn *uint256.Uint) (*uint256.Uint, *uint256.Uint, bool) {
 	poolId, yesIsId0 := poolFor(marketId)
-	// The pool reserves of the two sides in token order.
+	zeroForOne := sellYes == yesIsId0
 	r0, r1 := amm.Reserves(poolId)
-	sellIsToken0 := yesIsId0
-	if !sellYes {
-		sellIsToken0 = !yesIsId0
+	rIn, rOut := r1, r0
+	if zeroForOne {
+		rIn, rOut = r0, r1
 	}
-	rIn := r1
-	rOut := r0
-	if sellIsToken0 {
-		rIn = r0
-		rOut = r1
+	now := nowUnix()
+	fee := amm.CurrentFeeBps(poolId, now)
+	if fee > math.BPS {
+		return zero(), zero(), zeroForOne
 	}
-	feeBps := amm.CurrentFeeBps(poolId, nowUnix())
-	if feeBps > math.BPS {
+	swapAmount := rmath.CalcSwapAmountForMerge(sharesIn, rIn, rOut, fee)
+	if swapAmount.IsZero() {
+		return zero(), zero(), zeroForOne
+	}
+	limit := amm.MaxPriceImpactBps(poolId)
+	if limit != 0 && amm.PriceImpactOf(poolId, swapAmount, zeroForOne, now) > limit {
+		return zero(), zero(), zeroForOne
+	}
+	out := amm.QuoteExactIn(poolId, swapAmount, zeroForOne, now)
+	return swapAmount, math.Min(math.Sub(sharesIn, swapAmount), out), zeroForOne
+}
+
+// requireSellRoute returns the route of a sale (sellRoute), or aborts when the
+// pool is halted or the sale has no route. No other venue takes the sale: the
+// vault's inventory and the incentive budget never pay for it.
+func requireSellRoute(marketId string, sellYes bool, sharesIn *uint256.Uint) (*uint256.Uint, *uint256.Uint, bool) {
+	poolId, _ := poolFor(marketId)
+	if amm.CurrentFeeBps(poolId, nowUnix()) > math.BPS {
 		errors.Fail(errors.Halted, "market is halted")
 	}
+	swapAmount, merged, zeroForOne := sellRoute(marketId, sellYes, sharesIn)
+	if merged.IsZero() {
+		errors.Fail(errors.Liquidity, "no route for the sale: the pool cannot swap and merge it")
+	}
+	return swapAmount, merged, zeroForOne
+}
 
-	source := "amm"
-	collateralOut := zero()
-	if rIn.IsZero() || rOut.IsZero() {
-		// No pool liquidity, so the whole position would merge against the
-		// vault. A pool without liquidity has no price, so mergeByMint refuses.
-		collateralOut = mergeByMint(cur, marketId, sellYes, sharesIn, to)
-		source = "mint"
-	} else {
-		swapAmount := rmath.CalcSwapAmountForMerge(sharesIn, rIn, rOut, feeBps)
-		if swapAmount.IsZero() {
-			collateralOut = mergeByMint(cur, marketId, sellYes, sharesIn, to)
-			source = "mint"
-		} else {
-			zeroForOne := sellIsToken0
-			amountOut := amm.SwapExactIn(cross(cur), thisAddr(), poolId, swapAmount, uint256.Zero(),
-				zeroForOne, thisAddr())
-			remaining := math.Sub(sharesIn, swapAmount)
-			merged := math.Min(remaining, amountOut)
-			// Merge the balanced pair into collateral through the market realm.
-			collateralOut = mergePair(cur, marketId, merged, to)
-			// Return leftovers to the seller.
-			leftoverYes := zero()
-			leftoverNo := zero()
-			if sellYes {
-				leftoverYes = math.Sub(remaining, merged)
-				leftoverNo = math.Sub(amountOut, merged)
-			} else {
-				leftoverNo = math.Sub(remaining, merged)
-				leftoverYes = math.Sub(amountOut, merged)
-			}
-			if !leftoverYes.IsZero() {
-				shares.Move(cross(cur), thisAddr(), seller, marketId, leftoverYes)
-			}
-			if !leftoverNo.IsZero() {
-				shares.Move(cross(cur), thisAddr(), seller, pamm.GetMarket(marketId).NoId, leftoverNo)
-			}
-			source = "amm"
-		}
+// sellHeld sells a position that the router already holds for the seller
+// through the AMM and the merge solver. Collateral goes to the recipient and
+// unmerged shares return to the seller. The orderbook sweep calls it for the
+// part of an order that the price levels did not take.
+func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint,
+	seller, to address) (*uint256.Uint, string) {
+	swapAmount, _, zeroForOne := requireSellRoute(marketId, sellYes, sharesIn)
+	poolId, _ := poolFor(marketId)
+	amountOut := amm.SwapExactIn(cross(cur), thisAddr(), poolId, swapAmount, uint256.Zero(),
+		zeroForOne, thisAddr())
+	remaining := math.Sub(sharesIn, swapAmount)
+	merged := math.Min(remaining, amountOut)
+	// Merge the balanced pair into collateral through the market realm.
+	collateralOut := mergePair(cur, marketId, merged, to)
+	// Return leftovers to the seller.
+	leftoverYes, leftoverNo := math.Sub(amountOut, merged), math.Sub(remaining, merged)
+	if sellYes {
+		leftoverYes, leftoverNo = leftoverNo, leftoverYes
+	}
+	if !leftoverYes.IsZero() {
+		shares.Move(cross(cur), thisAddr(), seller, marketId, leftoverYes)
+	}
+	if !leftoverNo.IsZero() {
+		shares.Move(cross(cur), thisAddr(), seller, pamm.GetMarket(marketId).NoId, leftoverNo)
 	}
 	if collateralOut.Lt(minOut) {
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
-	return collateralOut, source
+	return collateralOut, "amm"
 }
 
 // mergePair burns a balanced pair held by the router and pays collateral to the
@@ -752,32 +798,9 @@ func mergePair(cur realm, marketId string, amount *uint256.Uint, to address) *ui
 	return merged
 }
 
-// mergeByMint acquires the opposite side from the vault inventory and merges
-// the pair. The budget pays the vault LPs what a vault fill of that side would
-// cost: the higher of the side's window price and its block-open price, plus the
-// spread, so the market maker ends flat. It aborts without a price window
-// (price.gno), which a pool that never had liquidity does not have.
-func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint, to address) *uint256.Uint {
-	v := getVault(marketId)
-	side := v.side(!sellYes)
-	if side.forSale().Lt(amount) {
-		errors.Fail(errors.State, "vault lacks the opposite side for the merge")
-	}
-	priceBps := buyPrice(salePrice(!sellYes, requireOpenPrice(marketId), blockOpenYesBps(marketId)))
-	cost := collateralForShares(amount, priceBps)
-	if v.Budget.Lt(cost) {
-		errors.Fail(errors.State, "rebalance budget too small")
-	}
-	// The opposite side's depositors sell it for budget collateral.
-	v.Budget = math.Sub(v.Budget, cost)
-	side.sale(amount, cost)
-	merged := mergePair(cur, marketId, amount, to)
-	return merged
-}
-
-// FundBudget posts collateral that lets the router buy back the scarce side.
-// It is allowed only while the market trades, so settlement distributes the
-// budget once.
+// FundBudget adds collateral to the incentive budget of a market. It is allowed
+// only while the market trades: the budget is allocated once, at the close, by
+// the inventory each vault side supplied over the market's life (budget.gno).
 func FundBudget(cur realm, marketId string, amount int64) {
 	budget := math.Amount("amount", amount)
 	requirePayment(cur, budget)
@@ -791,15 +814,13 @@ func FundBudget(cur realm, marketId string, amount int64) {
 	runtime.AssertOriginCall()
 }
 
-// QuoteBuy quotes a buy order against vault and AMM without executing it. A
-// query runs at the height of the last committed block, and the buy runs in a
-// later block, so the quote floors the vault's price at the probability the next
-// block opens at (nextBlockOpenYesBps), the floor that buy pays when no other
-// trade lands first. p can still move with the block time in between. A buy in
-// the block of the quote floors at the block-open probability instead.
+// QuoteBuy quotes a buy order against the vault and the AMM without executing
+// it. The vault leg applies the rule of a fill (quoteVaultBuy) to the pool
+// state of the query, so a buy on the same state gets the quoted shares. A buy
+// in a later block reads the pool's window at its own time.
 func QuoteBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
-	vaultShares, used := quoteVaultBuy(marketId, buyYes, collateral, nextBlockOpenYesBps(marketId))
+	vaultShares, used := quoteVaultBuy(marketId, buyYes, collateral)
 	ammShares := quoteAmmBuy(marketId, buyYes, math.Sub(collateral, used))
 	return math.Add(vaultShares, ammShares), vaultShares
 }
@@ -824,37 +845,16 @@ func quoteAmmBuy(marketId string, buyYes bool, collateral *uint256.Uint) *uint25
 	return math.Add(collateral, swapped)
 }
 
-// QuoteSell quotes a sell order.
+// QuoteSell quotes a sell order: the collateral the AMM route of the sale pays
+// (sellRoute), or zero when the sale has no route and Sell would abort.
 func QuoteSell(marketId string, sellYes bool, sharesIn *uint256.Uint) *uint256.Uint {
 	requireBootstrapped(marketId)
-	poolId, yesIsId0 := poolFor(marketId)
-	r0, r1 := amm.Reserves(poolId)
-	sellIsToken0 := yesIsId0
-	if !sellYes {
-		sellIsToken0 = !yesIsId0
-	}
-	rIn := r1
-	rOut := r0
-	if sellIsToken0 {
-		rIn = r0
-		rOut = r1
-	}
-	fee := amm.CurrentFeeBps(poolId, nowUnix())
-	if fee > math.BPS {
-		return zero()
-	}
-	swapAmount := rmath.CalcSwapAmountForMerge(sharesIn, rIn, rOut, fee)
-	if swapAmount.IsZero() {
-		return zero()
-	}
-	amountOut := amm.QuoteExactIn(poolId, swapAmount, sellIsToken0, nowUnix())
-	remaining := math.Sub(sharesIn, swapAmount)
-	merged := math.Min(remaining, amountOut)
+	_, merged, _ := sellRoute(marketId, sellYes, sharesIn)
 	return merged
 }
 
 // VaultState returns the shares each vault side holds (D of the YES and the NO
-// side) and the rebalance budget.
+// side) and the incentive budget not allocated to a side (BudgetOf).
 func VaultState(marketId string) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	v := getVault(marketId)
@@ -862,7 +862,8 @@ func VaultState(marketId string) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 }
 
 // PositionOf returns a user's compounded deposits on the YES and the NO side,
-// in whole shares, and the collateral the user can claim.
+// in whole shares, and the collateral the user can claim: sale proceeds and,
+// once the budget is frozen at the close, the user's incentive reward.
 func PositionOf(marketId string, user address) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	p := getPositionIfAny(marketId, user)
 	if p == nil {
@@ -874,8 +875,8 @@ func PositionOf(marketId string, user address) (*uint256.Uint, *uint256.Uint, *u
 }
 
 // HasYesDeposit reports whether the user has a deposit recorded on the YES
-// side, including one whose whole shares read zero. Such a deposit keeps
-// FinalizeMarket waiting until its owner withdraws it.
+// side, including one whose whole shares read zero. Its owner can withdraw it,
+// which removes it, also after FinalizeMarket.
 func HasYesDeposit(marketId string, user address) bool {
 	return hasDeposit(marketId, user, true)
 }
@@ -974,6 +975,7 @@ func Render(path string) string {
 	b.WriteString("- vault no: " + v.no.total.String() + "\n")
 	b.WriteString("- budget: " + v.Budget.String() + "\n")
 	b.WriteString("- twap bps: " + priceText(TwapPriceBps(path)) + "\n")
+	b.WriteString("- finalized: " + boolString(v.finalized) + "\n")
 	b.WriteString("- invariant ok: " + boolString(invariantOk(path)) + "\n")
 	return b.String()
 }

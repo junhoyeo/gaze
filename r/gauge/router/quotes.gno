@@ -32,8 +32,8 @@ type BuyQuote struct {
 }
 
 // QuoteBootstrapBuy quotes a buy across the vault, the AMM, and the mint path,
-// mirroring the order in which Buy executes them. Like QuoteBuy, it prices the
-// vault for a buy in the next block.
+// mirroring the order in which Buy executes them. Like QuoteBuy, it applies the
+// rule of a vault fill to the pool state of the query.
 func QuoteBootstrapBuy(marketId string, buyYes bool, collateral *uint256.Uint) BuyQuote {
 	requireBootstrapped(marketId)
 	quote := BuyQuote{
@@ -46,7 +46,7 @@ func QuoteBootstrapBuy(marketId string, buyYes bool, collateral *uint256.Uint) B
 		Source:      "",
 	}
 
-	quote.VaultShares, quote.VaultUsed = quoteVaultBuy(marketId, buyYes, collateral, nextBlockOpenYesBps(marketId))
+	quote.VaultShares, quote.VaultUsed = quoteVaultBuy(marketId, buyYes, collateral)
 	quote.UsesVault = !quote.VaultShares.IsZero()
 	remaining := math.Sub(collateral, quote.VaultUsed)
 	quote.AmmShares = quoteAmmBuy(marketId, buyYes, remaining)
@@ -96,8 +96,9 @@ type SellQuote struct {
 	Source         string
 }
 
-// QuoteSellWithBootstrap quotes a sell across the order book, the AMM, and the
-// merge solver.
+// QuoteSellWithBootstrap quotes a sell through the AMM and the merge solver, the
+// route of Sell (sellRoute): the collateral and the shares the solver swaps.
+// Source is "none" when the sale has no route, where Sell aborts.
 func QuoteSellWithBootstrap(marketId string, sellYes bool, sharesIn *uint256.Uint) SellQuote {
 	requireBootstrapped(marketId)
 	quote := SellQuote{
@@ -107,10 +108,11 @@ func QuoteSellWithBootstrap(marketId string, sellYes bool, sharesIn *uint256.Uin
 		SharesSwapped:  zero(),
 		Source:         "none",
 	}
-	ammOut := QuoteSell(marketId, sellYes, sharesIn)
-	quote.AmmCollateral = ammOut
-	quote.Collateral = ammOut
-	if !ammOut.IsZero() {
+	swapped, merged, _ := sellRoute(marketId, sellYes, sharesIn)
+	if !merged.IsZero() {
+		quote.AmmCollateral = merged
+		quote.Collateral = merged.Clone()
+		quote.SharesSwapped = swapped
 		quote.UsesAmm = true
 		quote.Source = "amm"
 	}
@@ -176,8 +178,10 @@ func QuoteSellWithSweep(marketId string, sellYes bool, sharesIn *uint256.Uint,
 }
 
 // MarketSummary is the state of a market across every venue. PriceBps is the
-// pool's spot price, which nothing in the vault uses. TwapBps is TwapPriceBps,
-// the price the vault uses, or 0 while no window qualifies.
+// pool's spot price and TwapBps is TwapPriceBps, or 0 while no window
+// qualifies. Both are informational: the vault sells at its offer price, which
+// GetLiquidityBreakdown reports. VaultYes and VaultNo are the inventories of
+// the vault sides, not what the vault can sell now.
 type MarketSummary struct {
 	MarketId      string
 	Description   string
@@ -248,10 +252,12 @@ func GetCloseWindowSeconds(marketId string) int64 {
 }
 
 // LiquidityBreakdown shows where the depth of one side of a market sits: the
-// vault, the AMM, and the leading order book levels. EffectiveBps is the price
-// of the side from TwapPriceBps, or 0 while no window qualifies; the vault does
-// not sell without it, and it sells at the higher of this price and the side's
-// block-open price, plus the spread.
+// vault, the AMM, and the leading order book levels. VaultDepth is what the
+// vault sells a buyer of the side now (vaultOffer): all but one share of the
+// side while the pool's window is ready and covers them, and zero otherwise.
+// EffectiveBps is the price in basis points at which the vault sells those
+// shares, the price of a fill and of the quote views, or 0 while it sells
+// nothing.
 type LiquidityBreakdown struct {
 	MarketId    string
 	BuyYes      bool
@@ -271,7 +277,7 @@ type LevelView struct {
 // GetLiquidityBreakdown returns the depth a buy of one side would meet.
 func GetLiquidityBreakdown(marketId string, buyYes bool) LiquidityBreakdown {
 	requireBootstrapped(marketId)
-	depth := getVault(marketId).side(buyYes).forSale()
+	effective, depth := vaultOffer(marketId, buyYes)
 	book := orderbook.GetOrderbook(marketId, buyYes)
 	asks := []LevelView{}
 	for i := 0; i < len(book.Asks) && i < 5; i++ {
@@ -287,14 +293,10 @@ func GetLiquidityBreakdown(marketId string, buyYes bool) LiquidityBreakdown {
 	if (buyYes && yesIsId0) || (!buyYes && !yesIsId0) {
 		ammDepth = r0
 	}
-	effective := TwapPriceBps(marketId)
-	if effective != 0 && !buyYes {
-		effective = math.BPS - effective
-	}
 	return LiquidityBreakdown{
 		MarketId:     marketId,
 		BuyYes:       buyYes,
-		VaultDepth:   depth.Clone(),
+		VaultDepth:   depth,
 		AmmDepth:     ammDepth.Clone(),
 		BookAsk:      asks,
 		BookBid:      bids,
@@ -341,7 +343,9 @@ func GetUserFullPosition(marketId string, user address) UserPositionView {
 }
 
 // GetUserActivePositions returns the markets in which a user holds a vault
-// deposit or claimable collateral, up to the supplied limit.
+// position (Position.hasPosition): a deposit, collateral to claim, or
+// share-time that can still earn a reward, also after a full withdrawal. It
+// returns at most limit markets.
 func GetUserActivePositions(user address, limit int) []string {
 	out := []string{}
 	suffix := "/" + user.String()
@@ -350,10 +354,11 @@ func GetUserActivePositions(user address, limit int) []string {
 		if len(key) <= len(suffix) || key[len(key)-len(suffix):] != suffix {
 			return false
 		}
-		if !p.hasPosition() {
+		marketId := key[:len(key)-len(suffix)]
+		if !p.hasPosition(marketId) {
 			return false
 		}
-		out = append(out, key[:len(key)-len(suffix)])
+		out = append(out, marketId)
 		return len(out) >= limit
 	})
 	return out

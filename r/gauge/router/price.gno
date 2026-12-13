@@ -1,39 +1,27 @@
 // Price source of the vault.
 //
-// Every use of the YES price p in the vault reads it from the pool's
-// accumulator of the YES probability over a window, never from the reserves at
-// the moment of the call: the vault fill, mergeByMint, the rebalance, the
-// settlement merge and the budget split (VAULT-SPEC D7). A caller can move the
-// reserves inside one transaction and restore them before it ends, so a price
-// read from the reserves at call time is a price the caller chose. The
-// accumulator adds the YES probability, a value in [0, 1], times the seconds it
-// held, so a distortion that lasts d seconds moves the average over a window of
-// L seconds by at most d / L, however far it moves the pool.
+// A vault fill reads the pool's trailing window (amm.VaultWindow): the highest
+// and the lowest YES probability and the least reserve of either side over the
+// last 1,800 seconds, including the current reserves (VAULT-SPEC D7). A side
+// sells only while the window is ready, which needs 1,800 seconds of two-sided
+// liquidity, and while that least reserve covers every share the side has for
+// sale, one share of depth per share. It sells at its trailing high plus half
+// the spread, capped at par: the YES side at the YES high, rounded up, and the
+// NO side at 10000 minus the YES low, rounded down before the complement. The
+// invoice of the whole shares rounds up. Quotes and fills apply the same rule
+// (vaultOffer), so a quote on the pool state of a fill reports the fill.
 //
-// A window [t_a, t_b] qualifies when t_a is a recorded checkpoint and
-// MinTwapInterval <= t_b - t_a <= 2 * MinTwapInterval. Before the close t_b is
-// the block time; at settlement it is the market's close time. p is
-// (C(t_b) - C(t_a)) / (t_b - t_a), where C is the pool's YES accumulator,
-// converted to basis points and clamped to [1, 9999]. When several checkpoints
-// qualify, the newest one gives the window, which is the shortest window of at
-// least MinTwapInterval seconds.
-//
-// The window lags a real move of the pool, so vault fills and mergeByMint sell
-// a side at the higher of its p and its block-open probability, plus the
-// spread. The block-open probability is the pool's probability before the
-// first update of the current block (amm.BlockOpenYesBps), the price at the end
-// of the previous block, and no trade in the block changes it. The quote views
-// floor at the pool's probability now instead: a query runs at the height of
-// the last committed block, and the buy it describes runs in a later block,
-// which opens at that probability when no other trade lands first. The
-// rebalance merges at p, and only while p is within RebalanceToleranceBps of
-// the block-open probability. The settlement merge and the budget split use p
-// alone.
+// The checkpoints below record the pool's accumulator of the YES probability,
+// which gives the time weighted price of TwapPriceBps. A window [t_a, t_b]
+// qualifies when t_a is a recorded checkpoint and MinTwapInterval <= t_b - t_a
+// <= 2 * MinTwapInterval. Before the close t_b is the block time; after it, the
+// market's close time. p is (C(t_b) - C(t_a)) / (t_b - t_a), where C is the
+// pool's YES accumulator, converted to basis points and clamped to [1, 9999].
+// The price is informational: no vault fill, quote or budget split reads it.
 package router
 
 import (
 	"gno.land/p/gauge/errors"
-	"strconv"
 
 	poolmath "gno.land/p/gauge/amm"
 	"gno.land/p/gauge/math"
@@ -65,8 +53,9 @@ func getCheckpoints(marketId string) *checkpointLog {
 // recordCheckpoint records the YES accumulator of a market's pool at the block
 // time. The router calls it at bootstrap and on every call that acts on the
 // market, and UpdateTwap lets anyone add one. It records at most one checkpoint
-// per block, none after the close, where settlement needs none, and none while
-// the pool holds no liquidity, because the accumulator does not advance then.
+// per block, none after the close, where the window ends at the close, and none
+// while the pool holds no liquidity, because the accumulator does not advance
+// then.
 //
 // The log stays at most four checkpoints long. A new checkpoint replaces the
 // newest one when the checkpoint before that lies within MinTwapInterval of
@@ -131,93 +120,46 @@ func openPrice(marketId string) (int64, bool) {
 	return windowPrice(marketId, nowUnix(), amm.CumulativeAt(poolId))
 }
 
-// closePrice returns p for settlement, over a window that ends at the market's
-// close time. The pool keeps its accumulator at the close even when liquidity
-// moves after it, so trades and checkpoints after the close change nothing.
+// closePrice returns p after the close, over a window that ends at the
+// market's close time. The pool keeps its accumulator at the close even when
+// liquidity moves after it, so trades and checkpoints after the close change
+// nothing.
 func closePrice(marketId string) (int64, bool) {
 	poolId, _ := poolFor(marketId)
 	return windowPrice(marketId, pamm.GetMarket(marketId).Close, amm.CumulativeAtClose(poolId))
 }
 
-// requireOpenPrice returns p before the close, or aborts when no window
-// qualifies.
-func requireOpenPrice(marketId string) int64 {
-	p, ok := openPrice(marketId)
-	if !ok {
-		errors.Fail(errors.State, "no price: the market has no checkpoint from "+
-			strconv.FormatInt(MinTwapInterval, 10)+" to "+strconv.FormatInt(2*MinTwapInterval, 10)+
-			" seconds ago")
+// vaultOffer returns the price in basis points at which one side of a market's
+// vault sells now, and the shares it offers at that price: what the side has
+// for sale, all but one share while it has a deposit (VAULT-SPEC D3). It
+// offers nothing once the market stops trading, while the pool's window is not
+// ready, or while the least reserve of either side over the window is below
+// those shares, so removing pool liquidity takes the offer away at once. The
+// YES side sells at the window's YES high and the NO side at 10000 minus its
+// YES low, each plus half the spread and capped at par (buyPrice).
+func vaultOffer(marketId string, isYes bool) (int64, *uint256.Uint) {
+	available := getVault(marketId).side(isYes).forSale()
+	if available.IsZero() || !pamm.TradingOpen(marketId) {
+		return 0, zero()
 	}
-	return p
-}
-
-// RebalanceToleranceBps is how far the window price p may be from the pool's
-// block-open YES probability for RebalanceBootstrapVault to merge.
-const RebalanceToleranceBps int64 = 200
-
-// requireRebalancePrice returns p for RebalanceBootstrapVault. It aborts when no
-// window qualifies, and when p and the block-open YES probability differ by more
-// than RebalanceToleranceBps: after a real move p lags for up to
-// 2 * MinTwapInterval, and a merge at the lagging p would move collateral
-// between the two sides for free, so from the block after the move the
-// rebalance waits until p catches up. No caller can change either price within
-// its transaction. A move earlier in the same block does not change the
-// block-open probability, so the guard does not see it (docs/DESIGN.md, Known
-// limits).
-func requireRebalancePrice(marketId string) int64 {
-	p := requireOpenPrice(marketId)
-	open := blockOpenYesBps(marketId)
-	if p-open > RebalanceToleranceBps || open-p > RebalanceToleranceBps {
-		errors.Fail(errors.State, "price window lags the pool: p "+strconv.FormatInt(p, 10)+
-			" is more than "+strconv.FormatInt(RebalanceToleranceBps, 10)+
-			" basis points from the block-open price "+strconv.FormatInt(open, 10))
-	}
-	return p
-}
-
-// salePrice returns the price, before the spread, at which the vault sells one
-// side given the YES price p and the YES probability open that floors it: the
-// higher of the side's p and the side's open. Fills and mergeByMint floor at the
-// block-open probability (blockOpenYesBps), so a window that lags a real move in
-// an earlier block cannot make the vault sell below the pool's price at the
-// start of the block. No caller can change that price within its transaction:
-// one who pushes the spot back to p before a fill still pays it, and a depositor
-// who raises the spot does not raise the price for the buyers after it in the
-// block. A floor at the spot of the moment allowed both. The quote views floor
-// at nextBlockOpenYesBps. The NO side's prices are 10000 minus the YES prices.
-func salePrice(isYes bool, p, open int64) int64 {
-	if !isYes {
-		p, open = math.BPS-p, math.BPS-open
-	}
-	if open > p {
-		return open
-	}
-	return p
-}
-
-// blockOpenYesBps returns the YES probability of a market's pool before the
-// first update of the current block (amm.BlockOpenYesBps), the price at the end
-// of the previous block.
-func blockOpenYesBps(marketId string) int64 {
 	poolId, _ := poolFor(marketId)
-	return amm.BlockOpenYesBps(poolId)
+	yesHigh, yesLow, depth, ready := amm.VaultWindow(poolId)
+	if !ready || depth.Lt(available) {
+		return 0, zero()
+	}
+	high := yesHigh
+	if !isYes {
+		high = math.BPS - yesLow
+	}
+	return buyPrice(high), available
 }
 
-// nextBlockOpenYesBps returns the YES probability that the next block opens at
-// when no other trade lands before it: the pool's probability at its current
-// reserves, which the pool records at the first update of the next block. A
-// query runs at the height of the last committed block and the buy it describes
-// runs in a later block, so the quote views floor the vault's price at it.
-func nextBlockOpenYesBps(marketId string) int64 {
-	poolId, yesIs0 := poolFor(marketId)
-	return yesSpotPrice(poolId, yesIs0)
-}
-
-// TwapPriceBps returns the YES price p of a market in basis points, in
-// [1, 9999], or 0 when no window qualifies. While the market trades the window
-// ends at the block time. After the close it ends at the close, so this is the
-// price that settlement uses; with 0 there, settlement skips its merge and
-// splits the budget at 5000.
+// TwapPriceBps returns the time weighted YES price p of a market in basis
+// points, in [1, 9999], or 0 when no window qualifies. While the market trades
+// the window ends at the block time; after the close it ends at the close, and
+// trades and liquidity moves after the close do not change it. It is
+// informational: the vault prices from the pool's trailing window (vaultOffer),
+// and the budget splits by the lifetime price (budget.gno).
 func TwapPriceBps(marketId string) int64 {
 	requireBootstrapped(marketId)
 	var p int64
