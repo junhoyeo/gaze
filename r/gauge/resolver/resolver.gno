@@ -13,6 +13,7 @@ package resolver
 
 import (
 	"gno.land/p/gauge/errors"
+	"chain"
 	"chain/runtime/unsafe"
 	"crypto/ed25519"
 	"strconv"
@@ -77,6 +78,7 @@ type Market struct {
 }
 
 var (
+	owner       address
 	markets     *avl.Tree // marketId -> *Market
 	marketIndex *avl.Tree
 	marketCount int
@@ -88,6 +90,10 @@ func init() {
 	markets = avl.NewTree()
 	marketIndex = avl.NewTree()
 	relayers = avl.NewTree()
+	// Deployment and init are one transaction, so the origin caller is the
+	// account that deployed the realm.
+	owner = unsafe.OriginCaller()
+	chain.Emit("OwnershipTransferred", "owner", owner.String())
 }
 
 func thisAddr() address {
@@ -110,21 +116,50 @@ func indexKey(i int) string {
 	return out
 }
 
-// SetRequireSignature toggles the signature requirement for reports.
-func SetRequireSignature(cur realm, required bool) {
-	if callerAddr() != unsafe.OriginCaller() {
-		errors.Fail(errors.Unauthorized, "origin call required")
+// Owner returns the account that administers the relayers and the signature
+// requirement.
+func Owner() address {
+	return owner
+}
+
+// TransferOwnership hands the administration of the relayers to a new owner.
+func TransferOwnership(cur realm, next address) {
+	requireOwner()
+	owner = next
+	chain.Emit("OwnershipTransferred", "owner", next.String())
+}
+
+func requireOwner() {
+	if callerAddr() != owner {
+		errors.Fail(errors.Unauthorized, "caller is not the owner")
 	}
+}
+
+// SetRequireSignature toggles the signature requirement for reports. Only the
+// owner may change it.
+func SetRequireSignature(cur realm, required bool) {
+	requireOwner()
 	requireSig = required
 }
 
-// RegisterRelayer authorizes a relayer key. The first caller becomes the owner
-// of the registry entry for itself.
+// RegisterRelayer authorizes a relayer key, or replaces the key of a registered
+// relayer. Only the owner registers relayers.
 func RegisterRelayer(cur realm, relayer address, pubKey string) {
+	requireOwner()
 	if len(pubKey) != 64 {
 		errors.Fail(errors.Validation, "public key must be 32 bytes of hex")
 	}
 	relayers.Set(relayer.String(), pubKey)
+}
+
+// RevokeRelayer removes a relayer, which can then no longer report. Only the
+// owner revokes relayers.
+func RevokeRelayer(cur realm, relayer address) {
+	requireOwner()
+	if !relayers.Has(relayer.String()) {
+		errors.Fail(errors.NotFound, "relayer is not registered")
+	}
+	relayers.Remove(relayer.String())
 }
 
 // IsRelayer reports whether an address may report.

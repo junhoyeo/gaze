@@ -137,7 +137,9 @@ func TestRegisterConditionForExistingMarket(cur realm, t *testing.T) {
 			uint256.Zero(), 60)
 	})
 
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	RegisterRelayer(cross(cur), bob(), pubKeyForTest())
+	testing.SetRealm(testing.NewUserRealm(bob()))
 	SubmitReport(cross(cur), marketId, math.I64(42), uint256.Zero(), "")
 	testing.SkipHeights(21)
 	if !Finalize(cross(cur), marketId) || !pamm.MarketInfo(marketId).Resolved {
