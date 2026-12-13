@@ -14,6 +14,7 @@ package router
 import (
 	"gno.land/p/gauge/errors"
 	"chain"
+	"chain/runtime/unsafe"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -22,21 +23,16 @@ import (
 )
 
 // treasury is the account that receives the value of a market that no liquidity
-// provider owns. The source router sends it to a constant DAO address; a realm
-// has to be told where to send it.
+// provider owns. The source router sends it to a constant DAO address. Here the
+// account that deploys the realm is the treasury, and only the treasury names
+// another account.
 var treasury address
 
-// InitTreasury names the treasury. The first caller sets it, and a later change
-// is restricted to the treasury itself.
-func InitTreasury(cur realm, to address) {
-	if treasury != (address("")) {
-		return
-	}
-	if to == (address("")) {
-		to = callerAddr()
-	}
-	treasury = to
-	chain.Emit("TreasurySet", "treasury", to.String())
+func init() {
+	// Deployment and init are one transaction, so the origin caller is the
+	// account that deployed the realm.
+	treasury = unsafe.OriginCaller()
+	chain.Emit("TreasurySet", "treasury", treasury.String())
 }
 
 // Treasury returns the configured treasury.
@@ -44,12 +40,12 @@ func Treasury() address {
 	return treasury
 }
 
-// SetTreasury replaces the treasury.
+// SetTreasury replaces the treasury. Only the treasury may call it.
 func SetTreasury(cur realm, to address) {
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid treasury")
 	}
-	if treasury != (address("")) && callerAddr() != treasury {
+	if callerAddr() != treasury {
 		errors.Fail(errors.Unauthorized, "caller is not the treasury")
 	}
 	treasury = to
