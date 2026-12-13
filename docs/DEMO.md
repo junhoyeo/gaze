@@ -430,8 +430,8 @@ this node run. The node runs the repository's normal market and custody code,
 not a reference implementation or a simulation of the chain clock.
 
 Here is an example from a local `gnodev` run (Gno `a9d308e`). In step 10 the
-first deposit was at chain second 1797168639, the second at 1797168640, and
-trading stopped at 1797168642. The seeded pool remained at even odds.
+first deposit was at chain second 1797171378, the second at 1797171379, and
+trading stopped at 1797171381. The seeded pool remained at even odds.
 
 | Position | Shares | Earned seconds | Share-seconds | Budget (ugnot) |
 | --- | ---: | ---: | ---: | ---: |
@@ -440,9 +440,11 @@ trading stopped at 1797168642. The seeded pool remained at even odds.
 
 The YES side receives `floor(90000 * 180000 / 260000) = 62307`. The NO side
 receives the other 27,693. A split by closing inventory alone would instead
-pay 54,000 and 36,000. The node computed the first result. Its two preview
-scores matched the two exposures before settlement. Both deposits and both
-rewards were still recorded after finalization; repeating the call paid zero.
+pay 54,000 and 36,000. Reading both positions immediately after close showed
+62,307 and 27,693 while the entire 90,000 was still unallocated in storage.
+The first settlement allocated those exact amounts and merged zero pairs.
+Both deposits and both rewards remained on the books after finalization;
+repeating it paid zero and emitted no second terminal event.
 
 Selected output (amounts are in base units):
 
@@ -462,8 +464,12 @@ Selected output (amounts are in base units):
    pamm free reserve: 0 (expected 0) ok
 == 9. MsgCall of pm.CreateMarket whose resolver argument is not an address
 == 10. a closable market finalizes while both of its providers keep their deposits
-   bootstrap at 1797168639, YES deposit at 1797168639, NO deposit at 1797168640, close at 1797168642
+   bootstrap at 1797171378, YES deposit at 1797171378, NO deposit at 1797171379, close at 1797171381
    expected pots: YES 62307, NO 27693, unallocated 0
+   inactive provider's position before settlement: 60000 0 62307 (expected 60000 0 62307) ok
+   signer's position before settlement: 0 40000 27693 (expected 0 40000 27693) ok
+   incentive state before settlement: false 0 0 0 90000 (expected false 0 0 0 90000) ok
+   budget before settlement: 90000 (expected 90000) ok
    pairs merged: 0 (expected 0) ok
    allocated by the repeat: 0 (expected 0) ok
    FinalizeMarket: paid to the treasury: 0 (expected 0) ok
@@ -473,7 +479,8 @@ Selected output (amounts are in base units):
    inactive provider's position after the repeat: 60000 0 62307 (expected 60000 0 62307) ok
    signer's position after the repeat: 0 40000 27693 (expected 0 40000 27693) ok
 == 11. a closable market finalized before any settlement keeps its provider's deposit and reward
-   bootstrap at 1797168646, NO deposit at 1797168647, close at 1797168648
+   bootstrap at 1797171386, NO deposit at 1797171386, close at 1797171388
+   signer's position before FinalizeMarket: 0 50000 30000 (expected 0 50000 30000) ok
    FinalizeMarket before any settlement: paid to the treasury: 0 (expected 0) ok
    FinalizeMarket before any settlement: MarketFinalized events: 1 (expected 1) ok
    signer's position after the settlement: 0 50000 30000 (expected 0 50000 30000) ok
@@ -483,5 +490,5 @@ Selected output (amounts are in base units):
    repeated FinalizeMarket: paid to the treasury: 0 (expected 0) ok
    repeated FinalizeMarket: MarketFinalized events: 0 (expected 0) ok
    router ugnot held for the rewards of steps 10 and 11: 120000 (expected 120000) ok
-PASS: 186 checks. Every paid MsgCall moved exactly its send, every failed transaction left the router and the caller unchanged apart from the fee, and every finalization kept the deposits and rewards and paid the treasury only what no one owns, once
+PASS: 192 checks. Every paid MsgCall moved exactly its send, every failed transaction left the router and the caller unchanged apart from the fee, and every finalization kept the deposits and rewards and paid the treasury only what no one owns, once
 ```
