@@ -382,12 +382,17 @@ What one run proves:
 4. A MsgRun script that calls `router.Buy` with `-send` is refused ("collateral can
    only be paid by a direct user call"), and nothing changes.
 5. Two paid MsgCalls of `router.MintAndVault` add 100000 shares to each vault side.
+   The market is younger than `MinTwapInterval` (1800 seconds), so
+   `router.TwapPriceBps` reads 0: the vault has no price yet (VAULT-SPEC D7).
 6. A paid MsgCall of `router.Buy` whose `minSharesOut` is one share more than the
    buy delivers fails with "insufficient output". The router's balance, the
    caller's balance apart from the fee, and the vault view are unchanged. A
    simulation of the same call (`-simulate only`, not committed) gives the amount.
 7. The same Buy with `minSharesOut` equal to that amount succeeds and delivers
-   exactly it.
+   exactly it. Without a price the vault does not sell, so the AMM fills the buy
+   (source `amm`) and the vault's YES side keeps its 100000 shares. A node gives
+   its blocks the wall-clock time, so the check does not wait the 1800 seconds
+   after which the vault would fill first.
 8. One paid MsgCall per realm moves exactly its send: `orderbook.CreateBidPool`,
    `pmrouter.MakeOrder`, `pamm.Split`, `pm.BuyYes`,
    `resolver.CreateNumericMarketAndSeed` (threshold `"100"` as a decimal string)
@@ -405,7 +410,7 @@ What one run proves:
 A passing run (gno a9d308e):
 
 ```
-== starting gnodev on 127.0.0.1:36657
+== starting gnodev on 127.0.0.1:46657
    router address: g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53
    caller address: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
 
@@ -422,24 +427,24 @@ A passing run (gno a9d308e):
    market: fecc8ee8c8bbd27fcfa248865eef1d3528b105a66e8b0f8039dccd4268aa7b41
    bootstrapped markets: 1 (expected 1) ok
    pamm ugnot: 1000000 (expected 1000000) ok
-   caller ugnot: 9999861695900 (expected 9999861695900) ok
+   caller ugnot: 9999861587000 (expected 9999861587000) ok
 
 == 2. MsgCall that sends 250000ugnot to the router and aborts
    UpdateTwap on an unknown market: included at height 5, failed with "market is not bootstrapped"
    aborted MsgCall: router ugnot: 0 (expected 0) ok
-   aborted MsgCall: caller ugnot: 9999860695900 (expected 9999860695900) ok
+   aborted MsgCall: caller ugnot: 9999860587000 (expected 9999860587000) ok
    aborted MsgCall: router Render unchanged ok
 
 == 3. MsgRun that bootstraps a market, pays the router and panics
    bootstrap then panic: included at height 7, failed with "abort after the effects"
    panicking MsgRun: router ugnot: 0 (expected 0) ok
-   panicking MsgRun: caller ugnot: 9999859695900 (expected 9999859695900) ok
+   panicking MsgRun: caller ugnot: 9999859587000 (expected 9999859587000) ok
    panicking MsgRun: router Render unchanged ok
 
 == 4. MsgRun script that pays router.Buy with -send 250000ugnot
    script payer: included at height 9, failed with "collateral can only be paid by a direct user call"
    script payer: router ugnot: 0 (expected 0) ok
-   script payer: caller ugnot: 9999858695900 (expected 9999858695900) ok
+   script payer: caller ugnot: 9999858587000 (expected 9999858587000) ok
    script payer: router Render unchanged ok
 
 == 5. MsgCalls of router.MintAndVault that deposit 100000 shares on each vault side
@@ -448,20 +453,23 @@ A passing run (gno a9d308e):
    vault yes: 100000 (expected 100000) ok
    vault no: 100000 (expected 100000) ok
    pamm ugnot: 1200000 (expected 1200000) ok
+   price before the first window: 0 (expected 0) ok
 
 == 6. paid MsgCall of router.Buy with 250000ugnot and an unreachable minSharesOut
    simulated Buy: included at height 0, succeeded
-   the Buy delivers 464778 YES shares
-   Buy with minSharesOut 464779: included at height 15, failed with "insufficient output"
+   the Buy delivers 448798 YES shares
+   Buy with minSharesOut 448799: included at height 15, failed with "insufficient output"
    unreachable Buy: router ugnot: 0 (expected 0) ok
-   unreachable Buy: caller ugnot: 9999852400200 (expected 9999852400200) ok
+   unreachable Buy: caller ugnot: 9999852122600 (expected 9999852122600) ok
    unreachable Buy: router Render unchanged ok
 
-== 7. the same Buy with minSharesOut 464778
-   Buy with minSharesOut 464778: included at height 17, succeeded
-   Buy output: 464778 (expected 464778) ok
-   caller YES shares: 564778 (expected 564778) ok
-   caller ugnot: 9999851140700 (expected 9999851140700) ok
+== 7. the same Buy with minSharesOut 448798
+   Buy with minSharesOut 448798: included at height 17, succeeded
+   Buy output: 448798 (expected 448798) ok
+   Buy source: amm (expected amm) ok
+   vault yes after the Buy: 100000 (expected 100000) ok
+   caller YES shares: 548798 (expected 548798) ok
+   caller ugnot: 9999850865000 (expected 9999850865000) ok
 
 == 8. one paid MsgCall per realm with the exact -send
    orderbook.CreateBidPool: included at height 19, succeeded
@@ -472,20 +480,20 @@ A passing run (gno a9d308e):
    pmrouter ugnot: 40000 (expected 40000) ok
    caller orders: 1 (expected 1) ok
    pamm.Split: included at height 25, succeeded
-   pamm ugnot: 1469501 (expected 1469501) ok
-   pamm reserve: 1469501 (expected 1469501) ok
-   caller YES shares: 634778 (expected 634778) ok
+   pamm ugnot: 1520000 (expected 1520000) ok
+   pamm reserve: 1520000 (expected 1520000) ok
+   caller YES shares: 618798 (expected 618798) ok
    caller NO shares: 170000 (expected 170000) ok
    pm.CreateMarket: included at height 27, succeeded
    pm.BuyYes: included at height 29, succeeded
    pm ugnot: 30000 (expected 30000) ok
    caller pm YES shares: 30000 (expected 30000) ok
    resolver.CreateNumericMarketAndSeed: included at height 31, succeeded
-   pamm ugnot: 1529501 (expected 1529501) ok
+   pamm ugnot: 1580000 (expected 1580000) ok
    resolver ugnot: 0 (expected 0) ok
    resolver markets: 1 (expected 1) ok
    gaspm.CreateMarketAndBuy: included at height 33, succeeded
-   pamm ugnot: 1629501 (expected 1629501) ok
+   pamm ugnot: 1680000 (expected 1680000) ok
    gaspm ugnot: 0 (expected 0) ok
    caller gaspm YES shares: 35903 (expected 35903) ok
    pamm free reserve: 0 (expected 0) ok
