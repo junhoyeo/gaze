@@ -1,6 +1,7 @@
 package router
 
 import (
+	"strconv"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -48,8 +49,8 @@ func readsAbsent(cur realm, t *testing.T, market string, who address) {
 			t.Fatal("a view reads a value of the removed position")
 		}
 	}
-	if HasYesDeposit(market, who) || HasNoDeposit(market, who) || WithdrawCooldownRemaining(market, who) != 0 ||
-		listsMarket(market, who) {
+	if HasYesDeposit(market, who) || HasNoDeposit(market, who) || HasUnrealizedReward(market, who) ||
+		WithdrawCooldownRemaining(market, who) != 0 || listsMarket(market, who) {
 		t.Fatal("a view still sees the removed position")
 	}
 	mustPanic(t, "preview of a removed position", func() {
@@ -339,5 +340,124 @@ func TestRemovalLeavesPayoutsUnchanged(cur realm, t *testing.T) {
 	}
 	if basePaid[0] == 0 || basePaid[1] == 0 || basePaid[2] == 0 {
 		t.Fatalf("a provider collected nothing: %v", basePaid)
+	}
+}
+
+// vaultState is what a read of a market's vault must leave as it found it: the
+// budget clock, the awards, the stored positions and the sides' totals.
+type vaultState struct {
+	frozen, yesAwarded, noAwarded bool
+	last                          int64
+	stored                        int
+	yes, no                       sideTotals
+}
+
+func vaultStateOf(market string) vaultState {
+	v := getVault(market)
+	return vaultState{v.budgetClock.frozen, v.yes.awarded, v.no.awarded, v.budgetClock.last, positions.Size(),
+		totalsOf(v.yes), totalsOf(v.no)}
+}
+
+func (a vaultState) eq(b vaultState) bool {
+	return a.frozen == b.frozen && a.yesAwarded == b.yesAwarded && a.noAwarded == b.noAwarded &&
+		a.last == b.last && a.stored == b.stored && a.yes.eq(b.yes) && a.no.eq(b.no)
+}
+
+// checkUnrealized fails unless HasUnrealizedReward reports want for the user
+// and the read leaves the vault as it was.
+func checkUnrealized(t *testing.T, market, step string, who address, want bool) {
+	t.Helper()
+	before := vaultStateOf(market)
+	if got := HasUnrealizedReward(market, who); got != want {
+		t.Fatalf("%s: HasUnrealizedReward reads %v", step, got)
+	}
+	if !vaultStateOf(market).eq(before) {
+		t.Fatalf("%s: HasUnrealizedReward changed the vault", step)
+	}
+}
+
+// HasUnrealizedReward (VAULT-SPEC D8) is false while the market trades and for
+// an account without a position. From the close on, also before any
+// transaction has frozen the budget, it is true for each provider whose part
+// of the pot is not realized yet, a zero part included, while
+// GetUserActivePositions still lists a provider that left only for a positive
+// reward. A withdrawal of that side or a claim realizes the part. The view
+// then reads false, also for a position that keeps pending collateral and for
+// a removed one, and no read changes the vault. Each case runs with no budget
+// and with one.
+func TestUnrealizedRewardView(cur realm, t *testing.T) {
+	defer keepTreasury()()
+	for _, budget := range []int64{0, 10_000} {
+		resetRealm()
+		useTestTreasury()
+		market := bootstrapClosable(cur, t, "Unrealized reward "+strconv.FormatInt(budget, 10), 0)
+		depositSide(cur, bob(), market, true, 1_000)
+		depositSide(cur, carol(), market, false, 2_000)
+		depositSide(cur, frank(), market, true, 500)
+		depositSide(cur, frank(), market, false, 500)
+		if budget > 0 {
+			fundBudget(cur, market, budget)
+		}
+		passTime(600)
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		ageDeposit(market, bob())
+		WithdrawFromVault(cross(cur), market, true, 1_000, bob())
+		for _, who := range []address{bob(), carol(), frank(), dave()} {
+			checkUnrealized(t, market, "trading", who, false)
+		}
+		passTime(600)
+		closeEarly(cur, market)
+
+		if getVault(market).budgetClock.frozen {
+			t.Fatal("the close froze the budget")
+		}
+		reward, _ := RewardOf(market, bob())
+		if reward.IsZero() != (budget == 0) || listsMarket(market, bob()) != (budget > 0) {
+			t.Fatalf("budget %d: Bob's reward %s", budget, reward.String())
+		}
+		for _, who := range []address{bob(), carol(), frank()} {
+			checkUnrealized(t, market, "closed", who, true)
+		}
+		checkUnrealized(t, market, "closed, no position", dave(), false)
+
+		// The settlement freezes the budget and realizes no part.
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		SettleRebalanceBudget(cross(cur), market)
+		if !getVault(market).budgetClock.frozen {
+			t.Fatal("the settlement did not freeze the budget")
+		}
+		for _, who := range []address{bob(), carol(), frank()} {
+			checkUnrealized(t, market, "frozen", who, true)
+		}
+
+		// Frank's YES withdrawal realizes his YES part; his NO deposit still
+		// has a part to realize.
+		testing.SetRealm(testing.NewUserRealm(frank()))
+		ageDeposit(market, frank())
+		WithdrawFromVault(cross(cur), market, true, 500, frank())
+		checkUnrealized(t, market, "one side realized", frank(), true)
+		WithdrawFromVault(cross(cur), market, false, 500, frank())
+		checkUnrealized(t, market, "both sides realized", frank(), false)
+
+		// Carol's withdrawal realizes her part. With a budget her position
+		// keeps the reward as pending collateral; without one it is removed.
+		testing.SetRealm(testing.NewUserRealm(carol()))
+		ageDeposit(market, carol())
+		WithdrawFromVault(cross(cur), market, false, 2_000, carol())
+		if (getPositionIfAny(market, carol()) != nil) != (budget > 0) {
+			t.Fatalf("budget %d: Carol's position after her withdrawal", budget)
+		}
+		checkUnrealized(t, market, "realized", carol(), false)
+
+		// Bob's claim realizes his part, pays it and removes his position.
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		if paid := ClaimProceeds(cross(cur), market, bob()); !paid.Eq(reward) {
+			t.Fatalf("Bob claimed %s of %s", paid.String(), reward.String())
+		}
+		if getPositionIfAny(market, bob()) != nil {
+			t.Fatal("the claim that realized Bob's part did not remove his position")
+		}
+		checkUnrealized(t, market, "removed", bob(), false)
+		checkVaultBooks(t, market, "unrealized reward")
 	}
 }
