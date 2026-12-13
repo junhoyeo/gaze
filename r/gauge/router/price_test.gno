@@ -539,14 +539,16 @@ func TestASwapHeldForOneBlockMovesPByAtMostItsShareOfTheWindow(cur realm, t *tes
 }
 
 // Item 25: the window lags a real move of the pool, so a vault fill sells a side
-// at the higher of its window price p and its spot price, plus the spread. Five
-// seconds after a trader lifts YES and keeps it, a YES fill pays the spot price
-// and the YES provider earns it. A caller who then pushes the spot below p in
-// the same block pays p. mergeByMint pays the provider the same price as a
-// fill. A sale reaches mergeByMint only when the pool's merge solver swaps
-// nothing for it, which here is a single share whose cost rounds to zero, so
-// the test calls mergeByMint as sellHeld does, with 50,000 shares.
-func TestVaultFillsSellAtTheHigherOfTheWindowAndTheSpotPrice(cur realm, t *testing.T) {
+// at the higher of its window price p and its block-open probability, plus the
+// spread. Five seconds after a trader lifts YES and keeps it, a YES fill pays the
+// spot price, which is the block-open price until the block's first trade, and
+// the YES provider earns it. A caller who then pushes the spot below p in the
+// same block pays at least p: it pays the block-open price. mergeByMint pays the
+// provider the same price as a fill. A sale reaches mergeByMint only when the
+// pool's merge solver swaps nothing for it, which here is a single share whose
+// cost rounds to zero, so the test calls mergeByMint as sellHeld does, with
+// 50,000 shares.
+func TestVaultFillsSellAtTheHigherOfTheWindowAndTheBlockOpenPrice(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrap(cur, t, "Fill at the spot", 1_000_000)
 	depositSide(cur, bob(), market, true, 300_000)
@@ -576,31 +578,28 @@ func TestVaultFillsSellAtTheHigherOfTheWindowAndTheSpotPrice(cur realm, t *testi
 		math.ToInt64(collateralForShares(fill, price)))
 
 	// Mallory sells YES into the pool until its spot is below p, buys from the
-	// vault and buys the YES back, all in the same block. She pays p plus the
-	// spread, not the spot.
+	// vault and buys the YES back, all in the same block. She pays the block-open
+	// price plus the spread, not p and not the spot.
 	splitFor(cur, mallory(), market, 600_000)
 	noGot := swapChunks(cur, mallory(), market, true, math.I64(600_000))
 	if low := yesSpot(market); low >= p {
 		t.Fatalf("the dump left YES at %d, p %d", low, p)
 	}
-	price = buyPrice(p)
 	yesD, earned = v.yes.total.Clone(), v.yes.collateral.Clone()
 	pay(cur, mallory(), 20_000)
 	Buy(cross(cur), market, true, 20_000, 0, mallory())
 	testing.SetOriginSend(chain.NewCoins())
-	fill = sharesForCollateral(math.I64(20_000), price)
 	eqUint(t, "YES sold below p", math.Sub(yesD, v.yes.total), math.ToInt64(fill))
 	eqUint(t, "YES provider's collateral below p", math.Sub(v.yes.collateral, earned),
 		math.ToInt64(collateralForShares(fill, price)))
 	swapChunks(cur, mallory(), market, false, noGot)
 
 	// Erin's 50,000 NO merge with 50,000 YES from the vault, and the budget pays
-	// the YES provider the spot price plus the spread.
-	spot = yesSpot(market)
-	if spot <= p {
-		t.Fatalf("the swap back left YES at %d, p %d", spot, p)
+	// the YES provider the block-open price plus the spread, though the round
+	// trip left the spot below it.
+	if back := yesSpot(market); back >= spot || back <= p {
+		t.Fatalf("the swap back left YES at %d, block-open %d, p %d", back, spot, p)
 	}
-	price = buyPrice(spot)
 	splitFor(cur, erin(), market, 50_000)
 	yesD, earned, budget := v.yes.total.Clone(), v.yes.collateral.Clone(), v.Budget.Clone()
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/gauge/router"))

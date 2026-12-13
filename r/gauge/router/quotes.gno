@@ -250,7 +250,7 @@ func GetCloseWindowSeconds(marketId string) int64 {
 // vault, the AMM, and the leading order book levels. EffectiveBps is the price
 // of the side from TwapPriceBps, or 0 while no window qualifies; the vault does
 // not sell without it, and it sells at the higher of this price and the side's
-// spot price, plus the spread.
+// block-open price, plus the spread.
 type LiquidityBreakdown struct {
 	MarketId    string
 	BuyYes      bool

@@ -19,8 +19,11 @@
 // least MinTwapInterval seconds.
 //
 // The window lags a real move of the pool, so vault fills and mergeByMint sell
-// a side at the higher of its p and its spot price, plus the spread. The
-// rebalance, the settlement merge and the budget split use p alone.
+// a side at the higher of its p and its block-open probability, plus the
+// spread. The block-open probability is the pool's probability before the
+// first update of the current block (amm.BlockOpenYesBps), the price at the end
+// of the previous block, and no trade in the block changes it. The rebalance,
+// the settlement merge and the budget split use p alone.
 package router
 
 import (
@@ -144,18 +147,22 @@ func requireOpenPrice(marketId string) int64 {
 }
 
 // salePrice returns the price, before the spread, at which the vault sells one
-// side given the YES price p: the higher of the side's p and the side's spot
-// price at the moment of the call. A caller who lowers the spot cannot buy below
-// p, and a window that lags a real move cannot make the vault sell below the
-// pool. The NO side's prices are 10000 minus the YES prices.
+// side given the YES price p: the higher of the side's p and the side's
+// block-open probability. A window that lags a real move in an earlier block
+// cannot make the vault sell below the pool's price at the start of the block.
+// No caller can change that price within its transaction: one who pushes the
+// spot back to p before a fill still pays it, and a depositor who raises the
+// spot does not raise the price for the buyers after it in the block. A floor at
+// the spot of the moment allowed both. The NO side's prices are 10000 minus the
+// YES prices.
 func salePrice(marketId string, isYes bool, p int64) int64 {
-	poolId, yesIs0 := poolFor(marketId)
-	spot := yesSpotPrice(poolId, yesIs0)
+	poolId, _ := poolFor(marketId)
+	open := amm.BlockOpenYesBps(poolId)
 	if !isYes {
-		p, spot = math.BPS-p, math.BPS-spot
+		p, open = math.BPS-p, math.BPS-open
 	}
-	if spot > p {
-		return spot
+	if open > p {
+		return open
 	}
 	return p
 }

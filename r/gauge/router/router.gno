@@ -270,9 +270,9 @@ func poolFor(marketId string) (string, bool) {
 }
 
 // yesSpotPrice returns the pool's YES price from its reserves at the moment of
-// the call. The market summary reports it. Vault fills and mergeByMint sell at
-// no less than it, but never below the window price p either (salePrice), so
-// moving the reserves cannot lower a vault price (price.gno).
+// the call. The market summary reports it. The vault never reads it: it prices
+// from the accumulator window and the block-open probability, which a caller
+// cannot move within its transaction (price.gno).
 func yesSpotPrice(poolId string, yesIs0 bool) int64 {
 	r0, r1 := amm.Reserves(poolId)
 	if yesIs0 {
@@ -482,10 +482,10 @@ func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 
 // Apply the spread after selecting the buyer's side. A complement of the
 // spread-adjusted YES price would give the NO buyer a discount instead. The
-// vault sells the side at the higher of its window price and its spot price
-// (salePrice) and offers what the side has for sale: all but one share while it
-// has a deposit. Without a price window it sells nothing, and the buy goes to
-// the AMM and the mint path.
+// vault sells the side at the higher of its window price and its block-open
+// price (salePrice) and offers what the side has for sale: all but one share
+// while it has a deposit. Without a price window it sells nothing, and the buy
+// goes to the AMM and the mint path.
 func quoteVaultBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
 	available := getVault(marketId).side(buyYes).forSale()
 	if available.IsZero() || collateral.IsZero() {
@@ -742,7 +742,7 @@ func mergePair(cur realm, marketId string, amount *uint256.Uint, to address) *ui
 
 // mergeByMint acquires the opposite side from the vault inventory and merges
 // the pair. The budget pays the vault LPs what a vault fill of that side would
-// cost: the higher of the side's window price and its spot price, plus the
+// cost: the higher of the side's window price and its block-open price, plus the
 // spread, so the market maker ends flat. It aborts without a price window
 // (price.gno), which a pool that never had liquidity does not have.
 func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint, to address) *uint256.Uint {
