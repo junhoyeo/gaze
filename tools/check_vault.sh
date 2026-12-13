@@ -22,7 +22,7 @@ python3 "$model" --timing
 
 echo '== compare the full model histories with Gno in the private copy'
 python3 "$model" --full "$scratch/$fixture"
-(cd "$scratch" && gno test ./r/gauge/router -run '^TestVaultSideModel$')
+(cd "$scratch" && gno test ./r/gauge/router -run '^TestVaultSideModel')
 
 echo '== run the regular suite, including the compact fixture'
 gno test ./...
