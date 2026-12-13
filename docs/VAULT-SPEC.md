@@ -120,8 +120,9 @@ Shares are minted one to one against ugnot, so D_max is at most the ugnot supply
 adds less than 10^-12 share to the difference.
 A gain-only event of E pays the deposits less than E, by three separate amounts. The rest stays in the side
 for the treasury at finalization:
-1. dilution: E * (owned - V) / owned. For a side whose deposits own at least one share, this is below
-   (n + n_old) * 10^-36 + s * 10^-27 * D_max of E, so below s * 10^-12 of E when D_max <= 10^15;
+1. dilution: E * (owned - V) / owned. For a side whose deposits own at least one share, this is at most
+   (n + n_old) * 10^-36 + s * 10^-27 * D_max of E, so at most (n + n_old) * 10^-36 + s * 10^-12 of E when
+   D_max <= 10^15;
 2. the floor of the S increment: less than V / (P * F) <= D / P < 10^-8 collateral units in total;
 3. whole-unit payouts: a deposit's gain is rounded down to whole collateral units when it is read, and the
    floor applies to the gain accumulated since the deposit's snapshot (3.4, 3.6). So a deposit loses less than
