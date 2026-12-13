@@ -255,7 +255,7 @@ func TestBudgetChecksParticipationAfterMerge(cur realm, t *testing.T) {
 	for _, who := range []address{carol(), dave(), erin()} {
 		exitSide(cur, market, who, true)
 	}
-	depositSide(cur, dave(), market, false, 2)
+	depositSide(cur, dave(), market, false, 1)
 	v := getVault(market)
 	eqUint(t, "YES before merge", v.yes.total, 2)
 	if !v.yes.takesGains() {
@@ -263,12 +263,13 @@ func TestBudgetChecksParticipationAfterMerge(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
-	FundBudget(cross(cur), market, math.I64(100_000))
+	FundBudget(cross(cur), market, 100_000)
 	testing.SetOriginSend(chain.NewCoins())
 	pamm.CloseMarket(cross(cur), market)
 	before := v.no.collateral.Clone()
 	distributed, merged := SettleRebalanceBudget(cross(cur), market)
 	eqUint(t, "pairs merged", merged, 1)
+	eqUint(t, "NO after merge", v.no.total, 1)
 	eqUint(t, "distributed", distributed, 100_001)
 	if v.yes.takesGains() {
 		t.Fatalf("YES owned after merge: %s", v.yes.owned().String())

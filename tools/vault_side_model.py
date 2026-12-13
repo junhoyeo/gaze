@@ -19,8 +19,8 @@ For the full scenario set and the error statistics, write elsewhere:
     python3 tools/vault_side_model.py --full /tmp/vaultside_full_test.gno
 Copy the full output in place of the small test in a detached checkout to replay it.
 Run the independent claim-timing property with --timing. The --full run also
-compares each gain-only shortfall with the literal section 3.8 bound and exits
-nonzero on a violation, after printing the results for all seeds.
+compares each gain-only shortfall with the separate section 3.8 bounds using exact
+rationals. A bound violation fails the run.
 """
 from fractions import Fraction as F
 import random, sys
@@ -127,10 +127,17 @@ class ExactSide:
 def upd(stats, k, x, fn=max):
     stats[k] = fn(stats.get(k, x), x)
 
+def measure(stats, label, value, bound):
+    assert 0 <= value < bound or value == bound == 0, (label, value, bound)
+    if label+'_max' not in stats or value > stats[label+'_max']:
+        stats[label+'_max'] = value
+        stats[label+'_bound_at_max'] = bound
+    if bound: upd(stats, label+'_max_fraction_of_bound', F(value, bound))
+
 def run(ops, nst, stats, emit):
     v = IntSide(); ex = ExactSide(nst, rewards=emit); st = [Stake() for _ in range(nst)]
     received = 0; paid_coll = [0] * nst; lines = []
-    events = sales = lifetime_sales = budgets = 0
+    events = sales = lifetime_sales = budgets = d_max = 0
     for op in ops:
         was_active = v.n > 0
         kind = op[0]; out = 0; aborted = False; want_abort = op[-1] == 'abort'
@@ -146,36 +153,25 @@ def run(ops, nst, stats, emit):
                 Dold = v.D; v.sale(op[1], op[2]); ex.sale(Dold, op[1], op[2])
                 assert PMIN <= v.P <= P0, v.P
             elif kind == 'gain':
-                before = sum(v.gain_uncapped(s) for s in st)
-                E = op[1]; v.gain_only(E)
+                E = op[1]; previous_sum = v.s(v.k); v.gain_only(E)
                 if not ex.gain(E):
                     stats['ideal_ineligible'] = stats.get('ideal_ineligible', 0)+1
                 budgets += int(E > 0)
-                owned = v.owned(); ds = v.P * E * FINE // owned
+                owned = v.owned(); ds = v.s(v.k) - previous_sum
                 stake_weight = sum(F(s.d, s.Pt * SF**(v.k-s.kt)) for s in st
                                    if s.d and v.k-s.kt <= 8)
-                # Separate denominator dilution, the S increment floor, and
-                # whole collateral payable now (which includes older dust).
                 mass = stake_weight * v.P
                 gap = owned - mass
-                if gap > events + sales * mass / PMIN:
-                    stats['fine_gap_violations'] = stats.get('fine_gap_violations', 0)+1
+                old = sum(1 for s in st if s.d and v.k-s.kt > 8)
+                gap_limit = events + old + F(sales * d_max * FINE, PMIN)
                 expected = mass * E / owned
                 allocated = stake_weight * ds / FINE
-                paid = sum(v.gain_uncapped(s) for s in st) - before
-                limit = E * (F(events, 10**18) + F(sales, 10**27))
-                assert 0 <= allocated <= expected <= E
+                measure(stats, 'gap', gap, gap_limit)
+                measure(stats, 'dilution', E - expected, gap_limit * E / owned)
+                measure(stats, 'index', expected - allocated, stake_weight / FINE)
                 stats['gain_events'] = stats.get('gain_events', 0)+1
                 if v.U >= 10**9 * owned: stats['skewed_gains'] = stats.get('skewed_gains', 0)+1
                 upd(stats, 'max_ownerless_ratio', F(v.U, owned))
-                for label, value in [('denominator', expected), ('index', allocated), ('payable', paid)]:
-                    excess = E - value - limit
-                    if label+'_worst_excess' not in stats or excess > stats[label+'_worst_excess']:
-                        stats[label+'_worst_excess'] = excess
-                        stats[label+'_shortfall'] = E - value
-                        stats[label+'_bound'] = limit
-                    if excess > 0:
-                        key = label+'_violations'; stats[key] = stats.get(key, 0)+1
         except Abort:
             aborted = True
             if not want_abort: raise
@@ -184,6 +180,22 @@ def run(ops, nst, stats, emit):
             sales += int(kind == 'sale'); lifetime_sales += int(kind == 'sale')
             events += int(kind in ('sale', 'dep', 'wd'))
             if was_active and not v.n: events = sales = 0
+            d_max = v.D if was_active and not v.n else max(d_max, v.D)
+        # Only a sale or gain can change earnings since a snapshot. Include
+        # every later scale, even those omitted by the eight-scale read.
+        if not aborted and kind in ('sale', 'gain'):
+            for stake in st:
+                if not stake.d: continue
+                exact_sum = v.s(stake.kt) - stake.St + sum(
+                    F(x, SF**(k-stake.kt)) for k, x in v.S.items() if k > stake.kt and x)
+                exact_gain = F(stake.d, stake.Pt * FINE) * exact_sum
+                read_sum = v.s(stake.kt) - stake.St + sum(
+                    v.s(stake.kt + j) // SF**j for j in range(1, 9))
+                read_gain = F(stake.d * read_sum, stake.Pt * FINE)
+                payable = v.gain_uncapped(stake) + stake.claimed
+                measure(stats, 'later_scales', exact_gain - read_gain, F(1, 10**7))
+                measure(stats, 'whole_floor', read_gain - payable, 1)
+                measure(stats, 'snapshot', exact_gain - payable, 1 + F(1, 10**7))
         assert budgets <= 1
         assert max(v.S.values()) < 2**243 + lifetime_sales * 2**120
         if not aborted and kind == 'sale': assert op[2] <= op[1]
@@ -311,6 +323,11 @@ def scenarios(small=False):
         ('sale', 10**10, 10**9), ('wd', 1, 1), ('gain', 10**15), ('claim', 0)], 2)
     S['below_gain_floor'] = ([('dep', 0, 1), ('dep', 1, 2*10**18-1),
         ('sale', 2*10**18-1, 1), ('wd', 1, 1), ('gain', 1, 'abort')], 2)
+    if not small:
+        # Product-rounding losses persist after the large deposit exits.
+        S['large_exit'] = ([('dep', 0, 1), ('dep', 1, D)] +
+                           [('sale', D // 300, 1)] * 200 +
+                           [('wd', 1, D), ('gain', 2**62-1)], 2)
     return S
 
 GNO_TAIL = """
@@ -402,7 +419,7 @@ func TestBudgetChecksParticipationAfterMerge(cur realm, t *testing.T) {
 	for _, who := range []address{carol(), dave(), erin()} {
 		exitSide(cur, market, who, true)
 	}
-	depositSide(cur, dave(), market, false, 2)
+	depositSide(cur, dave(), market, false, 1)
 	v := getVault(market)
 	eqUint(t, "YES before merge", v.yes.total, 2)
 	if !v.yes.takesGains() {
@@ -410,12 +427,13 @@ func TestBudgetChecksParticipationAfterMerge(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
-	FundBudget(cross(cur), market, math.I64(100_000))
+	FundBudget(cross(cur), market, 100_000)
 	testing.SetOriginSend(chain.NewCoins())
 	pamm.CloseMarket(cross(cur), market)
 	before := v.no.collateral.Clone()
 	distributed, merged := SettleRebalanceBudget(cross(cur), market)
 	eqUint(t, "pairs merged", merged, 1)
+	eqUint(t, "NO after merge", v.no.total, 1)
 	eqUint(t, "distributed", distributed, 100_001)
 	if v.yes.takesGains() {
 		t.Fatalf("YES owned after merge: %s", v.yes.owned().String())
@@ -516,8 +534,5 @@ if __name__ == '__main__':
         stats = long_stats(); show('long random (200 x 1500 ops)', stats)
         skew = {}; run(skewed_seq(2563, 6005), 3, skew, False)
         show('ownerless majority after 2000 sales and refills', skew)
-        if any(s.get('payable_violations') or s.get('index_violations') or
-               s.get('denominator_violations') for s in (full, stats, skew)):
-            sys.exit('VAULT-SPEC 3.8 gain-only shortfall bound exceeded')
     else:
         emit_gno(scenarios(small=True), 'r/gauge/router/vaultside_model_test.gno')
