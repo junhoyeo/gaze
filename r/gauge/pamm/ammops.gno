@@ -20,8 +20,13 @@ func EnsurePool(cur realm, marketId, feeId string) string {
 }
 
 // ensurePool registers the fee tier and opens its pool. The entry points of this
-// realm call it for the pool they trade against.
+// realm call it for the pool they trade against. Only a deployment realm adds a
+// tier here. Any other caller may only use a tier the market has, so nobody can
+// fill the MaxFeeTiers tiers of a market and lock out the tier its creator uses.
 func ensurePool(cur realm, m *Market, feeId string) string {
+	if !isDeploymentRealm(cur.Previous().PkgPath()) && !hasFeeTier(m.Id, feeId) {
+		errors.Fail(errors.NotFound, "market has no such fee tier")
+	}
 	registerFeeId(m.Id, feeId)
 	id0, _, _, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
 	amm.OpenMarket(cross(cur), m.Id, m.NoId, feeId, m.Id, m.Close, m.Id == id0, feehookConfigOf(m.Id))
@@ -102,7 +107,8 @@ func addSplitLiquidity(
 }
 
 // CreateMarketAndSeed creates a market and posts the first liquidity. The
-// caller pays the collateral as takePayment describes.
+// caller pays the collateral as takePayment describes. The tier it seeds is the
+// first fee tier of the market.
 func CreateMarketAndSeed(
 	cur realm, description string, resolver address, collateral string, close int64, canClose bool,
 	collateralIn int64, feeId string, minLiquidity int64, to address, deadline int64,
@@ -118,6 +124,7 @@ func CreateMarketAndSeed(
 	}
 	userPaid := takePayment(cur, amount)
 	marketId, noId := CreateMarket(cur, description, resolver, collateral, close, canClose)
+	registerFeeId(marketId, feeId)
 	_, liquidity := addSplitLiquidity(cur, getMarket(marketId), amount, feeId, uint256.Zero(),
 		uint256.Zero(), minLp, to)
 	if userPaid {
