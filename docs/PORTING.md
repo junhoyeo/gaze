@@ -503,9 +503,10 @@ accounting in `r/gauge/orderbook/cycle.gno`.
   at most four sums, and a rescale stores nothing.
 - The views keep their shapes. The second value of `AskInfo` and `BidInfo` and
   the first value of `AskPositionOf` and `BidPositionOf` are liquidity units:
-  the inventory, or the position's deposit, measured at the start of the cycle,
-  which fills do not change. The fourth value of the position views is the
-  payout already paid to the position.
+  the inventory or deposit measured from the cycle start, or from the most
+  recent rescaling if there has been one. A fill alone does not rebase those
+  units. The fourth value of the position views is the payout already paid
+  to the position.
 
 ## The escrowed order layer
 
