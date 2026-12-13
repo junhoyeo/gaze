@@ -52,9 +52,12 @@
 #      pairs, and no share moves. The script waits for new chain seconds and
 #      requires bootstrap <= YES deposit < NO deposit < close, all within a
 #      minute, so the two sides supply the vault for different times. L, the
-#      scores, the pots and each provider's reward, zero before the allocation,
-#      match the values this script computes from those block times
-#      (VAULT-SPEC D6). A repeated settlement allocates nothing. The resolver
+#      scores, the pots and each provider's reward match the values this
+#      script computes from those block times (VAULT-SPEC D6). Rewards are zero
+#      while trading. From the close on, RewardOf and PositionOf preview the
+#      exact reward, the inactive provider's included, while IncentiveState and
+#      BudgetOf show the unfrozen budget until the settlement freezes it with
+#      the same rewards. A repeated settlement allocates nothing. The resolver
 #      resolves YES, and
 #      router.FinalizeMarket finalizes the market with both deposits still in
 #      place: router.IsFinalized reads true, the treasury receives nothing
@@ -65,10 +68,11 @@
 #      no second MarketFinalized event.
 #  11. A fresh market with a NO deposit for the signer and a paid budget is
 #      closed at a later chain second than the deposit and resolved NO, then
-#      finalized before any settlement. Finalization allocates the budget
-#      itself, and the deposit keeps its winning shares and the whole budget as
-#      its reward, which was zero before. A later SettleRebalanceBudget returns
-#      zero and zero.
+#      finalized before any settlement. The reward is zero while trading and
+#      previewed in full after the close, while IncentiveState and BudgetOf
+#      stay unfrozen. Finalization freezes the budget itself with the same
+#      reward, and the deposit keeps its winning shares. A later
+#      SettleRebalanceBudget returns zero and zero.
 #  12. A fresh market with a paid budget and no deposit is closed, resolved and
 #      finalized. No side qualifies for the budget, so the treasury (the
 #      signer) receives exactly the budget, and a repeated FinalizeMarket sends
@@ -738,9 +742,15 @@ echo "   expected pots: YES $pot_yes, NO $pot_no, unallocated $unallocated"
 compare "L of the YES and the NO side" "$l_yes $l_no" "$(values router "ExposureOf(\"$F_MARKET\")")"
 compare "inactive provider's score" "$l_yes 0" "$(score "$F_MARKET" "$INACTIVE")"
 compare "signer's score" "0 $l_no" "$(score "$F_MARKET" "$DEPLOYER")"
+# From the close on, RewardOf and PositionOf preview the reward that the freeze
+# allocates, while IncentiveState and BudgetOf show the stored, unfrozen budget.
+compare "inactive provider's reward before settlement" "$pot_yes 0" "$(reward "$F_MARKET" "$INACTIVE")"
+compare "signer's reward before settlement" "0 $pot_no" "$(reward "$F_MARKET" "$DEPLOYER")"
+compare "inactive provider's position before settlement" "$F_YES 0 $pot_yes" \
+	"$(position "$F_MARKET" "$INACTIVE")"
+compare "signer's position before settlement" "0 $F_NO $pot_no" "$(position "$F_MARKET" "$DEPLOYER")"
 compare "incentive state before settlement" "false 0 0 0 $F_BUDGET" "$(incentives "$F_MARKET")"
-compare "inactive provider's reward before settlement" "0 0" "$(reward "$F_MARKET" "$INACTIVE")"
-compare "signer's reward before settlement" "0 0" "$(reward "$F_MARKET" "$DEPLOYER")"
+compare "budget before settlement" "$F_BUDGET" "$(values router "BudgetOf(\"$F_MARKET\")")"
 
 # cooldowns LABEL checks that each deposit's cooldown is the six hours it set
 # while the close was still far away. WithdrawCooldownRemaining reads the time
@@ -816,6 +826,7 @@ t_gno="$(tx_time)"
 # As in step 10, the tick makes the close read a later time than the deposit.
 tick
 paidcall "FundBudget" "$G_BUDGET" router FundBudget "$G_MARKET" "$G_BUDGET"
+compare "signer's reward while trading" "0 0" "$(reward "$G_MARKET" "$DEPLOYER")"
 unpaidcall "pamm.CloseMarket by the resolver" pamm CloseMarket "$G_MARKET"
 t_gclose="$(tx_time)"
 echo "   bootstrap at $t_gboot, NO deposit at $t_gno, close at $t_gclose"
@@ -825,8 +836,10 @@ compare "bootstrap <= NO deposit < close <= bootstrap + 60, in chain seconds" tr
 read -r gl_yes gl_no gpot_yes gpot_no g_unallocated <<<"$(budget_split "$G_BUDGET" 0 "$t_gclose" \
 	"$G_NO" "$t_gno" "$t_gboot" "$t_gclose" 5000)"
 unpaidcall "pamm.Resolve NO by the resolver" pamm Resolve "$G_MARKET" false
-compare "signer's reward before FinalizeMarket" "0 0" "$(reward "$G_MARKET" "$DEPLOYER")"
-compare "signer's position before FinalizeMarket" "0 $G_NO 0" "$(position "$G_MARKET" "$DEPLOYER")"
+compare "signer's reward before FinalizeMarket" "$gpot_yes $gpot_no" "$(reward "$G_MARKET" "$DEPLOYER")"
+compare "signer's position before FinalizeMarket" "0 $G_NO $gpot_no" "$(position "$G_MARKET" "$DEPLOYER")"
+compare "incentive state before FinalizeMarket" "false 0 0 0 $G_BUDGET" "$(incentives "$G_MARKET")"
+compare "budget before FinalizeMarket" "$G_BUDGET" "$(values router "BudgetOf(\"$G_MARKET\")")"
 finalize "FinalizeMarket before any settlement" "$G_MARKET" "$g_unallocated" 1
 compare "L of the YES and the NO side" "$gl_yes $gl_no" "$(values router "ExposureOf(\"$G_MARKET\")")"
 compare "incentive state" "true 5000 $gpot_yes $gpot_no 0" "$(incentives "$G_MARKET")"
@@ -863,7 +876,7 @@ compare "vault of the market of step 1" "$first_vault" "$(vault "$MARKET")"
 echo
 # Every check above runs unconditionally, so a run with another count skipped or
 # repeated some of them.
-EXPECTED_CHECKS=186
+EXPECTED_CHECKS=192
 if [ "$FAILURES" -ne 0 ] || [ "$CHECKS" -ne "$EXPECTED_CHECKS" ]; then
 	echo "FAIL: $FAILURES mismatches; $CHECKS checks ran, expected $EXPECTED_CHECKS" >&2
 	exit 1
