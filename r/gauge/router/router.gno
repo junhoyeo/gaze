@@ -371,9 +371,15 @@ func requireDepositReceiver(marketId string, payer, receiver address) {
 }
 
 // depositHeld credits a deposit whose shares the router already holds, which is
-// the case when the router splits collateral itself. The deposit starts the
-// receiver's withdrawal cooldown. Callers check requireDepositReceiver first.
+// the case when the router splits collateral itself. Every entry that credits a
+// vault deposit ends here, and the receiver must be a canonical address
+// (errors.RequireAddress): only the owner of a deposit can withdraw it, and
+// FinalizeMarket waits for every deposit, so a deposit credited to an address
+// that can never act would keep the market from finalizing. The deposit starts
+// the receiver's withdrawal cooldown. Callers check requireDepositReceiver
+// first.
 func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
+	errors.RequireAddress("receiver", receiver)
 	v := getVault(marketId)
 	p := getPosition(marketId, receiver)
 	v.side(isYes).deposit(p.stake(isYes), shareAmount)

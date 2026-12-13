@@ -7,6 +7,7 @@ import (
 
 	poolmath "gno.land/p/gauge/amm"
 	"gno.land/p/gauge/math"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
 	"gno.land/r/gauge/pamm"
@@ -20,7 +21,7 @@ import (
 // is undone in the transaction that reads p moves nothing.
 
 func mallory() address {
-	return address("g1mallory00000000000000000000000000000000")
+	return testutils.TestAddress("mallory")
 }
 
 // swapPool sells amount of one side of a market's pool for the other side, from
