@@ -150,7 +150,7 @@ D1. Each side uses the method above. The old pro-rata units, closed baskets, sol
 D2. Rebalancing merges pairs. RebalanceBootstrapVault no longer swaps through the AMM. It takes
 merged = min(YES for sale, NO for sale) (respecting the floor in 3.5), burns the pairs through
 pamm.Merge for `merged` collateral, and records a sale on both sides: Q = merged on each side,
-E_yes = floor(merged * p / 10000) with p the clamped TWAP YES price in basis points, and
+E_yes = floor(merged * p / 10000) with p the YES price of D7 in basis points, and
 E_no = merged - E_yes. Keep the function signature; document what the two return values now mean.
 
 D3. Floor: as in 3.5, one share per side with deposits.
@@ -173,12 +173,34 @@ deposit by the receiver itself keeps today's cooldown behavior.
 D6. Budget distribution at settlement is a gain-only event (3.3). A side takes part if it has at least one
 deposit and owned >= 10^18 fine units after the settlement merge of 6.3, because the gain-only event runs on
 those values. When both sides take part, the budget is split by the value of each side's owned
-inventory, as the source router splits by inventory value: with p the clamped TWAP YES price in basis
+inventory, as the source router splits by inventory value: with p the YES price of D7 in basis
 points and owned_yes, owned_no measured before the settlement merge of 6.3 (the current values when no
 merge happens), the YES side gets floor(amount * owned_yes * p / (owned_yes * p + owned_no * (10000 - p)))
 and the NO side the rest. When one side takes part, it gets all. When neither does, the budget stays for
 the treasury. Ownerless inventory counts neither in the split nor within a side. The earlier port split by p
 alone, which gave a side holding almost no shares a full price-weighted part of the budget.
+
+D7. The price p. Every use of p reads it from the AMM pool's price accumulator over a time window, never from the
+pool's reserves at the moment of the call. That covers the vault fill price of 6.1, mergeByMint in 6.2, the D2
+rebalance, the pre-resolution settlement merge of 6.3 and the D6 budget split. A caller can move the reserves inside
+one transaction and restore them afterwards, so any price read from the reserves at call time is a price the caller
+chose. A window of at least W seconds forces a distortion to last that long against arbitrage and pool fees.
+- W = 1,800 seconds (MinTwapInterval). A window [t_a, t_b] qualifies when W <= t_b - t_a <= 2W and t_a is a recorded
+  checkpoint. Then p = (C(t_b) - C(t_a)) / (t_b - t_a), where C is the pool's YES price accumulator, converted to basis
+  points and clamped to [1, 9999]. The pool's accumulator advances only with chain time.
+- Checkpoints. The router records (time, accumulator) for a market at bootstrap and on later router calls that touch
+  the market, at most once per block. It keeps enough recent checkpoints that a qualifying window exists whenever the
+  market had a checkpoint at least every W seconds. UpdateTwap is permissionless and adds a checkpoint. A checkpoint
+  never stores or caches a price.
+- Before the close, t_b is the current time. If no window qualifies, which is the case in the first W seconds after
+  bootstrap and after a gap longer than W without a checkpoint, then:
+  - vault fills are refused, and the buy falls through to the AMM and the mint path;
+  - mergeByMint is refused;
+  - RebalanceBootstrapVault aborts.
+- At settlement (the pre-resolution merge of 6.3 and the D6 split), t_b is the market's close time. The pool records
+  no trades after the close, so C(close) extends the pool's last accumulator at its last price. If no checkpoint
+  lies in [close - 2W, close - W], the settlement merge is skipped and the D6 split uses p = 5000. That fallback
+  involves no price, so nobody can steer it.
 
 ## 6. Call sites in r/gauge/router (current names)
 
@@ -244,6 +266,16 @@ report a depositor's unclaimed collateral as pending + (gain - claimed).
     A side that owns less than 10^-18 share takes no part, and its part of the budget goes to the other side, or
     stays for the treasury.
 19. FundBudget after trading stops aborts, and a second SettleRebalanceBudget distributes nothing.
+20. Price (D7): a caller who swaps the pool far from its price, then calls a vault fill, RebalanceBootstrapVault or a
+    settlement that needs p in the same transaction, then swaps back, moves p by at most the window average of that
+    swap's duration (zero when it lasts no time). The fill price, the rebalance split and the budget split equal those
+    of the same sequence without the swaps.
+21. In the first W seconds after bootstrap, vault fills are refused (buys still succeed through the AMM and the mint
+    path), mergeByMint is refused, and RebalanceBootstrapVault aborts. After a checkpoint and W seconds they work.
+22. At settlement the window ends at the close: trades and checkpoints after the close do not change p. With no
+    checkpoint in [close - 2W, close - W], the settlement merge is skipped and the budget splits at p = 5000.
+23. A checkpoint stores no price: calling UpdateTwap right after a swap that moves the pool changes no later p
+    beyond what the accumulator itself recorded for the swap's duration.
 Keep or adapt all existing tests. Delete only tests whose premise no longer exists (closed baskets, units minted at
 a price), and list them in the commit message.
 
