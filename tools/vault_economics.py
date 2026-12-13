@@ -709,8 +709,11 @@ def report(config, results):
     return "\n".join(parts)
 
 
-def canonical(obj):
-    return json.dumps(obj, indent=1, sort_keys=True) + "\n"
+def canonical(results):
+    """The results as JSON with one case per line, keys sorted."""
+    lines = [f"{json.dumps(key)}: {json.dumps(results[key], sort_keys=True, separators=(',', ':'))}"
+             for key in sorted(results)]
+    return "{\n" + ",\n".join(lines) + "\n}\n"
 
 
 def cmd_run(args):
