@@ -267,25 +267,27 @@ func Preview(marketId string) (bool, bool, *uint256.Uint, bool) {
 	return true, outcome, m.Report.Value.Clone(), reportReady(m, info, outcome, nowUnix())
 }
 
-// ResolveExpiredFalse settles a market whose close time passed without a report.
+// ResolveExpiredFalse settles NO a report market that received no report by its
+// close plus its expiry grace: its dispute window, and at least MinExpiryGrace.
 // The source resolver pushes a resolution for a market that ended without its
-// condition ever becoming observable. A market with a proof binding never takes a
-// report, so it is refused here and stays pending after its close until a proof
-// settles it.
+// condition ever becoming observable. The grace leaves the relayers time to
+// report the value at the close, and SubmitReport refuses a first report from
+// the second this call is allowed, so a market without a report has one
+// outcome. A market with a proof binding never takes a report, so it is refused
+// here and stays pending after its close until a proof settles it.
 func ResolveExpiredFalse(cur realm, marketId string) bool {
 	m := getMarket(marketId)
 	if m.Finalized {
 		errors.Fail(errors.State, "market already settled")
 	}
-	if m.Reported {
-		errors.Fail(errors.State, "a report exists for the market")
-	}
 	if hasProofBinding(marketId) {
 		errors.Fail(errors.State, "market settles from a state proof")
 	}
-	info := pamm.MarketInfo(marketId)
-	if nowUnix() < info.Close {
-		errors.Fail(errors.Timing, "market is not closed yet")
+	if m.Reported {
+		errors.Fail(errors.State, "a report exists for the market")
+	}
+	if !reportWindowEnded(m, pamm.CloseOf(marketId), nowUnix()) {
+		errors.Fail(errors.Timing, "the reporting window has not ended")
 	}
 	m.Finalized = true
 	m.Outcome = false

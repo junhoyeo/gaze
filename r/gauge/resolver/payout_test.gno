@@ -248,10 +248,12 @@ func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
 		ResolveFromStateOracle(cross(cur), storageId, poly.AccountProof, poly.SlotProof(poly.SlotKeys[0]))
 	})
 
-	testing.SkipHeights(100)
+	// Past the close by the expiry grace of a report market, the expiry path
+	// still refuses every proof market.
+	setTime(closeAt + MinExpiryGrace)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	for _, id := range ids {
-		mustAbort(t, "expiry of a proof market", func() {
+		mustAbortWith(t, "expiry of a proof market", "settles from a state proof", func() {
 			ResolveExpiredFalse(cross(cur), id)
 		})
 		if resolved, _ := pamm.ResolvedOf(id); resolved {
