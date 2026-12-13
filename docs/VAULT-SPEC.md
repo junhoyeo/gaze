@@ -1,10 +1,11 @@
 # Gaze vault accounting: clean-room specification
 
-Status: specification for the clean-room implementation, written 2026-12-12 by the orchestrating agent.
+Status: proposed successor to the PR #13 rules. This branch is a proof of concept, not a deployment.
+Original specification 2026-12-12; amended 2026-12-13. The product choices and constants
+below are for evaluation. They have not been approved for production.
 This document describes required behavior in our own words. It contains no code, identifiers or
 line references from Liquity v2. The method comes from the paper "Scalable Reward Distribution with
-Compounding Stakes" (Liquity, 2020, in this folder) and is also used by Liquity v1, whose contract
-file in this folder carries an MIT license header.
+Compounding Stakes" (Liquity, 2020) and is also used by Liquity v1, whose contract file carries an MIT license header.
 
 ## 1. What the vault is
 
@@ -19,7 +20,7 @@ Notation for one side:
   for that side's book).
 - A deposit: an amount d recorded for a depositor together with snapshots taken when d was last set.
 - A sale: Q shares leave the side and E units of collateral arrive for it, 0 < Q < D.
-- A gain-only event: E collateral arrives with no shares leaving (budget distribution).
+- Incentives: a separate, fully funded collateral budget. It never buys or merges depositor shares.
 - F = 10^36. A deposit's d is recorded in fine units, 1/F of a share, so settling a deposit never cuts it
   to whole shares. Shares move only in whole units.
 - U: the ownerless inventory of the side, in fine units. It counts shares in D that no deposit owns: the
@@ -30,9 +31,9 @@ Notation for one side:
 ## 2. The method (from the paper)
 
 A sale takes the same fraction Q/D from every deposit, so each deposit is multiplied by (D - Q)/D
-and earns E * d/D. Instead of updating every depositor, keep one running product P of the factors
+and earns E times its fraction of the pool. Instead of updating every depositor, keep one running product P of the factors
 (D - Q)/D and one running sum S of P * E / D. A depositor stores d, the value of P when d was set
-(P_t), and the value of S at that time (S_t). Then, with exact arithmetic:
+(P_t), and the value of S at that time (S_t). Then, with exact arithmetic and d expressed in whole-share equivalents here:
 - current deposit = d * P / P_t
 - collateral earned since the snapshot = d * (S - S_t) / P_t
 A deposit change or a withdrawal first settles both values, then stores the new d with new snapshots.
@@ -54,11 +55,8 @@ num / D >= 10^27 * 1 / 2^63 > 0 before rescaling, and rescaling only raises it).
 update P and the scale as in 3.1; then D -= Q. All divisions floor. Nothing is carried to the next sale
 (no error-correction terms).
 
-3.3 Gain-only event (E). S[scale] += floor(P * E * F / owned). P, the scale, D and U do not change. Requires at
-least one deposit on the side and owned >= 10^18 fine units (10^-18 share): a side that owns less takes no
-part. Ownerless inventory takes no part: the whole E goes to the
-deposits in proportion to their compounded values, up to rounding. A side that holds only unowned dust
-takes no gains.
+3.3 Before the side inventory or its ownership changes, account for elapsed share-time as specified
+in D6. A sale updates U using the old total as in 3.8. Claims do not reset stake or time snapshots.
 
 3.4 Reading a deposit (d in fine units, P_t, S_t, scale_t), with k = scale - scale_t:
 - compounded = 0 if k > 8, else floor(floor(d * P / P_t) / 10^(9k)), in fine units. The deposit's whole
@@ -66,7 +64,7 @@ takes no gains.
 - gain = floor(d * G / (P_t * F)) where G = (S[scale_t] - S_t) plus, for j = 1 to 8, floor(S[scale_t + j] / 10^(9j)).
   A scale that does not exist yet reads 0. This covers every scale in which the deposit can still hold
   shares (the same 8-scale limit as the compounded value), so a deposit that still holds shares always
-  earns its part of later sales and gain-only events. Each floor loses less than one unit of S, which
+  earns its part of later sales. Each floor loses less than one unit of S, which
   costs the depositor less than d / (P_t * F) < 2^63 / 10^27 < 10^-8 collateral units.
 - Cap the gain at the collateral the side still holds for depositors (a backstop that tests must show
   never binds).
@@ -86,24 +84,24 @@ whole shares. Then:
   withdrawal that pays every whole share of the deposit (paid = floor(d / F)) removes the deposit, and
   the remaining fraction of a share is added to U.
 A deposit whose d is 0 after settling is removed.
-A claim does not settle. It pays pending + (gain - claimed), sets pending to 0 and claimed to gain, and
+For sale proceeds, a claim does not settle. It pays pending + (gain - claimed), sets pending to 0 and claimed to gain, and
 leaves d, the snapshots and the side's state (D, P, the scale, S and U) unchanged. A claim never removes a
-deposit.
+deposit. Processing a closed budget is independent of whether sale proceeds were claimed earlier.
 Claim timing: because a claim changes nothing but the collateral already earned, claiming at any moment
-leaves every later payout of every depositor, and of the treasury, exactly as it would have been. The sum of
+leaves every later payout of every depositor, and of the treasury, unchanged in total. The sum of
 a depositor's claims equals the gain it would have claimed once at the end.
+
 3.7 Empty side. When the last deposit of a side is removed, reset P to 10^36, the scale to 0 and the S
 values, and set U to D * F: every share left is rounding dust that nobody owns. These shares stay in D and
 are swept by the treasury at finalization (6.4). Rounding dust is never given to the last depositor.
-When FinalizeMarket or RedeemVaultWinningShares clears a side's D, U is set to 0 as well, so U never
-exceeds D * F.
+Only the D4 dust rule can dispose of any of these shares.
 
-3.8 Rounding direction. Every division floors, so the sum of compounded deposits never exceeds D and
+3.8 Rounding direction. The P, S and stake divisions floor, so the sum of compounded deposits never exceeds D and
 the sum of gains never exceeds the collateral received. Remainders stay in the side, owned by nobody.
 A sale also sets U = floor(U * (D - Q) / D) with the D before the sale. U is rounded down at every sale and
 grows only by the exact fractions that removed deposits leave behind, while settling rounds deposits
 down. So U never exceeds the inventory that truly has no owner, and owned is at least the sum of the
-deposits' compounded values. A gain-only event therefore never pays out more than E.
+deposits' compounded values. Budget rewards do not enter S.
 Let V be the deposits' total value: the sum of their compounded values in fine units, computed exactly from
 d, P and P_t before the floor of 3.4. owned >= V always, and owned - V has these sources:
 - each settle (deposits and withdrawals only, never claims) rounds the deposit down by less than one fine
@@ -115,206 +113,150 @@ d, P and P_t before the floor of 3.4. owned >= V always, and owned - V has these
 Later sales scale every earlier difference by (D - Q) / D; deposits and withdrawals leave it unchanged. With n
 settles and sales and s sales since the side last reset, n_old deposits more than 8 scales old, and D_max the
 most shares the side has held since the reset:
-  owned - V < n + n_old + s * 10^-27 * D_max * F fine units.
-Shares are minted one to one against ugnot, so D_max is at most the ugnot supply, about 10^15, and each sale
-adds less than 10^-12 share to the difference.
-A gain-only event of E pays the deposits less than E, by three separate amounts. The rest stays in the side
-for the treasury at finalization:
-1. dilution: E * (owned - V) / owned. For a side whose deposits own at least one share, this is at most
-   (n + n_old) * 10^-36 + s * 10^-27 * D_max of E, so at most (n + n_old) * 10^-36 + s * 10^-12 of E when
-   D_max <= 10^15;
-2. the floor of the S increment: less than V / (P * F) <= D / P < 10^-8 collateral units in total;
-3. whole-unit payouts: a deposit's gain is rounded down to whole collateral units when it is read, and the
-   floor applies to the gain accumulated since the deposit's snapshot (3.4, 3.6). So a deposit loses less than
-   one collateral unit per snapshot over its whole life, not per event and not per claim. The floors of S on
-   later scales in 3.4 add less than 10^-7 collateral units per deposit and snapshot.
+  owned - V <= n + n_old + s * 10^-27 * D_max * F fine units.
 
-## 4. Bounds (why these numbers are safe here)
+Whole collateral paid from sales is rounded down from the cumulative earnings per snapshot, not per claim.
+Each of the at most eight floors in G costs less than 2^63 / 10^27 collateral units per stake per snapshot.
+They add less than 10^-7 to the less-than-one-unit final floor. Do not infer that all price or reward
+rounding has a one-unit bound. In particular O = D * F - U conservatively includes the gap above.
 
-Shares are minted one to one against int64 coin amounts, so D < 2^63 and every Q and E < 2^63.
-P <= 10^36 < 2^120. P * (D - Q) < 2^183, and the rescaling loop keeps num / D < 10^27 before each
-multiplication, so num stays below 2^183 as well. d * P / P_t and d * G / P_t go through MulDiv.
-S per scale grows by at most P * E / D per sale; with E < 2^63 that is below 2^183 per sale.
-Deposits in fine units stay below 2^63 * 10^36 < 2^183, and so does U. d * P / P_t, d * G / (P_t * F) (with
-P_t * F <= 10^72 < 2^240), U * (D - Q) / D, P * E * F / owned and the D6 split go through MulDiv. A sale adds at
-most P * E / D <= P < 2^120 to S, because E <= Q < D (no share sells for more than one unit of collateral). A
-gain-only event adds at most P * E * F / 10^18 < 2^243, because owned >= 10^18 (3.3). FundBudget is allowed only
-while the market trades (6.3), and settlement distributes the whole budget at once, so each side has at most
-one gain-only event with E > 0. S therefore stays below 2^243 + (number of sales) * 2^120, far below 2^256.
+## 4. Arithmetic and resource bounds
 
-## 5. Decisions D1 to D6 (owner-approved)
+Assume nonnegative chain times, each market's collateral, duration, supply and transfers below 2^63,
+and normalized bps in [0,10000]. D * F, d and U fit in 183 bits, and P_t * F fits in 240. Use full-width
+MulDiv where multiplication can exceed 256 bits. A vault sale pays at most Q <= D so S increases by at
+most P. The bound for S is the actual sale count times 10^36; additions are checked, not wrapping.
+No budget increases S. With non-overlapping elapsed intervals ending at close, the time index at a
+scale is below 2^183 and the total owned share-time below 2^246. Compute the average fine-unit
+inventory before multiplying by the closing weights; never form a uint256 product of the full time integral
+and a bps weight. Per-user proportional payments require MulDiv. No state transition scans LP accounts,
+replays blocks, or loops over a time gap. The price history has a fixed size. The original product-sum
+history still has one entry per scale until reset.
 
-D1. Each side uses the method above. The old pro-rata units, closed baskets, sold-out detection and the
-2^128 index are removed. A user's "units" on a side are now their compounded deposit, in shares.
+## 5. Decisions for this proof branch
 
-D2. Rebalancing merges pairs. RebalanceBootstrapVault no longer swaps through the AMM. It takes
-merged = min(YES for sale, NO for sale) (respecting the floor in 3.5), burns the pairs through
-pamm.Merge for `merged` collateral, and records a sale on both sides: Q = merged on each side,
-E_yes = floor(merged * p / 10000) with p the YES price of D7 in basis points, and
-E_no = merged - E_yes. Keep the function signature; document what the two return values now mean.
+D1. Keep product-sum for sales and withdrawals. Quotes and transfers are in whole shares. The two
+sides stay separate through resolution. No user can convert another user's shares into collateral by
+calling maintenance or settlement.
 
-D3. Floor: as in 3.5, one share per side with deposits.
+D2. Remove RebalanceBootstrapVault and its pair-merge helper. Do not merge vault pairs at close,
+even when a price is available. Remove the budget-funded mergeByMint sell path. An ordinary user's
+sale can still use the book, the AMM and the user's own matching pairs. When there is no executable
+route, do not consume a share or budget to manufacture a payout. Refuse before committing the sale.
 
-D4. Dust: no new path. FinalizeMarket and RedeemVaultWinningShares run only when neither side has a
-deposit, and then sweep what the router still holds for the market (winning shares and budget) to the
-treasury, as today. FinalizeMarket also sends each side's collateral remainder to the treasury: the
-collateral the side received and never moved to a depositor's pending collateral. With no deposits left,
-that remainder is rounding dust that nobody owns. Pending collateral is never swept; its owners can still
-claim it after finalization.
+D3. Sales continue to leave one share in the side as in 3.5. This is separate from the depth rule of D7.
 
-D5. Deposits for someone else. A deposit credited to a receiver other than the paying caller (DepositToVault
-with a receiver, MintAndVault, ProvideLiquidity, the mint fallback of Buy, Multicall) is allowed only if the
-receiver has no position in the market's vault: no deposit on either side and no pending collateral on
-either side. It then starts the receiver's withdrawal cooldown (LastDeposit) as a first deposit does. If the
-receiver has a position, the call aborts with a clear error. Pending collateral counts because ClaimProceeds
-waits for the same cooldown: otherwise a third party could delay a claim by depositing for its owner. A
-deposit by the receiver itself keeps today's cooldown behavior.
+D4. Finalization is an idempotent state transition, not an all-LPs-exited condition. Once the market
+is resolved, first freeze the budget under D6, even if no one called settlement. Mark finalization
+and expose it through a view. No active, fractional, abandoned or zero-whole-share position can block
+this step. Claims and withdrawals still work after it, with no reduction of an owner's remaining rights.
 
-D6. Budget distribution at settlement is a gain-only event (3.3). A side takes part if it has at least one
-deposit and owned >= 10^18 fine units after the settlement merge of 6.3, because the gain-only event runs on
-those values. When both sides take part, the budget is split by the value of each side's owned
-inventory, as the source router splits by inventory value: with p the YES price of D7 in basis
-points and owned_yes, owned_no measured before the settlement merge of 6.3 (the current values when no
-merge happens), the YES side gets floor(amount * owned_yes * p / (owned_yes * p + owned_no * (10000 - p)))
-and the NO side the rest. When one side takes part, it gets all. When neither does, the budget stays for
-the treasury. Ownerless inventory counts neither in the split nor within a side. The earlier port split by p
-alone, which gave a side holding almost no shares a full price-weighted part of the budget.
+- Both FinalizeMarket and RedeemVaultWinningShares may redeem at most floor(U/F) winning shares,
+  never the entire router balance. Decrease D by the number actually burned and U by exactly that many
+  times F, leaving O unchanged. A losing token cannot be redeemed. Do not discard its active claims or
+  pretend it was burned. Never include other markets or unsolicited transfers in treasury amounts.
+- Only FinalizeMarket settles unallocatable collateral to the treasury: any budget with no qualifying
+  supply, demonstrable budget remainder after all rewards are accounted for, and sale collateral on
+  sides whose deposit count has reached zero. Per-user pending and all unprocessed earned amounts
+  stay reserved. Keep rewards separate from sale dust. Repeat calls can collect only newly available
+  dust, for example after the final withdrawal. Emit the terminal transition once; payouts report actual
+  amounts. Never iterate users, confiscate unclaimed value, or require a deadline for late claimants.
 
-D7. The price p. Every use of p reads it from the AMM pool's price accumulator over a time window, never from the
-pool's reserves at the moment of the call. That covers the vault fill price of 6.1, mergeByMint in 6.2, the D2
-rebalance, the pre-resolution settlement merge of 6.3 and the D6 budget split. A caller can move the reserves inside
-one transaction and restore them afterwards, so any price read from the reserves at call time is a price the caller
-chose. A window of at least W seconds forces a distortion to last that long against arbitrage and pool fees.
-- W = 1,800 seconds (MinTwapInterval). A window [t_a, t_b] qualifies when W <= t_b - t_a <= 2W and t_a is a recorded
-  checkpoint. Then p = (C(t_b) - C(t_a)) / (t_b - t_a), converted to basis points and clamped to [1, 9999]. C is the
-  pool's accumulator of the YES probability. Each pool update adds the YES probability in effect since the previous
-  update, a value in [0, 1] recorded with 10^18 precision, times the elapsed seconds. The pool's accumulator advances
-  only with chain time. Because the probability is bounded, a distortion that lasts d seconds moves p by at most
-  d / (t_b - t_a). An accumulator of the reserve ratio is not bounded, so one large swap held for a single block
-  could dominate its average.
-- Vault fills sell a side at the higher of that side's p and that side's block-open probability, plus the spread. The
-  block-open probability is the pool's probability before the first update of the current block, so it is the
-  price at the end of the previous block. A caller cannot change it within its own transaction: moving it means
-  holding a distortion across a block boundary. A floor at the spot of the moment would let a
-  caller push the spot back to p before buying, and would let a depositor raise the price for the buyers who follow
-  it. mergeByMint, which buys from the vault's providers with budget collateral, uses the same higher price.
-- Before the close, RebalanceBootstrapVault aborts unless p and the block-open YES probability differ by at most
-  200 basis points. After a real move, p lags for up to 2W, and a rebalance at the lagging p would move collateral
-  between the two sides for free, so the rebalance waits until p catches up. The settlement merge and the D6 split use
-  p alone, from the window that ends at the close.
-- The pool keeps its times as full 64-bit seconds, so the accumulator and its value at the close stay correct
-  without a 32-bit wrap.
-- Limits of D7, measured by the independent review in a 1M pool with 300k in the vault; docs/DESIGN.md lists them
-  under "Known limits":
-  - in the block of a real move, the block-open price and p are both still the old price, so a fill or a rebalance
-    right after the move can use them at no cost;
-  - a distortion held across one block costs little in a quiet market, but much more against an active arbitrageur;
-  - the settlement merge uses the window price, which lags a move just before the close;
-  - the 200 basis point tolerance lets a rebalance move up to 2% of value;
-  - a thin pool can be held at a distorted price for a whole window if nobody arbitrages it.
-  A trailing high and low over the window would narrow the first three, at the cost of fewer and dearer vault sales.
-  That choice is left to the owner.
-- Checkpoints. The router records (time, accumulator) for a market at bootstrap and on later router calls that touch
-  the market, at most once per block. It keeps enough recent checkpoints that a qualifying window exists whenever the
-  market had a checkpoint at least every W seconds. UpdateTwap is permissionless and adds a checkpoint. A checkpoint
-  never stores or caches a price.
-- Before the close, t_b is the current time. If no window qualifies, which is the case in the first W seconds after
-  bootstrap and after a gap longer than W without a checkpoint, then:
-  - vault fills are refused, and the buy falls through to the AMM and the mint path;
-  - mergeByMint is refused;
-  - RebalanceBootstrapVault aborts.
-- At settlement (the pre-resolution merge of 6.3 and the D6 split), t_b is the market's close time. The pool records
-  no trades after the close, so C(close) extends the pool's last accumulator at its last price. If no checkpoint
-  lies in [close - 2W, close - W], the settlement merge is skipped and the D6 split uses p = 5000. That fallback
-  involves no price, so nobody can steer it.
+D5. Retain canonical receivers and the third-party position guard, including outstanding rewards.
+Store the cooldown determined at deposit by the close then scheduled (six hours normally, 24 hours
+inside the final 12 hours). Early close must not change it. A later deposit cannot shorten an existing
+cooldown. One shared rule must govern the view, withdrawals and claims.
 
-## 6. Call sites in r/gauge/router (current names)
+D6. Allocate the budget once, based on supplied inventory over the market's life rather than inventory
+in the last block. This changes eligibility: providers retain historical earned time even after exit.
+There is no optional caller-selected observation and no user-selected distribution time.
 
-6.1 Vault fills (sellToVault / quoteVaultBuy): the quantity available is D - 1 per 3.5; a fill is a sale (Q =
-shares sold, E = collateral paid for them).
-6.2 mergeByMint takes shares from the opposite side of the vault: that is a sale on that side with the
-collateral it is paid as E.
-6.3 SettleRebalanceBudget: before resolution, merge pairs as in D2 (a sale on both sides), then distribute the
-budget as in D6. FundBudget is allowed only while the market trades, so the budget cannot grow after trading
-stops, and settlement distributes it once.
-6.4 FinalizeMarket / RedeemVaultWinningShares: as in D4.
-6.5 Views (VaultState, PositionOf, GetUserFullPosition, PreviewVaultWithdrawal, quotes): keep the names and
-signatures; report whole-share compounded deposits and per-side D. PreviewVaultWithdrawal returns the side's
-own token amount and 0 for the other token. HasYesDeposit(marketId, user) and HasNoDeposit(marketId, user)
-report whether a deposit is recorded on that side, including one whose whole shares read 0. Such a deposit
-keeps FinalizeMarket waiting until its owner withdraws it.
-6.6 Withdraw (WithdrawFromVault and the Multicall withdraw op): unchanged checks (deadline, cooldown, zero
-amount), settle per 3.6, pay at most the deposit's whole shares in the side's token, update D. A withdrawal
-that pays every whole share removes the deposit (3.6).
-6.7 ClaimProceeds: claim on both sides per 3.6. It does not settle, and the deposits stay as they are. Views
-report a depositor's unclaimed collateral as pending + (gain - claimed).
+1. FundBudget accepts exact payment only during trading. Before any side changes, advance to
+   min(chain time, actual close). Over duration dt, add O * dt to that side's lifetime total L and
+   P * dt to T[current scale] using **pre-change** inventory and product. Empty time adds no L.
+   Initialize the clock at bootstrap. Account for old intervals once, including a resolver's early close.
+2. For an unchanged stake the additional score in fine-share-seconds is the floor of d times the
+   time-index growth divided by P_t. Normalize T exactly as G in 3.4 (including the old snapshot
+   scale and up to eight later ones). Save this score and refresh the time snapshot on deposit and
+   withdrawal, never on a pre-close claim. Original scores and L survive a side reset, even when the
+   product and time indices restart. A zero-duration addition earns zero. The sum of individual
+   scores is at most L: before each change the current deposits sum to at most O, all intervals are
+   nonnegative, and individual calculations round down. A later deposit cannot earn a past interval.
+3. Freeze L on the first post-close settlement, withdrawal, claim, redemption or finalization, before
+   changing a position. Read-only previews must not advance time or finalize. The lifetime YES
+   probability p is the time average of the bounded pool accumulator from bootstrap to the **actual**
+   close, clamped to [1,9999]. Use the bootstrap baseline, never the most recent window. If no continuous
+   price series from bootstrap exists (including no seed at bootstrap), use a neutral 5000 bps explicitly.
+   Do not extrapolate the last price beyond the close or allow an update after close to change p.
+4. Let H be actual seconds since bootstrap to close. If H=0 no side qualifies. A side's average owned
+   inventory A = floor(L/H) qualifies at >=10^18 fine units. When both qualify, the YES pot is
+   floor(B * (A_yes * p) / (A_yes * p + A_no * (10000-p))); NO receives the remainder. A sole
+   qualifying side gets B. If neither qualifies, B is unallocated and can go to the treasury at finalization.
+5. Each owner may collect floor(pot * ownerScore / L) once per side through ClaimProceeds, including
+   after full withdrawal. Crystallizing a reward into pending and paying it are distinct; neither permits
+   double credit. A side may keep the undistributed remainder reserved until all its participants have
+   accounted for their score, including zero payouts. Anyone still inactive has a protected claim, never
+   a veto on finalization. The funding balance, earned incentives and sale collateral must reconcile
+   separately. Repeat settlement distributes zero. Keep the legacy two-value result (allocated, zero
+   pairs). Do not change past awards when users claim in a different order.
 
-## 7. Tests the implementation must add (r/gauge/router)
+D7. The AMM remains a local price source, not an independent fair-price oracle. Keep the bounded
+probability TWAP view for information. Vault execution must also respect all of these constraints:
 
-1. Property checks after every operation in a randomized sequence of deposits, withdrawals, fills, merges,
-   rebalances and budget settlements on both sides: sum of compounded deposits <= owned <= D * F per side; sum of
-   gains plus pending <= collateral received minus collateral paid out; P in [10^27, 10^36] after every sale; the
-   gain cap never binds.
-2. Exit order: two equal depositors through a sequence with several sales, exiting in both orders, get payouts
-   (shares and collateral) within one base unit per sale of each other.
-3. Dust refills: 30 rounds of "sell all but one share, refill 1,000,000": no overflow, no revert, deposits keep
-   working, P > 0.
-4. Turnover: 40 rounds of "sell half, refill half": the full D - 1 stays for sale every round.
-5. Large pool: D close to 2^62, a sale of D - 1 shares does not revert, and the remaining depositor can withdraw.
-6. D5: a third party cannot deposit for a receiver that holds a deposit or pending collateral on either side; a
-   deposit for a fresh receiver starts its cooldown; a receiver's own deposit behaves as before.
-7. Resolution, both outcomes: every depositor can exit after resolution; FinalizeMarket waits while deposits exist
-   and sweeps only after the last exit; the router ends with no shares owed to depositors.
-8. Rebalance: a merge-only rebalance splits collateral by the TWAP price and conserves shares and collateral.
-9. D4: after the last exit, FinalizeMarket sends the collateral remainder of both sides to the treasury, and a
-   depositor who exited without claiming can still claim the full pending collateral after finalization.
-10. Scale range (core unit test): a deposit three scales old that still holds shares (reachable with D near 2^62)
-    receives its part of a later gain-only event, within one base unit of the exact value.
-11. Budget split (D6): with deposits on both sides, each side's part follows D * price, measured before the
-    settlement merge; a side with a small inventory gets a correspondingly small part.
-12. A gain-only event on a side with no deposits aborts in the core, and settlement never sends budget to such a side.
-13. Claim timing: run the same deposits, fills, merges and budget settlements twice, once with extra ClaimProceeds
-    calls at several points before and after settlement and once without. Each provider's lifetime payout (shares
-    and collateral) and the treasury's sweep are exactly equal in both runs. Include a case where the settlement
-    merge leaves a side at its one-share floor before the budget arrives, with deposits that hold fractions of that
-    share, and a case with little owned inventory and a large budget.
-14. Ownerless inventory: after a full withdrawal leaves a fraction of a share behind, a later gain-only event pays the
-    remaining deposits all of E, up to rounding. After a reset, U equals D * F.
-15. HasYesDeposit and HasNoDeposit report a deposit whose whole shares read 0, and FinalizeMarket waits for it.
-16. The randomized sequence of item 1 also inserts claims at random points in a copy of the sequence. Every operation
-    of the original stays executable in the copy, and every provider's lifetime payout and the treasury's sweep are
-    exactly equal.
-17. After FinalizeMarket or RedeemVaultWinningShares clears a side, U is 0, and a later budget settlement on that
-    market does not abort.
-18. Little owned inventory: with ownerless inventory outweighing the deposits by about 10^9 to 1, and thousands of
-    sales and settles since the reset, a gain-only event pays the deposits all of E except the three 3.8 amounts,
-    each within its bound.
-    A side that owns less than 10^-18 share takes no part, and its part of the budget goes to the other side, or
-    stays for the treasury.
-19. FundBudget after trading stops aborts, and a second SettleRebalanceBudget distributes nothing.
-20. Price (D7): a caller who swaps the pool far from its price, then calls a vault fill, RebalanceBootstrapVault or a
-    settlement that needs p in the same transaction, then swaps back, moves p by at most the window average of that
-    swap's duration (zero when it lasts no time). The fill price, the rebalance split and the budget split equal those
-    of the same sequence without the swaps.
-21. In the first W seconds after bootstrap, vault fills are refused (buys still succeed through the AMM and the mint
-    path), mergeByMint is refused, and RebalanceBootstrapVault aborts. After a checkpoint and W seconds they work.
-22. At settlement the window ends at the close: trades and checkpoints after the close do not change p. With no
-    checkpoint in [close - 2W, close - W], the settlement merge is skipped and the budget splits at p = 5000.
-23. A checkpoint stores no price: calling UpdateTwap right after a swap that moves the pool changes no later p
-    beyond what the accumulator itself recorded for the swap's duration.
-24. Bounded accumulator (D7): a swap that moves the pool to an extreme ratio and is held for one block moves p by at most
-    one block's share of the window, whatever the swap's size.
-25. Fill price (D7): after a real price move, a vault fill sells at the spot probability, not at the lagging window
-    price. A caller who lowers the spot just before a fill pays at least p. mergeByMint pays the providers the same
-    higher price.
-26. Block-open floor (D7): after a real move in an earlier block, a caller who pushes the spot back to p within its
-    transaction still buys at the block-open price. A depositor who raises the spot within a block does not raise the
-    fill price for the buyers after it in that block.
-27. Rebalance guard (D7): after a real move, RebalanceBootstrapVault aborts until p is within 200 basis points of the
-    block-open probability, for a move of either side. It succeeds once the window catches up.
-28. Wide times (D7): the accumulator and the close value stay correct for times beyond 2^32 seconds.
-Keep or adapt all existing tests. Delete only tests whose premise no longer exists (closed baskets, units minted at
-a price), and list them in the commit message.
+- Record YES high, YES low and minimum two-sided reserve depth over the full preceding W=1,800
+  chain seconds **including the current state**. Use 12 equal 150-second intervals plus the current
+  partial interval in a ring of 13. A conservative interval can include less than 150 extra seconds.
+  O(1) writes per update, O(13) reads at most. Never rotate in a loop over idle time. Track every
+  AMM transition (including additions and removals); in its bucket include both before and after
+  states. This covers transitions within one block or second, intervals straddling a boundary,
+  and an idle price that spans a long gap. Include current reserves on read; exclude genuinely stale
+  buckets. If a pool starts, restarts or changes its price orientation, require a fresh W of positive
+  two-sided liquidity. An empty pool or incomplete history is not a price.
+- Use upper-rounded YES bps high, and lower-rounded YES bps low so 10000-low bounds NO from above.
+  The minimum depth is the least of either reserve throughout the covered period. A side is quoted
+  or sold only when this depth covers its entire sellable inventory D-1 (1:1). Do not freeze user LP
+  tokens: removing liquidity immediately reduces eligibility and adding it back cannot erase a low
+  depth observation. No price or insufficient depth means zero vault depth and the normal AMM/mint
+  routing remains available. It is not a reason to prevent a provider from withdrawing.
+- A qualifying sale starts at the side's trailing high, plus its existing half spread, capped at par
+  (10,000 bps). Round a whole-share invoice **up**, never below the stated rate; cap quantity by whole
+  shares affordable and the side's available amount. Quote and execution use the same rule. Never
+  borrow from another side or the budget. Use buyer min-output/slippage checks. A high print can make
+  the vault less attractive for one window. No promise about a price outside this pool or future moves.
+- No sale ever uses only spot, only the block open, or a sampled endpoint high. An LP's seed is not
+  permanently locked. The rolling depth rule replaces a one-block depth check and a forced seed lock.
+  Observe that the rule limits an individual inventory offering, not cumulative turnover after refills.
+
+## 6. Public behavior and compatibility
+
+- Preserve BootstrapMarket, Buy, BuyWithSweep, Sell, quote and position signatures. Quote and execution
+  must agree on unchanged inputs. Market summary TWAP is informational. Depth must reflect whether the
+  vault can serve the order. Preserve HasYesDeposit/HasNoDeposit for fractional positions.
+- RebalanceBootstrapVault is deliberately removed. SettleRebalanceBudget remains available after close,
+  never changes token inventory and always reports zero pairs. No budget-backed sale fallback remains.
+- Use normal timing, deadline, exact payment and canonical-address rules. Pending rewards of an exited
+  provider must be discoverable. Expose whether the market is finalized. Do not reuse initializers on
+  existing state; these storage changes are for fresh deployments only.
+
+## 7. Acceptance tests and proofs
+
+- Keep the original product-sum checks for scale boundaries, floor, turnover, dust refills, near-2^62
+  inventory, claim and exit order, budget exclusion of ownerless inventory and cross-market conservation.
+  Update scenario expectations when the old transition no longer exists. Keep the independent integer
+  model and compare lifetime entitlements with and without extra claims, including the treasury.
+- Compare the fixed window implementation with a slower exact history over distinct and identical
+  timestamps, long gaps, boundaries, outlier expiry, withdrawals, both sides, and after 2^32 seconds.
+  A high must not be understated, a low overstated or minimum depth overstated for any covered state.
+  Check the 1:1 boundary, rejection of thin inventory, upward costs and quote/execute agreement.
+- The budget must cover early close, empty time, top-ups, partial and full exits, a last-instant deposit,
+  scale crossings and resets, one and two participating sides, before/after claim and withdrawal order,
+  and repeated settlement. Verify historical scores, owned-time totals, and conservation independently.
+- With both outcomes, prove finalization completes with another owner inactive. Compare remaining
+  withdrawals and collateral with an otherwise identical run that finalizes last. Repeated sweeps cannot
+  change rights or send a second copy. Keep pending sale earnings separate from incentives and from dust.
+- Run the repository suite and the real local node check. Distinguish computed examples, model runs,
+  Gno realm tests and actual node transactions in the report. Passing the tests is not a general guarantee
+  about market behavior or a proof of every implementation state.
 
 ## 8. Credit and process
 
