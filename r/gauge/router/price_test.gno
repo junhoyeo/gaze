@@ -25,7 +25,7 @@ import (
 var swapPool = func(cur realm, who address, market string, sellYes bool, amount *uint256.Uint) *uint256.Uint {
 	testing.SetRealm(testing.NewUserRealm(who))
 	poolId, yesIs0 := poolFor(market)
-	return amm.SwapExactIn(cross(cur), who, poolId, amount, uint256.Zero(), sellYes == yesIs0, who)
+	return amm.SwapExactIn(cross(cur), who, poolId, math.ToInt64(amount), 0, sellYes == yesIs0, who)
 }
 
 // swapChunks sells total in eight swaps, each below the pool's price impact

@@ -58,10 +58,10 @@ func TestCallerCannotForgeTheAccumulator(cur realm, t *testing.T) {
 	start := nowUnix()
 	AddLiquidity(cross(cur), alice(), id0, id1, "30",
 		1_000_000, 1_000_000, 0, 0, alice())
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(900_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 900_000, 0, true, alice())
 	before := storedCumulative(poolId)
 
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 100, 0, true, alice())
 	if !storedCumulative(poolId).Eq(before) {
 		t.Fatalf("the accumulator moved in the same block: %s to %s",
 			before.String(), storedCumulative(poolId).String())
@@ -102,10 +102,10 @@ func TestSwapAfterTheCloseIsHalted(cur realm, t *testing.T) {
 		t.Fatal("the pool is halted before its close")
 	}
 	mustAbort(t, "exact in after the close", func() {
-		SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice())
+		SwapExactIn(cross(cur), alice(), poolId, 100, 0, true, alice())
 	})
 	mustAbort(t, "exact out after the close", func() {
-		SwapExactOut(cross(cur), alice(), poolId, math.I64(100), math.I64(1_000), true, alice())
+		SwapExactOut(cross(cur), alice(), poolId, 100, 1_000, true, alice())
 	})
 	if after0, after1 := Reserves(poolId); !after0.Eq(r0) || !after1.Eq(r1) {
 		t.Fatal("a swap after the close moved the reserves")
@@ -133,13 +133,13 @@ func TestAccumulatorAdvancesByTheElapsedBlockTime(cur realm, t *testing.T) {
 	// Twelve blocks of five seconds pass before the first swap.
 	before, rate := storedCumulative(poolId), yesRateOf(poolId)
 	testing.SkipHeights(12)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 4_000, 0, true, alice())
 	expectAdvance(t, poolId, before, rate, 60)
 	firstSwap := nowUnix()
 
 	before, rate = storedCumulative(poolId), yesRateOf(poolId)
 	testing.SkipHeights(1)
-	SwapExactOut(cross(cur), alice(), poolId, math.I64(2_000), math.I64(10_000), false, alice())
+	SwapExactOut(cross(cur), alice(), poolId, 2_000, 10_000, false, alice())
 	expectAdvance(t, poolId, before, rate, 5)
 	secondSwap := nowUnix()
 
@@ -150,7 +150,7 @@ func TestAccumulatorAdvancesByTheElapsedBlockTime(cur realm, t *testing.T) {
 	expectAdvance(t, poolId, before, rate, 10)
 
 	before = storedCumulative(poolId)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(1_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 1_000, 0, true, alice())
 	if !storedCumulative(poolId).Eq(before) {
 		t.Fatal("a second update in the same block advanced the accumulator")
 	}
@@ -166,7 +166,7 @@ func TestAccumulatorAdvancesByTheElapsedBlockTime(cur realm, t *testing.T) {
 		t.Fatalf("snapshot times %d %d %d, swaps at %d %d %d", history[0].Timestamp,
 			history[1].Timestamp, history[2].Timestamp, firstSwap, secondSwap, nowUnix())
 	}
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(1_000), uint256.Zero(), false, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 1_000, 0, false, alice())
 	if len(PriceHistory(poolId)) != 3 {
 		t.Fatal("a second swap in the same block recorded a snapshot")
 	}
@@ -192,7 +192,7 @@ func TestAccumulatorAtTheCloseIgnoresLiquidityAfterTheClose(cur realm, t *testin
 	// The last swap comes twenty seconds before the close.
 	testing.SkipHeights(8)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(9_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 9_000, 0, true, alice())
 	r0, r1 := Reserves(poolId)
 	want := math.Add(storedCumulative(poolId), math.Mul(yesRateOf(poolId), math.I64(closeAt-nowUnix())))
 
@@ -246,10 +246,10 @@ func TestBlockOpenProbabilityIsThePriceBeforeTheBlock(cur realm, t *testing.T) {
 	if open != 6000 || BlockOpenYesBps(poolId) != open {
 		t.Fatalf("block-open %d, YES %d before the first swap", BlockOpenYesBps(poolId), open)
 	}
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(30_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 30_000, 0, true, alice())
 	lifted := yesBps()
-	SwapExactOut(cross(cur), alice(), poolId, math.I64(50_000), math.I64(100_000), true, alice())
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(80_000), uint256.Zero(), false, alice())
+	SwapExactOut(cross(cur), alice(), poolId, 50_000, 100_000, true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 80_000, 0, false, alice())
 	AddLiquidity(cross(cur), alice(), id0, id1, "open",
 		10_000, 10_000, 0, 0, alice())
 	end := yesBps()
@@ -262,7 +262,7 @@ func TestBlockOpenProbabilityIsThePriceBeforeTheBlock(cur realm, t *testing.T) {
 	if BlockOpenYesBps(poolId) != end {
 		t.Fatalf("next block opens at %d, the previous block ended at %d", BlockOpenYesBps(poolId), end)
 	}
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(20_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 20_000, 0, true, alice())
 	if yesBps() == end || BlockOpenYesBps(poolId) != end {
 		t.Fatalf("after the first swap of the block: YES %d, block-open %d, want %d", yesBps(),
 			BlockOpenYesBps(poolId), end)

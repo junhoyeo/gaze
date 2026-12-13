@@ -32,8 +32,8 @@ func main(cur realm) {
 	used0, used1, liquidity := amm.AddLiquidity(cross(cur), lp, id0, id1, "foreign",
 		500_000, 500_000, 0, 0, lp)
 	testing.SkipHeights(1)
-	out := amm.SwapExactIn(cross(cur), lp, poolId, math.I64(1_000), uint256.Zero(), true, lp)
-	in := amm.SwapExactOut(cross(cur), lp, poolId, math.I64(1_000), math.I64(10_000), false, lp)
+	out := amm.SwapExactIn(cross(cur), lp, poolId, 1_000, 0, true, lp)
+	in := amm.SwapExactOut(cross(cur), lp, poolId, 1_000, 10_000, false, lp)
 	a0, a1 := amm.RemoveLiquidity(cross(cur), lp, poolId, 1_000, 0, 0, lp)
 	// A full vault window later, the window covers every state above.
 	testing.SkipHeights(poolmath.WindowSeconds / 5)

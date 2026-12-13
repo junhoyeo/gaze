@@ -5,7 +5,6 @@ import (
 
 	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -45,7 +44,7 @@ func TestUserCannotReopenAResolvedPool(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "swap on the resolved pool", func() {
-		SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice())
+		SwapExactIn(cross(cur), alice(), poolId, 100, 0, true, alice())
 	})
 }
 

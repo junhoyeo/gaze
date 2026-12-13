@@ -6,7 +6,6 @@ import (
 	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -80,7 +79,7 @@ func TestSwapMovesInventory(cur realm, t *testing.T) {
 	if out.IsZero() {
 		t.Fatal("quote is zero")
 	}
-	got := SwapExactIn(cross(cur), alice(), poolId, math.I64(10_000), uint256.Zero(), true, alice())
+	got := SwapExactIn(cross(cur), alice(), poolId, 10_000, 0, true, alice())
 	if !got.Eq(out) {
 		t.Fatalf("execution %s differs from quote %s", got.String(), out.String())
 	}
@@ -108,7 +107,7 @@ func TestPayerAuthorization(cur realm, t *testing.T) {
 	// A user may not act for another holder.
 	testing.SetRealm(testing.NewUserRealm(address("g1mallory0000000000000000000000000000000")))
 	mustAbort(t, "act for another account", func() {
-		SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice())
+		SwapExactIn(cross(cur), alice(), poolId, 100, 0, true, alice())
 	})
 }
 
@@ -146,7 +145,7 @@ func TestMarketLifecycleHooksHaltsSwaps(cur realm, t *testing.T) {
 	SyncMarket(cross(cur), poolId, nowUnix()+3600, true)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "swap after resolve", func() {
-		SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice())
+		SwapExactIn(cross(cur), alice(), poolId, 100, 0, true, alice())
 	})
 }
 
@@ -163,7 +162,7 @@ func TestRenderAndTwapViews(cur realm, t *testing.T) {
 	}
 	checkpoint := CumulativeAt(poolId)
 	testing.SkipHeights(720)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 4_000, 0, true, alice())
 	twap := twapSince(poolId, checkpoint, start)
 	if twap < 1 || twap > 9999 {
 		t.Fatalf("twap: %d", twap)

@@ -723,7 +723,8 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut int64,
 		inId = m.NoId
 	}
 	zeroForOne := id1 != inId
-	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, shareAmount, minimum, zeroForOne, to)
+	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, math.ToInt64(shareAmount), math.ToInt64(minimum),
+		zeroForOne, to)
 }
 
 // FillOrdersThenSwap fills the orders of one side of a market first and swaps the
@@ -885,7 +886,8 @@ func sellSharesForCollateral(cur realm, marketId string, sellYes bool, amount *u
 		return zero()
 	}
 	seller := callerAddr()
-	swapOut := amm.SwapExactIn(cross(cur), seller, poolId, swapIn, pairs, zeroForOne, thisAddr())
+	swapOut := amm.SwapExactIn(cross(cur), seller, poolId, math.ToInt64(swapIn), math.ToInt64(pairs),
+		zeroForOne, thisAddr())
 	// Pull only as many additional shares as can be paired, leaving any
 	// excess on the seller's account. Return excess swap output as well.
 	shares.Move(cross(cur), seller, thisAddr(), inId, pairs)

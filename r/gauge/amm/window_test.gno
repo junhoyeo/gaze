@@ -90,11 +90,11 @@ func TestVaultWindowSeesEverySwapOfTheBlock(cur realm, t *testing.T) {
 
 	// YES is token0, so selling NO into the pool raises the YES probability.
 	_, _, least := yesBounds(poolId, true)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(1_500_000), uint256.Zero(), false, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 1_500_000, 0, false, alice())
 	peak, _, peakLeast := yesBounds(poolId, true)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(2_500_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 2_500_000, 0, true, alice())
 	_, trough, troughLeast := yesBounds(poolId, true)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(600_000), uint256.Zero(), false, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 600_000, 0, false, alice())
 	_, _, endLeast := yesBounds(poolId, true)
 	least = math.Min(math.Min(least, peakLeast), math.Min(troughLeast, endLeast))
 	if peak < 8000 || trough > 2500 {

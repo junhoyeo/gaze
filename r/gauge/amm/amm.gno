@@ -325,8 +325,10 @@ func RemoveLiquidity(
 
 // SwapExactIn executes a swap against the pool.
 func SwapExactIn(
-	cur realm, payer address, poolId string, amountIn, amountOutMin *uint256.Uint, zeroForOne bool, to address,
+	cur realm, payer address, poolId string, amountIn, amountOutMin int64, zeroForOne bool, to address,
 ) *uint256.Uint {
+	input := math.Amount("amountIn", amountIn)
+	minOut := math.Amount("amountOutMin", amountOutMin)
 	authorizePayer(payer)
 	p := getPool(poolId)
 	caller := payer
@@ -349,9 +351,9 @@ func SwapExactIn(
 	}
 	// The price impact ceiling applies to the leg before any inventory moves,
 	// which is where the source hook reverts an oversized swap.
-	p.EnforcePriceImpact(amountIn, zeroForOne, fee)
-	shares.Move(cross(cur), caller, self, inId, amountIn)
-	amountOut := p.SwapExactIn(amountIn, amountOutMin, zeroForOne, fee, now, height)
+	p.EnforcePriceImpact(input, zeroForOne, fee)
+	shares.Move(cross(cur), caller, self, inId, input)
+	amountOut := p.SwapExactIn(input, minOut, zeroForOne, fee, now, height)
 	if !amountOut.IsZero() {
 		if shares.BalanceOf(self, outId).Lt(amountOut) {
 			errors.Fail(errors.Liquidity, "pool inventory below output")
@@ -366,8 +368,10 @@ func SwapExactIn(
 
 // SwapExactOut executes a swap for an exact output.
 func SwapExactOut(
-	cur realm, payer address, poolId string, amountOut, amountInMax *uint256.Uint, zeroForOne bool, to address,
+	cur realm, payer address, poolId string, amountOut, amountInMax int64, zeroForOne bool, to address,
 ) *uint256.Uint {
+	output := math.Amount("amountOut", amountOut)
+	maxIn := math.Amount("amountInMax", amountInMax)
 	authorizePayer(payer)
 	p := getPool(poolId)
 	caller := payer
@@ -391,16 +395,16 @@ func SwapExactOut(
 	// The input is only known after the pool computes it, so the pool runs first
 	// and the caller is charged afterwards. The impact ceiling is checked against
 	// that input before anything moves.
-	requiredIn := p.AmountIn(amountOut, zeroForOne, fee)
+	requiredIn := p.AmountIn(output, zeroForOne, fee)
 	if !requiredIn.IsZero() {
 		p.EnforcePriceImpact(requiredIn, zeroForOne, fee)
 	}
-	amountIn := p.SwapExactOut(amountOut, amountInMax, zeroForOne, fee, now, height)
+	amountIn := p.SwapExactOut(output, maxIn, zeroForOne, fee, now, height)
 	shares.Move(cross(cur), caller, self, inId, amountIn)
-	if shares.BalanceOf(self, outId).Lt(amountOut) {
+	if shares.BalanceOf(self, outId).Lt(output) {
 		errors.Fail(errors.Liquidity, "pool inventory below output")
 	}
-	shares.Move(cross(cur), self, to, outId, amountOut)
+	shares.Move(cross(cur), self, to, outId, output)
 	if p.Hook.Active {
 		p.RecordSnapshot(now, height)
 	}

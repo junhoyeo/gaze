@@ -86,3 +86,51 @@ func TestLiquidityEntriesTakeWalletAmounts(cur realm, t *testing.T) {
 		RemoveLiquidity(cross(cur), alice(), poolId, lp, 1<<63-1, 0, alice())
 	})
 }
+
+// TestSwapEntriesTakeWalletAmounts covers the int64 amounts of SwapExactIn and
+// SwapExactOut: a negative amount or limit aborts before a share moves, the
+// payer check still applies, and the largest limit reaches the pool whole.
+func TestSwapEntriesTakeWalletAmounts(cur realm, t *testing.T) {
+	resetRealm()
+	id0, id1, _, poolId := PoolKey("wallet-swap-yes", "wallet-swap-no", "30")
+	seedShares(cur, alice(), id0, id1, 1_000_000)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	AddLiquidity(cross(cur), alice(), id0, id1, "30", 500_000, 500_000, 0, 0, alice())
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "negative amountIn", "VALIDATION amountIn is negative", func() {
+		SwapExactIn(cross(cur), alice(), poolId, -1, 0, true, alice())
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "negative amountOutMin", "VALIDATION amountOutMin is negative", func() {
+		SwapExactIn(cross(cur), alice(), poolId, 1_000, -1, true, alice())
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "negative amountOut", "VALIDATION amountOut is negative", func() {
+		SwapExactOut(cross(cur), alice(), poolId, -1, 1_000, true, alice())
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "negative amountInMax", "VALIDATION amountInMax is negative", func() {
+		SwapExactOut(cross(cur), alice(), poolId, 1_000, -1, true, alice())
+	})
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "exact out for another account", "UNAUTHORIZED", func() {
+		SwapExactOut(cross(cur), alice(), poolId, 1_000, 2_000, true, bob())
+	})
+	if !shares.BalanceOf(alice(), id0).Eq(math.I64(500_000)) || !shares.BalanceOf(alice(), id1).Eq(math.I64(500_000)) {
+		t.Fatal("a rejected swap moved shares")
+	}
+
+	// The largest maximum input admits the quoted input.
+	quote := QuoteExactOut(poolId, math.I64(1_000), true, nowUnix())
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	if in := SwapExactOut(cross(cur), alice(), poolId, 1_000, 1<<63-1, true, alice()); !in.Eq(quote) {
+		t.Fatalf("exact out took %s, quoted %s", in.String(), quote.String())
+	}
+	// The largest minimum output binds. The pool has pulled the input when it
+	// aborts, which revive does not undo, so this runs last.
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "largest amountOutMin", "output below minimum", func() {
+		SwapExactIn(cross(cur), alice(), poolId, 1_000, 1<<63-1, true, alice())
+	})
+}
