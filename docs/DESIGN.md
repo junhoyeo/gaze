@@ -198,8 +198,8 @@ same frozen denominator. The market cannot collect new funding after close.
 ### Finalization and late exits
 
 `SettleRebalanceBudget` keeps its two return values. The first reports newly
-allocated budget; the second is always zero. Neither settlement nor a public
-rebalance forces a transfer between sides. If an account acts first after
+allocated budget; the second is always zero. Settlement never transfers inventory
+between sides. The public rebalance entry point is gone. If an account acts first after
 close, the router accounts for the trading interval up to close before changing
 its inventory. The withdrawal and claim cooldown is selected when the deposit
 lands. A later early close cannot lengthen that cooldown.
@@ -245,6 +245,20 @@ moves the pool. ZAMM accumulates the reserve ratio instead, as Uniswap V2 does,
 and the ratio has no bound: with that accumulator, YES at 9999 for one block of
 a 30 minute window moved the vault's price from 5000 to 9709, because a ratio
 above 9,999 to 1 for five seconds outweighed 1 to 1 for the rest of the window.
+
+### How to read a position
+
+`ExposureOf` returns the lifetime owned share-time of both sides. `ScoreOf`
+returns the holder's share-time, including periods before a withdrawal. Both
+are measured in 10^-36 share-seconds. These views include elapsed time to the
+earlier of now and close, without writing state.
+
+`IncentiveState` shows whether the allocation has frozen, the price used, the
+two pots and any unallocated funding. `RewardOf` reports only the share of a
+frozen pot not yet moved to pending. A zero reward while the market is unfrozen
+is not a prediction of the closing amount. After `SettleRebalanceBudget`,
+`PositionOf` includes unpaid rewards. Do not add `RewardOf` a second time.
+`IsFinalized` can be true while `HasYesDeposit` or `HasNoDeposit` is true.
 
 ### The vault's price
 

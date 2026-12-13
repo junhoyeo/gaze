@@ -679,6 +679,10 @@ emitted attributes without a decoder:
 | `Bought`, `Sold` | `pamm`, `router` | `marketId`, `buyer`, `shares`, `collateral`, `source` |
 | `VaultDeposit` | `router` | `marketId`, `user`, `isYes`, `shares` |
 | `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `shares` |
+| `BudgetFrozen` | `router` | `marketId`, `priceBps`, `yesPot`, `noPot`, `unallocated` |
+| `BudgetSettled` | `router` | `marketId`, `distributed`, `sharesMerged` (always zero) |
+| `MarketFinalized` | `router` | `marketId`, `toDAO` (one terminal transition) |
+| `FinalizeSwept` | `router` | `marketId`, `redeemed`, `unallocatedBudget`, `saleDust`, `rewardResidual` |
 | `LiquidityProvided` | `router` | `marketId`, `user`, `yesVault`, `noVault`, `ammLiquidity` |
 | `OrderPlaced`, `OrderFilled`, `OrderCancelled`, `ProceedsClaimed` | `pmrouter` | `orderHash`, `marketId`, `owner`, `shares`, `collateral` |
 | `AskDeposited`, `AskFilled`, `BidDeposited`, `BidFilled` | `orderbook` | `marketId`, `isYes`, `priceBps`, `shares`, `collateral` |

@@ -83,7 +83,8 @@ whole shares. Then:
 - a withdrawal of w shares pays paid = min(w, floor(d / F)) shares and subtracts paid * F from d. A
   withdrawal that pays every whole share of the deposit (paid = floor(d / F)) removes the deposit, and
   the remaining fraction of a share is added to U.
-A deposit whose d is 0 after settling is removed.
+Remove a deposit only if its final d after the requested change is zero. Preserve any score and pending
+collateral even if the account no longer has principal on that side.
 For sale proceeds, a claim does not settle. It pays pending + (gain - claimed), sets pending to 0 and claimed to gain, and
 leaves d, the snapshots and the side's state (D, P, the scale, S and U) unchanged. A claim never removes a
 deposit. Processing a closed budget is independent of whether sale proceeds were claimed earlier.
@@ -91,10 +92,10 @@ Claim timing: because a claim changes nothing but the collateral already earned,
 leaves every later payout of every depositor, and of the treasury, unchanged in total. The sum of
 a depositor's claims equals the gain it would have claimed once at the end.
 
-3.7 Empty side. When the last deposit of a side is removed, reset P to 10^36, the scale to 0 and the S
-values, and set U to D * F: every share left is rounding dust that nobody owns. These shares stay in D and
-are swept by the treasury at finalization (6.4). Rounding dust is never given to the last depositor.
-Only the D4 dust rule can dispose of any of these shares.
+3.7 Empty side. When the last deposit of a side is removed, reset P to 10^36, the scale to 0 and the S and T
+indices to zero. Keep lifetime exposure, the scores earned by previous holders and all unpaid collateral.
+Set U to D * F: the shares remaining in D have no owner. Only the D4 dust rule can redeem such shares
+for the treasury after resolution, and only on the winning side. They do not become a new deposit.
 
 3.8 Rounding direction. The P, S and stake divisions floor, so the sum of compounded deposits never exceeds D and
 the sum of gains never exceeds the collateral received. Remainders stay in the side, owned by nobody.
@@ -129,7 +130,9 @@ most P. The bound for S is the actual sale count times 10^36; additions are chec
 No budget increases S. With non-overlapping elapsed intervals ending at close, the time index at a
 scale is below 2^183 and the total owned share-time below 2^246. Compute the average fine-unit
 inventory before multiplying by the closing weights; never form a uint256 product of the full time integral
-and a bps weight. Per-user proportional payments require MulDiv. No state transition scans LP accounts,
+and a bps weight. At the stated limits the largest average times a bps weight fits in 196 bits.
+The numerator of a single score conversion can require 366 bits; for a reward it can require 309.
+Use MulDiv for both. No state transition scans LP accounts,
 replays blocks, or loops over a time gap. The price history has a fixed size. The original product-sum
 history still has one entry per scale until reset.
 
