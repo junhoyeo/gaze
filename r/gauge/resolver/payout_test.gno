@@ -204,17 +204,18 @@ func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 60
 	storageId, _ := CreateStorageMarket(cross(cur), uniqueLabel("fixed term liquidity"), 137, poly.Account,
 		poly.SlotKeys[0], poly.BlockNumber, GTE, math.I64(1), uint256.Zero(), closeAt, 0, false)
+	cachedId, _ := CreateStorageMarket(cross(cur), uniqueLabel("fixed term liquidity, cached"), 137, poly.Account,
+		poly.SlotKeys[0], poly.BlockNumber, GTE, math.I64(1), uint256.Zero(), closeAt, 0, false)
 	twapId, _ := CreateTwapMarket(cross(cur), uniqueLabel("fixed term average"), 1, a.Account,
 		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE,
 		math.ParseDecimal("1400000000000000000000"), uint256.Zero(), closeAt, 0, false)
 	payoutId, _ := CreatePayoutMarket(cross(cur), uniqueLabel("fixed term mirror"), ctf.ChainId, ctf.Account,
 		resolvedYesCondition, ctf.BlockNumber, math.Q(), closeAt, 0, false)
-	ids := []string{storageId, twapId, payoutId}
+	ids := []string{storageId, cachedId, twapId, payoutId}
 
 	// Before the close a fixed term market cannot settle, even from a valid proof.
 	mustAbort(t, "proof before the close", func() {
-		ResolveFromStateOracle(cross(cur), storageId, poly.BlockNumber, poly.AccountProof,
-			poly.SlotProof(poly.SlotKeys[0]))
+		ResolveFromStateOracle(cross(cur), storageId, poly.AccountProof, poly.SlotProof(poly.SlotKeys[0]))
 	})
 
 	testing.SkipHeights(100)
@@ -228,9 +229,13 @@ func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
 		}
 	}
 
-	if !ResolveFromStateOracle(cross(cur), storageId, poly.BlockNumber, poly.AccountProof,
-		poly.SlotProof(poly.SlotKeys[0])) {
+	if !ResolveFromStateOracle(cross(cur), storageId, poly.AccountProof, poly.SlotProof(poly.SlotKeys[0])) {
 		t.Fatal("the storage market should resolve YES after the close")
+	}
+	// The proof cached the slot at the block, so the second market on it settles
+	// without a proof.
+	if !ResolveFromVerifiedSlot(cross(cur), cachedId) {
+		t.Fatal("the cached storage market should resolve YES after the close")
 	}
 	if !ResolveTwapFromStateOracle(cross(cur), twapId,
 		a.AccountProof, a.SlotProof(a.SlotKeys[2]), a.SlotProof(a.SlotKeys[0]),
