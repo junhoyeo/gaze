@@ -421,7 +421,8 @@ What one run proves:
 The script uses measured chain times. Pot splits can differ across runs.
 These transactions exercise earned rights, not the later withdrawal or
 claim after six hours. The realm tests advance simulated time for those
-checks and for vault fills after the 30-minute warm-up.
+checks and for vault fills after the 30-minute warm-up, and the wall-clock
+soak below waits for both on a real node.
 
 ### Reading the local vault proof
 
@@ -492,3 +493,59 @@ Selected output (amounts are in base units):
    router ugnot held for the rewards of steps 10 and 11: 120000 (expected 120000) ok
 PASS: 192 checks. Every paid MsgCall moved exactly its send, every failed transaction left the router and the caller unchanged apart from the fee, and every finalization kept the deposits and rewards and paid the treasury only what no one owns, once
 ```
+
+## Wall-clock soak
+
+The node rollback check finishes within minutes, so it cannot reach the vault's
+1,800-second price window or the six-hour withdrawal cooldown.
+`tools/node_soak_check.py` waits for both on a real node. Its gnodev makes an
+empty block every second without transactions, so chain time follows the
+machine's clock. Nothing else advances it.
+
+```
+export GNOROOT=/path/to/gnolang/gno
+python3 tools/node_soak_check.py start  --dir RUN   # --port 46119 by default
+python3 tools/node_soak_check.py resume --dir RUN   # about six hours
+python3 tools/node_soak_check.py status --dir RUN
+python3 tools/node_soak_check.py stop   --dir RUN
+```
+
+`start` copies `p/`, `r/` and `gnowork.toml` into `RUN/src`, records their
+digest and the commits of the repository and of GNOROOT, and starts gnodev from
+that copy in its own session, so the node keeps running after the command
+exits. It then sends the setup:
+
+- a seeded `BootstrapMarket` whose resolver is the signer, closable early,
+  with its close three days away;
+- one `MintAndVault` that deposits 100,000 YES shares for the signer. It lands
+  more than 12 hours before the scheduled close, so it starts a six-hour
+  cooldown, and it is the signer's only deposit;
+- a 90,000 ugnot budget;
+- a Buy before the price window is ready, which only the AMM fills.
+
+`resume` first checks that the node is the run's chain, reads every view it
+uses later, and simulates the claim and the withdrawal without sending them.
+Then it runs three phases, each from a chain-time gate:
+
+1. 1,800 seconds after the bootstrap, the vault offers all but one share at
+   the price that the setup's reserves give. A Buy of exactly 50,000 shares is
+   filled by the vault alone. The resolver closes the market early and
+   resolves it YES. Before anything freezes the budget, the views show the
+   whole budget as the signer's reward. `FinalizeMarket` pays the treasury
+   nothing and keeps the deposit recorded. A claim and a withdrawal are
+   refused.
+2. Five minutes before the cooldown ends, the same claim and withdrawal are
+   refused again, and both land before it ends.
+3. When the cooldown ends, six hours after the deposit, the withdrawal and the
+   claim pay exactly what `PreviewVaultWithdrawal` and `PositionOf` showed.
+   Repeated calls pay nothing, and the router holds what it held before the
+   bootstrap.
+
+Every check, transaction and read goes to `RUN/receipts.jsonl` with the chain
+time it read, and `RUN/state.json` keeps the phases and the values that later
+phases need. A phase can be interrupted and resumed while it waits. A phase
+interrupted after it began sending transactions ends the run. The chain is in
+memory, so a run whose node stops cannot continue.
+
+The signer is gnodev's default deployer, whose mnemonic is public. The runner
+keeps its key only in a temporary key home.
