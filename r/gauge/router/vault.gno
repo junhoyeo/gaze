@@ -39,6 +39,15 @@ func (p *Position) hasPosition(marketId string) bool {
 	return v.yes.holds(p.yes, trading, yes) || v.no.holds(p.no, trading, no)
 }
 
+// collected reports whether the stake holds nothing more for its owner
+// (VAULT-SPEC D8): no deposit, also none below one whole share, no pending
+// collateral, and no share-time whose part of a pot is not realized yet. While
+// the market trades any share-time still participates, since a budget funded
+// later can reward it.
+func (st *sideStake) collected() bool {
+	return st.amount.IsZero() && st.pending.IsZero() && !st.participates()
+}
+
 // claimable returns the stake's pending collateral, the gain since its snapshot
 // that it has not claimed yet, and its part of the side's award a that is not
 // yet realized (awards), which is zero while the market trades. A realized

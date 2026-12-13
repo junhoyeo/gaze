@@ -214,7 +214,9 @@ func ExposureOf(marketId string) (*uint256.Uint, *uint256.Uint) {
 // ScoreOf returns a provider's share-time on the YES and the NO side over the
 // market's life, up to the block time or to the close once it has passed, in
 // fine-unit seconds. It includes deposits already withdrawn, and it reads the
-// vault without advancing it.
+// vault without advancing it. Once the owner's last withdrawal or claim has
+// removed the position (removeCollected) it reads zero; the removal event
+// carries the final scores.
 func ScoreOf(marketId string, user address) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	p := getPositionIfAny(marketId, user)
