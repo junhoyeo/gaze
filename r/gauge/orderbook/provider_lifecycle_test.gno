@@ -63,8 +63,8 @@ var lifecycleSell = func(cur realm, t *testing.T, marketId string, priceBps, sha
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	if sweep {
-		received, used, _ := SweepBids(cross(cur), marketId, true, math.I64(sharesIn), priceBps,
-			math.I64(proceeds), dave(), 0)
+		received, used, _ := SweepBids(cross(cur), marketId, true, sharesIn, priceBps,
+			proceeds, dave(), 0)
 		eqUint(t, "swept proceeds", received, proceeds)
 		eqUint(t, "swept shares", used, sharesIn)
 		return

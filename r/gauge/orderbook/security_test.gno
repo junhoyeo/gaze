@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
 )
@@ -42,7 +41,7 @@ func TestDeadlineEnforced(cur realm, t *testing.T) {
 		SellToBid(cross(cur), marketId, true, 4000, 2, 0, bob(), expired)
 	})
 	mustAbort(t, "expired bid sweep", func() {
-		SweepBids(cross(cur), marketId, true, math.I64(2), 4000, uint256.Zero(), bob(), expired)
+		SweepBids(cross(cur), marketId, true, 2, 4000, 0, bob(), expired)
 	})
 
 	// A zero deadline means no deadline, and a future one is accepted.
@@ -94,7 +93,7 @@ func TestZeroAmounts(cur realm, t *testing.T) {
 		SellToBid(cross(cur), marketId, true, 5000, 0, 0, bob(), 0)
 	})
 	mustAbort(t, "zero bid sweep", func() {
-		SweepBids(cross(cur), marketId, true, uint256.Zero(), 5000, uint256.Zero(), bob(), 0)
+		SweepBids(cross(cur), marketId, true, 0, 5000, 0, bob(), 0)
 	})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))

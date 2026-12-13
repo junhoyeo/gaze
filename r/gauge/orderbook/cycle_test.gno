@@ -620,7 +620,7 @@ func TestDirectAndSweepFillsMatch(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	splitTo(cross(cur), t, swept, 70, dave())
 	testing.SetRealm(testing.NewUserRealm(dave()))
-	got, sold, levels := SweepBids(cross(cur), swept, true, math.I64(70), 4000, uint256.Zero(), dave(), 0)
+	got, sold, levels := SweepBids(cross(cur), swept, true, 70, 4000, 0, dave(), 0)
 	eqUint(t, "swept sale collateral", got, 34)
 	eqUint(t, "swept sale shares", sold, 70)
 	if levels != 2 {
