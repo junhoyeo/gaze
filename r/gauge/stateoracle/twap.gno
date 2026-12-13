@@ -41,9 +41,11 @@ import (
 // The record is keyed by the contract, both slots, and both blocks. A second call
 // for a recorded range still checks its proofs and returns the record. A caller
 // that only needs the recorded average reads it with TwapOf without any proof.
+//
+// Each proof is one string of comma separated hex nodes, as in VerifyAndStoreSlot.
 func VerifyAndComputeTwap(cur realm, chainId, blockA, blockB uint64, contractAddr, cumulativeSlot, timestampSlot string,
-	accountProofA []string, cumulativeProofA, timestampProofA []string,
-	accountProofB []string, cumulativeProofB, timestampProofB []string) (*uint256.Uint, int64) {
+	accountProofA, cumulativeProofA, timestampProofA string,
+	accountProofB, cumulativeProofB, timestampProofB string) (*uint256.Uint, int64) {
 	if blockB <= blockA {
 		errors.Fail(errors.Validation, "block B must be later than block A")
 	}

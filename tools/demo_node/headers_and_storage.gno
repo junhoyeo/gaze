@@ -9,6 +9,7 @@ package main
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"gno.land/p/gauge/math"
@@ -29,10 +30,17 @@ func main(cur realm) {
 		"Polygon pool liquidity above one at block "+strconv.FormatUint(poly.BlockNumber, 10),
 		poly.ChainId, poly.Account, slot, poly.BlockNumber, resolver.GTE, "1", "0",
 		time.Now().Unix()+7200, 0, true)
-	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.AccountProof, poly.SlotProof(slot))
+	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId,
+		proofString(poly.AccountProof), proofString(poly.SlotProof(slot)))
 	condition, _ := resolver.StorageConditionOf(marketId)
 	if outcome != condition.Value.Gte(math.I64(1)) {
 		panic("the storage market disagrees with the verified liquidity")
 	}
 	println("storage market", marketId, "value", condition.Value.String(), "outcome", outcome)
+}
+
+// proofString joins the nodes of one captured proof into the single string that
+// the realm entry points take.
+func proofString(nodes []string) string {
+	return strings.Join(nodes, ",")
 }
