@@ -2,8 +2,10 @@ package router
 
 // Stored records of the vault across growing histories (VAULT-SPEC D8 and
 // section 7). tools/storage_counts.sh copies this file into a private copy of
-// r/gauge/router and runs it. The regular suite does not run it. Every number
-// it prints is a count of stored entries, never a byte count.
+// r/gauge/router and runs it. The regular suite does not run it. The STORAGE
+// lines count stored entries, never bytes. The MONEY lines report the
+// collateral and the shares every account of a run ends with, so that two
+// revisions of the same run can be compared value by value.
 //
 // Each market of a run has nine providers. Three keep a right at the end: the
 // dormant provider keeps its deposit, the pending provider keeps collateral it
@@ -14,6 +16,7 @@ package router
 // price history.
 
 import (
+	"chain"
 	"strconv"
 	"strings"
 	"testing"
@@ -155,6 +158,37 @@ func storageBooks(t *testing.T, ids []string, step string) {
 	}
 }
 
+// logMoney logs, for every account of a run, the collateral it received and
+// the YES, NO and LP shares it holds of the given markets and their pools. The
+// scenario pays collateral in through the router, so an account's collateral is
+// what the realms paid it.
+func logMoney(t *testing.T, label string, ids, poolIds []string) {
+	t.Helper()
+	type account struct {
+		name string
+		addr address
+	}
+	accounts := []account{}
+	for _, role := range []string{"dormant", "pending", "unrealized", "early", "refiller", "late1", "late2",
+		"late3", "late4"} {
+		accounts = append(accounts, account{role, storageLP(role)})
+	}
+	accounts = append(accounts, account{"buyer", alice()}, account{"treasury", treasuryAddr()},
+		account{"router", routerAddr()}, account{"pamm", pammRealmAddr()},
+		account{"amm", chain.PackageAddress("gno.land/r/gauge/amm")})
+	for _, a := range accounts {
+		yes, no, lp := zero(), zero(), zero()
+		for i, market := range ids {
+			m := pamm.GetMarket(market)
+			yes = math.Add(yes, shares.BalanceOf(a.addr, m.Id))
+			no = math.Add(no, shares.BalanceOf(a.addr, m.NoId))
+			lp = math.Add(lp, shares.BalanceOf(a.addr, amm.LpId(poolIds[i])))
+		}
+		t.Logf("MONEY %s %s collateral=%d yes=%s no=%s lp=%s", label, a.name, coinBalanceOf(a.addr),
+			yes.String(), no.String(), lp.String())
+	}
+}
+
 // storageCollect withdraws every deposit of a provider in a market and claims
 // what its position holds, and returns the collateral of the claim.
 var storageCollect = func(cur realm, market string, who address) int64 {
@@ -277,9 +311,11 @@ func TestStorageCountsAcrossMarkets(cur realm, t *testing.T) {
 	resetRealm()
 	useTestTreasury()
 	pools := amm.PoolCount()
-	list := []string{}
+	list, poolIds := []string{}, []string{}
 	for i := 1; i <= 8; i++ {
 		list = append(list, storageMarket(cur, t, i, 16))
+		poolId, _ := poolFor(list[i-1])
+		poolIds = append(poolIds, poolId)
 		storageBooks(t, list, "market "+strconv.Itoa(i))
 		if i == 1 || i == 2 || i == 4 || i == 8 {
 			c := countStorage(list)
@@ -287,6 +323,7 @@ func TestStorageCountsAcrossMarkets(cur realm, t *testing.T) {
 			t.Logf("%s pools=+%d", c.line("history", 16), amm.PoolCount()-pools)
 		}
 	}
+	logMoney(t, "history-A", list, poolIds)
 	if amm.PoolCount()-pools != len(list) {
 		t.Fatal("a market did not open exactly one pool")
 	}
@@ -301,16 +338,21 @@ func TestStorageCountsAcrossMarkets(cur realm, t *testing.T) {
 		t.Fatalf("after the return: %d scale records, router keeps %d", c.scaleStored, routerBalance())
 	}
 	t.Logf("%s pools=+%d", c.line("returned", 16), amm.PoolCount()-pools)
+	logMoney(t, "history-B", list, poolIds)
 }
 
 // Activity within one market: zero to thirty-two depletion rounds, each
 // followed by the return of the providers that kept a right.
 func TestStorageCountsAcrossCycles(cur realm, t *testing.T) {
 	defer keepTreasury()()
+	// resetRealm forgets the earlier markets, so their pools are kept here.
+	all, allPools := []string{}, []string{}
 	for _, cycles := range []int{0, 8, 16, 32} {
 		resetRealm()
 		useTestTreasury()
 		list := []string{storageMarket(cur, t, 100+cycles, cycles)}
+		poolId, _ := poolFor(list[0])
+		all, allPools = append(all, list[0]), append(allPools, poolId)
 		storageBooks(t, list, "cycles "+strconv.Itoa(cycles))
 		c := countStorage(list)
 		checkStorage(t, c, 1)
@@ -325,6 +367,7 @@ func TestStorageCountsAcrossCycles(cur realm, t *testing.T) {
 		}
 		t.Logf("%s", c.line("activity-returned", cycles))
 	}
+	logMoney(t, "activity-B", all, allPools)
 }
 
 // scaleRun refills a bare vault side with 2^62 shares and sells all but one
