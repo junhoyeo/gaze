@@ -468,17 +468,22 @@ accounting in `r/gauge/orderbook/cycle.gno`.
   withdrawal folds the fills since the previous one into a product P, the part
   of a deposit that the fills left, and a sum S, the payout per unit of deposit
   weighted by P. A position records its deposit d in fine units of 10^-18 with
-  the P and S of its snapshot. It holds d*(P/P_d)*(D/D_s), where D_s is the
-  inventory at the last fold, and it has earned d*(S-S_d)/P_d plus its part of
-  the fills since that fold. P starts at 10^45 and is multiplied by 10^9 when it
-  falls below 10^36, with S kept per scale, so precision does not decay and
-  every operation does a bounded amount of work.
-- Reading a position rounds down. A fold rounds P and S up, by less than one
-  part in 10^36, so a deposit or a withdrawal never lowers what another
-  position reads. A withdrawal takes at most the level's inventory, and a cycle
-  never credits more payout than its fills paid. A position whose snapshot
-  follows the last fold reads with one rounding, so whole-number shares read
-  exactly.
+  the P and S of its snapshot. Read after folding the open segment the way the
+  next deposit or withdrawal would, it holds d*P/P_d and has earned
+  d*(S-S_d)/P_d. P starts at 10^45 and is multiplied by 10^9 when it falls
+  below 10^36, with S kept per scale, so precision does not decay; a position
+  reads at most three scales past its own, and every operation does a bounded
+  amount of work.
+- Every value that stands for a provider's share rounds up: a fold rounds P
+  and S up, and a position's inventory and gain round up to a fine unit when
+  they are read or recorded. Only the whole units withdrawn or paid round
+  down. A whole-number share therefore reads exactly, whatever deposits and
+  withdrawals of others fall between the fills, and a view shows what the
+  action does. The upward rounding is less than one fine unit per read or
+  snapshot and less than one part in 10^36 per fold, so a provider reads a
+  unit above its exact share only when that share lies within this margin
+  below a whole unit. A withdrawal takes at most the level's inventory, and a
+  payment at most the payout the level holds unpaid.
 - Claims take no snapshot and fold nothing, so the time of a claim never
   changes a payout. Payouts are paid in whole units, and the fraction stays
   with the position.
