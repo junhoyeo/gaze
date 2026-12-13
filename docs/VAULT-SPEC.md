@@ -195,7 +195,7 @@ chose. A window of at least W seconds forces a distortion to last that long agai
 - Vault fills sell a side at the higher of that side's p and that side's block-open probability, plus the spread. The
   block-open probability is the pool's probability before the first update of the current block, so it is the
   price at the end of the previous block. A caller cannot change it within its own transaction: moving it means
-  holding a distortion across a block boundary, against arbitrage. A floor at the spot of the moment would let a
+  holding a distortion across a block boundary. A floor at the spot of the moment would let a
   caller push the spot back to p before buying, and would let a depositor raise the price for the buyers who follow
   it. mergeByMint, which buys from the vault's providers with budget collateral, uses the same higher price.
 - Before the close, RebalanceBootstrapVault aborts unless p and the block-open YES probability differ by at most
@@ -204,6 +204,16 @@ chose. A window of at least W seconds forces a distortion to last that long agai
   p alone, from the window that ends at the close.
 - The pool keeps its times as full 64-bit seconds, so the accumulator and its value at the close stay correct
   without a 32-bit wrap.
+- Limits of D7, measured by the independent review in a 1M pool with 300k in the vault; docs/DESIGN.md lists them
+  under "Known limits":
+  - in the block of a real move, the block-open price and p are both still the old price, so a fill or a rebalance
+    right after the move can use them at no cost;
+  - a distortion held across one block costs little in a quiet market, but much more against an active arbitrageur;
+  - the settlement merge uses the window price, which lags a move just before the close;
+  - the 200 basis point tolerance lets a rebalance move up to 2% of value;
+  - a thin pool can be held at a distorted price for a whole window if nobody arbitrages it.
+  A trailing high and low over the window would narrow the first three, at the cost of fewer and dearer vault sales.
+  That choice is left to the owner.
 - Checkpoints. The router records (time, accumulator) for a market at bootstrap and on later router calls that touch
   the market, at most once per block. It keeps enough recent checkpoints that a qualifying window exists whenever the
   market had a checkpoint at least every W seconds. UpdateTwap is permissionless and adds a checkpoint. A checkpoint

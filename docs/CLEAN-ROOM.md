@@ -81,7 +81,8 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
     their uncommitted edits and kept them.
   - The price source of D7, in a later PR: f476f0f to 6380853.
   - The bounded probability accumulator and the fill price: 0a666be to 82f86b2.
-  - The block-open floor, the rebalance guard and 64-bit pool times: 28b0553 to 17de1d7.
+  - The block-open floor, the rebalance guard and 64-bit pool times: 28b0553 to 17de1d7, then the
+    review's quote, test and documentation fixes: 032ad02 to 78f9493.
 - **Reviewers.** Each was a new agent session with the same inputs and restrictions. Helper
   sessions they started had the same restrictions.
   - The first wrote two models from the spec alone, an integer model and an exact-fraction model
