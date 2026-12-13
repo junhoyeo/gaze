@@ -23,6 +23,10 @@ func alice() address {
 	return address("g1alice0000000000000000000000000000000000")
 }
 
+func bob() address {
+	return address("g1bob000000000000000000000000000000000000")
+}
+
 func ammAddr() address {
 	return testing.NewCodeRealm("gno.land/r/gauge/amm").Address()
 }
@@ -134,15 +138,18 @@ func TestMarketLifecycleHooksHaltsSwaps(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("hook-yes", "hook-no", "hook")
 	seedShares(cur, alice(), id0, id1, 1_000_000)
-	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	OpenMarket(cross(cur), id0, id1, "hook", "market-1", nowUnix()+3600, true, feeDefault(), nowUnix())
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "hook",
 		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice(), nowUnix())
 	fee := CurrentFeeBps(poolId, nowUnix())
 	if fee <= 0 || fee > 300 {
 		t.Fatalf("fee: %d", fee)
 	}
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	SyncMarket(cross(cur), poolId, nowUnix()+3600, true)
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "swap after resolve", func() {
 		SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice(), nowUnix(), 1)
 	})

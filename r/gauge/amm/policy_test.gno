@@ -67,9 +67,10 @@ func TestPriceImpactCeilingIsEnforcedInsideTheAmm(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("impact-yes", "impact-no", "impact")
 	seedShares(cur, alice(), id0, id1, 1_000_000)
-	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	OpenMarket(cross(cur), id0, id1, "impact", "impact-market", nowUnix()+7200, true,
 		feehook.DefaultConfig(), nowUnix())
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "impact",
 		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice(), nowUnix())
 
@@ -107,9 +108,10 @@ func TestPriceImpactCanBeDisabled(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	cfg := feehook.DefaultConfig()
 	cfg.Flags = cfg.Flags &^ feehook.FlagPriceImpact
-	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	OpenMarket(cross(cur), id0, id1, "nolimit", "nolimit-market", nowUnix()+7200, true, cfg,
 		nowUnix())
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "nolimit",
 		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice(), nowUnix())
 
@@ -126,9 +128,10 @@ func TestPolicyViews(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("view2-yes", "view2-no", "view2")
 	seedShares(cur, alice(), id0, id1, 1_000_000)
-	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	OpenMarket(cross(cur), id0, id1, "view2", "view2-market", 9_000, true,
 		feehook.DefaultConfig(), 1_000)
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "view2",
 		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice(), 1_000)
 
@@ -181,9 +184,10 @@ func TestPolicyChangesAreRestricted(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("perm-yes", "perm-no", "perm")
 	seedShares(cur, alice(), id0, id1, 1_000_000)
-	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	OpenMarket(cross(cur), id0, id1, "perm", "perm-market", nowUnix()+7200, true,
 		feehook.DefaultConfig(), nowUnix())
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "perm",
 		math.I64(100_000), math.I64(100_000), uint256.Zero(), uint256.Zero(), alice(), nowUnix())
 

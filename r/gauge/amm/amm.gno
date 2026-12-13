@@ -96,10 +96,11 @@ func getOrCreatePool(id0, id1, feeId string) *amm.Pool {
 
 // OpenMarket registers a prediction market pool with its fee policy. It is
 // called by the market realm when a market is created or when liquidity is
-// first added for a market.
+// first added for a market. Only the lifecycle realms may call it.
 func OpenMarket(
 	cur realm, a, b, feeId string, marketId string, close int64, yesIsToken0 bool, cfg feehook.Config, now int64,
 ) string {
+	requireRegistrar()
 	id0, id1, fee, poolId := PoolKey(a, b, feeId)
 	p := getOrCreatePool(id0, id1, fee)
 	if p.Hook.Active {
@@ -117,8 +118,10 @@ func OpenMarket(
 	return poolId
 }
 
-// SyncMarket updates the lifecycle data a fee policy depends on.
+// SyncMarket updates the lifecycle data a fee policy depends on. Only the
+// lifecycle realms may call it.
 func SyncMarket(cur realm, poolId string, close int64, resolved bool) {
+	requireRegistrar()
 	if !pools.Has(poolId) {
 		return
 	}
@@ -127,12 +130,12 @@ func SyncMarket(cur realm, poolId string, close int64, resolved bool) {
 	p.Hook.State.Resolved = resolved
 }
 
-// requireRegistrar restricts a policy change to the realms that own the market
-// lifecycle of a pool.
+// requireRegistrar restricts a lifecycle or policy change to the realms that
+// own the market lifecycle of a pool.
 func requireRegistrar() {
 	prev := unsafe.PreviousRealm().PkgPath()
 	if prev != shares.PammPath && prev != shares.AmmPath {
-		errors.Fail(errors.Unauthorized, "caller may not change the pool policy")
+		errors.Fail(errors.Unauthorized, "caller may not change the pool lifecycle or policy")
 	}
 }
 
