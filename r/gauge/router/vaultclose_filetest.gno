@@ -22,8 +22,12 @@ func main(cur realm) {
 	resolver := testutils.TestAddress("resolver")
 	bob := testutils.TestAddress("bob")
 	testing.SetRealm(testing.NewUserRealm(resolver))
-	market, _ := router.BootstrapMarket(cross(cur), "Position closed event", resolver, time.Now().Unix()+86400,
+	market, noId := router.BootstrapMarket(cross(cur), "Position closed event", resolver, time.Now().Unix()+86400,
 		true, "30", 0, resolver)
+	// The router's caller is the creator, and the ids follow from it.
+	println("market:", market, strconv.FormatBool(market == pamm.GetMarketId(resolver, "Position closed event",
+		resolver, "ugnot")), strconv.FormatBool(noId == pamm.GetNoId(market)))
+	println("creator:", pamm.CreatorOf(market).String(), strconv.FormatBool(pamm.CreatorOf(market) == resolver))
 
 	// Bob deposits 1,000 YES and 2,000 NO shares.
 	for _, deposit := range []struct {
@@ -62,6 +66,8 @@ func main(cur realm) {
 }
 
 // Output:
+// market: b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3 true true
+// creator: g1wfjhxmmvwejhyh6lta047h6lta047h6ly7qcew true
 // scores at the close: 50000000000000000000000000000000000000000 100000000000000000000000000000000000000000
 // unrealized at the close: true
 // YES withdrawn: 1000 earned: 0 unrealized: true
@@ -75,11 +81,15 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "noId",
-//         "value": "005ea32eeed8700430d0ccb9c1859d7e22de80e5134a6f1d37a948b531971af6"
+//         "value": "c6a3274173ddbd18c5e69cbd0fe82b5e165244b4d1a2cbd532086dadba8c893a"
+//       },
+//       {
+//         "key": "creator",
+//         "value": "g1wfjhxmmvwejhyh6lta047h6lta047h6ly7qcew"
 //       },
 //       {
 //         "key": "resolver",
@@ -105,7 +115,7 @@ func main(cur realm) {
 //       },
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "shares",
@@ -123,7 +133,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "user",
@@ -145,7 +155,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "user",
@@ -175,7 +185,7 @@ func main(cur realm) {
 //       },
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "shares",
@@ -193,7 +203,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "user",
@@ -215,7 +225,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "user",
@@ -241,7 +251,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "closedAt",
@@ -259,7 +269,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "priceBps",
@@ -285,7 +295,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "user",
@@ -311,7 +321,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "user",
@@ -337,7 +347,7 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "3b10e4b3e0b1009269156c44ca1743fa8b74d9ee422d79108183f941a80c39e2"
+//         "value": "b78ce696d0cf4d7a12564a4c25d90f40160efd1b955176eb9420ead67bf746b3"
 //       },
 //       {
 //         "key": "user",
