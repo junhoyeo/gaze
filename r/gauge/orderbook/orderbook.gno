@@ -104,7 +104,7 @@ func init() {
 	userBook = avl.NewTree()
 }
 
-// trackAsk records that a user holds units of an ask pool.
+// trackAsk records that a user has a position in an ask pool.
 func trackAsk(user address, poolId string) {
 	if userBook == nil {
 		userBook = avl.NewTree()
@@ -112,7 +112,7 @@ func trackAsk(user address, poolId string) {
 	userBook.Set(user.String()+"/A"+poolId, true)
 }
 
-// trackBid records that a user holds units of a bid pool.
+// trackBid records that a user has a position in a bid pool.
 func trackBid(user address, poolId string) {
 	if userBook == nil {
 		userBook = avl.NewTree()
@@ -1090,7 +1090,8 @@ func BidPositionOf(marketId string, isYes bool, priceBps int64, user address) (
 	return positionView(p.Account, u)
 }
 
-// UserAskView is one order book position of a user.
+// UserAskView is one order book position of a user. Scaled holds its liquidity
+// units in the current cycle of the level, as AskPositionOf reports them.
 type UserAskView struct {
 	MarketId     string
 	IsYes        bool
