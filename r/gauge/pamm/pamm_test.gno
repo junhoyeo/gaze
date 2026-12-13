@@ -25,7 +25,6 @@ func resetRealm() {
 	userMarkets = avl.NewTree()
 	marketFees = avl.NewTree()
 	feeConfigs = avl.NewTree()
-	feeAdmin = address("")
 	defaultFeeCfg = feehook.Config{}
 }
 

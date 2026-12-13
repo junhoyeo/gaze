@@ -359,6 +359,12 @@ position the call creates. The caller's balance after a successful call is check
 against the send plus the flat fee plus the storage fee the transaction reports.
 It exits non-zero on any mismatch.
 
+Before the numbered steps, the script checks that `resolver.Owner`,
+`stateoracle.Owner`, `gaspm.Owner`, `pamm.FeeAdmin`, `router.Treasury`, and
+`pmrouter.Admin` all return the deployer key. gnodev deploys the packages with
+that key, each realm records its deployer in `init`, and the script signs with
+the same key, so `pmrouter.Register` in step 8 runs as the administrator.
+
 What one run proves:
 
 1. A MsgCall of `router.BootstrapMarket` with `-send 1000000ugnot` and the same
@@ -391,33 +397,41 @@ What one run proves:
 A passing run (gno a9d308e):
 
 ```
-== starting gnodev on 127.0.0.1:36657
+== starting gnodev on 127.0.0.1:26657
    router address: g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53
    caller address: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
+
+== administrators recorded at deployment
+   resolver.Owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   stateoracle.Owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   gaspm.Owner: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   pamm.FeeAdmin: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   router.Treasury: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
+   pmrouter.Admin: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 (expected g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5) ok
 
 == 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot
    seeded bootstrap: included at height 3, succeeded
    market: 4dac1f4d636310e65e04ef4032c7ca11974bd7aeef0ea88ac8cf33dbef54b675
    bootstrapped markets: 1 (expected 1) ok
    pamm ugnot: 1000000 (expected 1000000) ok
-   caller ugnot: 9999863280000 (expected 9999863280000) ok
+   caller ugnot: 9999862508100 (expected 9999862508100) ok
 
 == 2. MsgCall that sends 250000ugnot to the router and aborts
    UpdateTwap on an unknown market: included at height 5, failed with "market is not bootstrapped"
    aborted MsgCall: router ugnot: 0 (expected 0) ok
-   aborted MsgCall: caller ugnot: 9999862280000 (expected 9999862280000) ok
+   aborted MsgCall: caller ugnot: 9999861508100 (expected 9999861508100) ok
    aborted MsgCall: router Render unchanged ok
 
 == 3. MsgRun that bootstraps a market, pays the router and panics
    bootstrap then panic: included at height 7, failed with "abort after the effects"
    panicking MsgRun: router ugnot: 0 (expected 0) ok
-   panicking MsgRun: caller ugnot: 9999861280000 (expected 9999861280000) ok
+   panicking MsgRun: caller ugnot: 9999860508100 (expected 9999860508100) ok
    panicking MsgRun: router Render unchanged ok
 
 == 4. MsgRun script that pays router.Buy with -send 250000ugnot
    script payer: included at height 9, failed with "collateral can only be paid by a direct user call"
    script payer: router ugnot: 0 (expected 0) ok
-   script payer: caller ugnot: 9999860280000 (expected 9999860280000) ok
+   script payer: caller ugnot: 9999859508100 (expected 9999859508100) ok
    script payer: router Render unchanged ok
 
 == 5. MsgCalls of router.MintAndVault that deposit 100000 shares on each vault side
@@ -432,14 +446,14 @@ A passing run (gno a9d308e):
    the Buy delivers 464778 YES shares
    Buy with minSharesOut 464779: included at height 15, failed with "insufficient output"
    unreachable Buy: router ugnot: 0 (expected 0) ok
-   unreachable Buy: caller ugnot: 9999853984100 (expected 9999853984100) ok
+   unreachable Buy: caller ugnot: 9999853212200 (expected 9999853212200) ok
    unreachable Buy: router Render unchanged ok
 
 == 7. the same Buy with minSharesOut 464778
    Buy with minSharesOut 464778: included at height 17, succeeded
    Buy output: 464778 (expected 464778) ok
    caller YES shares: 564778 (expected 564778) ok
-   caller ugnot: 9999852724500 (expected 9999852724500) ok
+   caller ugnot: 9999851953500 (expected 9999851953500) ok
 
 == 8. one paid MsgCall per realm with the exact -send
    orderbook.CreateBidPool: included at height 19, succeeded

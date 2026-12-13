@@ -13,7 +13,6 @@ import (
 func TestFeeConfigDefaultsAndOverrides(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitFeeAdmin(cross(cur))
 	if FeeAdmin() != alice() {
 		t.Fatalf("fee admin: %s", FeeAdmin().String())
 	}
@@ -75,7 +74,6 @@ func TestFeeConfigDefaultsAndOverrides(cur realm, t *testing.T) {
 func TestFeeConfigReachesThePool(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitFeeAdmin(cross(cur))
 	marketId, _ := CreateMarket(cross(cur), "Fee push market", alice(), CollateralUgnot,
 		nowUnix()+7200, false)
 	poolId := EnsurePool(cross(cur), marketId, "30")
@@ -109,7 +107,6 @@ func TestFeeConfigReachesThePool(cur realm, t *testing.T) {
 func TestFeeConfigValidation(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitFeeAdmin(cross(cur))
 
 	bad := feehook.DefaultConfig()
 	bad.MinFeeBps = 500
@@ -132,12 +129,11 @@ func TestFeeConfigValidation(cur realm, t *testing.T) {
 	})
 }
 
-// TestFeeConfigIsAdminOnly covers the access control. The first caller claims
-// the role, and a later caller is refused.
+// TestFeeConfigIsAdminOnly covers the access control. The deploying account
+// holds the role, and a later caller is refused.
 func TestFeeConfigIsAdminOnly(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitFeeAdmin(cross(cur))
 
 	cfg := feehook.DefaultConfig()
 	cfg.MaxFeeBps = 500
@@ -165,5 +161,6 @@ func TestFeeConfigIsAdminOnly(cur realm, t *testing.T) {
 	if GetDefaultFeeConfig().MaxFeeBps != 500 {
 		t.Fatal("the new admin could not set the policy")
 	}
+	SetFeeAdmin(cross(cur), alice())
 	_ = math.BPS
 }

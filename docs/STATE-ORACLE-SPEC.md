@@ -83,9 +83,10 @@ with an Ed25519 key and the signature covers the exact bytes of that string. The
 registry stores the lowercase hexadecimal form of the root, so a client that
 formats the payload from a JSON response reproduces the signed bytes.
 
-The owner of the registry controls the relayer set, the signature requirement, and
-the quorum. `SetThreshold` raises the number of distinct relayers that a header
-needs, and `SubmitHeaderBundle` accepts a comma separated list of
+The owner of the registry, the account that deployed it, controls the relayer
+set, the signature requirement, and the quorum, and hands the role over with
+`TransferOwnership`. `SetThreshold` raises the number of distinct relayers that a
+header needs, and `SubmitHeaderBundle` accepts a comma separated list of
 `address:signature` attestations where every signer must be registered and no
 signer counts twice. `SetRequireSignature(false)` lifts the requirement, which is
 appropriate only on a local chain where the submission path is already controlled,
@@ -474,7 +475,8 @@ public Polygon node.
 
 | Function | Caller | Effect |
 | --- | --- | --- |
-| `Init(cur)` | first caller | sets the owner once |
+| `Owner()` | any | returns the owner, which is the deploying account until it transfers the role |
+| `TransferOwnership(cur, address)` | owner | hands the registry to another account |
 | `SetRequireSignature(cur, bool)` | owner | toggles the attestation requirement |
 | `SetThreshold(cur, int)` | owner | sets the number of attestations |
 | `RegisterRelayer(cur, address, hexKey)` | owner | adds an Ed25519 key |

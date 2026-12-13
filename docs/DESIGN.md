@@ -268,8 +268,23 @@ fee, the minimum fee, or the normal dynamic fee.
 The realms that may mint shares are a compile time list. A user realm may only
 act on its own position, while a deployment realm may act for a position it
 services, and the pool realm checks which case applies before it moves shares.
-The resolver accepts reports only from registered keys, and a report cannot settle
-a market until its dispute window has passed.
+The resolver accepts reports only from the keys that its owner registered, and a
+report cannot settle a market until its dispute window has passed.
+
+Six realms have an administrator, and each realm records it once, in `init`, as
+the account that deployed the package. `init` runs in the deployment
+transaction, so `unsafe.OriginCaller()` names the deployer there. That is the only
+place where a realm reads the origin caller, and no later caller can claim a
+role. The resolver and the state oracle each have an owner that manages the
+relayers and the signature requirement, and the state oracle owner also sets the
+quorum. The metric factory has an owner that adds reporters and sets the rewards
+and the creation rule. The collateralized market realm has a fee administrator
+that sets the fee policies. The router has a treasury that receives the value no
+liquidity provider owns. The escrowed order layer has an administrator that
+registers a market and its fee tier. A role moves only when its holder hands it
+over, with `TransferOwnership` for the three owners, `SetFeeAdmin`,
+`SetTreasury`, or `SetAdmin`, and the former holder then loses it. README section
+2.5 lists the functions that each role controls.
 
 An exported function must not hand another realm a pointer into the storage of
 its realm. A caller in another realm cannot assign to a field of a stored record,

@@ -102,6 +102,10 @@ func init() {
 	observationReward = uint256.Zero()
 	rewardCooldown = 3600
 	publicCreation = true
+	// Deployment and init are one transaction, so the origin caller is the
+	// account that deployed the factory.
+	owner = unsafe.OriginCaller()
+	chain.Emit("OwnershipTransferred", "owner", owner.String())
 }
 
 func thisAddr() address {
@@ -128,14 +132,6 @@ func indexKey(i int) string {
 	return out
 }
 
-// Init sets the owner. It is idempotent for the first caller.
-func Init(cur realm) {
-	if owner == (address("")) {
-		owner = callerAddr()
-		chain.Emit("OwnershipTransferred", "owner", owner.String())
-	}
-}
-
 // Owner returns the factory owner.
 func Owner() address {
 	return owner
@@ -147,11 +143,9 @@ func requireOwner() {
 	}
 }
 
-// AddReporter authorizes a metric reporter.
+// AddReporter authorizes a metric reporter. Only the owner adds reporters.
 func AddReporter(cur realm, reporter address) {
-	if owner != (address("")) {
-		requireOwner()
-	}
+	requireOwner()
 	reporters.Set(reporter.String(), true)
 }
 

@@ -15,27 +15,26 @@ import (
 // Fee administrator state. The market realm owns the fee policy of every market
 // pool, because it is the realm that registers pools and pushes the market
 // lifecycle into them. PMFeeHook.sol keeps the same configuration with its
-// owner, its default config, and its per market overrides.
+// owner, its default config, and its per market overrides. The account that
+// deploys the realm is the fee administrator, and SetFeeAdmin hands the role
+// over.
 var (
 	feeAdmin      address
 	defaultFeeCfg feehook.Config
 	feeConfigs    *avl.Tree // marketId -> feehook.Config
 )
 
+func init() {
+	// Deployment and init are one transaction, so the origin caller is the
+	// account that deployed the realm.
+	feeAdmin = unsafe.OriginCaller()
+	chain.Emit("FeeAdminSet", "admin", feeAdmin.String())
+}
+
 func feeConfigsInit() {
 	if feeConfigs == nil {
 		feeConfigs = avl.NewTree()
 	}
-}
-
-// InitFeeAdmin makes the caller the fee administrator. It is idempotent for the
-// first caller, which is how the realm gains an owner without a constructor.
-func InitFeeAdmin(cur realm) {
-	if feeAdmin != (address("")) {
-		return
-	}
-	feeAdmin = callerAddr()
-	chain.Emit("FeeAdminSet", "admin", feeAdmin.String())
 }
 
 // FeeAdmin returns the fee administrator.
@@ -51,15 +50,9 @@ func SetFeeAdmin(cur realm, next address) {
 }
 
 func requireFeeAdmin() {
-	if feeAdmin != (address("")) {
-		if unsafe.PreviousRealm().Address() != feeAdmin {
-			errors.Fail(errors.Unauthorized, "caller is not the fee admin")
-		}
-		return
+	if unsafe.PreviousRealm().Address() != feeAdmin {
+		errors.Fail(errors.Unauthorized, "caller is not the fee admin")
 	}
-	// Before an administrator is named, the first caller claims the role.
-	feeAdmin = callerAddr()
-	chain.Emit("FeeAdminSet", "admin", feeAdmin.String())
 }
 
 // validateConfig rejects a policy that could not be evaluated.

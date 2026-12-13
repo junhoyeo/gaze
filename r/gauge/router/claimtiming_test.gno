@@ -127,7 +127,7 @@ var floorRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) 
 }
 
 // keepTreasury restores the configured treasury after a test that points it at
-// treasuryAddr, because tests in later files expect it unset.
+// treasuryAddr, because tests in later files expect the deploying account.
 func keepTreasury() func() {
 	saved := treasury
 	return func() { treasury = saved }

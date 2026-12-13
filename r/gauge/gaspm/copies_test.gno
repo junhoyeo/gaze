@@ -12,7 +12,6 @@ import (
 func TestInfoReturnsACopy(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{30})
 	marketId, _ := CreateMarket(cross(cur), "Copied metric market", RangeMarket, math.I64(20),

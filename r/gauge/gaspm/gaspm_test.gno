@@ -19,7 +19,6 @@ func resetRealm() {
 	rewardCooldown = 3600
 	lastRewardAt = 0
 	publicCreation = true
-	owner = address("")
 }
 
 func alice() address {
@@ -48,7 +47,6 @@ func feed(cur realm, t *testing.T, values []int64) {
 func TestSeriesStatistics(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{10, 20, 30, 40})
 
@@ -72,7 +70,6 @@ func TestSeriesStatistics(cur realm, t *testing.T) {
 func TestOnlyReporterMayUpdate(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "update by stranger", func() {
@@ -83,7 +80,6 @@ func TestOnlyReporterMayUpdate(cur realm, t *testing.T) {
 func TestOneUpdatePerBlock(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	Update(cross(cur), math.I64(1))
 	mustAbort(t, "second update in block", func() {
@@ -104,7 +100,6 @@ func TestOneUpdatePerBlock(cur realm, t *testing.T) {
 func TestGteMarketResolvesYes(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{5, 15, 25})
 	marketId, _ := CreateMarket(cross(cur), "Gte metric market", GTE, math.I64(20), uint256.Zero(), 3, nowUnix()+3600)
@@ -119,7 +114,6 @@ func TestGteMarketResolvesYes(cur realm, t *testing.T) {
 func TestLteMarketResolvesNo(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{50, 60})
 	marketId, _ := CreateMarket(cross(cur), "Lte metric market", LTE, math.I64(10), uint256.Zero(), 2, nowUnix()+3600)
@@ -133,7 +127,6 @@ func TestLteMarketResolvesNo(cur realm, t *testing.T) {
 func TestSpreadMarket(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{10, 40, 15})
 	marketId, _ := CreateMarket(cross(cur), "Spread metric market", SpreadMarket, math.I64(25), uint256.Zero(), 3, nowUnix()+3600)
@@ -145,7 +138,6 @@ func TestSpreadMarket(cur realm, t *testing.T) {
 func TestRangeMarket(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{12, 14, 16})
 	marketId, _ := CreateMarket(cross(cur), "Range metric market", RangeMarket, math.I64(10), math.I64(20), 3, nowUnix()+3600)
@@ -159,7 +151,6 @@ func TestRangeMarket(cur realm, t *testing.T) {
 func TestAverageMarket(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{30, 20, 10})
 	marketId, _ := CreateMarket(cross(cur), "Average metric market", AverageMarket, math.I64(25), uint256.Zero(), 3, nowUnix()+3600)
@@ -173,7 +164,6 @@ func TestAverageMarket(cur realm, t *testing.T) {
 func TestOwnershipGuards(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "reward by stranger", func() {
 		SetReward(cross(cur), math.I64(100), 60)
@@ -200,7 +190,6 @@ func TestOwnershipGuards(cur realm, t *testing.T) {
 func TestBatchCreate(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	ids := BatchCreate(cross(cur),
 		[]Kind{GTE, LTE},
 		[]string{"Batch one", "Batch two"},
@@ -221,7 +210,6 @@ func TestBatchCreate(cur realm, t *testing.T) {
 func TestAverageSince(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{10, 10})
 	checkpoint := int64(0)

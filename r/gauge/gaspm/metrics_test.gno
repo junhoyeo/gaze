@@ -20,12 +20,12 @@ func fundFactory(amount int64) {
 	testing.SetOriginSend(coins)
 }
 
-// prepare sets up an owner, a reporter, and one observed series.
+// prepare has alice, who deployed the factory, add herself as a reporter, and
+// records one observed series.
 func prepare(cur realm, t *testing.T, values []int64) {
 	t.Helper()
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, values)
 }

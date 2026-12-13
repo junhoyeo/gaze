@@ -71,6 +71,7 @@ type Level struct {
 }
 
 var (
+	admin        address   // the account that sets the fee tier of a market
 	orders       *avl.Tree // order hash -> *Order
 	marketOrders *avl.Tree // marketId + "/" + index -> order hash
 	userOrders   *avl.Tree // user + "/" + index -> order hash
@@ -90,6 +91,10 @@ func init() {
 	feeIds = avl.NewTree()
 	nonces = avl.NewTree()
 	tradeTotal = avl.NewTree()
+	// Deployment and init are one transaction, so the origin caller is the
+	// account that deployed the realm.
+	admin = unsafe.OriginCaller()
+	chain.Emit("AdminSet", "admin", admin.String())
 }
 
 func thisAddr() address {
@@ -141,8 +146,29 @@ func requireOpen(marketId string) {
 	}
 }
 
+// Admin returns the account that registers markets and their fee tiers.
+func Admin() address {
+	return admin
+}
+
+// SetAdmin hands the registration of markets to a new administrator.
+func SetAdmin(cur realm, next address) {
+	requireAdmin()
+	admin = next
+	chain.Emit("AdminSet", "admin", next.String())
+}
+
+func requireAdmin() {
+	if callerAddr() != admin {
+		errors.Fail(errors.Unauthorized, "caller is not the admin")
+	}
+}
+
 // Register enables orders on a market and records the fee tier of its pool.
+// Only the admin registers a market, so nobody else can move it to another fee
+// tier.
 func Register(cur realm, marketId, feeId string) {
+	requireAdmin()
 	GetMarketOrPanic(marketId)
 	if feeId == "" {
 		feeId = "30"

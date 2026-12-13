@@ -39,7 +39,6 @@ func carol() address {
 }
 
 func resetRealm() {
-	owner = address("")
 	headers = avl.NewTree()
 	latest = avl.NewTree()
 	slots = avl.NewTree()
@@ -60,12 +59,11 @@ func mustAbort(t *testing.T, label string, fn func()) {
 	}
 }
 
-// registeredOracle resets the realm, makes alice the owner, registers bob as a
-// relayer, and submits the Polygon header from the live fixture.
+// registeredOracle resets the realm and has alice, who deployed it, register bob
+// as a relayer.
 func registeredOracle(cur realm) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
 	RegisterRelayer(cross(cur), bob(), relayerPubKey)
 }
 
@@ -77,18 +75,8 @@ func polygonHeader(cur realm) {
 
 func TestOwnershipAndRelayers(cur realm, t *testing.T) {
 	resetRealm()
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	Init(cross(cur))
-	if Owner() != alice() {
-		t.Fatal("the first caller did not become the owner")
-	}
-	// A second Init from another account does not take the registry.
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	Init(cross(cur))
-	if Owner() != alice() {
-		t.Fatal("Init replaced the owner")
-	}
 	// Only the owner may register a relayer.
+	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "relayer registration by a stranger", func() {
 		RegisterRelayer(cross(cur), bob(), relayerPubKey)
 	})

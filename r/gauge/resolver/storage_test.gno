@@ -42,9 +42,11 @@ func resetBoth() {
 	resetStorage()
 }
 
+// bootstrapOracle lifts the attestation requirement of the state oracle as its
+// owner. gno test loads the imported registry without a signer, so the registry
+// belongs to its own address.
 func bootstrapOracle(cur realm) {
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	stateoracle.Init(cross(cur))
+	testing.SetRealm(testing.NewUserRealm(stateoracle.Owner()))
 	stateoracle.SetRequireSignature(cross(cur), false)
 }
 

@@ -33,8 +33,6 @@ var bootstrapClosable = func(cur realm, t *testing.T, desc string, seed int64) s
 func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrapClosable(cur, t, "Settle budget market", 0)
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitTreasury(cross(cur), alice())
 
 	// A buyer mints a position, which leaves the opposite side in the vault.
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -127,7 +125,6 @@ func TestFinalizeMarketSendsTheBudgetToTheTreasury(cur realm, t *testing.T) {
 	marketId := bootstrapClosable(cur, t, "Finalize market", 1_000_000)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitTreasury(cross(cur), alice())
 	fundRouter(30_000)
 	FundBudget(cross(cur), marketId, 30_000)
 
@@ -157,8 +154,6 @@ func TestFinalizeMarketSendsTheBudgetToTheTreasury(cur realm, t *testing.T) {
 func TestRedeemRequiresResolutionAndNoProviders(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrapClosable(cur, t, "Redeem guards market", 0)
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitTreasury(cross(cur), alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
@@ -202,8 +197,6 @@ func TestRedeemRequiresResolutionAndNoProviders(cur realm, t *testing.T) {
 func TestFinalizeReturnsZeroWithProviders(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrapClosable(cur, t, "Finalize providers market", 0)
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitTreasury(cross(cur), alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
@@ -220,30 +213,5 @@ func TestFinalizeReturnsZeroWithProviders(cur realm, t *testing.T) {
 	yes, no, _ := PositionOf(marketId, bob())
 	if yes.IsZero() && no.IsZero() {
 		t.Fatal("the provider position was cleared")
-	}
-}
-
-// TestTreasuryIsConfiguredOnce covers the treasury configuration guard.
-func TestTreasuryIsConfiguredOnce(cur realm, t *testing.T) {
-	resetRealm()
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	InitTreasury(cross(cur), alice())
-	if Treasury() != alice() {
-		t.Fatalf("treasury: %s", Treasury().String())
-	}
-	// A second init from another account does nothing.
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	InitTreasury(cross(cur), bob())
-	if Treasury() != alice() {
-		t.Fatalf("treasury changed: %s", Treasury().String())
-	}
-	// Only the treasury may hand the role over.
-	mustAbort(t, "hand over the treasury", func() {
-		SetTreasury(cross(cur), bob())
-	})
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	SetTreasury(cross(cur), bob())
-	if Treasury() != bob() {
-		t.Fatalf("treasury: %s", Treasury().String())
 	}
 }
