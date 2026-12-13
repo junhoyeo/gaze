@@ -22,9 +22,34 @@ One market runs through these phases:
             quotes show no vault shares, and a paid router.Buy is filled by
             the AMM alone while the vault keeps its shares.
 
-The node keeps running after the setup, and the market waits on it for the
-later phases, which start only when the chain time that the node reports has
-reached their gate.
+  maturity  From 1800 chain seconds after the bootstrap. When `resume` starts
+            earlier, reads of the offer in the last five minutes before then
+            show nothing. The first read after it shows the price that the
+            setup's reserves give and all but one deposited share. A paid router.Buy for exactly 50,000
+            shares is filled by the vault alone, at the quote, and the sale
+            proceeds become the signer's. The resolver closes the market
+            early through pamm and resolves it YES. Before anything freezes
+            the budget, the views preview the whole budget as the signer's
+            reward, with L computed from the block times. FinalizeMarket pays
+            the treasury nothing and keeps the deposit recorded; a repeat
+            pays nothing. A claim and a withdrawal are included and refused.
+
+  before-cooldown-end
+            Five minutes before the cooldown ends: the same two calls are
+            refused again, and both land before it ends.
+
+  payout    From the end of the cooldown, six hours after the deposit. The
+            reads before it show the cooldown counting down to it, and the
+            read after it shows none left. The withdrawal pays the shares
+            that PreviewVaultWithdrawal shows, and the claim pays the
+            collateral that PositionOf shows: the sale proceeds plus the
+            budget. A repeated claim and withdrawal are refused, a repeated
+            FinalizeMarket pays nothing, and the router ends with what it
+            held before the bootstrap.
+
+Each phase starts only when the chain time of the node's latest block has
+reached its gate. While waiting, the runner records a heartbeat every ten
+minutes and stops when the node exits or makes no blocks.
 
 Every transaction is a real transaction of gnodev's documented default
 deployer, a public test identity whose mnemonic gnodev itself prints. The
@@ -45,13 +70,21 @@ Usage, with GNOROOT pointing at a gnolang/gno checkout and gnodev and gnokey
 on PATH:
 
   python3 tools/node_soak_check.py start  --dir DIR [--port 46119]
+  python3 tools/node_soak_check.py resume --dir DIR
   python3 tools/node_soak_check.py status --dir DIR
   python3 tools/node_soak_check.py stop   --dir DIR
 
 `start` refuses a directory that holds a run and a port in use. It starts
 gnodev in its own session, so the node outlives the runner, runs the setup
-and exits. `status` shows the node, the chain time, the phases and the gates.
-`stop` stops the node. A failed check stops the node and exits non-zero.
+and exits; a failed setup stops the node. `resume` first reads every view the
+later phases use and simulates the claim and the withdrawal without sending
+them, then runs the remaining phases, waiting for each gate, and stops the
+node at the end. It exits 0 only when every phase passed with its exact
+number of checks. A phase interrupted while it waits can be resumed; one
+interrupted after it began sending transactions, or stopped by a transaction
+that did not end as required, ends the run and leaves the node running for
+inspection. `status` shows the node, the chain time, the phases and the
+gates. `stop` stops the node.
 """
 
 import argparse
@@ -88,6 +121,18 @@ DEPOSIT = 100_000
 BUDGET = 90_000
 EARLY_BUY = 50_000
 CLOSE_AFTER = 3 * 86400
+# The buy after the window takes this many shares from the vault.
+VAULT_FILL = 50_000
+F = 10**36
+
+# Waiting: heartbeat receipts, the reads just before a gate, the longest pause
+# between blocks, and when the last refused calls are sent before the
+# cooldown ends and by when they must land.
+HEARTBEAT = 600
+WATCH = 300
+STALL = 120
+PRE_GATE = 300
+PRE_GATE_LATEST = 60
 
 # Router and pool rules the run waits for (r/gauge/router, p/gauge/amm).
 WINDOW = 1800
@@ -347,6 +392,22 @@ class Soak:
         self.say("   MISMATCH %s: expected %s" % (label, "success" if want == "ok" else "an included failure: " + want))
         self.say("\n".join("     " + line for line in lines[:40] if not line.startswith("    ")))
         raise Stop(label)
+
+    def simulate(self, args):
+        """Simulate a transaction of the signer without broadcasting it, and
+        return gnokey's output."""
+        flags = ["-home", self.keys, "-remote", "127.0.0.1:%d" % self.state["port"], "-chainid", CHAIN_ID,
+                 "-gas-fee", "%dugnot" % FEE, "-gas-wanted", "100000000", "-broadcast", "-insecure-password-stdin",
+                 "-simulate", "only"]
+        if args[0] == "run":
+            cmd = ["gnokey", "maketx", "run"] + flags + ["deployer"] + args[1:]
+        else:
+            cmd = ["gnokey", "maketx"] + args + flags + ["deployer"]
+        proc = subprocess.run(cmd, input="\n", capture_output=True, text=True, timeout=180)
+        out = proc.stdout + proc.stderr
+        self.record("simulation", command=" ".join("<temporary key home>" if a == self.keys else a for a in cmd),
+                    output=out[-2000:])
+        return out
 
     def call(self, label, pkg, fn, fargs, send=0, want="ok"):
         args = ["call", "-pkgpath", "gno.land/r/gauge/" + pkg, "-func", fn]
@@ -612,11 +673,309 @@ def phase_setup(s):
     s.check_cooldown("at the end of the setup")
 
 
+def withdraw_script(s):
+    """The MsgRun file that withdraws the signer's YES deposit. The amount is a
+    *uint256.Uint, which a MsgCall cannot pass. The ephemeral realm of a
+    MsgRun has the signer's address, so the router sees the signer as its
+    caller."""
+    path = s.dir / "scripts" / "withdraw" / "withdraw.gno"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("""package main
+
+import (
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/router"
+)
+
+func main(cur realm) {
+	shares, collateral := router.WithdrawFromVault(cross(cur), "%s", true, uint256.NewUint(%d), address(""))
+	println(shares.String(), collateral.String())
+}
+""" % (s.market["id"], DEPOSIT - VAULT_FILL))
+    return str(path)
+
+
+def wait_until(s, gate, what, watch=None):
+    """Wait until the chain time of the node's latest block reaches gate. In the
+    last WATCH seconds before it, call watch() on every poll. Record a
+    heartbeat every HEARTBEAT seconds. Stop when the node exits, makes no
+    block for STALL seconds while this machine is awake, or is still before
+    the gate 15 minutes after this machine's clock passed it."""
+    s.say("== waiting for chain time %d (%s): %s" % (gate, now_iso(gate), what))
+    last_height, last_change, last_wall, last_beat, late_since = None, time.time(), time.time(), 0.0, None
+    while True:
+        if not s.node_alive():
+            raise Stop("the node exited while waiting for %s" % what)
+        height, t = s.status()
+        wall = time.time()
+        if wall - last_wall > 60:
+            # This machine slept: no block was due, and blocks resume with its clock.
+            last_change = wall
+        last_wall = wall
+        if height != last_height:
+            last_height, last_change = height, wall
+        elif wall - last_change > STALL:
+            raise Stop("the node made no block for %d s at height %d" % (wall - last_change, height))
+        if wall - last_beat >= HEARTBEAT:
+            last_beat = wall
+            rss = s.node_rss_kb()
+            s.record("heartbeat", height=height, chain_time=t, lag=round(wall - t, 3), rss_kb=rss, gate=gate)
+            s.say("   %s height %d, chain time %d, %d s before the gate, node rss %s KB" % (
+                now_iso(wall), height, t, gate - t, rss))
+        if watch and t >= gate - WATCH:
+            watch()
+        if t >= gate:
+            s.record("gate", gate=gate, what=what, height=height, chain_time=t)
+            return t
+        if wall > gate + 900:
+            if late_since is not None and wall - late_since > 60:
+                raise Stop("chain time %d is before the gate %d although this machine's clock passed it at %s"
+                           % (t, gate, now_iso(gate)))
+            late_since = late_since or wall
+        time.sleep(5 if t >= gate - WATCH else min(30, max(1, gate - WATCH - t)))
+
+
+def refusals(s, when):
+    """A claim and a withdrawal before the cooldown ends: both are included,
+    fail, and change nothing but the signer's two flat fees."""
+    m = s.market
+    router0, signer0 = s.balance(ROUTER), s.balance(DEPLOYER)
+    claim = s.call("ClaimProceeds " + when, "router", "ClaimProceeds", [m["id"], DEPLOYER],
+                   want="WITHDRAWAL_TOO_SOON")
+    withdraw = s.tx("WithdrawFromVault " + when, "WITHDRAWAL_TOO_SOON", ["run", withdraw_script(s)])
+    s.check("router ugnot after the refused calls", router0, s.balance(ROUTER))
+    s.check("router YES shares after the refused calls", DEPOSIT - VAULT_FILL, s.shares(ROUTER, m["id"]))
+    s.check("signer ugnot after the refused calls: two flat fees", signer0 - 2 * FEE, s.balance(DEPLOYER))
+    s.check("signer's position after the refused calls", "%d 0 %d" % (DEPOSIT - VAULT_FILL, m["claim_total"]),
+            s.position("position after the refused calls"))
+    s.check_cooldown("after the refused calls " + when)
+    return claim, withdraw
+
+
+def phase_maturity(s):
+    """The offer once the window is ready, a buy that the vault fills, the
+    early close by the resolver, resolution, finalization with the deposit
+    still recorded, and refused calls before the cooldown ends."""
+    m = s.market
+    gate = m["window_ready_at"]
+    early = []
+
+    def watch():
+        t, offer = s.offer("vault offer near the window")
+        if t < gate:
+            early.append(offer)
+
+    wait_until(s, gate, "the pool's 1800 second window", watch)
+    s.check("vault offers seen in %d reads within %d s before chain time %d" % (len(early), WATCH, gate), 0,
+            len([o for o in early if o != "0 0"]))
+    t, offer = s.offer("vault offer once the window is ready")
+    s.check("vault offer price and shares at chain time %d, %d s after the bootstrap" % (t, t - m["t_boot"]),
+            "%d %d" % (m["expected_offer_bps"], DEPOSIT - 1), offer)
+    # The fill uses the offer the node shows, so that a mismatch above is reported and the run
+    # still reaches the payout. An offer that has not appeared yet is read again for a while.
+    deadline = time.time() + 300
+    while offer.split()[0] == "0" and time.time() < deadline:
+        time.sleep(5)
+        t, offer = s.offer("vault offer read again after the window")
+    price = int(offer.split()[0])
+    if price == 0:
+        raise Stop("the vault offers nothing 300 s after its window is ready")
+    # VAULT_FILL is a multiple of BPS, so this collateral buys exactly VAULT_FILL shares at the
+    # offer and its invoice is exactly the collateral: nothing is left for the AMM or the mint.
+    cost = VAULT_FILL * price // BPS
+    m["offer_bps"] = price
+    q = s.quote("quote of the vault fill", cost)
+    s.check("quote: shares, vault shares, vault collateral, AMM, mint, remaining, source",
+            "%d %d %d 0 0 0 otc" % (VAULT_FILL, VAULT_FILL, cost),
+            " ".join(q[k] for k in ["shares", "vault_shares", "vault_used", "amm_shares", "mint_shares",
+                                    "remaining", "source"]))
+    s.check("QuoteBuy agrees", "%d %d" % (VAULT_FILL, VAULT_FILL),
+            "%s %s" % (q["quote_buy_shares"], q["quote_buy_vault"]))
+
+    router0, pamm0, signer0 = s.balance(ROUTER), s.balance(PAMM), s.balance(DEPLOYER)
+    yes0 = s.shares(DEPLOYER, m["id"])
+    r = s.call("paid Buy of YES filled by the vault", "router", "Buy",
+               [m["id"], "true", cost, VAULT_FILL, DEPLOYER], send=cost)
+    m["t_fill"], m["fill_cost"] = r["block_time"], cost
+    m["claim_total"] = cost + BUDGET
+    s.save()
+    s.check("Buy output and source", "%d otc" % VAULT_FILL, " ".join(r["results"]))
+    s.check("the fill lands once the window is ready", "true", str(m["t_fill"] >= gate).lower())
+    s.check("vault YES, NO and budget after the fill", "%d 0 %d" % (DEPOSIT - VAULT_FILL, BUDGET),
+            s.vault("vault after the fill"))
+    s.check("router YES shares after the fill", DEPOSIT - VAULT_FILL, s.shares(ROUTER, m["id"]))
+    s.check("signer YES shares after the fill", yes0 + VAULT_FILL, s.shares(DEPLOYER, m["id"]))
+    s.check("router ugnot after the fill", router0 + cost, s.balance(ROUTER))
+    s.check("pamm ugnot after the fill", pamm0, s.balance(PAMM))
+    s.check("signer ugnot after the fill", signer0 - cost - r["cost"], s.balance(DEPLOYER))
+    s.check("signer's position: shares left and sale proceeds", "%d 0 %d" % (DEPOSIT - VAULT_FILL, cost),
+            s.position("position after the fill"))
+    t, offer = s.offer("vault offer after the fill")
+    s.check("vault offer after the fill", "%d %d" % (price, DEPOSIT - VAULT_FILL - 1), offer)
+    s.check_cooldown("after the fill")
+
+    r = s.call("pamm.CloseMarket by the resolver", "pamm", "CloseMarket", [m["id"]])
+    m["t_close"] = r["block_time"]
+    # The side held DEPOSIT shares from the deposit to the fill and the rest from the fill to the
+    # close. DEPOSIT divides 10^36, so P after the fill is exact and the signer's score is L.
+    l_yes = DEPOSIT * F * (m["t_fill"] - m["t_deposit"]) + (DEPOSIT - VAULT_FILL) * F * (m["t_close"] - m["t_fill"])
+    m["l_yes"] = str(l_yes)
+    s.save()
+    s.say("   deposit %d, fill %d, close %d: L of the YES side %d" % (m["t_deposit"], m["t_fill"], m["t_close"], l_yes))
+    s.check("trading open and the close", "false %d" % m["t_close"],
+            s.view("market after the close", "pamm",
+                   'func() (bool, int64) {{ return TradingOpen("{m}"), GetMarket("{m}").Close }}()'.format(m=m["id"]),
+                   "bi")[1])
+    t, offer = s.offer("vault offer after the close")
+    s.check("vault offer after the close", "0 0", offer)
+    s.check_cooldown("after the early close")
+    s.check("L of the YES and the NO side", "%d 0" % l_yes,
+            s.view("exposure after the close", "router", 'ExposureOf("%s")' % m["id"], "uu")[1])
+    s.check("signer's score", "%d 0" % l_yes,
+            s.view("score after the close", "router", 'ScoreOf("%s", address("%s"))' % (m["id"], DEPLOYER), "uu")[1])
+    s.check("signer's reward before any freeze: the whole budget", "%d 0" % BUDGET, s.reward("reward after the close"))
+    s.check("signer's position before any freeze", "%d 0 %d" % (DEPOSIT - VAULT_FILL, m["claim_total"]),
+            s.position("position after the close"))
+    s.check("incentive state before any freeze", "false 0 0 0 %d" % BUDGET, s.incentives("incentives after the close"))
+    s.check("budget before any freeze", BUDGET,
+            s.view("budget after the close", "router", 'BudgetOf("%s")' % m["id"], "u")[1])
+
+    r = s.call("pamm.Resolve YES by the resolver", "pamm", "Resolve", [m["id"], "true"])
+    m["t_resolve"] = r["block_time"]
+    s.save()
+    s.check("resolved, outcome YES", "true true",
+            s.view("resolution", "pamm", 'ResolvedOf("%s")' % m["id"], "bb")[1])
+
+    router1, signer1 = s.balance(ROUTER), s.balance(DEPLOYER)
+    r = s.call("FinalizeMarket with the deposit recorded", "router", "FinalizeMarket", [m["id"]])
+    m["t_finalize"] = r["block_time"]
+    s.save()
+    s.check("FinalizeMarket paid to the treasury", 0, r["results"][0])
+    s.check("MarketFinalized events", 1, len(s.events(r, "MarketFinalized")))
+    s.check("finalized", "true", s.view("finalized", "router", 'IsFinalized("%s")' % m["id"], "b")[1])
+    s.check("router ugnot after FinalizeMarket", router1, s.balance(ROUTER))
+    s.check("treasury ugnot after FinalizeMarket", signer1 - r["cost"], s.balance(DEPLOYER))
+    frozen, price_bps, pot_yes, pot_no, unallocated = s.incentives("incentives after FinalizeMarket").split()
+    m["lifetime_price_bps"] = int(price_bps)
+    s.save()
+    s.check("incentive state after the freeze: frozen, YES pot, NO pot, unallocated", "true %d 0 0" % BUDGET,
+            " ".join([frozen, pot_yes, pot_no, unallocated]))
+    s.check("lifetime YES price %s bps lies between the pool's prices 5000 and %d" % (price_bps, m["expected_high_bps"]),
+            "true", str(5000 <= int(price_bps) <= m["expected_high_bps"]).lower())
+    s.check("signer's position after FinalizeMarket", "%d 0 %d" % (DEPOSIT - VAULT_FILL, m["claim_total"]),
+            s.position("position after FinalizeMarket"))
+    s.check("the signer's deposit stays recorded", "true",
+            s.view("deposit after FinalizeMarket", "router",
+                   'HasYesDeposit("%s", address("%s"))' % (m["id"], DEPLOYER), "b")[1])
+    s.check("vault YES, NO and budget after FinalizeMarket", "%d 0 0" % (DEPOSIT - VAULT_FILL),
+            s.vault("vault after FinalizeMarket"))
+    s.check_cooldown("after FinalizeMarket")
+
+    router2 = s.balance(ROUTER)
+    r = s.call("repeated FinalizeMarket", "router", "FinalizeMarket", [m["id"]])
+    s.check("repeated FinalizeMarket paid", 0, r["results"][0])
+    s.check("MarketFinalized events of the repeat", 0, len(s.events(r, "MarketFinalized")))
+    s.check("router ugnot after the repeat", router2, s.balance(ROUTER))
+
+    refusals(s, "after finalization")
+
+
+def phase_before_cooldown_end(s):
+    """The same refused calls a few minutes before the cooldown ends."""
+    m = s.market
+    t = wait_until(s, m["cooldown_end"] - PRE_GATE, "the refused calls shortly before the cooldown ends")
+    on_time = t < m["cooldown_end"] - PRE_GATE_LATEST
+    s.check("the phase acts at chain time %d, at least %d s before the cooldown ends" % (t, PRE_GATE_LATEST),
+            "true", str(on_time).lower())
+    if not on_time:
+        # A refused call sent now could land after the cooldown; the phase fails on its count.
+        return
+    claim, withdraw = refusals(s, "shortly before the cooldown ends")
+    s.check("both refused calls land before the cooldown ends", "true",
+            str(max(claim["block_time"], withdraw["block_time"]) < m["cooldown_end"]).lower())
+
+
+def phase_payout(s):
+    """The withdrawal and the claim once the cooldown has ended, each paying
+    exactly its preview, and no second payout."""
+    m = s.market
+    gate = m["cooldown_end"]
+    seen = []
+
+    def watch():
+        t, left = s.view("cooldown near its end", "router",
+                         'WithdrawCooldownRemaining("%s", address("%s"))' % (m["id"], DEPLOYER), "i")
+        seen.append((t, int(left)))
+
+    wait_until(s, gate, "the end of the six hour cooldown", watch)
+    before = [(t, left) for t, left in seen if t < gate]
+    s.check("cooldown left equals the seconds to chain time %d in %d reads before it" % (gate, len(before)), "true",
+            str(all(left == gate - t for t, left in before)).lower())
+    t, left = s.view("cooldown at its end", "router",
+                     'WithdrawCooldownRemaining("%s", address("%s"))' % (m["id"], DEPLOYER), "i")
+    s.check("cooldown left at chain time %d" % t, 0, left)
+
+    shares_left, total = DEPOSIT - VAULT_FILL, m["claim_total"]
+    s.check("signer's position before the payout", "%d 0 %d" % (shares_left, total), s.position("position before the payout"))
+    s.check("withdrawal preview", "%d 0" % shares_left,
+            s.view("withdrawal preview", "router", 'PreviewVaultWithdrawal("%s", address("%s"), true, zero().SetUint64(%d))'
+                   % (m["id"], DEPLOYER, shares_left), "uu")[1])
+    s.check("signer's reward before the payout", "%d 0" % BUDGET, s.reward("reward before the payout"))
+    s.check("claimable in the full position view", total,
+            s.view("full position before the payout", "router",
+                   'GetUserFullPosition("%s", address("%s")).Claimable' % (m["id"], DEPLOYER), "u")[1])
+
+    router0, signer0 = s.balance(ROUTER), s.balance(DEPLOYER)
+    yes0 = s.shares(DEPLOYER, m["id"])
+    r = s.tx("WithdrawFromVault of every share after the cooldown", "ok", ["run", withdraw_script(s)])
+    m["t_withdraw"] = r["block_time"]
+    s.save()
+    s.check("withdrawal output: shares and collateral moved to pending", "%d %d" % (shares_left, total),
+            r["results"][0] if r["results"] else None)
+    s.check("VaultWithdraw events", 1, len(s.events(r, "VaultWithdraw")))
+    s.check("signer YES shares after the withdrawal", yes0 + shares_left, s.shares(DEPLOYER, m["id"]))
+    s.check("router YES shares after the withdrawal", 0, s.shares(ROUTER, m["id"]))
+    s.check("vault YES, NO and budget after the withdrawal", "0 0 0", s.vault("vault after the withdrawal"))
+    s.check("the deposit is removed", "false",
+            s.view("deposit after the withdrawal", "router",
+                   'HasYesDeposit("%s", address("%s"))' % (m["id"], DEPLOYER), "b")[1])
+    s.check("signer's position after the withdrawal", "0 0 %d" % total, s.position("position after the withdrawal"))
+    s.check("router ugnot after the withdrawal", router0, s.balance(ROUTER))
+    s.check("signer ugnot after the withdrawal", signer0 - r["cost"], s.balance(DEPLOYER))
+
+    router1, signer1 = s.balance(ROUTER), s.balance(DEPLOYER)
+    r = s.call("ClaimProceeds after the cooldown", "router", "ClaimProceeds", [m["id"], DEPLOYER])
+    m["t_claim"] = r["block_time"]
+    s.save()
+    s.check("claimed", total, r["results"][0])
+    s.check("ProceedsClaimed amount", total, ",".join(a["value"] for e in s.events(r, "ProceedsClaimed")
+                                                      for a in e["attrs"] if a["key"] == "amount"))
+    s.check("router ugnot after the claim", router1 - total, s.balance(ROUTER))
+    s.check("signer ugnot after the claim", signer1 + total - r["cost"], s.balance(DEPLOYER))
+    s.check("signer's position after the claim", "0 0 0", s.position("position after the claim"))
+    s.check("signer's reward after the claim", "0 0", s.reward("reward after the claim"))
+
+    router2, signer2 = s.balance(ROUTER), s.balance(DEPLOYER)
+    s.call("repeated ClaimProceeds", "router", "ClaimProceeds", [m["id"], DEPLOYER], want="nothing to claim")
+    s.tx("repeated WithdrawFromVault", "no vault deposit on this side", ["run", withdraw_script(s)])
+    s.check("router ugnot after the repeated calls", router2, s.balance(ROUTER))
+    s.check("signer ugnot after the repeated calls: two flat fees", signer2 - 2 * FEE, s.balance(DEPLOYER))
+    r = s.call("FinalizeMarket after the payout", "router", "FinalizeMarket", [m["id"]])
+    s.check("FinalizeMarket after the payout paid", 0, r["results"][0])
+    s.check("MarketFinalized events after the payout", 0, len(s.events(r, "MarketFinalized")))
+    s.check("router ugnot after the market: what it held before the bootstrap", m["router_before"], s.balance(ROUTER))
+    s.check("router YES and NO shares after the market", "0 0",
+            "%d %d" % (s.shares(ROUTER, m["id"]), s.shares(ROUTER, m["no_id"])))
+
+
 # Each phase: its name, its function, and the number of checks it runs. Every
 # check runs unconditionally, so a phase with another count skipped or repeated
 # some of them.
 PHASES = [
     ("setup", phase_setup, 37),
+    ("maturity", phase_maturity, 51),
+    ("before-cooldown-end", phase_before_cooldown_end, 9),
+    ("payout", phase_payout, 32),
 ]
 
 
@@ -627,25 +986,125 @@ def run_phase(s, name, fn, expected):
         "status": "waiting", "started": now_iso(), "runner_sha256": sha256_file(__file__)}
     s.save()
     s.record("phase", event="started", runner_sha256=sha256_file(__file__))
+    stopped = False
     try:
         fn(s)
     except Stop as e:
         s.say("   stopped: %s" % e)
         s.failures += 1
+        stopped = True
     entry = s.state["phases"][name]
     entry.update({"checks": s.checks, "failures": s.failures, "finished": now_iso()})
-    if s.failures == 0 and s.checks != expected:
+    if s.checks != expected:
         s.say("   %d checks ran, expected %d" % (s.checks, expected))
-    entry["status"] = "passed" if s.failures == 0 and s.checks == expected else "failed"
+    if stopped:
+        entry["status"] = "stopped"
+    else:
+        entry["status"] = "passed" if s.failures == 0 and s.checks == expected else "failed"
     s.save()
     s.record("phase", event=entry["status"], checks=s.checks, failures=s.failures, expected=expected)
     s.say("== phase %s %s: %d checks, %d mismatches" % (name, entry["status"], s.checks, s.failures))
     return entry["status"] == "passed"
 
 
+def preflight(s):
+    """Read every view the later phases use, and simulate the claim and the
+    withdrawal script without sending them, so that a broken query or script
+    shows at the start of `resume` rather than at a gate hours later."""
+    s.phase = "preflight"
+    m = s.market
+    height, t = s.status()
+    s.say("== preflight at height %d, chain time %d (%s)" % (height, t, now_iso(t)))
+    if t < m["cooldown_end"]:
+        left = int(s.view("preflight cooldown", "router", 'WithdrawCooldownRemaining("%s", address("%s"))'
+                          % (m["id"], DEPLOYER), "i")[1])
+        if left + s.status()[1] < m["cooldown_end"] - 5 or left == 0:
+            raise Stop("the signer's cooldown no longer ends at chain time %d" % m["cooldown_end"])
+    s.offer("preflight offer")
+    s.quote("preflight quote", VAULT_FILL * m["expected_offer_bps"] // BPS)
+    s.reserves("preflight reserves")
+    s.vault("preflight vault")
+    s.position("preflight position")
+    s.reward("preflight reward")
+    s.incentives("preflight incentives")
+    s.view("preflight exposure", "router", 'ExposureOf("%s")' % m["id"], "uu")
+    s.view("preflight score", "router", 'ScoreOf("%s", address("%s"))' % (m["id"], DEPLOYER), "uu")
+    s.view("preflight budget", "router", 'BudgetOf("%s")' % m["id"], "u")
+    s.view("preflight finalized", "router", 'IsFinalized("%s")' % m["id"], "b")
+    s.view("preflight deposit", "router", 'HasYesDeposit("%s", address("%s"))' % (m["id"], DEPLOYER), "b")
+    s.view("preflight full position", "router",
+           'GetUserFullPosition("%s", address("%s")).Claimable' % (m["id"], DEPLOYER), "u")
+    s.view("preflight market", "pamm",
+           'func() (bool, int64) {{ return TradingOpen("{m}"), GetMarket("{m}").Close }}()'.format(m=m["id"]), "bi")
+    s.view("preflight resolution", "pamm", 'ResolvedOf("%s")' % m["id"], "bb")
+    if s.view("preflight deposit", "router", 'HasYesDeposit("%s", address("%s"))' % (m["id"], DEPLOYER), "b")[1] == "true":
+        s.view("preflight withdrawal preview", "router", 'PreviewVaultWithdrawal("%s", address("%s"), true, '
+               'zero().SetUint64(%d))' % (m["id"], DEPLOYER, DEPOSIT - VAULT_FILL), "uu")
+    s.shares(ROUTER, m["id"])
+    s.balance(ROUTER)
+    for label, args in [("claim", ["call", "-pkgpath", "gno.land/r/gauge/router", "-func", "ClaimProceeds",
+                                   "-args", m["id"], "-args", DEPLOYER]),
+                        ("withdrawal script", ["run", withdraw_script(s)])]:
+        out = s.simulate(args)
+        if "OK!" not in out and "WITHDRAWAL_TOO_SOON" not in out and "nothing to claim" not in out:
+            raise Stop("the simulated %s did not run: %s" % (label, out[-600:]))
+        s.say("   simulated %s: %s" % (label, "succeeds" if "OK!" in out else out.split("Data: ")[-1].splitlines()[0]))
+
+
+def finish(s):
+    phases = s.state["phases"]
+    statuses = [phases.get(name, {}).get("status") for name, _, _ in PHASES]
+    if not all(status in ("passed", "failed") for status in statuses):
+        s.say("FAIL: the soak stopped (%s). The node is left running for inspection; stop it with "
+              "`python3 tools/node_soak_check.py stop --dir %s`" % (", ".join(
+                  "%s %s" % (name, phases.get(name, {}).get("status", "pending")) for name, _, _ in PHASES), s.dir))
+        sys.exit(1)
+    total = sum(phases[name]["checks"] for name, _, _ in PHASES)
+    expected = sum(count for _, _, count in PHASES)
+    s.stop_node("the soak finished")
+    s.state["finished"] = now_iso()
+    s.state["result"] = "pass" if all(status == "passed" for status in statuses) and total == expected else "fail"
+    s.save()
+    if s.state["result"] != "pass":
+        s.say("FAIL: %s; %d checks ran, expected %d" % (", ".join(
+            "%s %s" % (name, phases[name]["status"]) for name, _, _ in PHASES), total, expected))
+        sys.exit(1)
+    m = s.market
+    s.say("PASS: %d checks over %d chain seconds. The vault offered nothing before its 1800 second window and "
+          "filled a buy after it; the six hour cooldown that the one deposit started refused the claim and the "
+          "withdrawal until chain time %d; then the withdrawal paid %d shares and the claim %d ugnot, as previewed, "
+          "and repeated calls paid nothing" % (total, m["t_claim"] - m["t_boot"], m["cooldown_end"],
+                                               DEPOSIT - VAULT_FILL, m["claim_total"]))
+
+
+def cmd_resume(args):
+    s = Soak(args.dir)
+    if not s.state.get("phases"):
+        raise SystemExit("%s holds no started run" % s.dir)
+    pending = []
+    for name, fn, expected in PHASES:
+        status = s.state["phases"].get(name, {}).get("status")
+        if status in ("sending", "stopped"):
+            raise SystemExit("phase %s is %s, so the run cannot continue; see %s" % (name, status, s.receipts_path))
+        if status not in ("passed", "failed"):
+            pending.append((name, fn, expected))
+    s.require_node()
+    s.recover_key()
+    try:
+        preflight(s)
+        for name, fn, expected in pending:
+            run_phase(s, name, fn, expected)
+            if s.state["phases"][name]["status"] == "stopped":
+                break
+    finally:
+        s.drop_key()
+    finish(s)
+
+
 def print_gates(s):
     m = s.state.get("market", {})
-    for key in ["t_boot", "t_deposit", "window_ready_at", "cooldown_end", "close_scheduled"]:
+    for key in ["t_boot", "t_deposit", "window_ready_at", "t_fill", "t_close", "t_finalize", "cooldown_end",
+                "t_withdraw", "t_claim", "close_scheduled"]:
         if key in m:
             s.say("   %-16s chain time %d  (%s)" % (key, m[key], now_iso(m[key])))
 
@@ -709,11 +1168,11 @@ def main():
     p = sub.add_parser("start")
     p.add_argument("--dir", required=True)
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
-    for name in ["status", "stop"]:
+    for name in ["resume", "status", "stop"]:
         sub.add_parser(name).add_argument("--dir", required=True)
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    {"start": cmd_start, "status": cmd_status, "stop": cmd_stop}[args.command](args)
+    {"start": cmd_start, "resume": cmd_resume, "status": cmd_status, "stop": cmd_stop}[args.command](args)
 
 
 if __name__ == "__main__":
