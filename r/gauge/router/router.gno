@@ -7,8 +7,8 @@
 // the pool's depth covers the offer (price.gno), then by the AMM, then by a mint
 // fallback. A seller is filled by the AMM: the router swaps the part of the
 // position that merges the most pairs with the rest, by the pool's own quote
-// and price impact rule (mergeSwap), and merges the balanced pair into
-// collateral. A sale with no such route is refused, and nothing else pays for
+// and price impact rule (MergeSwap of package p/gauge/router), and merges the
+// balanced pair into collateral. A sale with no such route is refused, and nothing else pays for
 // it.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
@@ -715,10 +715,10 @@ func sellFrom(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 // sellRoute plans the AMM leg of a sale of one side: the shares to swap, the
 // direction of the swap in pool token order, and the pairs the sale merges into
 // collateral, the smaller of the unswapped shares and the swap's output. It
-// reads the pool's reserves and fee once and picks the swap with mergeSwap. A
-// sale has no route, and merged is zero, when the pool is halted or lacks
-// two-sided liquidity, or when no swap within the pool's price impact ceiling
-// merges a pair.
+// reads the pool's reserves and fee once and picks the swap with
+// rmath.MergeSwap. A sale has no route, and merged is zero, when the pool is
+// halted or lacks two-sided liquidity, when no swap within the pool's price
+// impact ceiling merges a pair, or when it sells more than 2^63 - 1 shares.
 func sellRoute(marketId string, sellYes bool, sharesIn *uint256.Uint) (*uint256.Uint, *uint256.Uint, bool) {
 	poolId, yesIsId0 := poolFor(marketId)
 	zeroForOne := sellYes == yesIsId0
@@ -727,130 +727,9 @@ func sellRoute(marketId string, sellYes bool, sharesIn *uint256.Uint) (*uint256.
 		return zero(), zero(), zeroForOne
 	}
 	r0, r1 := amm.Reserves(poolId)
-	swapAmount, merged := mergeSwap(sharesIn, r0, r1, zeroForOne, yesIsId0, fee,
-		amm.MaxPriceImpactBps(poolId))
+	swapAmount, merged := rmath.MergeSwap(sharesIn, r0, r1, zeroForOne, yesIsId0, fee,
+		amm.PriceImpactCeilingBps(poolId))
 	return swapAmount, merged, zeroForOne
-}
-
-// mergeSwap returns the swap x of the sold side that merges the most pairs,
-// min(sharesIn - x, out(x)), and those pairs, or zero for both when no swap
-// merges a pair. out is the pool's own quote, feehook.AmountOutExactIn on the
-// reserves r0 and r1 at fee, so a swap of x on the same pool returns exactly
-// out(x). When limit is not zero, a swap counts only if its price impact, by
-// the rule the pool enforces (feehook.PriceImpactBps), is at most limit. Of
-// the swaps that merge the most pairs it returns the smallest, which leaves the
-// seller the most unsold shares.
-//
-// out never falls as x grows and the unsold rest falls by one per share, so the
-// pairs follow out up to the last x whose output does not exceed the rest, and
-// fall after it. The price impact never falls as x grows either, so when the
-// best swap breaches the ceiling, the largest allowed swap is the best one
-// left. Each of these points is found by a binary search within 0 to sharesIn,
-// so a route takes at most three searches of the bit length of sharesIn steps
-// and a few single quotes.
-func mergeSwap(sharesIn, r0, r1 *uint256.Uint, zeroForOne, yesIsId0 bool, fee, limit int64) (
-	*uint256.Uint, *uint256.Uint) {
-	rIn, rOut := r1, r0
-	if zeroForOne {
-		rIn, rOut = r0, r1
-	}
-	out := func(x *uint256.Uint) *uint256.Uint {
-		return feehook.AmountOutExactIn(x, rIn, rOut, fee)
-	}
-	fits := func(x *uint256.Uint) bool {
-		return out(x).Lte(math.Sub(sharesIn, x))
-	}
-	allowed := func(x *uint256.Uint) bool {
-		if limit == 0 {
-			return true
-		}
-		got := out(x)
-		var r0After, r1After *uint256.Uint
-		if zeroForOne {
-			r0After, r1After = math.Add(r0, x), math.Sub(r1, got)
-		} else {
-			r0After, r1After = math.Sub(r0, got), math.Add(r1, x)
-		}
-		return feehook.PriceImpactBps(yesIsId0, r0, r1, r0After, r1After) <= limit
-	}
-
-	// The root of the merge quadratic leaves out the pool's rounding, which
-	// only lowers the output, so the last swap that fits is at or above it,
-	// and usually within a few shares. The searches check a bracket there
-	// first and keep the whole range when the check fails, so the bracket
-	// saves quotes and never changes the result.
-	const bracket = 4
-	lo, hi := zero(), sharesIn
-	if root := rmath.CalcSwapAmountForMerge(sharesIn, rIn, rOut, fee); fits(root) {
-		lo = root
-		if above := math.Add(root, math.I64(bracket)); above.Lt(sharesIn) && !fits(above) {
-			hi = above
-		}
-	}
-	last := lastWhere(lo, hi, fits)
-	swap := last
-	if last.Lt(sharesIn) {
-		next := math.Add(last, uint256.One())
-		if math.Sub(sharesIn, next).Gt(out(last)) {
-			swap = next
-		}
-	}
-	if !allowed(swap) {
-		swap = lastWhere(zero(), swap, allowed)
-	}
-	merged := math.Min(math.Sub(sharesIn, swap), out(swap))
-	if merged.IsZero() {
-		return zero(), zero()
-	}
-	if swap.Lte(last) {
-		// Up to last the pairs are the output, so the first swap with this
-		// output merges as many.
-		covers := func(x *uint256.Uint) bool {
-			return out(x).Gte(merged)
-		}
-		from := zero()
-		if below := math.SubOrZero(swap, math.I64(bracket)); !covers(below) {
-			from = below
-		}
-		swap = firstWhere(from, swap, covers)
-	}
-	return swap, merged
-}
-
-// lastWhere returns the largest x from lo to hi for which ok holds. ok must
-// hold at lo and fail for every x above one where it fails. It evaluates ok at
-// most the bit length of hi - lo plus one times.
-func lastWhere(lo, hi *uint256.Uint, ok func(x *uint256.Uint) bool) *uint256.Uint {
-	if ok(hi) {
-		return hi.Clone()
-	}
-	for math.Sub(hi, lo).Gt(uint256.One()) {
-		mid := math.Add(lo, new(uint256.Uint).Rsh(math.Sub(hi, lo), 1))
-		if ok(mid) {
-			lo = mid
-		} else {
-			hi = mid
-		}
-	}
-	return lo.Clone()
-}
-
-// firstWhere returns the smallest x from lo to hi for which ok holds. ok must
-// hold at hi and hold for every x above one where it holds. It evaluates ok at
-// most the bit length of hi - lo plus one times.
-func firstWhere(lo, hi *uint256.Uint, ok func(x *uint256.Uint) bool) *uint256.Uint {
-	if ok(lo) {
-		return lo.Clone()
-	}
-	for math.Sub(hi, lo).Gt(uint256.One()) {
-		mid := math.Add(lo, new(uint256.Uint).Rsh(math.Sub(hi, lo), 1))
-		if ok(mid) {
-			hi = mid
-		} else {
-			lo = mid
-		}
-	}
-	return hi.Clone()
 }
 
 // requireSellRoute returns the route of a sale (sellRoute), or aborts when the

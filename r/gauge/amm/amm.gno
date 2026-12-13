@@ -550,14 +550,29 @@ func itoa(v int) string {
 	return out
 }
 
-// MaxPriceImpactBps returns the price impact ceiling of a pool policy, or zero
-// when the pool has no limit.
+// MaxPriceImpactBps returns the price impact limit configured in a pool
+// policy, or zero when the pool has no policy. The pool enforces the limit only
+// while the policy sets feehook.FlagPriceImpact; PriceImpactCeilingBps returns
+// the ceiling that swaps must meet.
 func MaxPriceImpactBps(poolId string) int64 {
 	p := getPool(poolId)
 	if !p.Hook.Active {
 		return 0
 	}
 	return p.Hook.Config.MaxPriceImpactBps
+}
+
+// PriceImpactCeilingBps returns the price impact ceiling that every swap of a
+// pool must meet, or zero when its swaps have none. It is the rule of the
+// pool's EnforcePriceImpact: a pool without a policy, a policy without
+// feehook.FlagPriceImpact, and a limit of zero or less set no ceiling.
+func PriceImpactCeilingBps(poolId string) int64 {
+	p := getPool(poolId)
+	c := p.Hook.Config
+	if !p.Hook.Active || !c.Enabled(feehook.FlagPriceImpact) || c.MaxPriceImpactBps <= 0 {
+		return 0
+	}
+	return c.MaxPriceImpactBps
 }
 
 // PriceImpactOf returns the probability change a swap would cause, in basis

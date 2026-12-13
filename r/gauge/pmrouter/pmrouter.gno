@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"gno.land/p/gauge/math"
+	rmath "gno.land/p/gauge/router"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
@@ -844,42 +845,31 @@ func buyRemainderIsDust(marketId string, buyYes bool, amount *uint256.Uint) bool
 	return amm.QuoteExactIn(poolId, amount, zeroForOne, now).IsZero()
 }
 
-// sellSharesForCollateral swaps just part of the offered shares and merges
-// the resulting pair. Use only this trade's amounts, never the order escrow.
+// sellSharesForCollateral sells the rest of a sale through the AMM. It swaps
+// the part of the rest that merges the most pairs within the pool's price
+// impact ceiling (rmath.MergeSwap, which plans the sales of r/gauge/router as
+// well) and merges those pairs. The seller keeps the shares the plan does not
+// use. Use only this trade's amounts, never the order escrow.
 func sellSharesForCollateral(cur realm, marketId string, sellYes bool, amount *uint256.Uint,
 	to address) *uint256.Uint {
 	feeId := FeeIdOf(marketId)
 	poolId := pamm.EnsurePool(cross(cur), marketId, feeId)
-	inId := tokenId(marketId, sellYes)
-	outId := tokenId(marketId, !sellYes)
+	m := pamm.GetMarket(marketId)
+	inId, outId := m.Id, m.NoId
+	if !sellYes {
+		inId, outId = m.NoId, m.Id
+	}
 	zeroForOne := inId < outId
 	r0, r1 := amm.Reserves(poolId)
-	now := nowUnix()
-	if r0.IsZero() || r1.IsZero() || amm.CurrentFeeBps(poolId, now) >= math.BPS {
+	fee := amm.CurrentFeeBps(poolId, nowUnix())
+	if r0.IsZero() || r1.IsZero() || fee >= math.BPS {
 		errors.Fail(errors.Liquidity, "insufficient liquidity for a sale")
 	}
-
-	// The swap output never falls as the swap grows, and the unswapped rest
-	// falls by one per share. So the merged pairs, min(output, rest), never
-	// fall before the output covers the rest and always fall after it. The
-	// best swap is the first one whose output covers the rest, or the one
-	// just below it.
-	lo, hi := zero(), amount.Clone()
-	for math.Sub(hi, lo).Gt(uint256.One()) {
-		mid := math.Add(lo, new(uint256.Uint).Rsh(math.Sub(hi, lo), 1))
-		if amm.QuoteExactIn(poolId, mid, zeroForOne, now).Lt(math.Sub(amount, mid)) {
-			lo = mid
-		} else {
-			hi = mid
-		}
-	}
-	swapIn, pairs := hi, math.Sub(amount, hi)
-	if below := amm.QuoteExactIn(poolId, lo, zeroForOne, now); below.Gte(pairs) {
-		swapIn, pairs = lo, below
-	}
+	swapIn, pairs := rmath.MergeSwap(amount, r0, r1, zeroForOne, m.Id < m.NoId, fee,
+		amm.PriceImpactCeilingBps(poolId))
 	if pairs.IsZero() {
-		// Leave unswappable dust with the seller. The caller checks the
-		// combined book and AMM proceeds against the minimum output.
+		// Leave shares that merge no pair with the seller. The caller checks
+		// the combined book and AMM proceeds against the minimum output.
 		return zero()
 	}
 	seller := callerAddr()
