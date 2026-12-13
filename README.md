@@ -387,8 +387,16 @@ The report path of the resolver accepts values only from the Ed25519 keys that
 its owner registered, and refuses to settle before the dispute window of the
 market has passed. Like the state oracle, it stores each key as its 32 bytes in
 64 lower case hex digits, whatever spelling the owner used, and refuses a string
-that is not 32 bytes of hex. The proof path has a different boundary, and
-section 3 states it in one place.
+that is not 32 bytes of hex. A market takes its condition in the call that opens
+it, through a resolver constructor. No entry attaches a condition to a market
+that already exists, so a market that names the resolver but was opened in
+`r/gauge/pamm` directly never settles. A market that has no report at its close
+plus its expiry grace, which is its dispute window and at least one hour
+(`MinExpiryGrace`), settles NO through `ResolveExpiredFalse`. From that second
+the resolver refuses a first report, so a market without a report has one
+outcome. A report that replaces an earlier one is accepted until the market
+settles, and its dispute window starts again. The proof path has a different
+boundary, and section 3 states it in one place.
 
 #### Administrators
 

@@ -331,7 +331,12 @@ The realms that may mint shares are a compile time list. A user realm may only
 act on its own position, while a deployment realm may act for a position it
 services, and the pool realm checks which case applies before it moves shares.
 The resolver accepts reports only from the keys that its owner registered, and a
-report cannot settle a market until its dispute window has passed. The resolver
+report cannot settle a market until its dispute window has passed. A market takes
+its condition in the call that opens it, and no caller can attach a condition to
+a market afterwards. A market without a report settles NO only once its close
+plus its expiry grace has passed, the dispute window and at least one hour, and
+the resolver refuses a first report from that second on, so the report and the
+expiry never compete for one market. The resolver
 and the state oracle store a key as its 32 bytes in 64 lower case hex digits,
 whatever spelling the owner used, and refuse a string that is not 32 bytes of
 hex.
