@@ -298,29 +298,30 @@ func BuyNo(cur realm, marketId string, collateral int64, to address) *uint256.Ui
 }
 
 // SellYes returns YES shares to the pot for par collateral.
-func SellYes(cur realm, marketId string, amount *uint256.Uint, to address) {
-	if amount.IsZero() {
-		errors.Fail(errors.Validation, "amount is zero")
-	}
-	m := getMarket(marketId)
-	requireOpen(m)
-	shares.Burn(cross(cur), callerAddr(), m.Id, amount)
-	m.Pot = math.Sub(m.Pot, amount)
-	sendCoins(cur, to, amount)
-	chain.Emit("Sold", "to", to.String(), "id", m.Id, "amount", amount.String())
+func SellYes(cur realm, marketId string, amount int64, to address) {
+	sell(cur, marketId, true, math.Amount("amount", amount), to)
 }
 
 // SellNo returns NO shares to the pot for par collateral.
-func SellNo(cur realm, marketId string, amount *uint256.Uint, to address) {
+func SellNo(cur realm, marketId string, amount int64, to address) {
+	sell(cur, marketId, false, math.Amount("amount", amount), to)
+}
+
+func sell(cur realm, marketId string, yes bool, amount *uint256.Uint, to address) {
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
+	errors.RequireAddress("to", to)
 	m := getMarket(marketId)
 	requireOpen(m)
-	shares.Burn(cross(cur), callerAddr(), m.NoId, amount)
+	id := m.NoId
+	if yes {
+		id = m.Id
+	}
+	shares.Burn(cross(cur), callerAddr(), id, amount)
 	m.Pot = math.Sub(m.Pot, amount)
 	sendCoins(cur, to, amount)
-	chain.Emit("Sold", "to", to.String(), "id", m.NoId, "amount", amount.String())
+	chain.Emit("Sold", "to", to.String(), "id", id, "amount", amount.String())
 }
 
 // SetResolverFeeBps lets a caller set the fee it charges as a resolver.
