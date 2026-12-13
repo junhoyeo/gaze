@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -123,6 +124,35 @@ func TestPayoutMarketResolvesNo(cur realm, t *testing.T) {
 	}
 	if resolved, yes := pamm.ResolvedOf(marketId); !resolved || yes {
 		t.Fatal("the collateral market did not resolve to NO")
+	}
+}
+
+// A payout market accepts any registered block at or above its minimum: the
+// oracle reports at a block that nobody knows when the mirror opens, and the
+// payout never changes once written. The capture lies above the minimum of this
+// mirror, and the view keeps the minimum next to the block that settled it.
+func TestPayoutMarketSettlesAtALaterBlock(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitCTFHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+
+	ctf := proofs.PolygonCTF
+	minimum := ctf.BlockNumber - 1000
+	marketId, _ := CreatePayoutMarket(cross(cur), uniqueLabel("Mirror opened before the report"), ctf.ChainId,
+		ctf.Account, resolvedYesCondition, minimum, math.Q(), nowUnix()+7200, 0, true)
+	if !resolvePayout(cur, marketId) {
+		t.Fatal("a [1, 0] payout at a later block should resolve the mirror to YES")
+	}
+	condition, _ := PayoutConditionOf(marketId)
+	if !condition.Settled || condition.BlockNumberMin != minimum || condition.BlockNumber != ctf.BlockNumber {
+		t.Fatalf("the mirror recorded the minimum %d and the block %d", condition.BlockNumberMin,
+			condition.BlockNumber)
+	}
+	out := Render("")
+	if !strings.Contains(out, "- block at least: "+strconv.FormatUint(minimum, 10)+"\n") ||
+		!strings.Contains(out, "- settled at block: "+strconv.FormatUint(ctf.BlockNumber, 10)+"\n") {
+		t.Fatalf("the payout view does not show the minimum and the settled block: %s", out)
 	}
 }
 
