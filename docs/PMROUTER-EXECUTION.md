@@ -6,6 +6,14 @@ limits of `FillOrdersThenSwap`, expiry, and the views. The [payment rules](PORTI
 apply to both direct and routed fills. Both directions now carry fractional
 prices from one fill to the next.
 
+## Compatibility
+
+Use a fresh deployment. A populated realm needs an explicit migration for
+its order index and history keys. Replaying the index alone would not update
+old partial orders to the new cumulative bid rule. This repository does not
+perform that migration. Clients must supply the new `limitPriceBps` argument
+between `limit` and `minOut`. Pass zero to omit the resting-order constraint.
+
 ## The live index
 
 The realm keeps one index for each market, side (YES or NO) and direction (buy
