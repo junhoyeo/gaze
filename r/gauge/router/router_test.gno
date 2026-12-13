@@ -5,6 +5,7 @@ import (
 	"chain/banker"
 	"testing"
 
+	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/testutils/v0"
@@ -408,4 +409,66 @@ func TestBuyRespectsPriceImpactLimit(cur realm, t *testing.T) {
 	if source == "amm" {
 		t.Fatal("an oversized order was routed to the AMM")
 	}
+}
+
+// TestBuyFollowsTheCeilingThePoolEnforces compares a buy of 400,000 on two
+// pools of pricedSeed per side, with the same token order, whose policies keep
+// the 1,200 bps price impact limit and differ only in the price impact flag.
+// Where the pool enforces the ceiling, the buy is too large for the AMM and
+// takes the mint path. Where the flag is off, the pool accepts the swap and the
+// AMM takes the buy. On both, QuoteBootstrapBuy names the venue Buy takes and
+// the shares it delivers, QuoteBuy agrees on the vault and AMM part, and the
+// buy passes a minimum equal to the quote. On a third pool without the flag, a
+// minimum one share above the quote aborts.
+func TestBuyFollowsTheCeilingThePoolEnforces(cur realm, t *testing.T) {
+	resetRealm()
+	const amount = 400_000
+	open := func(prefix string, enforced bool) string {
+		market := saleMarket(cur, t, prefix, true, pricedSeed, 0)
+		if !enforced {
+			poolId, _ := poolFor(market)
+			cfg := pamm.GetMarketFeeConfig(market)
+			cfg.Flags = cfg.Flags &^ feehook.FlagPriceImpact
+			testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
+			amm.SetPolicy(cross(cur), poolId, cfg)
+		}
+		return market
+	}
+	for _, c := range []struct {
+		market string
+		source string
+	}{{open("Buy ceiling enforced", true), "mint"}, {open("Buy ceiling flag off", false), "amm"}} {
+		poolId, yesIsId0 := poolFor(c.market)
+		if amm.MaxPriceImpactBps(poolId) != 1200 ||
+			amm.PriceImpactOf(poolId, math.I64(amount), !yesIsId0, nowUnix()) <= 1200 {
+			t.Fatalf("%s: the buy does not test the configured limit", c.source)
+		}
+		quote := QuoteBootstrapBuy(c.market, true, math.I64(amount))
+		quoted, fromVault := QuoteBuy(c.market, true, math.I64(amount))
+		if quote.Source != c.source || !quoted.Eq(math.Add(quote.VaultShares, quote.AmmShares)) ||
+			!fromVault.Eq(quote.VaultShares) {
+			t.Fatalf("%s: quoted %s from %s, %s from the vault and the AMM", c.source,
+				quote.Shares.String(), quote.Source, quoted.String())
+		}
+		before := shares.BalanceOf(bob(), c.market)
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		fundRouter(amount)
+		out, source := Buy(cross(cur), c.market, true, amount, math.ToInt64(quote.Shares), bob())
+		if source != c.source || !out.Eq(quote.Shares) ||
+			!math.Sub(shares.BalanceOf(bob(), c.market), before).Eq(out) {
+			t.Fatalf("%s: bought %s from %s, quoted %s", c.source, out.String(), source,
+				quote.Shares.String())
+		}
+	}
+
+	third := open("Buy ceiling minimum", false)
+	quote := QuoteBootstrapBuy(third, true, math.I64(amount))
+	if quote.Source != "amm" {
+		t.Fatalf("the third pool quoted the buy from %s", quote.Source)
+	}
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundRouter(amount)
+	mustAbortWith(t, "a minimum above the quote", "insufficient output", func() {
+		Buy(cross(cur), third, true, amount, math.ToInt64(quote.Shares)+1, bob())
+	})
 }
