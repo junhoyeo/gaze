@@ -1,11 +1,13 @@
 package router
 
 import (
+	"chain"
 	"chain/banker"
 	"testing"
 
 	"gno.land/p/gauge/math"
 	"gno.land/r/gauge/pamm"
+	"gno.land/r/gauge/shares"
 )
 
 // coinBalanceOf returns the collateral balance of an account.
@@ -37,65 +39,51 @@ var pricedClosable = func(cur realm, t *testing.T, desc string) string {
 	return market
 }
 
-// TestSettleRebalanceBudget covers the settlement of a market that stopped
-// trading: the balanced vault inventory becomes collateral and the budget is
-// distributed to the providers.
+// Settlement freezes the budget of a market that stopped trading and moves no
+// shares: it returns the budget allocated to the vault sides and zero pairs. A
+// provider on both sides collects both pots in one claim (VAULT-SPEC D2, D6).
 func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 	resetRealm()
-	marketId := pricedClosable(cur, t, "Settle budget market")
-
-	// A buyer mints a position, which leaves the opposite side in the vault.
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundRouter(100_000)
-	if _, source := Buy(cross(cur), marketId, true, 100_000, 0, bob()); source != "mint" {
-		t.Fatalf("source: %s", source)
-	}
-	_, noBefore, _ := VaultState(marketId)
-	if noBefore.IsZero() {
-		t.Fatal("the vault holds no inventory")
-	}
-
-	// The buyer places part of its own position in the vault, so the inventory
-	// becomes balanced and can be merged.
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	DepositToVault(cross(cur), marketId, true, math.I64(50_000), bob())
-	yesBefore, noBefore2, _ := VaultState(marketId)
-	if yesBefore.IsZero() || noBefore2.IsZero() {
-		t.Fatalf("the vault is not balanced: %s %s", yesBefore.String(), noBefore2.String())
-	}
-
-	// Post a budget, then close the market.
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	fundRouter(50_000)
-	FundBudget(cross(cur), marketId, 50_000)
+	marketId := bootstrapClosable(cur, t, "Settle budget market", 0)
+	depositSide(cur, bob(), marketId, true, 50_000)
+	depositSide(cur, bob(), marketId, false, 100_000)
+	fundBudget(cur, marketId, 50_000)
 	if BudgetOf(marketId).String() != "50000" {
 		t.Fatalf("budget: %s", BudgetOf(marketId).String())
 	}
-	pamm.CloseMarket(cross(cur), marketId)
+	passTime(3_600)
+	closeEarly(cur, marketId)
+	yesBefore, noBefore, _ := VaultState(marketId)
 
 	distributed, merged := SettleRebalanceBudget(cross(cur), marketId)
-	if merged.IsZero() {
-		t.Fatal("no shares were merged")
+	eqUint(t, "pairs merged", merged, 0)
+	eqUint(t, "distributed", distributed, 50_000)
+	yesAfter, noAfter, budget := VaultState(marketId)
+	if !yesAfter.Eq(yesBefore) || !noAfter.Eq(noBefore) || !budget.IsZero() {
+		t.Fatal("settlement moved shares or left budget")
 	}
-	if !distributed.Eq(math.Add(math.I64(50_000), merged)) {
-		t.Fatalf("distributed %s, merged %s", distributed.String(), merged.String())
-	}
-	if !BudgetOf(marketId).IsZero() {
-		t.Fatalf("budget left over: %s", BudgetOf(marketId).String())
+	// No pool, so the split is at 5000: YES averages a third of the inventory.
+	_, price, yesPot, noPot, _ := IncentiveState(marketId)
+	if price != 5000 || !yesPot.Eq(math.I64(16_666)) || !noPot.Eq(math.I64(33_334)) {
+		t.Fatalf("price %d, pots %s and %s", price, yesPot.String(), noPot.String())
 	}
 
-	// The providers collect the pot through the accumulator.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
 	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, math.I64(50_000), bob())
-	noOut, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
-	// Each side kept its floor share, so 49,999 pairs merged.
-	eqUint(t, "merged YES position", yesOut, 1)
-	eqUint(t, "remaining NO inventory", noOut, 50_001)
+	eqUint(t, "YES withdrawn", yesOut, 50_000)
 	claimed := ClaimProceeds(cross(cur), marketId, bob())
-	if !claimed.Eq(distributed) || !invariantOk(marketId) {
-		t.Fatal("the provider did not receive the merged collateral and budget")
+	eqUint(t, "both pots in one claim", claimed, 50_000)
+	v := getVault(marketId)
+	if v.yes.participants != 0 || v.no.participants != 0 || !v.yes.budgetRemaining().IsZero() ||
+		!v.no.budgetRemaining().IsZero() || !invariantOk(marketId) {
+		t.Fatal("the claim did not account for both sides")
 	}
+	// The NO deposit keeps its shares and has nothing more to collect.
+	noOut, earned := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
+	eqUint(t, "NO withdrawn", noOut, 100_000)
+	eqUint(t, "earned at the NO withdrawal", earned, 0)
+	checkVaultBooks(t, marketId, "after both exits")
 }
 
 // TestSettleRequiresAClosedMarket covers the timing guard.
@@ -108,8 +96,8 @@ func TestSettleRequiresAClosedMarket(cur realm, t *testing.T) {
 	})
 }
 
-// TestSettleWithoutProvidersKeepsTheBudget covers a market whose providers left:
-// the pot stays in the budget so that the finalize path can send it on.
+// TestSettleWithoutProvidersKeepsTheBudget covers a market whose budget no side
+// qualifies for: it stays in the budget for the finalize path.
 func TestSettleWithoutProvidersKeepsTheBudget(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrapClosable(cur, t, "Settle empty market", 1_000_000)
@@ -143,8 +131,11 @@ func TestFinalizeMarketSendsTheBudgetToTheTreasury(cur realm, t *testing.T) {
 	pamm.Resolve(cross(cur), marketId, true)
 
 	before := coinBalanceOf(alice())
+	if IsFinalized(marketId) {
+		t.Fatal("finalized before FinalizeMarket")
+	}
 	total := FinalizeMarket(cross(cur), marketId)
-	if total.String() != "30000" {
+	if total.String() != "30000" || !IsFinalized(marketId) {
 		t.Fatalf("finalized: %s", total.String())
 	}
 	if !BudgetOf(marketId).IsZero() {
@@ -159,69 +150,133 @@ func TestFinalizeMarketSendsTheBudgetToTheTreasury(cur realm, t *testing.T) {
 	}
 }
 
-// TestRedeemRequiresResolutionAndNoProviders covers the guards of the redeem
-// path.
-func TestRedeemRequiresResolutionAndNoProviders(cur realm, t *testing.T) {
+// mintTo has Carol pay for a pair of shares that the market realm mints to a
+// receiver, as a paid MsgCall of its Split would.
+var mintTo = func(cur realm, market string, amount int64, to address) {
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	coins := chain.NewCoins(chain.NewCoin(Denom, amount))
+	testing.IssueCoins(pammRealmAddr(), coins)
+	testing.SetOriginSend(coins)
+	pamm.Split(cross(cur), market, amount, to)
+	testing.SetOriginSend(chain.NewCoins())
+}
+
+// RedeemVaultWinningShares needs a resolved market and redeems only winning
+// shares that no deposit owns: neither a provider's deposit nor shares someone
+// sent to the router. FinalizeMarket finalizes all the same, and the provider
+// withdraws afterwards (VAULT-SPEC D4).
+func TestRedeemTakesOnlyOwnerlessWinningShares(cur realm, t *testing.T) {
+	defer keepTreasury()()
 	resetRealm()
+	useTestTreasury()
 	marketId := bootstrapClosable(cur, t, "Redeem guards market", 0)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	Buy(cross(cur), marketId, true, 100_000, 0, bob())
+	if _, source := Buy(cross(cur), marketId, true, 100_000, 0, bob()); source != "mint" {
+		t.Fatalf("source: %s", source)
+	}
+	testing.SetOriginSend(chain.NewCoins())
+	// Shares sent to the router outside the vault belong to no market book.
+	mintTo(cur, marketId, 5_000, routerAddr())
 
-	// An open market cannot be redeemed.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "redeem an open market", func() {
 		RedeemVaultWinningShares(cross(cur), marketId)
 	})
-
-	// A resolved market with providers cannot be redeemed either.
 	pamm.CloseMarket(cross(cur), marketId)
-	pamm.Resolve(cross(cur), marketId, true)
-	mustAbort(t, "redeem with providers", func() {
-		RedeemVaultWinningShares(cross(cur), marketId)
-	})
-
-	// Once the provider takes its vault units, the vault holds no winning shares
-	// and the redeem pays nothing without aborting.
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	_, noUnits, _ := PositionOf(marketId, bob())
-	if noUnits.IsZero() {
-		t.Fatal("the buyer holds no vault units")
-	}
-	ageDeposit(marketId, bob())
-	WithdrawFromVault(cross(cur), marketId, false, noUnits, bob())
-
-	testing.SetRealm(testing.NewUserRealm(alice()))
+	pamm.Resolve(cross(cur), marketId, false)
+	m := pamm.GetMarket(marketId)
 	if payout := RedeemVaultWinningShares(cross(cur), marketId); !payout.IsZero() {
-		t.Fatalf("redeem paid %s without vault inventory", payout.String())
+		t.Fatalf("redeem paid %s with no ownerless shares", payout.String())
 	}
-	// The finalized value is zero as well, because the budget was empty.
-	if total := FinalizeMarket(cross(cur), marketId); !total.IsZero() {
+	yes, no, _ := VaultState(marketId)
+	if !yes.IsZero() || !no.Eq(math.I64(100_000)) ||
+		!shares.BalanceOf(routerAddr(), m.NoId).Eq(math.I64(105_000)) {
+		t.Fatalf("vault %s YES and %s NO", yes.String(), no.String())
+	}
+	if total := FinalizeMarket(cross(cur), marketId); !total.IsZero() || !IsFinalized(marketId) {
 		t.Fatalf("finalize paid %s", total.String())
+	}
+	if !HasNoDeposit(marketId, bob()) {
+		t.Fatal("finalization removed the provider's deposit")
+	}
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
+	out, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
+	eqUint(t, "withdrawn after the finalization", out, 100_000)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	if total := FinalizeMarket(cross(cur), marketId); !total.IsZero() {
+		t.Fatalf("a repeat finalize paid %s", total.String())
+	}
+	if !shares.BalanceOf(routerAddr(), m.NoId).Eq(math.I64(5_000)) {
+		t.Fatal("the shares sent to the router were redeemed")
 	}
 }
 
-// TestFinalizeReturnsZeroWithProviders covers the silent path of the finalize
-// call, which allows a batch to skip a market that is not ready.
-func TestFinalizeReturnsZeroWithProviders(cur realm, t *testing.T) {
+// A withdrawal after the close freezes the budget first, so a later
+// settlement allocates nothing and returns zero (VAULT-SPEC D6.3, D6.5).
+func TestSettlementAfterAFreezeReturnsZero(cur realm, t *testing.T) {
 	resetRealm()
-	marketId := bootstrapClosable(cur, t, "Finalize providers market", 0)
-
+	market := bootstrapClosable(cur, t, "Freeze by withdrawal", 0)
+	depositSide(cur, bob(), market, true, 1_000)
+	depositSide(cur, carol(), market, true, 3_000)
+	fundBudget(cur, market, 4_000)
+	passTime(600)
+	closeEarly(cur, market)
+	passTime(600)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundRouter(100_000)
-	Buy(cross(cur), marketId, true, 100_000, 0, bob())
-
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	pamm.CloseMarket(cross(cur), marketId)
-	pamm.Resolve(cross(cur), marketId, true)
-
-	if total := FinalizeMarket(cross(cur), marketId); !total.IsZero() {
-		t.Fatalf("finalize served a market with providers: %s", total.String())
+	ageDeposit(market, bob())
+	_, earned := WithdrawFromVault(cross(cur), market, true, math.I64(1_000), bob())
+	eqUint(t, "reward realized by the withdrawal", earned, 1_000)
+	frozen, _, yesPot, _, _ := IncentiveState(market)
+	if !frozen || !yesPot.Eq(math.I64(4_000)) {
+		t.Fatal("the withdrawal did not freeze the budget")
 	}
-	// The provider still holds its position.
-	yes, no, _ := PositionOf(marketId, bob())
-	if yes.IsZero() && no.IsZero() {
-		t.Fatal("the provider position was cleared")
+	distributed, merged := SettleRebalanceBudget(cross(cur), market)
+	if !distributed.IsZero() || !merged.IsZero() {
+		t.Fatalf("settlement after the freeze returned %s and %s", distributed.String(), merged.String())
 	}
+	eqUint(t, "pot after the late settlement", getVault(market).yes.pot, 4_000)
+	checkVaultBooks(t, market, "late settlement")
+}
+
+// An early close by the resolver ends the market's life at the actual close:
+// L stops there, later time adds nothing, and providers exit through the
+// public methods with their pots (VAULT-SPEC D6.1, D6.4).
+func TestEarlyCloseEndsShareTime(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Early close", 0)
+	start := nowUnix()
+	depositSide(cur, bob(), market, true, 2_000)
+	passTime(1_200)
+	depositSide(cur, carol(), market, false, 1_000)
+	fundBudget(cur, market, 9_000)
+	passTime(600)
+	closeEarly(cur, market)
+	closed := nowUnix()
+	if closed >= pamm.GetMarket(market).Close+1 || closed-start != 1_800 {
+		t.Fatalf("closed after %d s", closed-start)
+	}
+	passTime(7_200)
+	yesL, noL := ExposureOf(market)
+	if !yesL.Eq(shareSeconds(2_000, 1_800)) || !noL.Eq(shareSeconds(1_000, 600)) {
+		t.Fatalf("L %s and %s", yesL.String(), noL.String())
+	}
+	for _, who := range []address{bob(), carol()} {
+		testing.SetRealm(testing.NewUserRealm(who))
+		ageDeposit(market, who)
+		for _, isYes := range []bool{true, false} {
+			if HasYesDeposit(market, who) && isYes || HasNoDeposit(market, who) && !isYes {
+				WithdrawFromVault(cross(cur), market, isYes, math.I64(1<<62), who)
+			}
+		}
+	}
+	// YES averages 2,000 shares and NO 1,000 / 3 over the 1,800 s: at 5000
+	// the YES pot is 9,000 * 2,000 / (2,000 + 333.33...).
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	eqUint(t, "YES pot", ClaimProceeds(cross(cur), market, bob()), 7_714)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	eqUint(t, "NO pot", ClaimProceeds(cross(cur), market, carol()), 1_286)
+	checkVaultBooks(t, market, "early close exits")
 }
