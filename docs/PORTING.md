@@ -577,7 +577,10 @@ The quote layer answers what a trade would do without executing it:
 `QuoteBootstrapBuy` walks the vault, the AMM, and the mint gate in the order that
 `Buy` uses and reports the shares of each venue and the source label,
 `QuoteSellWithBootstrap` prices a sale, and `QuoteBuyWithSweep` and
-`QuoteSellWithSweep` walk the aggregated book. `GetMarketSummary`,
+`QuoteSellWithSweep` walk the aggregated book. A query runs at the height of the
+last committed block, so `QuoteBuy` and `QuoteBootstrapBuy` price the vault for
+a buy in the next block: at the higher of p and the pool's probability now,
+which that block opens at when no other trade lands first. `GetMarketSummary`,
 `GetLiquidityBreakdown`, `GetUserFullPosition`, `GetUserActivePositions`,
 `GetUserPositionsBatch`, and `GetUserAllLimitOrders` are the portfolio and market
 views that `PMHookQuoter.sol` serves. The last one reads the per user position

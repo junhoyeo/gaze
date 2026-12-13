@@ -270,9 +270,10 @@ func poolFor(marketId string) (string, bool) {
 }
 
 // yesSpotPrice returns the pool's YES price from its reserves at the moment of
-// the call. The market summary reports it. The vault never reads it: it prices
-// from the accumulator window and the block-open probability, which a caller
-// cannot move within its transaction (price.gno).
+// the call. The market summary reports it, and the quote views floor the vault's
+// price at it as the price the next block opens at. Vault fills never read it:
+// they price from the accumulator window and the block-open probability, which a
+// caller cannot move within its transaction (price.gno).
 func yesSpotPrice(poolId string, yesIs0 bool) int64 {
 	r0, r1 := amm.Reserves(poolId)
 	if yesIs0 {
@@ -488,11 +489,13 @@ func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 
 // Apply the spread after selecting the buyer's side. A complement of the
 // spread-adjusted YES price would give the NO buyer a discount instead. The
-// vault sells the side at the higher of its window price and its block-open
-// price (salePrice) and offers what the side has for sale: all but one share
-// while it has a deposit. Without a price window it sells nothing, and the buy
-// goes to the AMM and the mint path.
-func quoteVaultBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
+// vault sells the side at the higher of its window price and its price at open
+// (salePrice), where open is the YES probability that floors the price: the
+// block-open probability for a fill, and the probability the next block opens
+// at for a quote. It offers what the side has for sale: all but one share while
+// it has a deposit. Without a price window it sells nothing, and the buy goes to
+// the AMM and the mint path.
+func quoteVaultBuy(marketId string, buyYes bool, collateral *uint256.Uint, open int64) (*uint256.Uint, *uint256.Uint) {
 	available := getVault(marketId).side(buyYes).forSale()
 	if available.IsZero() || collateral.IsZero() {
 		return zero(), zero()
@@ -501,7 +504,7 @@ func quoteVaultBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uin
 	if !ok {
 		return zero(), zero()
 	}
-	price := buyPrice(salePrice(marketId, buyYes, p))
+	price := buyPrice(salePrice(buyYes, p, open))
 	fill := math.Min(sharesForCollateral(collateral, price), available)
 	cost := collateralForShares(fill, price)
 	if cost.IsZero() {
@@ -514,7 +517,7 @@ func quoteVaultBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uin
 // fill is a sale on that side: its depositors give up the shares and earn the
 // collateral.
 func sellToVault(cur realm, marketId string, buyYes bool, collateralIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
-	fillShares, usedCollateral := quoteVaultBuy(marketId, buyYes, collateralIn)
+	fillShares, usedCollateral := quoteVaultBuy(marketId, buyYes, collateralIn, blockOpenYesBps(marketId))
 	if fillShares.IsZero() {
 		return zero(), zero()
 	}
@@ -757,7 +760,7 @@ func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint,
 	if side.forSale().Lt(amount) {
 		errors.Fail(errors.State, "vault lacks the opposite side for the merge")
 	}
-	priceBps := buyPrice(salePrice(marketId, !sellYes, requireOpenPrice(marketId)))
+	priceBps := buyPrice(salePrice(!sellYes, requireOpenPrice(marketId), blockOpenYesBps(marketId)))
 	cost := collateralForShares(amount, priceBps)
 	if v.Budget.Lt(cost) {
 		errors.Fail(errors.State, "rebalance budget too small")
@@ -785,10 +788,15 @@ func FundBudget(cur realm, marketId string, amount int64) {
 	runtime.AssertOriginCall()
 }
 
-// QuoteBuy quotes a buy order against vault and AMM without executing it.
+// QuoteBuy quotes a buy order against vault and AMM without executing it. A
+// query runs at the height of the last committed block, and the buy runs in a
+// later block, so the quote floors the vault's price at the probability the next
+// block opens at (nextBlockOpenYesBps), the floor that buy pays when no other
+// trade lands first. p can still move with the block time in between. A buy in
+// the block of the quote floors at the block-open probability instead.
 func QuoteBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
-	vaultShares, used := quoteVaultBuy(marketId, buyYes, collateral)
+	vaultShares, used := quoteVaultBuy(marketId, buyYes, collateral, nextBlockOpenYesBps(marketId))
 	ammShares := quoteAmmBuy(marketId, buyYes, math.Sub(collateral, used))
 	return math.Add(vaultShares, ammShares), vaultShares
 }

@@ -331,7 +331,7 @@ rebalance, the settlement merge and the budget split.
   it returns the settlement price. `MarketSummary.TwapBps` and
   `LiquidityBreakdown.EffectiveBps` follow it, and `Render` shows `none`.
 
-A window lags a real move of the pool, so vault fills and their quotes sell a
+A window lags a real move of the pool, so vault fills sell a
 side at the higher of its p and its block-open probability, plus the spread,
 and `mergeByMint` pays the providers the same price. A window that lags a move
 in an earlier block cannot make the vault sell below the price at the start of
@@ -342,6 +342,15 @@ pool with 300,000 YES in the vault and a move to 8037, the round trip cost
 1,736, the providers lost 94,320 and the caller netted 87,453. And a depositor
 could raise the spot to raise the price for the buyers after it. The NO side's
 prices are 10000 minus the YES prices.
+
+The quote views, `QuoteBuy` and `QuoteBootstrapBuy`, floor the vault's price at
+the pool's probability now instead. A query runs at the height of the last
+committed block, and the buy it describes lands in a later block, which opens at
+that probability when no other trade lands first. The quote then has the floor
+that the buy pays; only p can still move with the block time in between. A
+quote at the block-open probability of the queried block used the price before
+that block's trades: after a lift to 8028, it reported 198,019 shares from the
+vault for 100,000, and the buy in the next block got 121,966.
 
 `RebalanceBootstrapVault` merges at p, and before the close it aborts unless p
 is within `RebalanceToleranceBps`, 200, of the block-open YES probability. After

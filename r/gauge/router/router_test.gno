@@ -78,7 +78,7 @@ func fillPrice(market string, isYes bool) int64 {
 	if !ok {
 		panic("the market has no price window")
 	}
-	return buyPrice(salePrice(market, isYes, p))
+	return buyPrice(salePrice(isYes, p, blockOpenBps(market)))
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {

@@ -102,7 +102,7 @@ var residualRun = func(cur realm, t *testing.T, c residualCase) (int64, int64, i
 	yes0, no0 := shares.BalanceOf(mallory(), m.Id), shares.BalanceOf(mallory(), m.NoId)
 	_, noGot := pushYesTo(cur, mallory(), market, p)
 	low := yesSpot(market)
-	price := buyPrice(salePrice(market, true, p))
+	price := buyPrice(salePrice(true, p, blockOpenBps(market)))
 	collateral := collateralForShares(v.yes.forSale(), price)
 	yesD, earned := v.yes.total.Clone(), v.yes.collateral.Clone()
 	pay(cur, mallory(), math.ToInt64(collateral))

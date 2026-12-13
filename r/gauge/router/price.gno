@@ -22,9 +22,12 @@
 // a side at the higher of its p and its block-open probability, plus the
 // spread. The block-open probability is the pool's probability before the
 // first update of the current block (amm.BlockOpenYesBps), the price at the end
-// of the previous block, and no trade in the block changes it. The rebalance
-// merges at p, and only while p is within RebalanceToleranceBps of the
-// block-open probability. The settlement merge and the budget split use p
+// of the previous block, and no trade in the block changes it. The quote views
+// floor at the pool's probability now instead: a query runs at the height of
+// the last committed block, and the buy it describes runs in a later block,
+// which opens at that probability when no other trade lands first. The
+// rebalance merges at p, and only while p is within RebalanceToleranceBps of
+// the block-open probability. The settlement merge and the budget split use p
 // alone.
 package router
 
@@ -160,8 +163,7 @@ const RebalanceToleranceBps int64 = 200
 // caller can change either price within its transaction.
 func requireRebalancePrice(marketId string) int64 {
 	p := requireOpenPrice(marketId)
-	poolId, _ := poolFor(marketId)
-	open := amm.BlockOpenYesBps(poolId)
+	open := blockOpenYesBps(marketId)
 	if p-open > RebalanceToleranceBps || open-p > RebalanceToleranceBps {
 		errors.Fail(errors.State, "price window lags the pool: p "+strconv.FormatInt(p, 10)+
 			" is more than "+strconv.FormatInt(RebalanceToleranceBps, 10)+
@@ -171,17 +173,16 @@ func requireRebalancePrice(marketId string) int64 {
 }
 
 // salePrice returns the price, before the spread, at which the vault sells one
-// side given the YES price p: the higher of the side's p and the side's
-// block-open probability. A window that lags a real move in an earlier block
-// cannot make the vault sell below the pool's price at the start of the block.
-// No caller can change that price within its transaction: one who pushes the
-// spot back to p before a fill still pays it, and a depositor who raises the
-// spot does not raise the price for the buyers after it in the block. A floor at
-// the spot of the moment allowed both. The NO side's prices are 10000 minus the
-// YES prices.
-func salePrice(marketId string, isYes bool, p int64) int64 {
-	poolId, _ := poolFor(marketId)
-	open := amm.BlockOpenYesBps(poolId)
+// side given the YES price p and the YES probability open that floors it: the
+// higher of the side's p and the side's open. Fills and mergeByMint floor at the
+// block-open probability (blockOpenYesBps), so a window that lags a real move in
+// an earlier block cannot make the vault sell below the pool's price at the
+// start of the block. No caller can change that price within its transaction:
+// one who pushes the spot back to p before a fill still pays it, and a depositor
+// who raises the spot does not raise the price for the buyers after it in the
+// block. A floor at the spot of the moment allowed both. The quote views floor
+// at nextBlockOpenYesBps. The NO side's prices are 10000 minus the YES prices.
+func salePrice(isYes bool, p, open int64) int64 {
 	if !isYes {
 		p, open = math.BPS-p, math.BPS-open
 	}
@@ -189,6 +190,24 @@ func salePrice(marketId string, isYes bool, p int64) int64 {
 		return open
 	}
 	return p
+}
+
+// blockOpenYesBps returns the YES probability of a market's pool before the
+// first update of the current block (amm.BlockOpenYesBps), the price at the end
+// of the previous block.
+func blockOpenYesBps(marketId string) int64 {
+	poolId, _ := poolFor(marketId)
+	return amm.BlockOpenYesBps(poolId)
+}
+
+// nextBlockOpenYesBps returns the YES probability that the next block opens at
+// when no other trade lands before it: the pool's probability at its current
+// reserves, which the pool records at the first update of the next block. A
+// query runs at the height of the last committed block and the buy it describes
+// runs in a later block, so the quote views floor the vault's price at it.
+func nextBlockOpenYesBps(marketId string) int64 {
+	poolId, yesIs0 := poolFor(marketId)
+	return yesSpotPrice(poolId, yesIs0)
 }
 
 // TwapPriceBps returns the YES price p of a market in basis points, in

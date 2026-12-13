@@ -32,7 +32,8 @@ type BuyQuote struct {
 }
 
 // QuoteBootstrapBuy quotes a buy across the vault, the AMM, and the mint path,
-// mirroring the order in which Buy executes them.
+// mirroring the order in which Buy executes them. Like QuoteBuy, it prices the
+// vault for a buy in the next block.
 func QuoteBootstrapBuy(marketId string, buyYes bool, collateral *uint256.Uint) BuyQuote {
 	requireBootstrapped(marketId)
 	quote := BuyQuote{
@@ -45,7 +46,7 @@ func QuoteBootstrapBuy(marketId string, buyYes bool, collateral *uint256.Uint) B
 		Source:      "",
 	}
 
-	quote.VaultShares, quote.VaultUsed = quoteVaultBuy(marketId, buyYes, collateral)
+	quote.VaultShares, quote.VaultUsed = quoteVaultBuy(marketId, buyYes, collateral, nextBlockOpenYesBps(marketId))
 	quote.UsesVault = !quote.VaultShares.IsZero()
 	remaining := math.Sub(collateral, quote.VaultUsed)
 	quote.AmmShares = quoteAmmBuy(marketId, buyYes, remaining)
