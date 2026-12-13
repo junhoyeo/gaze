@@ -10,23 +10,23 @@ is a byte count, and none should be turned into one.
 
 | Record | Created | Removed | Bound |
 | --- | --- | --- | --- |
-| `markets`, `feeIds`, `vaults`, `checkpoints` of a market | `BootstrapMarket` (`r/gauge/router/router.gno:289-297`) | never; the views of a closed market read them | one each per market; at most four checkpoints, none written after the close |
-| position of a provider in a market | first deposit (`getPosition`, `router.gno:169-178`) | the owner's withdrawal or claim that leaves it collected (`removeCollected`, `router.gno:189-202`) | one per provider and market while it keeps a right |
-| scale records `sums` and `times` of a side | each rescale in a sale (`vaultside.gno:158-163`) | all but one each when the side's last deposit leaves (`vaultside.gno:413-417`, `424-430`) | one per scale since the side last emptied; at most three per sale |
-| AMM pool with its vault window and volatility history | when the market opens its pool (`r/gauge/amm/amm.gno:107-116`) | never; the locked minimum liquidity keeps it, and closed markets read its close accumulator | fixed size: 13 window slots, 10 snapshots |
-| share balances, supplies, allowances, operators | ledger writes | at zero (`p/gauge/ledger/ledger.gno:102-108`, `119-125`, `207-214`, `222-229`) | nonzero holdings only |
-| issuer record of a share id | first mint of the id (`r/gauge/shares/shares.gno:153-155`) | never; it enforces the issuer rule | up to three per market: YES, NO and LP |
+| `markets`, `feeIds`, `vaults`, `checkpoints` of a market | `BootstrapMarket` in `r/gauge/router` | never; the views of a closed market read them | one each per market; at most four checkpoints (`recordCheckpoint`), none written after the close |
+| position of a provider in a market | first deposit (`depositHeld` through `getPosition`) | the owner's withdrawal or claim that leaves it collected (`removeCollected`) | one per provider and market while it keeps a right |
+| scale records `sums` and `times` of a side | each rescale in `vaultSide.sale` | all but one each in `vaultSide.reset`, when the side's last deposit leaves (`vaultSide.finish`) | one per scale since the side last emptied; at most three per sale |
+| AMM pool with its vault window and volatility history | when the market opens its pool (`getOrCreatePool` in `r/gauge/amm`) | never; the locked minimum liquidity keeps it, and closed markets read its close accumulator | fixed size: `WindowSlots` (13) window slots in `p/gauge/amm` and `SnapshotCount` (10) snapshot slots in `p/gauge/feehook` |
+| share balances, supplies, allowances, operators | `Ledger` writes in `p/gauge/ledger` | at zero (`setBalance`, `setSupply`, `setAllowance`, `SetOperator`) | nonzero holdings only |
+| issuer record of a share id | first mint of the id (`Mint` in `r/gauge/shares`) | never; it enforces the issuer rule | up to three per market: YES, NO and LP |
 
 ## 2. Removal of a collected position
 
 A position is collected when both of its stakes have no deposit, also none
 below one whole share, no pending collateral, and no share-time whose part of
-a pot is not realized yet (`sideStake.collected`, `vault.gno:42-49`). The
-owner's `WithdrawFromVault` and `ClaimProceeds` check this as their last step
-(`router.gno:501`, `550`). A collected position is removed and
-`VaultPositionClosed` is emitted with `marketId`, `user`, `yesScore` and
-`noScore`: the final share-time of each side in 10^-36 share-seconds. The event
-pays nothing. It is the only record of those scores.
+a pot is not realized yet (`sideStake.collected`). The owner's
+`WithdrawFromVault` and `ClaimProceeds` check this as their last step, through
+`removeCollected` at the end of `withdrawFor` and `ClaimProceeds`. A collected
+position is removed and `VaultPositionClosed` is emitted with `marketId`,
+`user`, `yesScore` and `noScore`: the final share-time of each side in 10^-36
+share-seconds. The event pays nothing. It is the only record of those scores.
 
 Nothing else removes a position: not its age, not `FinalizeMarket`, not another
 account's call. No transaction scans providers or older markets for it, and
@@ -43,16 +43,29 @@ What keeps a position:
   part of a pot counts even when it is zero, because the side counts that
   participant until then.
 
+`HasUnrealizedReward(marketId, user)` reports that last case for one market
+and owner. From the close on it reads true while either stake still has a
+part of the pot to realize, also when the part is zero and also before any
+transaction has frozen the budget. It reads false while the market trades,
+for an account without a position and once both parts are realized, even if
+pending collateral remains. A claim realizes both parts, and a withdrawal
+realizes the part of its side. The flag is not a payment and ignores the
+cooldown. `GetUserActivePositions` and the claimable amounts keep their
+meaning, so after the close the list leaves out a provider that left before
+the close with a zero part. For that provider the flag is the only sign that
+a claim is still due, and that claim removes the position. The view reads one
+position and writes nothing.
+
 After the removal the router treats the account as one that never deposited
 in the market:
 
 - `ScoreOf`, `PositionOf`, `RewardOf` and the vault fields of
-  `GetUserFullPosition` read zero; `HasYesDeposit` and `HasNoDeposit` read
-  false; `WithdrawCooldownRemaining` reads zero; `GetUserActivePositions` does
-  not list the market.
+  `GetUserFullPosition` read zero; `HasYesDeposit`, `HasNoDeposit` and
+  `HasUnrealizedReward` read false; `WithdrawCooldownRemaining` reads zero;
+  `GetUserActivePositions` does not list the market.
 - `PreviewVaultWithdrawal` and `WithdrawFromVault` abort with
-  `STATE no vault position` (`vault.gno:66`, `router.gno:479`), and
-  `ClaimProceeds` aborts with `STATE nothing to claim` (`router.gno:533`).
+  `STATE no vault position`, and `ClaimProceeds` aborts with
+  `STATE nothing to claim`, as for an account without a position.
 
 No marker of a removed record stays. Nothing can be owed to it: the removal
 needs every right to be settled, and no deposit can recreate the record after
@@ -97,34 +110,49 @@ provider leaves before the close and claims after it, and the refiller and four
 other providers collect everything after the close. Before each vault sale the
 refiller refills the YES side with 9,000,000 shares, the vault sells all but
 one share, and the refiller sells 1,000 NO shares through the pool. The
-budget is 1,000,003. Each market is finalized right after its resolution and
-again after the exits. After 400 days without activity the three providers
-that kept a right collect it, and each market is finalized once more. Each of them must
-receive exactly the amount the position view showed, and the router must then
-hold no collateral.
+budget is 1,000,003.
+
+The counts are taken at two points:
+
+- A: after the close, a finalization right after the resolution, the six
+  collecting exits (the early provider's claim, then the refiller and four
+  other providers) and a second finalization. The pending provider has
+  withdrawn without claiming, and the dormant and unrealized providers have
+  not acted.
+- B: after 400 days without activity, when the three providers that kept a
+  right have collected it and each market has been finalized once more. Each
+  of them must receive exactly the amount the position view showed, and the
+  router must then hold no collateral.
+
+The benchmark creates each position once, with a provider's first deposit in
+a market, and never creates one again, so the positions removed with D8 are
+the positions created minus the positions stored. An occupied pool snapshot
+slot is a used slot of each pool's fixed ring of ten volatility snapshots
+(`feehook.History`); the ring never grows, and the pool records at most one
+snapshot per block, after a swap.
 
 Closed markets accumulate (16 refill rounds per market):
 
-| Point | Markets | Positions created | Stored at 0ca25d3 (collected among them) | Stored with D8 | Reclaimed with D8 | Scale records stored / needed | Checkpoints | Pool snapshots | Issuer records | Router share balances | Pools |
+| Point | Markets | Positions created | Stored at 0ca25d3 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed | Checkpoints | Occupied pool snapshot slots | Issuer records | Router share balances | Pools |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| after the market closes | 1 | 9 | 9 (6) | 3 | 6 | 28 / 22 | 3 | 10 | 3 | 1 | +1 |
-| after the market closes | 2 | 18 | 18 (12) | 6 | 12 | 56 / 44 | 6 | 20 | 6 | 2 | +2 |
-| after the market closes | 4 | 36 | 36 (24) | 12 | 24 | 112 / 88 | 12 | 40 | 12 | 4 | +4 |
-| after the market closes | 8 | 72 | 72 (48) | 24 | 48 | 224 / 176 | 24 | 80 | 24 | 8 | +8 |
-| after 400 days, all returned | 8 | 72 | 72 (72) | 0 | 72 | 32 / 32 | 24 | 80 | 24 | 4 | +8 |
+| A | 1 | 9 | 9 (6) | 3 | 6 | 28 / 22 | 3 | 10 | 3 | 1 | +1 |
+| A | 2 | 18 | 18 (12) | 6 | 12 | 56 / 44 | 6 | 20 | 6 | 2 | +2 |
+| A | 4 | 36 | 36 (24) | 12 | 24 | 112 / 88 | 12 | 40 | 12 | 4 | +4 |
+| A | 8 | 72 | 72 (48) | 24 | 48 | 224 / 176 | 24 | 80 | 24 | 8 | +8 |
+| B | 8 | 72 | 72 (72) | 0 | 72 | 32 / 32 | 24 | 80 | 24 | 4 | +8 |
 
 Activity within one market:
 
-| Rounds | Point | Stored at 0ca25d3 (collected among them) | Stored with D8 | Reclaimed with D8 | Scale records stored / needed / below the oldest snapshot | Checkpoints | Pool snapshots |
+| Rounds | Point | Stored at 0ca25d3 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed / below the oldest snapshot | Checkpoints | Occupied pool snapshot slots |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | after the close | 9 (6) | 3 | 6 | 4 / 4 / 0 | 3 | 0 |
-| 0 | after the return | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 0 |
-| 8 | after the close | 9 (6) | 3 | 6 | 16 / 16 / 0 | 3 | 8 |
-| 8 | after the return | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 8 |
-| 16 | after the close | 9 (6) | 3 | 6 | 28 / 22 / 0 | 3 | 10 |
-| 16 | after the return | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 10 |
-| 32 | after the close | 9 (6) | 3 | 6 | 52 / 22 / 0 | 3 | 10 |
-| 32 | after the return | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 10 |
+| 0 | A | 9 (6) | 3 | 6 | 4 / 4 / 0 | 3 | 0 |
+| 0 | B | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 0 |
+| 8 | A | 9 (6) | 3 | 6 | 16 / 16 / 0 | 3 | 8 |
+| 8 | B | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 8 |
+| 16 | A | 9 (6) | 3 | 6 | 28 / 22 / 0 | 3 | 10 |
+| 16 | B | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 10 |
+| 32 | A | 9 (6) | 3 | 6 | 52 / 22 / 0 | 3 | 10 |
+| 32 | B | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 10 |
 
 Scale records of one bare vault side. Each round refills the side with 2^62
 shares and sells all but one share, which crosses about two scales. A dormant
@@ -148,20 +176,20 @@ refiller leaves at the end:
 Reading the counts:
 
 - With D8 a market keeps only the positions that still hold a right: three of
-  nine here. At 0ca25d3 every position stayed, including the six that were
-  collected. After the return all 72 positions are reclaimed with D8; at
-  0ca25d3 all 72 stay.
+  nine at point A. At 0ca25d3 every position stayed, including the six that
+  were collected. At point B all 72 positions are removed with D8; at 0ca25d3
+  all 72 stay.
 - Only the position counts differ between the two revisions. Scale records,
-  checkpoints, pool snapshots, issuer records, router balances and pools are
-  identical.
+  checkpoints, occupied snapshot slots, issuer records, router balances and
+  pools are identical.
 - Scale records grow with depletion while a deposit remains: 12 scales in 16
   rounds and 24 in 32 rounds here, and about two per round for 2^62-share
-  refills. Records needed by
-  remaining deposits stay at ten or fewer per index. When the dormant deposit
-  dates from the start, its obsolete records lie between its window and the
-  current scale, not below its snapshot.
-- Checkpoints stay at most four per market and pool snapshots at most ten per
-  pool, whatever the activity.
+  refills. Records needed by remaining deposits stay at ten or fewer per
+  index. When the dormant deposit dates from the start, its obsolete records
+  lie between its window and the current scale, not below its snapshot.
+- Checkpoints stay at most four per market, and each pool's snapshot ring
+  keeps its ten slots: eight occupied after eight rounds, all ten after more,
+  whatever the activity.
 
 ## 5. Verification
 
@@ -175,7 +203,8 @@ Reading the counts:
 | A provider on both sides keeps its position until both sides are collected | `TestCollectedPositionIsRemovedAtTheLastClaim`, `TestRemovalLeavesPayoutsUnchanged` |
 | Finalizing before or after collection, repeated finalization and extra claims change no payout and no treasury amount | `TestRemovalLeavesPayoutsUnchanged` |
 | After removal every view reads the account as absent and the entry points abort | `readsAbsent` in `vaultclose_test.gno` |
-| The event carries the final scores that `ScoreOf` showed, and nothing is paid | `r/gauge/router/vaultclose_filetest.gno` |
+| The event carries the final scores of both sides that `ScoreOf` showed, and nothing is paid | `r/gauge/router/vaultclose_filetest.gno` |
+| `HasUnrealizedReward` is false while trading and for an absent account; from the close on, before and after the freeze, it is true for a zero and for a positive unrealized part; a withdrawal of the side or a claim makes it false, also with pending collateral left or after removal; no read changes the vault | `TestUnrealizedRewardView`; `vaultclose_filetest.gno` |
 
 ## 6. Reproduce
 
@@ -183,5 +212,6 @@ Reading the counts:
 export GNOROOT=$HOME/gnolang/gno PATH=$HOME/go/bin:$PATH
 tools/storage_counts.sh            # the working tree
 tools/storage_counts.sh 0ca25d3    # the revision before D8
-gno test ./r/gauge/router -run 'TestCollectedPosition|TestWithdrawalRemoves|TestPositionsWithRights|TestRemovalLeaves'
+gno test ./r/gauge/router -run 'TestCollectedPosition|TestWithdrawalRemoves|TestPositionsWithRights|TestRemovalLeaves|TestUnrealizedRewardView'
+gno test ./r/gauge/router -run '^\.$/^r$/^gauge$/^router$/^vaultclose'   # the event filetest
 ```
