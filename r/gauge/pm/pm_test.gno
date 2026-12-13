@@ -289,3 +289,27 @@ func TestCreateMarketRefusesInvalidResolver(cur realm, t *testing.T) {
 	}
 	CreateMarket(cross(cur), "Invalid resolver", alice(), closeAt, false)
 }
+
+// pm hashes each field of a market id with its length (ledger.DeriveId), so
+// two field lists that read the same back to back still give different ids.
+// pm opens a market only for a canonical resolver, and every canonical address
+// has the same length, so no two markets that pm opens read the same back to
+// back. The test therefore opens one market and derives, with GetMarketId, the
+// ids of the two field lists that move the boundary between its description
+// and its resolver by one character. Without the length prefix all three would
+// hash the same string.
+func TestMarketIdKeepsTheFieldBoundary(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	desc := "Loan repaid by "
+	yes, no := CreateMarket(cross(cur), desc, alice(), nowUnix()+3600, false)
+	a := alice().String()
+	for _, moved := range []string{
+		GetMarketId(desc+a[:1], address(a[1:])),
+		GetMarketId(desc[:len(desc)-1], address(desc[len(desc)-1:]+a)),
+	} {
+		if moved == yes || moved == no {
+			t.Fatalf("a moved field boundary gives the id %s of the market", moved)
+		}
+	}
+}
