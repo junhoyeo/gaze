@@ -390,8 +390,9 @@ func pullShares(cur realm, owner address, marketId string, isYes bool, amount *u
 }
 
 // requireDepositReceiver lets a payer deposit for another receiver only while
-// the receiver holds no position (Position.hasPosition): no deposit and nothing
-// earned on either side, including a reward from time it supplied earlier.
+// the receiver holds no position (Position.hasPosition): no deposit, no
+// collateral to claim and no share-time on either side, including share-time
+// of a deposit it already withdrew, which a budget can still reward.
 // Otherwise the payer could restart the cooldown that the receiver's
 // withdrawals and claims wait for.
 func requireDepositReceiver(marketId string, payer, receiver address) {
@@ -1085,9 +1086,10 @@ func claimForCaller(cur realm, marketId string, to address) {
 // Every operation acts for the caller: shares come from the caller's balance
 // and withdrawals redeem the caller's vault position. A deposit credited to a
 // recipient other than the caller requires that the recipient holds no vault
-// deposit and no pending collateral. The orderbook takes
-// shares from the router, so the ask and sellBid operations move the caller's
-// shares to the router first.
+// position (requireDepositReceiver): no deposit, no collateral to claim, and no
+// share-time or reward, also from a deposit it already withdrew. The orderbook
+// takes shares from the router, so the ask and sellBid operations move the
+// caller's shares to the router first.
 //
 // It returns the shares and the collateral the operations delivered. No
 // remaining operation buys shares, so the shares total is zero.
