@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"testing"
 
+	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	rmath "gno.land/p/gauge/router"
 	"gno.land/p/onbloc/uint256/v0"
@@ -19,10 +20,10 @@ func bestSaleOnPool(marketId string, sellYes bool, sharesIn int64) (int64, int64
 	poolId, yesIsId0 := poolFor(marketId)
 	zeroForOne := sellYes == yesIsId0
 	now := nowUnix()
-	limit := amm.MaxPriceImpactBps(poolId)
+	ceiling := amm.PriceImpactCeilingBps(poolId)
 	bestSwap, best := int64(0), int64(0)
 	for x := int64(0); x <= sharesIn; x++ {
-		if limit != 0 && amm.PriceImpactOf(poolId, math.I64(x), zeroForOne, now) > limit {
+		if ceiling != 0 && amm.PriceImpactOf(poolId, math.I64(x), zeroForOne, now) > ceiling {
 			continue
 		}
 		pairs := math.ToInt64(amm.QuoteExactIn(poolId, math.I64(x), zeroForOne, now))
@@ -173,7 +174,7 @@ func TestSellTakesTheLargestOutputUnderTheCeiling(cur realm, t *testing.T) {
 	poolId, yesIsId0 := poolFor(market)
 	zeroForOne := yesIsId0
 	now := nowUnix()
-	limit := amm.MaxPriceImpactBps(poolId)
+	limit := amm.PriceImpactCeilingBps(poolId)
 	if limit == 0 {
 		t.Fatal("the pool has no impact ceiling")
 	}
@@ -201,6 +202,53 @@ func TestSellTakesTheLargestOutputUnderTheCeiling(cur realm, t *testing.T) {
 	}
 	if amm.PriceImpactOf(poolId, next, zeroForOne, now) <= limit {
 		t.Fatalf("swap %s gets more output under the ceiling", next.String())
+	}
+
+	coins := coinBalanceOf(bob())
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	out, _ := Sell(cross(cur), market, true, math.I64(s), merged, bob())
+	if !out.Eq(merged) || coinBalanceOf(bob())-coins != math.ToInt64(merged) {
+		t.Fatalf("paid %s, quoted %s", out.String(), merged.String())
+	}
+	eqUint(t, "unsold shares returned", shares.BalanceOf(bob(), market),
+		math.ToInt64(math.Sub(math.Sub(math.I64(s), swap), merged)))
+}
+
+// TestSellIgnoresALimitThePoolDoesNotEnforce covers the sale of
+// TestSellTakesTheLargestOutputUnderTheCeiling on a pool whose policy keeps
+// its 1,200 bps price impact limit with the price impact flag off, so the pool
+// enforces no ceiling. The route plans the sale without one: it merges more
+// than the limit would let it, the pool accepts the swap that moves the price
+// further, and Sell pays the quote.
+func TestSellIgnoresALimitThePoolDoesNotEnforce(cur realm, t *testing.T) {
+	resetRealm()
+	market := saleMarket(cur, t, "Sale route flag off", true, 1_000_000, 0)
+	const s = 900_000
+	splitFor(cur, bob(), market, s)
+	poolId, yesIsId0 := poolFor(market)
+	zeroForOne := yesIsId0
+	cfg := pamm.GetMarketFeeConfig(market)
+	cfg.Flags = cfg.Flags &^ feehook.FlagPriceImpact
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
+	amm.SetPolicy(cross(cur), poolId, cfg)
+	limit := amm.MaxPriceImpactBps(poolId)
+	if limit == 0 || amm.PriceImpactCeilingBps(poolId) != 0 {
+		t.Fatalf("configured limit %d, ceiling %d", limit, amm.PriceImpactCeilingBps(poolId))
+	}
+
+	now := nowUnix()
+	r0, r1 := amm.Reserves(poolId)
+	fee := amm.CurrentFeeBps(poolId, now)
+	swap, merged, _ := sellRoute(market, true, math.I64(s))
+	wantSwap, wantMerged := rmath.MergeSwap(math.I64(s), r0, r1, zeroForOne, yesIsId0, fee, 0)
+	_, cappedMerged := rmath.MergeSwap(math.I64(s), r0, r1, zeroForOne, yesIsId0, fee, limit)
+	if !swap.Eq(wantSwap) || !merged.Eq(wantMerged) || !cappedMerged.Lt(merged) ||
+		amm.PriceImpactOf(poolId, swap, zeroForOne, now) <= limit {
+		t.Fatalf("swap %s merges %s; without a ceiling %s merges %s; under the limit %s",
+			swap.String(), merged.String(), wantSwap.String(), wantMerged.String(), cappedMerged.String())
+	}
+	if !QuoteSell(market, true, math.I64(s)).Eq(merged) {
+		t.Fatal("the quote differs from the route")
 	}
 
 	coins := coinBalanceOf(bob())

@@ -728,7 +728,7 @@ func sellRoute(marketId string, sellYes bool, sharesIn *uint256.Uint) (*uint256.
 	}
 	r0, r1 := amm.Reserves(poolId)
 	swapAmount, merged := rmath.MergeSwap(sharesIn, r0, r1, zeroForOne, yesIsId0, fee,
-		amm.MaxPriceImpactBps(poolId))
+		amm.PriceImpactCeilingBps(poolId))
 	return swapAmount, merged, zeroForOne
 }
 
