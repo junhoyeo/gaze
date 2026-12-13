@@ -235,6 +235,14 @@ probability TWAP view for information. Vault execution must also respect all of 
 - Preserve BootstrapMarket, Buy, BuyWithSweep, Sell, quote and position signatures. Quote and execution
   must agree on unchanged inputs. Market summary TWAP is informational. Depth must reflect whether the
   vault can serve the order. Preserve HasYesDeposit/HasNoDeposit for fractional positions.
+- During trading, no funded incentive is earned as a payable amount yet. At and after the actual close,
+  RewardOf, PositionOf and GetUserFullPosition preview a provider's reward even if the first transaction
+  freezing the budget has not run. Use the same D6 split, denominator and stake score that a freeze at
+  that instant would use. Do not advance clocks, write an award, change a position, emit an event or
+  consume any entitlement on a read. IncentiveState and BudgetOf still show actual stored allocation,
+  not a preview. A cooldown can postpone payment, not change the amount. After realization, never add
+  a reward that is already included in pending. While no one else changes the position, the preview at
+  close must equal the total collected later with or without an explicit settlement first.
 - RebalanceBootstrapVault is deliberately removed. SettleRebalanceBudget remains available after close,
   never changes token inventory and always reports zero pairs. No budget-backed sale fallback remains.
 - Use normal timing, deadline, exact payment and canonical-address rules. Pending rewards of an exited
