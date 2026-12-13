@@ -67,7 +67,7 @@ func TestSwapExactOutInverse(t *testing.T) {
 func TestRemoveLiquidity(t *testing.T) {
 	p := NewPool("id0", "id1", "30")
 	_, _, liquidity := p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 1000, 1)
-	a0, a1 := p.RemoveLiquidity(liquidity, uint256.Zero(), uint256.Zero())
+	a0, a1 := p.RemoveLiquidity(liquidity, uint256.Zero(), uint256.Zero(), 1010, 3)
 	if a0.Lt(math.I64(999_000)) || a1.Lt(math.I64(999_000)) {
 		t.Fatalf("unexpected removal amounts %s %s", a0.String(), a1.String())
 	}
