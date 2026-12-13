@@ -32,6 +32,9 @@ const (
 	// MaxViewScan is the number of index entries one page visits at most,
 	// counting the expired orders it skips.
 	MaxViewScan = 400
+	// MaxPruneScan is the number of index entries one PruneExpiredOrders call
+	// visits at most.
+	MaxPruneScan = 100
 )
 
 // The reasons a route stops walking the book, which QuoteOrderFills reports.
@@ -46,8 +49,8 @@ const (
 // The live index keeps one tree per side and direction of a market. It lists
 // the orders that are neither filled nor cancelled, keyed by price and then by
 // position in the market, so a walk from the start meets them in the order a
-// taker fills them. An expired order stays listed until a route reaches it or
-// its maker cancels it.
+// taker fills them. An expired order stays listed until a route reaches it,
+// its maker cancels it, or PruneExpiredOrders removes it.
 func bookKey(marketId string, isYes, isBuy bool) string {
 	side := "/no"
 	if isYes {
@@ -125,6 +128,45 @@ func unlistExpired(marketId string, isYes, isBuy bool, expired []*Order) {
 	}
 	chain.Emit("OrdersPruned", "marketId", marketId, "isYes", boolString(isYes),
 		"isBuy", boolString(isBuy), "count", itoa(len(expired)))
+}
+
+// PruneExpiredOrders visits up to limit entries of one side and direction of a
+// market after cursor, removes the expired orders among them from the live
+// index, and returns how many it removed with the cursor of the next call. A
+// limit of zero visits MaxPruneScan entries, an empty cursor starts at the best
+// price, and an empty next cursor means the walk reached the end of the book.
+// Anyone may call it: an expired order cannot be filled, and its maker still
+// cancels it to take back the escrow and claims its proceeds as before.
+func PruneExpiredOrders(cur realm, marketId string, isYes, isBuy bool, cursor string,
+	limit int64) (int, string) {
+	if limit < 0 || limit > MaxPruneScan {
+		errors.Fail(errors.Validation, "limit must be between 0 and MaxPruneScan")
+	}
+	if limit == 0 {
+		limit = MaxPruneScan
+	}
+	b := bookOf(marketId, isYes, isBuy)
+	if b == nil {
+		return 0, ""
+	}
+	now := nowUnix()
+	expired := []*Order{}
+	visited := 0
+	last, next := "", ""
+	b.Iterate(after(cursor), "", func(key string, value any) bool {
+		if visited >= int(limit) {
+			next = last
+			return true
+		}
+		visited++
+		last = key
+		if o := value.(*Order); now > o.Deadline {
+			expired = append(expired, o)
+		}
+		return false
+	})
+	unlistExpired(marketId, isYes, isBuy, expired)
+	return len(expired), next
 }
 
 // after returns the first key a walk that continues after cursor may visit.

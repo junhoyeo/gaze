@@ -348,8 +348,8 @@ func TestFillAndCancelUnlistOrders(cur realm, t *testing.T) {
 }
 
 // TestExpiredOrdersLeaveTheIndex covers expiry on both directions: views skip
-// expired orders, a route removes the ones it meets, and the makers still
-// withdraw.
+// expired orders, a route removes the ones it meets, PruneExpiredOrders
+// removes the rest in bounded steps, and the makers still withdraw.
 func TestExpiredOrdersLeaveTheIndex(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := newMarket(cur, t, "Expired orders", 0)
@@ -397,6 +397,26 @@ func TestExpiredOrdersLeaveTheIndex(cur realm, t *testing.T) {
 	if got := GetListedOrderCount(marketId, true, true); got != 0 {
 		t.Fatalf("listed bids after the sale: %d", got)
 	}
+
+	// Pruning walks the rest in steps: e3 and live2, then e4 after the cursor.
+	removed, next := PruneExpiredOrders(cross(cur), marketId, true, false, "", 2)
+	if removed != 1 || next == "" {
+		t.Fatalf("first prune: %d, cursor %q", removed, next)
+	}
+	removed, next = PruneExpiredOrders(cross(cur), marketId, true, false, next, 1)
+	if removed != 1 || next != "" {
+		t.Fatalf("second prune: %d, cursor %q", removed, next)
+	}
+	requireBookOrder(t, "listed asks", GetActiveOrders(marketId, true, false, 10), live2)
+	if got := GetListedOrderCount(marketId, true, false); got != 1 {
+		t.Fatalf("listed after pruning: %d", got)
+	}
+	if removed, next := PruneExpiredOrders(cross(cur), marketId, false, false, "", 0); removed != 0 || next != "" {
+		t.Fatal("pruned an empty book")
+	}
+	mustAbortWith(t, "prune limit", "VALIDATION limit must be between 0 and MaxPruneScan", func() {
+		PruneExpiredOrders(cross(cur), marketId, true, false, "", MaxPruneScan+1)
+	})
 
 	// Expired orders keep their escrow and proceeds for the maker.
 	testing.SetRealm(testing.NewUserRealm(alice()))
