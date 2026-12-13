@@ -296,7 +296,9 @@ func payReward(cur realm) {
 	chain.Emit("RewardPaid", "to", callerAddr().String(), "amount", rewardAmount.String())
 }
 
-// BatchCreate opens several markets in one call.
+// BatchCreate opens several markets in one call. The caller creates them, as
+// with CreateMarket: the creation rule applies to the caller, and the caller
+// receives a creation reward at most once per cooldown.
 func BatchCreate(cur realm, requests []Kind, descriptions []string, thresholds, uppers []*uint256.Uint,
 	windows []int, closes []int64) []string {
 	if len(requests) != len(descriptions) || len(thresholds) != len(descriptions) ||
@@ -306,7 +308,7 @@ func BatchCreate(cur realm, requests []Kind, descriptions []string, thresholds, 
 	}
 	out := []string{}
 	for i := 0; i < len(descriptions); i++ {
-		id, _ := CreateMarket(cross(cur), descriptions[i], requests[i], thresholds[i], uppers[i], windows[i], closes[i])
+		id, _ := createMetric(cur, descriptions[i], requests[i], thresholds[i], uppers[i], windows[i], closes[i], false)
 		out = append(out, id)
 	}
 	return out
