@@ -84,7 +84,8 @@ whole shares. Then:
   withdrawal that pays every whole share of the deposit (paid = floor(d / F)) removes the deposit, and
   the remaining fraction of a share is added to U.
 Remove a deposit only if its final d after the requested change is zero. Preserve any score and pending
-collateral even if the account no longer has principal on that side.
+collateral even if the account no longer has principal on that side. The record may be retired only
+under D8, after neither side has any remaining right.
 For sale proceeds, a claim does not settle. It pays pending + (gain - claimed), sets pending to 0 and claimed to gain, and
 leaves d, the snapshots and the side's state (D, P, the scale, S and U) unchanged. A claim never removes a
 deposit. Processing a closed budget is independent of whether sale proceeds were claimed earlier.
@@ -230,9 +231,24 @@ probability TWAP view for information. Vault execution must also respect all of 
   permanently locked. The rolling depth rule replaces a one-block depth check and a forced seed lock.
   Observe that the rule limits an individual inventory offering, not cumulative turnover after refills.
 
+D8. Collecting a completed account. A position record is not the same thing as a deposit.
+Only the owner's successful withdrawal or claim may remove the record, and only at the end of that
+operation. Both sides must have no deposit, no pending collateral and no participation left to settle.
+A whole-share balance of zero does not suffice: sub-share deposits and unrealized scores still have
+rights. A position that can still benefit from a later budget payment must stay, even when the current
+budget is zero. No age limit, market finalization or other user's operation permits deletion.
+
+On removal, emit `VaultPositionClosed` with `marketId`, `user`, `yesScore` and `noScore`. These are the
+final scores, not a new payout. Preserve all lifetime side totals, payment counters and reserved funds.
+After removal, read and treat the account as absent, including zero from `ScoreOf`. Preserve the last
+scores in the event rather than a second map. A view of an uncollected position must not change. A
+transaction must neither scan providers nor load older markets to perform this cleanup. No retroactive
+sweep of already deployed data is required.
+
 ## 6. Public behavior and compatibility
 
-- Preserve BootstrapMarket, Buy, BuyWithSweep, Sell, quote and position signatures. Quote and execution
+- Preserve the meaning of BootstrapMarket, Buy, BuyWithSweep, Sell, quotes and positions. The wallet
+  boundary accepts checked int64 amounts for sales, deposits and withdrawals. Quote and execution
   must agree on unchanged inputs. Market summary TWAP is informational. Depth must reflect whether the
   vault can serve the order. Preserve HasYesDeposit/HasNoDeposit for fractional positions.
 - During trading, no funded incentive is earned as a payable amount yet. At and after the actual close,
@@ -265,6 +281,10 @@ probability TWAP view for information. Vault execution must also respect all of 
 - With both outcomes, prove finalization completes with another owner inactive. Compare remaining
   withdrawals and collateral with an otherwise identical run that finalizes last. Repeated sweeps cannot
   change rights or send a second copy. Keep pending sale earnings separate from incentives and from dust.
+- Measure position and price-history record counts at increasing market and activity counts. Compare
+  fully collected accounts with dormant owners and providers who leave before the budget freezes. Prove
+  that finalization, repeated calls, two simultaneous sides and fractional claims do not change payouts.
+  Report retained records separately from reclaimed records, never infer a byte count from an entry count.
 - Run the repository suite and the real local node check. Distinguish computed examples, model runs,
   Gno realm tests and actual node transactions in the report. Passing the tests is not a general guarantee
   about market behavior or a proof of every implementation state.
