@@ -81,3 +81,34 @@ func TestOwnerRefusesInvalidAddresses(cur realm, t *testing.T) {
 		t.Fatalf("owner: %s", Owner().String())
 	}
 }
+
+// TestOwnerRemovesAReporter covers the reporter set: only the owner removes a
+// reporter, and a removed reporter can no longer record an observation. Before
+// RemoveReporter, a reporter could never be removed.
+func TestOwnerRemovesAReporter(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	AddReporter(cross(cur), bob())
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	Update(cross(cur), math.I64(100))
+	mustAbort(t, "a reporter removes a reporter", func() {
+		RemoveReporter(cross(cur), bob())
+	})
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	RemoveReporter(cross(cur), bob())
+	if IsReporter(bob()) {
+		t.Fatal("the reporter was not removed")
+	}
+	mustAbort(t, "the owner removes an unknown reporter", func() {
+		RemoveReporter(cross(cur), bob())
+	})
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	testing.SkipHeights(1)
+	mustAbort(t, "a removed reporter records an observation", func() {
+		Update(cross(cur), math.I64(999_999))
+	})
+	if Current().String() != "100" {
+		t.Fatalf("current value: %s", Current().String())
+	}
+}

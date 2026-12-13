@@ -153,6 +153,15 @@ func AddReporter(cur realm, reporter address) {
 	reporters.Set(reporter.String(), true)
 }
 
+// RemoveReporter revokes a metric reporter. Only the owner removes reporters.
+func RemoveReporter(cur realm, reporter address) {
+	requireOwner()
+	if !reporters.Has(reporter.String()) {
+		errors.Fail(errors.NotFound, "reporter is not registered")
+	}
+	reporters.Remove(reporter.String())
+}
+
 // IsReporter reports whether an address may submit observations.
 func IsReporter(reporter address) bool {
 	return reporters.Has(reporter.String())
