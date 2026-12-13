@@ -410,7 +410,7 @@ What one run proves:
 A passing run (gno a9d308e):
 
 ```
-== starting gnodev on 127.0.0.1:26657
+== starting gnodev on 127.0.0.1:46657
    router address: g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53
    caller address: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
 
@@ -427,24 +427,24 @@ A passing run (gno a9d308e):
    market: fecc8ee8c8bbd27fcfa248865eef1d3528b105a66e8b0f8039dccd4268aa7b41
    bootstrapped markets: 1 (expected 1) ok
    pamm ugnot: 1000000 (expected 1000000) ok
-   caller ugnot: 9999860464900 (expected 9999860464900) ok
+   caller ugnot: 9999860815700 (expected 9999860815700) ok
 
 == 2. MsgCall that sends 250000ugnot to the router and aborts
    UpdateTwap on an unknown market: included at height 5, failed with "market is not bootstrapped"
    aborted MsgCall: router ugnot: 0 (expected 0) ok
-   aborted MsgCall: caller ugnot: 9999859464900 (expected 9999859464900) ok
+   aborted MsgCall: caller ugnot: 9999859815700 (expected 9999859815700) ok
    aborted MsgCall: router Render unchanged ok
 
 == 3. MsgRun that bootstraps a market, pays the router and panics
    bootstrap then panic: included at height 7, failed with "abort after the effects"
    panicking MsgRun: router ugnot: 0 (expected 0) ok
-   panicking MsgRun: caller ugnot: 9999858464900 (expected 9999858464900) ok
+   panicking MsgRun: caller ugnot: 9999858815700 (expected 9999858815700) ok
    panicking MsgRun: router Render unchanged ok
 
 == 4. MsgRun script that pays router.Buy with -send 250000ugnot
    script payer: included at height 9, failed with "collateral can only be paid by a direct user call"
    script payer: router ugnot: 0 (expected 0) ok
-   script payer: caller ugnot: 9999857464900 (expected 9999857464900) ok
+   script payer: caller ugnot: 9999857815700 (expected 9999857815700) ok
    script payer: router Render unchanged ok
 
 == 5. MsgCalls of router.MintAndVault that deposit 100000 shares on each vault side
@@ -460,7 +460,7 @@ A passing run (gno a9d308e):
    the Buy delivers 448798 YES shares
    Buy with minSharesOut 448799: included at height 15, failed with "insufficient output"
    unreachable Buy: router ugnot: 0 (expected 0) ok
-   unreachable Buy: caller ugnot: 9999851000700 (expected 9999851000700) ok
+   unreachable Buy: caller ugnot: 9999851351500 (expected 9999851351500) ok
    unreachable Buy: router Render unchanged ok
 
 == 7. the same Buy with minSharesOut 448798
@@ -469,7 +469,7 @@ A passing run (gno a9d308e):
    Buy source: amm (expected amm) ok
    vault yes after the Buy: 100000 (expected 100000) ok
    caller YES shares: 548798 (expected 548798) ok
-   caller ugnot: 9999849742500 (expected 9999849742500) ok
+   caller ugnot: 9999850092600 (expected 9999850092600) ok
 
 == 8. one paid MsgCall per realm with the exact -send
    orderbook.CreateBidPool: included at height 19, succeeded
