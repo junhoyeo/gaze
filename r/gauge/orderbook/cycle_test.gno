@@ -260,9 +260,9 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 
 // TestRoundedPayoutsStayReserved splits a payout that does not divide: three
 // providers of one share each sell all three for one unit of collateral. Each
-// reads a third, so every claim pays nothing and keeps its third as carry. No
-// position takes the others' thirds; once all have settled, the last fine unit
-// that no position was credited becomes reserved.
+// reads a third, rounded up to a fine unit, so every claim pays nothing and
+// keeps its third as carry. No position takes the others' thirds, and the unit
+// stays with the realm.
 func TestRoundedPayoutsStayReserved(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := newMarket(cur, t, "Orderbook rounded ask payout")
@@ -277,10 +277,8 @@ func TestRoundedPayoutsStayReserved(cur realm, t *testing.T) {
 		eqUint(t, "claim", claimAskAs(cur, marketId, who, 3333), 0)
 		eqUint(t, "repeated claim", claimAskAs(cur, marketId, who, 3333), 0)
 		u := existingPosition(askPositions, poolId, who)
-		eqUint(t, "carry", u.Accrued, 333_333_333_333_333_333)
+		eqUint(t, "carry", u.Accrued, 333_333_333_333_333_334)
 	}
-	a := existingAskPool(marketId, false, 3333).Account
-	eqUint(t, "reserved payout", a.ReservedPayout, 1)
 	eqUint(t, "owed", OwedOf(marketId), 1)
 	if ended.Size() != 0 {
 		t.Fatalf("%d ended cycle records remain", ended.Size())
@@ -312,7 +310,7 @@ func TestLastWithdrawalReservesTheLeftovers(cur realm, t *testing.T) {
 	a := existingAskPool(marketId, false, 5000).Account
 	eqUint(t, "depth", AskDepth(marketId, false, 5000), 0)
 	eqUint(t, "reserved shares", a.ReservedInventory, 2)
-	eqUint(t, "reserved payout", a.ReservedPayout, 2)
+	eqUint(t, "collateral kept for the providers' carry", OwedOf(marketId), 2)
 	if price, _ := BestAsk(marketId, false); price != 0 {
 		t.Fatalf("a level of reserved shares is listed at %d", price)
 	}
@@ -345,8 +343,8 @@ func TestLastExitReservesTheLeftovers(cur realm, t *testing.T) {
 	a := existingBidPool(marketId, true, 3333).Account
 	eqUint(t, "depth", BidDepth(marketId, true, 3333), 0)
 	eqUint(t, "reserved collateral", a.ReservedInventory, 1)
-	eqUint(t, "reserved shares", a.ReservedPayout, 1)
 	eqUint(t, "owed", OwedOf(marketId), 1)
+	eqUint(t, "shares kept for the bidders' carry", shares.BalanceOf(bookAddr(), marketId), 1)
 	if price, _ := BestBid(marketId, true); price != 0 {
 		t.Fatalf("a level of reserved collateral is listed at %d", price)
 	}
@@ -701,11 +699,13 @@ func TestFoldNeverLowersAGain(cur realm, t *testing.T) {
 			if u.Amount.IsZero() {
 				continue
 			}
-			sums := a.Live
-			if u.Cycle != a.Cycle {
-				sums = a.endedOf(u).Final
+			g := uint256.Zero()
+			if u.Cycle == a.Cycle {
+				g = a.Live.gain(u, a.Inventory)
+			} else {
+				g = a.endedOf(u).Final.gain(u, uint256.Zero())
 			}
-			if g := sums.gain(u); g.Lt(u.Taken) {
+			if g.Lt(u.Taken) {
 				t.Fatalf("step %d: position %d gain %s below its credited %s", n, i, g.String(),
 					u.Taken.String())
 			}
