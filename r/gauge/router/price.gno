@@ -159,8 +159,11 @@ const RebalanceToleranceBps int64 = 200
 // window qualifies, and when p and the block-open YES probability differ by more
 // than RebalanceToleranceBps: after a real move p lags for up to
 // 2 * MinTwapInterval, and a merge at the lagging p would move collateral
-// between the two sides for free, so the rebalance waits until p catches up. No
-// caller can change either price within its transaction.
+// between the two sides for free, so from the block after the move the
+// rebalance waits until p catches up. No caller can change either price within
+// its transaction. A move earlier in the same block does not change the
+// block-open probability, so the guard does not see it (docs/DESIGN.md, Known
+// limits).
 func requireRebalancePrice(marketId string) int64 {
 	p := requireOpenPrice(marketId)
 	open := blockOpenYesBps(marketId)

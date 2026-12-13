@@ -108,8 +108,9 @@ the spot of the moment did not hold: after a real move to 8037 in a 1,000,000
 pool, a caller pushed the spot back to p, bought the vault's 300,000 YES at p
 and swapped back in one block, which took 94,320 from the providers.
 `RebalanceBootstrapVault` merges at p, and only while p is within 200 basis
-points of the block-open probability, so after a real move it waits until p
-catches up instead of moving collateral between the sides at the lagging p.
+points of the block-open probability, so from the block after a real move it
+waits until p catches up instead of moving collateral between the sides at the
+lagging p.
 Settlement uses p alone. The pool keeps its times as full 64-bit seconds, so the
 accumulator and its value at the close stay correct past 2^32 seconds, in 2106.
 Without such a window the market has no price: in the first 30 minutes after
@@ -119,10 +120,32 @@ goes to the AMM and the mint path, and a sale that would merge against the vault
 and `RebalanceBootstrapVault` abort. Settlement prices the market over the
 window that ends at the close; with no checkpoint 30 to 60 minutes before the
 close it skips its merge and splits the budget at even odds. `TwapPriceBps`
-reads 0 while no window qualifies, and `Render` shows `none`. A pool much
-thinner than the vault's inventory can still be held at a distorted price for a
-whole window when nobody arbitrages it, a known limit that
-[docs/DESIGN.md](docs/DESIGN.md#known-limits) describes.
+reads 0 while no window qualifies, and `Render` shows `none`. These protections
+hold within one transaction; the known limits below list what they leave open.
+
+#### Known limits
+
+The review of the block-open floor measured these limits in a 1,000,000 pool
+with a provider's 300,000 YES in the vault, after a real move of YES from 5000 to
+about 8030. [docs/DESIGN.md](docs/DESIGN.md#known-limits) gives the details.
+
+- In the block of a real move, a vault fill and a rebalance still use the price
+  before the move. A buyer of the vault's YES gains about 89,000, and a caller
+  who deposits NO and rebalances takes about 91,000 from the provider, both at
+  no cost.
+- A push held across one block boundary moves the block-open probability. In a
+  quiet pool holding it costs 1,736, and a vault fill after it nets about
+  87,000. When an arbitrageur restores the pool first, it costs about 207,000
+  and pays only for a vault of more than about 694,000 YES.
+- The settlement merge uses the window price, which lags a move near the close:
+  a caller who deposits the other side before the close takes about 91,000.
+- The rebalance tolerance of 200 basis points moves up to 2% of the merged
+  collateral between the sides at no cost.
+- A deposit for a valid address that nobody controls can never be withdrawn,
+  so `FinalizeMarket` waits for it forever.
+- A pool much thinner than the vault's inventory can be held at a distorted
+  price for a whole window when nobody arbitrages it: with 300,000 YES in the
+  vault and a 10,000 pool, the vault sold 299,971 YES for 10,378.
 
 ### 1.2 The Gauge native extension
 
@@ -446,7 +469,9 @@ call. A role therefore cannot go to a string that no account acts from, and
 applies the same check to every account it credits with a vault deposit
 (`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity`, and
 the mint fallback of `Buy`): only the owner of a deposit can withdraw it, and
-`FinalizeMarket` waits for every deposit.
+`FinalizeMarket` waits for every deposit. The check makes an address canonical,
+not controlled, so a deposit for a valid address that nobody controls still
+holds `FinalizeMarket` (see [Known limits](#known-limits)).
 
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.

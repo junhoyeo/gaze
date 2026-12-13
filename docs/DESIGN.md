@@ -237,8 +237,9 @@ The split is only as good as p: if p is off by dP, then dP times the merged
 collateral moves from one side's depositors to the other's. That is why p never
 comes from the reserves at the moment of the call (see Pricing). Without a price
 window the rebalance aborts, and it also aborts while p is more than 200 basis
-points from the pool's block-open probability, which is the case for up to 2W
-after a real move, while the window still holds the old price.
+points from the pool's block-open probability, which is the case from the block
+after a real move for up to 2W, while the window still holds the old price. The
+guard does not see a move earlier in the same block (see Known limits).
 
 A deposit credited to another account is allowed only while that account has no
 deposit and no pending collateral in the market's vault. Withdrawals and claims
@@ -246,7 +247,10 @@ wait for a cooldown after the last deposit, so a deposit by a third party could
 otherwise delay them. Every account credited with a deposit must be a canonical
 address (`errors.RequireAddress`, see Trust boundaries): only the owner of a
 deposit can withdraw it, and `FinalizeMarket` waits for every deposit, so a
-deposit for an address that never acts would keep the market from finalizing.
+deposit for a spelling that no account acts from, such as a typo or an upper
+case address, would keep the market from finalizing. The check cannot tell
+whether anyone controls a canonical address, and a deposit for one that nobody
+controls holds `FinalizeMarket` all the same (see Known limits).
 
 ## Pricing
 
@@ -275,8 +279,11 @@ compared with the unwrapped close broke the accumulator at the close.
 The first update of each block also records the YES probability before it, in
 basis points: the block-open probability, the price at the end of the previous
 block (`amm.BlockOpenYesBps`). No trade in the block changes it, so a caller
-cannot move it within its own transaction; moving it means holding a price
-across a block boundary, against arbitrage.
+cannot move it within its own transaction. Moving it takes holding a price
+across one block boundary, which costs the round trip's pool fees and what
+arbitrage takes at the boundary: a push from 8037 to 5008 in a 1,000,000 pool
+cost 1,736 when nobody traded in between, and about 207,000 when an arbitrageur
+restored the pool first (see Known limits).
 
 The probability lies between 0 and 1, so a price that holds for d seconds of a
 window of L seconds moves the window's average by at most d / L, however far it
@@ -359,8 +366,10 @@ between the sides for free: five seconds after a move to 8028, a caller who
 deposited NO and rebalanced left a provider's 300,000 YES with 150,238, where
 the same rebalance once p has caught up pays 240,838. Neither price changes
 within a block, so no trade in the caller's transaction can satisfy the guard.
-The settlement merge and the budget split use p alone, from the window that ends
-at the close. The market summary reports the spot price as `PriceBps`.
+The guard does not see a move earlier in the same block, and a push held across
+one block boundary passes it (see Known limits). The settlement merge and the
+budget split use p alone, from the window that ends at the close. The market
+summary reports the spot price as `PriceBps`.
 
 A pool without liquidity has no accumulator, so a market seeded with nothing has
 no price until its pool gets liquidity and a checkpoint is W old. A pool with
@@ -372,17 +381,58 @@ single share near even odds, and a few more of the likely side of a skewed pool
 ### Known limits
 
 The window bounds what a distortion that lasts d seconds does to p, and the
-block-open floor stops a distortion within one block. Neither helps when a pool
-is held at a distorted price for a whole window and nobody arbitrages it: p and
-the block-open probability then both report the distorted price. The cost of
-holding the price is what arbitrage takes from the caller, so a pool that is
-thin next to the vault's inventory is exposed. In the review's example, a
-10,000 pool with 300,000 YES in the vault, a caller pushed YES to 100 basis
-points, kept it there for a window, and the vault sold 299,971 YES for 10,378;
-the caller then bought its YES back and lost 272 YES on the round trip. Two
-remedies are open, and neither is chosen here: a minimum pool depth relative to
-the vault's inventory before the vault sells, or locking the seed liquidity so
-that the pool keeps its depth.
+block-open floor and the rebalance guard stop a distortion that a caller makes
+and undoes within its own transaction. They do not stop the cases below. The
+review of the block-open floor measured them in a 1,000,000 pool with a
+provider's 300,000 YES in the vault, after a real move of YES from 5000 to about
+8030, with shares valued at the final spot.
+
+- A move earlier in the same block is invisible. The block-open probability is
+  the price before the block's first update, so in the block of a real move a
+  vault fill still sells at the old price, and the guard compares p with the old
+  price. A buyer who took the vault's YES right after the move gained about
+  89,000: the vault sold 299,998 YES at 5050. A caller who minted pairs,
+  deposited the NO and rebalanced in that block took about 91,000: the provider
+  earned 149,998 instead of 240,838. Neither caller swaps or pays for a push.
+  From the next block on, the fill pays the moved price and the rebalance
+  aborts.
+- A push held across one block boundary moves the block-open probability. A
+  caller pushed YES from 8037 back to p at the end of one block, bought the
+  vault's YES in the next block at that block's open and swapped back. It
+  netted about 87,000, and the providers lost 94,320. Holding the push cost
+  1,736 at the minimum fee when nobody traded in between, and 5,064 at the
+  launch fee. When an arbitrageur restored the pool at the start of the next
+  block, which leaves that block's open at the pushed price, holding the push
+  cost about 207,000 and the caller lost about 118,000. The push pays only once
+  the vault holds more than about 694,000 YES. A push to within 100 basis
+  points of p passes the rebalance guard the same way: it cost 4,845 and netted
+  about 85,000.
+- The settlement merge and the budget split use p alone, from the window that
+  ends at the close, so a real move in the last 2W before the close moves
+  collateral between the sides, and anyone may deposit the side that gains
+  before the close. After a move to 8029 in the block of the close, a caller who
+  had deposited 300,000 NO before the close took about 91,000 at settlement,
+  with no swap: the provider earned 149,998 instead of 240,838.
+- The guard's tolerance is a free option for anyone who deposits and
+  rebalances. At a gap of exactly 200 basis points the rebalance merged 299,999
+  pairs at p 5095 while the block-open probability was 5295, and the YES side
+  received 152,849 instead of 158,849: up to 2% of the merged collateral moves
+  between the sides at no cost.
+- The receiver check makes an address canonical, not controlled. A deposit of
+  one share for a valid address that nobody controls, such as the address of 20
+  zero bytes, can never be withdrawn. `FinalizeMarket` then waits forever, so
+  the treasury never sweeps that market, and the deposit's part of the budget
+  is never claimed. The other providers still withdraw and claim.
+- A pool that is thin next to the vault's inventory can be held at a distorted
+  price for a whole window when nobody arbitrages it: p and the block-open
+  probability then both report the distorted price. The cost of holding the
+  price is what arbitrage takes from the caller. In the review's example, a
+  10,000 pool with 300,000 YES in the vault, a caller pushed YES to 100 basis
+  points, kept it there for a window, and the vault sold 299,971 YES for
+  10,378; the caller then bought its YES back and lost 272 YES on the round
+  trip. Two remedies are open, and neither is chosen here: a minimum pool depth
+  relative to the vault's inventory before the vault sells, or locking the seed
+  liquidity so that the pool keeps its depth.
 
 ## Fee policy
 

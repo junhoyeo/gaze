@@ -375,8 +375,11 @@ func requireDepositReceiver(marketId string, payer, receiver address) {
 // the case when the router splits collateral itself. Every entry that credits a
 // vault deposit ends here, and the receiver must be a canonical address
 // (errors.RequireAddress): only the owner of a deposit can withdraw it, and
-// FinalizeMarket waits for every deposit, so a deposit credited to an address
-// that can never act would keep the market from finalizing. The deposit starts
+// FinalizeMarket waits for every deposit, so a deposit credited to a spelling
+// that no account acts from, such as a typo or an upper case address, would keep
+// the market from finalizing. The check cannot tell whether anyone controls a
+// canonical address, and a deposit for one that nobody controls holds
+// FinalizeMarket all the same (docs/DESIGN.md, Known limits). The deposit starts
 // the receiver's withdrawal cooldown. Callers check requireDepositReceiver
 // first.
 func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {

@@ -195,8 +195,10 @@ case spelling of the treasury locked the role. The router applies the same
 check to every account it credits with a vault deposit, in `depositHeld`, where
 `DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity` and
 the mint fallback of `Buy` all end. Only the owner of a deposit can withdraw it,
-and `FinalizeMarket` waits for every deposit, so a deposit for an address that
-never acts kept the market from finalizing.
+and `FinalizeMarket` waits for every deposit, so a deposit for a spelling that
+no account acts from kept the market from finalizing. The check cannot tell
+whether anyone controls a canonical address: a deposit for one that nobody
+controls still holds `FinalizeMarket` (docs/DESIGN.md, Known limits).
 
 ## The hook
 
@@ -371,9 +373,10 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   the buyers after it.
 - `RebalanceBootstrapVault` merges at p and aborts before the close unless p is
   within 200 basis points (`RebalanceToleranceBps`) of the block-open YES
-  probability, so after a real move it waits until p catches up rather than
-  moving collateral between the sides at the lagging p. The settlement merge
-  and the budget split use p alone.
+  probability, so from the block after a real move it waits until p catches up
+  rather than moving collateral between the sides at the lagging p. The
+  settlement merge and the budget split use p alone. docs/DESIGN.md lists what
+  the floor and the guard leave open under Known limits.
 - Every division rounds down, and no remainder goes to the last provider.
   `FinalizeMarket` sends the unowned remainders, shares and collateral, to the
   treasury after the last deposit leaves and clears D and U of both sides, and pending collateral stays
