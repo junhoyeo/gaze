@@ -7,6 +7,7 @@ import (
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
@@ -24,11 +25,11 @@ func pmAddr() address {
 }
 
 func alice() address {
-	return address("g1alice0000000000000000000000000000000000")
+	return testutils.TestAddress("alice")
 }
 
 func bob() address {
-	return address("g1bob000000000000000000000000000000000000")
+	return testutils.TestAddress("bob")
 }
 
 func fund(amount int64) {
@@ -265,4 +266,22 @@ func TestImpliedOdds(cur realm, t *testing.T) {
 	if !uint256.Zero().IsZero() {
 		t.Fatal("unreachable")
 	}
+}
+
+// A MsgCall passes an address argument as a string that nothing checks, so a
+// market must refuse a resolver that is not a valid address. The share id
+// collision with pamm needed the resolver "ugnot".
+func TestCreateMarketRefusesInvalidResolver(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	closeAt := nowUnix() + 3600
+	for _, resolver := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+		mustAbortWith(t, "resolver "+resolver.String(), "invalid resolver", func() {
+			CreateMarket(cross(cur), "Invalid resolver", resolver, closeAt, false)
+		})
+	}
+	if MarketCount() != 0 {
+		t.Fatalf("market count: %d", MarketCount())
+	}
+	CreateMarket(cross(cur), "Invalid resolver", alice(), closeAt, false)
 }

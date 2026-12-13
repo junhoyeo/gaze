@@ -18,11 +18,14 @@ import (
 	"chain/runtime/unsafe"
 
 	"gno.land/p/gauge/ledger"
+	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 )
 
-// Realm paths that may mint and burn shares. Every path in this list is part of
-// the deployment, and no user supplied value can extend it.
+// Realm paths that may mint, burn and move shares. Every path in this list is
+// part of the deployment, and no user supplied value can extend it. The first
+// of these realms that mints an id becomes its issuer: afterwards only the
+// issuer mints or burns the id, and only the issuer or a custodian moves it.
 const (
 	PammPath      = "gno.land/r/gauge/pamm"
 	AmmPath       = "gno.land/r/gauge/amm"
@@ -34,10 +37,14 @@ const (
 	ResolverPath  = "gno.land/r/gauge/resolver"
 )
 
-var led *ledger.Ledger
+var (
+	led     *ledger.Ledger
+	issuers *avl.Tree // id -> package path of the realm that first minted it
+)
 
 func init() {
 	led = ledger.NewLedger()
+	issuers = avl.NewTree()
 }
 
 func isMinter(path string) bool {
@@ -48,11 +55,43 @@ func isMinter(path string) bool {
 	return false
 }
 
-func requireMinter() {
+// isCustodian reports whether a minter realm holds shares that another realm
+// issued: the AMM holds pool inventory, the router holds vault positions, and
+// the orderbook and pmrouter hold escrowed orders. A custodian may move any id.
+func isCustodian(path string) bool {
+	switch path {
+	case AmmPath, RouterPath, OrderbookPath, PmRouterPath:
+		return true
+	}
+	return false
+}
+
+// requireMinter returns the package path of the calling realm, which must be a
+// minter realm.
+func requireMinter() string {
 	prev := unsafe.PreviousRealm().PkgPath()
 	if !isMinter(prev) {
 		errors.Fail(errors.Unauthorized, "caller may not mint or burn shares")
 	}
+	return prev
+}
+
+// requireIssuer refuses a change of id by a realm other than its issuer. An id
+// that no realm has minted has no supply, and no issuer yet.
+func requireIssuer(id, path string) {
+	if issuer := IssuerOf(id); issuer != "" && issuer != path {
+		errors.Fail(errors.Unauthorized, "share id was issued by another realm")
+	}
+}
+
+// IssuerOf returns the package path of the realm that first minted id, or an
+// empty string when no realm has minted it.
+func IssuerOf(id string) string {
+	v := issuers.Get(id)
+	if v == nil {
+		return ""
+	}
+	return v.(string)
 }
 
 // BalanceOf returns the balance of owner for id.
@@ -103,23 +142,34 @@ func SetOperator(cur realm, operator address, approved bool) {
 	led.SetOperator(owner, operator, approved)
 }
 
-// Mint creates shares. Only market and pool realms may call it.
+// Mint creates shares. Only a minter realm may call it, and the first one that
+// mints an id becomes its issuer. Each market realm derives its ids under its
+// own package path, so no two realms should ever mint one id; the issuer record
+// enforces that here as well, because a realm that minted the ids of another
+// realm's market could sell shares that the other realm then pays out.
 func Mint(cur realm, to address, id string, amount *uint256.Uint) {
-	requireMinter()
+	path := requireMinter()
+	requireIssuer(id, path)
+	if !issuers.Has(id) {
+		issuers.Set(id, path)
+	}
 	led.Mint(to, id, amount)
 }
 
-// Burn destroys shares. Only market and pool realms may call it.
+// Burn destroys shares. Only the issuer of the id may call it.
 func Burn(cur realm, from address, id string, amount *uint256.Uint) {
-	requireMinter()
+	requireIssuer(id, requireMinter())
 	led.Burn(from, id, amount)
 }
 
 // Move is the internal transfer used between realms that hold custody. It skips
 // the allowance check because both endpoints are realm accounts of the
-// deployment.
+// deployment. The issuer of the id and the custodian realms may call it.
 func Move(cur realm, from, to address, id string, amount *uint256.Uint) {
-	requireMinter()
+	path := requireMinter()
+	if !isCustodian(path) {
+		requireIssuer(id, path)
+	}
 	if from == to {
 		return
 	}

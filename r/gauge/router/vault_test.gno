@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
@@ -119,7 +120,7 @@ func TestMintFallbackRetainsSaleProceeds(cur realm, t *testing.T) {
 // product-sum side rescales P instead.
 
 func dave() address {
-	return address("g1dave00000000000000000000000000000000000")
+	return testutils.TestAddress("dave")
 }
 
 // buyNoLeaving buys NO from the vault so that only about dust NO remains.

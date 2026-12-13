@@ -116,6 +116,43 @@ func TestMoveRequiresMinter(cur realm, t *testing.T) {
 	}
 }
 
+// The first realm that mints an id is its issuer. pm once derived the ids of a
+// pamm market and sold those shares at par from its own pot while pamm paid
+// winnings for them, so no other minter realm may mint or burn an id, and only
+// a custodian may move it.
+func TestOnlyTheIssuerMintsOrBurnsAnId(cur realm, t *testing.T) {
+	id := "issuer-guard"
+	mintAsPamm(cur, alice(), id, 10)
+	testing.SetRealm(testing.NewCodeRealm(PmPath))
+	if exc := revive(func() { Mint(cross(cur), bob(), id, math.I64(5)) }); exc == nil {
+		t.Fatal("pm minted an id that pamm issued")
+	}
+	if exc := revive(func() { Burn(cross(cur), alice(), id, math.I64(5)) }); exc == nil {
+		t.Fatal("pm burned an id that pamm issued")
+	}
+	if exc := revive(func() { Move(cross(cur), alice(), bob(), id, math.I64(5)) }); exc == nil {
+		t.Fatal("pm moved an id that pamm issued")
+	}
+
+	// A custodian moves the id but cannot mint it, and pamm still mints and burns it.
+	testing.SetRealm(testing.NewCodeRealm(AmmPath))
+	Move(cross(cur), alice(), bob(), id, math.I64(4))
+	if exc := revive(func() { Mint(cross(cur), bob(), id, math.I64(1)) }); exc == nil {
+		t.Fatal("the AMM minted an id that pamm issued")
+	}
+	testing.SetRealm(testing.NewCodeRealm(PammPath))
+	Burn(cross(cur), bob(), id, math.I64(4))
+	Mint(cross(cur), bob(), id, math.I64(1))
+	if TotalSupply(id).String() != "7" || BalanceOf(alice(), id).String() != "6" ||
+		BalanceOf(bob(), id).String() != "1" {
+		t.Fatalf("supply %s, alice %s, bob %s", TotalSupply(id).String(),
+			BalanceOf(alice(), id).String(), BalanceOf(bob(), id).String())
+	}
+	if IssuerOf(id) != PammPath || IssuerOf("never-minted") != "" {
+		t.Fatalf("issuer: %q", IssuerOf(id))
+	}
+}
+
 func TestRenderShowsSupply(cur realm, t *testing.T) {
 	id := "render-id"
 	testing.SetRealm(testing.NewCodeRealm(PammPath))

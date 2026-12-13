@@ -59,3 +59,25 @@ func TestDeployerOwnsTheFactory(cur realm, t *testing.T) {
 	}
 	TransferOwnership(cross(cur), alice())
 }
+
+// TestOwnerRefusesInvalidAddresses covers the addresses the owner stores: a
+// MsgCall passes an address argument as a string that nothing checks, and an
+// owner or a reporter that is not an address could never act.
+func TestOwnerRefusesInvalidAddresses(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+		mustAbort(t, "add the reporter "+next.String(), func() {
+			AddReporter(cross(cur), next)
+		})
+		mustAbort(t, "hand the factory to "+next.String(), func() {
+			TransferOwnership(cross(cur), next)
+		})
+		if IsReporter(next) {
+			t.Fatalf("reporter %q was added", next.String())
+		}
+	}
+	if Owner() != alice() {
+		t.Fatalf("owner: %s", Owner().String())
+	}
+}

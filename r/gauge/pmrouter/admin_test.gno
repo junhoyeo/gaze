@@ -52,3 +52,19 @@ func TestDeployerRegistersMarkets(cur realm, t *testing.T) {
 	}
 	SetAdmin(cross(cur), alice())
 }
+
+// TestSetAdminRefusesInvalidAddress covers the handover of the role: a MsgCall
+// passes an address argument as a string that nothing checks, and a role handed
+// to a string that is not an address could never be used or handed back.
+func TestSetAdminRefusesInvalidAddress(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+		mustAbort(t, "hand the role to "+next.String(), func() {
+			SetAdmin(cross(cur), next)
+		})
+	}
+	if Admin() != alice() {
+		t.Fatalf("admin: %s", Admin().String())
+	}
+}

@@ -5,6 +5,7 @@ import (
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 )
 
@@ -22,11 +23,11 @@ func resetRealm() {
 }
 
 func alice() address {
-	return address("g1alice0000000000000000000000000000000000")
+	return testutils.TestAddress("alice")
 }
 
 func bob() address {
-	return address("g1bob000000000000000000000000000000000000")
+	return testutils.TestAddress("bob")
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {

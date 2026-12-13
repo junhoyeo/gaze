@@ -20,6 +20,7 @@ import (
 	"chain"
 
 	"gno.land/p/gauge/math"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/resolver"
@@ -27,7 +28,7 @@ import (
 )
 
 func demoCaller() address {
-	return address("g1democaller0000000000000000000000000000")
+	return testutils.TestAddress("democaller")
 }
 
 func resolverAddress() address {

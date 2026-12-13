@@ -6,10 +6,10 @@
 // keyed by a composite string, which gives O(log n) reads and writes and a
 // state size that the chain can reason about.
 //
-// Token ids in the port are strings: a market id is the hex encoding of a
-// keccak256 hash, and a pool id is the hex encoding of the pool key hash. The
-// numeric identity of a share is therefore preserved while the key type suits
-// Gno storage.
+// Token ids in the port are strings: the hex encoding of a keccak256 hash that
+// DeriveId computes over the package path of the realm that mints the id and
+// the fields that identify it. Every realm that mints into the ledger derives
+// its ids under its own path, so two realms never derive the same id.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). The economic design is theirs; the Gno
@@ -17,6 +17,8 @@
 package ledger
 
 import (
+	"crypto/keccak256"
+	"encoding/hex"
 	"gno.land/p/gauge/errors"
 	"strconv"
 	"strings"
@@ -25,6 +27,27 @@ import (
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 )
+
+// DeriveId returns the hex encoding of the keccak256 hash of the domain and the
+// fields. Each one is written as its length in bytes in decimal, a colon, and
+// its bytes, so a list of fields has exactly one encoding: two different
+// domains, or two different field lists under one domain, give two different
+// inputs, and their ids can only meet through a keccak256 collision.
+func DeriveId(domain string, fields ...string) string {
+	var b strings.Builder
+	writeField(&b, domain)
+	for _, field := range fields {
+		writeField(&b, field)
+	}
+	h := keccak256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(h[:])
+}
+
+func writeField(b *strings.Builder, field string) {
+	b.WriteString(strconv.Itoa(len(field)))
+	b.WriteString(":")
+	b.WriteString(field)
+}
 
 // Ledger is a persisted multi token ledger. The zero value is not usable; call
 // NewLedger once when the owning realm initializes.

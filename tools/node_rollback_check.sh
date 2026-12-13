@@ -33,6 +33,9 @@
 #      pm.BuyYes, resolver.CreateNumericMarketAndSeed and
 #      gaspm.CreateMarketAndBuy. After the last call the market realm's free
 #      reserve is zero.
+#   9. A MsgCall of pm.CreateMarket whose resolver argument is "ugnot" fails:
+#      the chain passes an address argument as a string that nothing checks, so
+#      the realm must refuse it.
 #
 # Before the steps it checks that every realm names the deployer as its
 # administrator: gnodev deploys the packages with the same key that signs these
@@ -454,6 +457,15 @@ compare "pamm ugnot" "$((before + GSEED + GBUY))" "$(balance "$PAMM")"
 compare "gaspm ugnot" "$gaspm_before" "$(balance "$GASPM")"
 compare "caller gaspm YES shares" "$(result 1)" "$(shares_of "$GAS_MARKET")"
 compare "pamm free reserve" 0 "$(uqeval 'gno.land/r/gauge/pamm.FreeReserve("ugnot")')"
+
+echo
+echo "== 9. MsgCall of pm.CreateMarket whose resolver argument is not an address"
+# The share id collision between pm and pamm used the resolver "ugnot".
+pm_markets="$(uqeval 'gno.land/r/gauge/pm.MarketCount()')"
+tx "pm.CreateMarket with the resolver ugnot" "invalid resolver" \
+	call -pkgpath gno.land/r/gauge/pm -func CreateMarket -args "Node check bad resolver" \
+	-args ugnot -args "$CLOSE" -args true -simulate skip "${TX_FLAGS[@]}" deployer
+compare "pm markets" "$pm_markets" "$(uqeval 'gno.land/r/gauge/pm.MarketCount()')"
 
 echo
 if [ "$FAILURES" -ne 0 ]; then

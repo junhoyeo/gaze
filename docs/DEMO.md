@@ -74,80 +74,81 @@ the node answers with an error also fails the run.
 
 ## A recorded run
 
-The output below is from one run on 2026-12-11 with `GAP_SECONDS=75`. Block
-numbers and values change with every run, which is the point. The first fetch
-attempts found no pair update between the sampled blocks, and the public node
-briefly reported one block as not found, so the tool retried as designed. The
-state oracle view that the test prints is the same registry that the node prints,
-so it is shortened here.
+The output below is from one run on 2026-12-13 with `GAP_SECONDS=75`. Block
+numbers and values change with every run, which is the point. The first three
+fetch attempts found no pair update between the sampled blocks, so the tool
+retried as designed. The state oracle view that the test prints is the same
+registry that the node prints, so it is shortened here. The market ids are those
+of the share id scheme in README section 2.5: the resolver creates each market in
+`r/gauge/pamm`, which hashes its package path and length prefixed fields.
 
 ```
 == fetching live proofs
-block 98853696  ts 1796986053  root 0x89fa0b092c07ce8f5690f9401520dd4fd0c5c20c13c356c4085c75a28675a909
+block 98963238  ts 1797150373  root 0x7ab3d9f7598dc67c270f185ff2499930c51bc1ad136a4bfa2ac8583b95b429ba
   account 0x45dDa9cb7c25131DF268515131f647d726f50608  accountProof nodes 9
-  slot 0x0000000000000000000000000000000000000000000000000000000000000004 = 0x1a5cc9e38e61d6  proof nodes 6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000004 = 0x1a1eb9d6dd86b7  proof nodes 6
   slot 0x0000000000000000000000000000000000000000000000000000000000000006 = 0x0  proof nodes 5
 the two blocks carry the same sample, waiting for an update
-retry (eth_getProof: {'code': -32001, 'message': 'block not found: 0x195fb90'})
 the two blocks carry the same sample, waiting for an update
-block 26606467  ts 1796986043  root 0x7b0c761e6da0cb5e850ca07e81689bd554a176764469339a837366f6ee032882
+the two blocks carry the same sample, waiting for an update
+block 26620128  ts 1797150371  root 0xa0a2088d9bbc2c2cadec27ed5f85436a90f4aef86805b63e4afac5186f54ded8
   account 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc  accountProof nodes 8
-  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1bd2cf000000000123509f57a563b7b55c0000000000000000071e3410420d  proof nodes 6
-  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x211cc0e83893401d92d4b185269f00282f1fb946bc4  proof nodes 5
-  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78ebf47c96ae2ad9d7e0ac33dfbe  proof nodes 5
-block 26606486  ts 1796986271  root 0x93389071de9490f6e7e99c9f55b447ec2080ac88eaf2103ae20e043fc9513679
+  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1e567f00000000011fd42df99e7bfb15eb000000000000000007319f108b6e  proof nodes 6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x21232c72dc78f79a288ea099eeb68a523987aa0dd18  proof nodes 5
+  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78fbb667be665d76c5615fd70186  proof nodes 5
+block 26620153  ts 1797150671  root 0x1ef03695cc563cbb94774457d84de1b5ab5ed7b7aca260f230d40c6f38e4b9a1
   account 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc  accountProof nodes 8
-  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1bd59f000000000123476479a17e5a225c0000000000000000071e6dfa8fc2  proof nodes 6
-  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x211cc819eb38a59428e94454fb95013c8cc75630e44  proof nodes 5
-  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78ec0614424c676456f46d32a10e  proof nodes 5
+  slot 0x0000000000000000000000000000000000000000000000000000000000000008 = 0x6b1e57cf00000000011fd3f7f980cddfb35d00000000000000000731a06b18f9  proof nodes 6
+  slot 0x0000000000000000000000000000000000000000000000000000000000000009 = 0x21232fbb14e3395ae4661fcebbe4a69410401a26af8  proof nodes 5
+  slot 0x000000000000000000000000000000000000000000000000000000000000000a = 0x78fbbecd946a48d89a2824c5c0a6  proof nodes 5
 
 == assembling the live package under live/ and the node transactions
 
 == running the settlement path against the live proofs
 === RUN   TestLiveStateOracle
-headers: chain 137 block 98853696 root 0x89fa0b092c07ce8f5690f9401520dd4fd0c5c20c13c356c4085c75a28675a909
-headers: chain 1 blocks 26606467 to 26606486
-slot 0x0000000000000000000000000000000000000000000000000000000000000004 of 0x45dDa9cb7c25131DF268515131f647d726f50608 at Polygon block 98853696 = 7420371570418134
+headers: chain 137 block 98963238 root 0x7ab3d9f7598dc67c270f185ff2499930c51bc1ad136a4bfa2ac8583b95b429ba
+headers: chain 1 blocks 26620128 to 26620153
+slot 0x0000000000000000000000000000000000000000000000000000000000000004 of 0x45dDa9cb7c25131DF268515131f647d726f50608 at Polygon block 98963238 = 7352132917102263
 slot 0x0000000000000000000000000000000000000000000000000000000000000006 of 0x45dDa9cb7c25131DF268515131f647d726f50608 is empty, verified value 0
-TWAP of 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc slot 0x000000000000000000000000000000000000000000000000000000000000000a over 720 seconds: Q112 7561949179640622834754697
-TWAP price: 1456378436300436851760 (scaled by 1e18)
-storage market cca0250823392fa61ae8526ed2d29f999cc0fc311edac155c69ebccdc8d43ed7 resolved=true outcome=true
-average market 25951e33a2aece01bb8759920ed2a8b5030e8e5a66d113bb291fac4a965f1e6c resolved=true outcome=true
+TWAP of 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc slot 0x000000000000000000000000000000000000000000000000000000000000000a over 336 seconds: Q112 7735095967501416796055210
+TWAP price: 1489725294651993595539 (scaled by 1e18)
+storage market 40090c5f0a64c24097ce917729816beb7cec05c9d9955eb8c87652bd90b96043 resolved=true outcome=true
+average market 81dc7c11581cac5d5deaafdf553c115da34886d65aa8c80ec1797f4b9ef0d6b8 resolved=true outcome=true
 state oracle view: (the same registry that the node prints below)
 --- PASS: TestLiveStateOracle (0.32s)
-ok      ./live 	1.28s
+ok      ./live 	1.20s
 
 == settling the same markets in a gnodev node at http://127.0.0.1:26657
    headers_and_storage
       headers: 3
-      storage market 0324aaa71c470e565417ebad18e8b52afe966254beb9272087c0563378afb7c0 value 7420371570418134 outcome true
-      GAS USED:   234843945
+      storage market 2d7cff00d7ee03c70cba34aad23002f729121504effac0ad905a84e2ea13bd50 value 7352132917102263 outcome true
+      GAS USED:   237274147
    average_from_proofs
-      average market 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda price 1456378436300436851760 outcome true
-      GAS USED:   517525451
+      average market 904a3ba243f6da4ef8203f6ce3694f651e45f81254dedc7194ed42e6ec2f1086 price 1489725294651993595539 outcome true
+      GAS USED:   520774025
    average_from_record
-      average market fb29ea62a1e622c19908f8394ed9527dee1ff288cef93144a1f6133d535546e2 settled from the record, outcome false
-      GAS USED:   44615061
+      average market 951efee5fde04cca4b1730c3ed9d31175b22fa2c8f756e3a0151bc809f20a464 settled from the record, outcome false
+      GAS USED:   48956970
 
 == reading the settled state from the node
    # Gauge collateralized markets
 
    markets: 3
 
-   - Polygon pool liquidity above one at block 98853696
-     id: 0324aaa71c470e565417ebad18e8b52afe966254beb9272087c0563378afb7c0
+   - Polygon pool liquidity above one at block 98963238
+     id: 2d7cff00d7ee03c70cba34aad23002f729121504effac0ad905a84e2ea13bd50
      status: resolved true
      locked: 0 ugnot
      yes supply: 0
      no supply: 0
-   - USDC/WETH average at or above 1400 USDC between the pair updates recorded at blocks 26606467 and 26606486
-     id: 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda
+   - USDC/WETH average at or above 1400 USDC between the pair updates recorded at blocks 26620128 and 26620153
+     id: 904a3ba243f6da4ef8203f6ce3694f651e45f81254dedc7194ed42e6ec2f1086
      status: resolved true
      locked: 0 ugnot
      yes supply: 0
      no supply: 0
-   - USDC/WETH average below 1400 USDC, same range as 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda
-     id: fb29ea62a1e622c19908f8394ed9527dee1ff288cef93144a1f6133d535546e2
+   - USDC/WETH average below 1400 USDC, same range as 904a3ba243f6da4ef8203f6ce3694f651e45f81254dedc7194ed42e6ec2f1086
+     id: 951efee5fde04cca4b1730c3ed9d31175b22fa2c8f756e3a0151bc809f20a464
      status: resolved false
      locked: 0 ugnot
      yes supply: 0
@@ -159,21 +160,21 @@ ok      ./live 	1.28s
    relayers: 0
    signatures required: false
 
-   ## 0324aaa71c470e565417ebad18e8b52afe966254beb9272087c0563378afb7c0
+   ## 2d7cff00d7ee03c70cba34aad23002f729121504effac0ad905a84e2ea13bd50
    - kind: 0
    - threshold: 1
    - reported: false
    - finalized: true
    - outcome: true
 
-   ## 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda
+   ## 904a3ba243f6da4ef8203f6ce3694f651e45f81254dedc7194ed42e6ec2f1086
    - kind: 0
    - threshold: 1400000000000000000000
    - reported: false
    - finalized: true
    - outcome: true
 
-   ## fb29ea62a1e622c19908f8394ed9527dee1ff288cef93144a1f6133d535546e2
+   ## 951efee5fde04cca4b1730c3ed9d31175b22fa2c8f756e3a0151bc809f20a464
    - kind: 0
    - threshold: 1400000000000000000000
    - reported: false
@@ -182,34 +183,36 @@ ok      ./live 	1.28s
 
    ## Storage markets
 
-   ### 0324aaa71c470e565417ebad18e8b52afe966254beb9272087c0563378afb7c0
+   ### 2d7cff00d7ee03c70cba34aad23002f729121504effac0ad905a84e2ea13bd50
    - chain: 137
    - contract: 0x45dDa9cb7c25131DF268515131f647d726f50608
    - slot: 0x0000000000000000000000000000000000000000000000000000000000000004
-   - block at least: 98853696
+   - block at least: 98963238
    - threshold: 1
-   - value: 7420371570418134
-   - settled at block: 98853696
+   - value: 7352132917102263
+   - settled at block: 98963238
 
    ## Average markets
 
-   ### 35dc3e1437eae42c076e97d769c97d0aeec0ea6a98b39a6d8437f826c55eadda
+   ### 904a3ba243f6da4ef8203f6ce3694f651e45f81254dedc7194ed42e6ec2f1086
    - chain: 1
    - contract: 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc
-   - blocks: 26606467 to 26606486
+   - blocks: 26620128 to 26620153
+   - decimals: 12
    - threshold: 1400000000000000000000
-   - average: 7561949179640622834754697
-   - price: 1456378436300436851760
-   - seconds: 720
+   - average: 7735095967501416796055210
+   - price: 1489725294651993595539
+   - seconds: 336
 
-   ### fb29ea62a1e622c19908f8394ed9527dee1ff288cef93144a1f6133d535546e2
+   ### 951efee5fde04cca4b1730c3ed9d31175b22fa2c8f756e3a0151bc809f20a464
    - chain: 1
    - contract: 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc
-   - blocks: 26606467 to 26606486
+   - blocks: 26620128 to 26620153
+   - decimals: 12
    - threshold: 1400000000000000000000
-   - average: 7561949179640622834754697
-   - price: 1456378436300436851760
-   - seconds: 720
+   - average: 7735095967501416796055210
+   - price: 1489725294651993595539
+   - seconds: 336
 
    ## Payout markets
 
@@ -226,53 +229,53 @@ ok      ./live 	1.28s
    ## Headers
 
    ### chain 137
-   - latest block: 98853696
-   - block time: 1796986053
-   - state root: 0x89fa0b092c07ce8f5690f9401520dd4fd0c5c20c13c356c4085c75a28675a909
+   - latest block: 98963238
+   - block time: 1797150373
+   - state root: 0x7ab3d9f7598dc67c270f185ff2499930c51bc1ad136a4bfa2ac8583b95b429ba
    - attestations: 1
 
    ### chain 1
-   - latest block: 26606486
-   - block time: 1796986271
-   - state root: 0x93389071de9490f6e7e99c9f55b447ec2080ac88eaf2103ae20e043fc9513679
+   - latest block: 26620153
+   - block time: 1797150671
+   - state root: 0x1ef03695cc563cbb94774457d84de1b5ab5ed7b7aca260f230d40c6f38e4b9a1
    - attestations: 1
 
    ## Verified slots
 
    ### 0x45dda9cb7c25131df268515131f647d726f50608 slot 0x0000000000000000000000000000000000000000000000000000000000000004
    - chain: 137
-   - block: 98853696
-   - value: 7420371570418134
+   - block: 98963238
+   - value: 7352132917102263
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x000000000000000000000000000000000000000000000000000000000000000a
    - chain: 1
-   - block: 26606467
-   - value: 2452583435589818404254591237742526
+   - block: 26620128
+   - value: 2453831872919565639147028345192838
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x0000000000000000000000000000000000000000000000000000000000000008
    - chain: 1
-   - block: 26606467
-   - value: 48446634616600306051450135394755445706647546327384054857038145737609280766477
+   - block: 26620128
+   - value: 48451077184451905802477725901661173220681562248090284957762199610039454436206
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x000000000000000000000000000000000000000000000000000000000000000a
    - chain: 1
-   - block: 26606486
-   - value: 2452588880193227745503032261124366
+   - block: 26620153
+   - value: 2453834471911810719623071819743398
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x0000000000000000000000000000000000000000000000000000000000000008
    - chain: 1
-   - block: 26606486
-   - value: 48446654027761906399910784101671958151275315570651139850080185869709285691330
+   - block: 26620153
+   - value: 48451086242993985965092696830856492154941575936211636701747911133221314304249
 
    ## Averages
 
    ### 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc slot 0x000000000000000000000000000000000000000000000000000000000000000a
    - timestamp slot: 0x0000000000000000000000000000000000000000000000000000000000000008
-   - blocks: 26606467 to 26606486
-   - seconds: 720
-   - average: 7561949179640622834754697
+   - blocks: 26620128 to 26620153
+   - seconds: 336
+   - average: 7735095967501416796055210
 
-   VerifyHex -> ("7420371570418134" string) (true bool)
+   VerifyHex -> ("7352132917102263" string) (true bool)
    node state checked: 3 resolved markets, opposite average outcomes, 1 recorded average
 ```
 
@@ -286,18 +289,18 @@ test proves that as well, which exercises the exclusion path.
 The Ethereum pair stores the cumulative price of token1 in slot 10 and the packed
 reserves with the timestamp of the last update in slot 8. The average covers the
 seconds between the last updates that the pair recorded at or before the two
-blocks, which were 720 seconds apart, while the two block headers were 228
-seconds apart. The difference of the counters divided by those 720 seconds gives
-an average of 1456.378436300436851760 USDC per WETH. The storage market asks
+blocks, which were 336 seconds apart, while the two block headers were 300
+seconds apart. The difference of the counters divided by those 336 seconds gives
+an average of 1489.725294651993595539 USDC per WETH. The storage market asks
 whether the liquidity is at least one unit, which it is. The first average market
 asks whether the price is at or above 1400 USDC, which it is, and the second asks
 whether it is below 1400 USDC, which it is not.
 
 The node lists three markets in `r/gauge/pamm`, all resolved, and
 `tools/demo_check_node.py` checks that state before the script exits 0. The
-transaction that settled the first average market from six proofs used 517
+transaction that settled the first average market from six proofs used 521
 million gas. The transaction that opened the second average market and settled it
-from the record used 45 million gas.
+from the record used 49 million gas.
 
 ## Refreshing the checked in fixtures
 
@@ -393,11 +396,16 @@ What one run proves:
    the resolver and gaspm constructors receive reach the market realm, and
    neither keeps any. After the last call the market realm's free reserve
    (`pamm.FreeReserve`) is zero.
+9. A MsgCall of `pm.CreateMarket` whose resolver argument is `ugnot` fails with
+   "invalid resolver", and the pm market count does not change. The chain passes
+   an address argument as a string that nothing checks, and the share id
+   collision between pm and pamm used this resolver. Before the realm checked
+   the address, the same MsgCall created the market.
 
 A passing run (gno a9d308e):
 
 ```
-== starting gnodev on 127.0.0.1:26657
+== starting gnodev on 127.0.0.1:36657
    router address: g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53
    caller address: g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
 
@@ -411,27 +419,27 @@ A passing run (gno a9d308e):
 
 == 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot
    seeded bootstrap: included at height 3, succeeded
-   market: 4dac1f4d636310e65e04ef4032c7ca11974bd7aeef0ea88ac8cf33dbef54b675
+   market: fecc8ee8c8bbd27fcfa248865eef1d3528b105a66e8b0f8039dccd4268aa7b41
    bootstrapped markets: 1 (expected 1) ok
    pamm ugnot: 1000000 (expected 1000000) ok
-   caller ugnot: 9999862508100 (expected 9999862508100) ok
+   caller ugnot: 9999861695900 (expected 9999861695900) ok
 
 == 2. MsgCall that sends 250000ugnot to the router and aborts
    UpdateTwap on an unknown market: included at height 5, failed with "market is not bootstrapped"
    aborted MsgCall: router ugnot: 0 (expected 0) ok
-   aborted MsgCall: caller ugnot: 9999861508100 (expected 9999861508100) ok
+   aborted MsgCall: caller ugnot: 9999860695900 (expected 9999860695900) ok
    aborted MsgCall: router Render unchanged ok
 
 == 3. MsgRun that bootstraps a market, pays the router and panics
    bootstrap then panic: included at height 7, failed with "abort after the effects"
    panicking MsgRun: router ugnot: 0 (expected 0) ok
-   panicking MsgRun: caller ugnot: 9999860508100 (expected 9999860508100) ok
+   panicking MsgRun: caller ugnot: 9999859695900 (expected 9999859695900) ok
    panicking MsgRun: router Render unchanged ok
 
 == 4. MsgRun script that pays router.Buy with -send 250000ugnot
    script payer: included at height 9, failed with "collateral can only be paid by a direct user call"
    script payer: router ugnot: 0 (expected 0) ok
-   script payer: caller ugnot: 9999859508100 (expected 9999859508100) ok
+   script payer: caller ugnot: 9999858695900 (expected 9999858695900) ok
    script payer: router Render unchanged ok
 
 == 5. MsgCalls of router.MintAndVault that deposit 100000 shares on each vault side
@@ -446,14 +454,14 @@ A passing run (gno a9d308e):
    the Buy delivers 464778 YES shares
    Buy with minSharesOut 464779: included at height 15, failed with "insufficient output"
    unreachable Buy: router ugnot: 0 (expected 0) ok
-   unreachable Buy: caller ugnot: 9999853212200 (expected 9999853212200) ok
+   unreachable Buy: caller ugnot: 9999852400200 (expected 9999852400200) ok
    unreachable Buy: router Render unchanged ok
 
 == 7. the same Buy with minSharesOut 464778
    Buy with minSharesOut 464778: included at height 17, succeeded
    Buy output: 464778 (expected 464778) ok
    caller YES shares: 564778 (expected 564778) ok
-   caller ugnot: 9999851953500 (expected 9999851953500) ok
+   caller ugnot: 9999851140700 (expected 9999851140700) ok
 
 == 8. one paid MsgCall per realm with the exact -send
    orderbook.CreateBidPool: included at height 19, succeeded
@@ -481,6 +489,10 @@ A passing run (gno a9d308e):
    gaspm ugnot: 0 (expected 0) ok
    caller gaspm YES shares: 35903 (expected 35903) ok
    pamm free reserve: 0 (expected 0) ok
+
+== 9. MsgCall of pm.CreateMarket whose resolver argument is not an address
+   pm.CreateMarket with the resolver ugnot: included at height 35, failed with "invalid resolver"
+   pm markets: 1 (expected 1) ok
 
 PASS: every paid MsgCall moved exactly its send, and every failed transaction left the router and the caller unchanged apart from the fee
 ```

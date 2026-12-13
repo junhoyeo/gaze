@@ -8,6 +8,7 @@ import (
 	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
 	"gno.land/r/gauge/shares"
@@ -34,11 +35,11 @@ func pammAddr() address {
 }
 
 func alice() address {
-	return address("g1alice0000000000000000000000000000000000")
+	return testutils.TestAddress("alice")
 }
 
 func bob() address {
-	return address("g1bob000000000000000000000000000000000000")
+	return testutils.TestAddress("bob")
 }
 
 // fund sets up a MsgCall from the current user that sends amount: the realm
@@ -213,6 +214,23 @@ func TestResolverFeeCeiling(cur realm, t *testing.T) {
 	if ResolverFeeBps(alice()) != 1000 {
 		t.Fatalf("fee: %d", ResolverFeeBps(alice()))
 	}
+}
+
+// A MsgCall passes an address argument as a string that nothing checks, so a
+// market must refuse a resolver that is not a valid address.
+func TestCreateMarketRefusesInvalidResolver(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	closeAt := nowUnix() + 3600
+	for _, resolver := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+		mustAbortWith(t, "resolver "+resolver.String(), "invalid resolver", func() {
+			CreateMarket(cross(cur), "Invalid resolver", resolver, CollateralUgnot, closeAt, false)
+		})
+	}
+	if MarketCount() != 0 {
+		t.Fatalf("market count: %d", MarketCount())
+	}
+	CreateMarket(cross(cur), "Invalid resolver", alice(), CollateralUgnot, closeAt, false)
 }
 
 func TestSplitAndAddLiquidity(cur realm, t *testing.T) {

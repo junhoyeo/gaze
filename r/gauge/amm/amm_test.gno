@@ -199,6 +199,18 @@ func TestFeeIdAndLpIdHelpers(cur realm, t *testing.T) {
 	}
 }
 
+// The pool id hashed the two ids and the fee tier joined by "|", so ids or a fee
+// tier that contain the separator named the same pool, and the same LP token, as
+// another pair. Each field now carries its length.
+func TestPoolIdKeepsFieldsApart(cur realm, t *testing.T) {
+	if PoolIdOf("a|b", "c", "30") == PoolIdOf("a", "b|c", "30") {
+		t.Fatal("the ids of two pairs share a pool")
+	}
+	if PoolIdOf("a", "b", "c|30") == PoolIdOf("a", "b|c", "30") {
+		t.Fatal("a fee tier and an id share a pool")
+	}
+}
+
 func feeDefault() feehook.Config {
 	return feehook.DefaultConfig()
 }
