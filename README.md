@@ -839,6 +839,23 @@ imports keeps an empty signer. The state oracle then belongs to its own address,
 and the resolver tests and the live demo act as that address to register
 relayers.
 
+### Run the vault proof locally
+
+With the same `GNOROOT`, `gno`, `gnokey` and `gnodev` on `PATH`, and Python 3:
+
+```sh
+NODE_PORT=36657 tools/check_vault.sh
+```
+
+The runner compares the checked-in fixture to the independent generator,
+replays identical histories with extra claims, and runs a longer generated
+fixture in an isolated copy. It also runs the regular suite and a local
+`gnodev` transaction check. It needs no live Ethereum or Polygon service.
+The simulated clock cases are realm tests. The node run does not advance the
+clock to make a vault eligible early. See [vault accounting](docs/DESIGN.md#vault-accounting)
+for the claim-timing argument and [D6 and D7](docs/VAULT-SPEC.md) for the
+assumptions behind rewards and prices.
+
 ### 4.4 Run a local node and query the realms
 
 ```
