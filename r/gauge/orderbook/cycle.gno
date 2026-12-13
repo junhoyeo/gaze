@@ -5,6 +5,7 @@ import (
 
 	"gno.land/p/gauge/errors"
 	"gno.land/p/gauge/math"
+	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 )
 
@@ -57,6 +58,17 @@ import (
 // the realm keeps them, no position takes them, and the level starts a new
 // cycle. The same happens to the uncredited payout of an ended cycle once its
 // last dormant position has settled.
+//
+// Limits. A provider whose exact share lies within the rounding margin below a
+// whole unit reads, withdraws or is paid that unit; the caps keep the level
+// solvent, and the shortfall, at most that unit, falls on whoever acts last. A
+// position more than three scales behind the level reads no inventory and
+// earns nothing more; for a deposit below 2^63 units it holds less than 10^-8
+// of a unit by then. A provider that withdraws every whole unit gives up its
+// fraction of a unit of inventory, and a fraction of a payout unit is paid only
+// once later payouts complete it. A bid level at 1 bps pays at most 10^4
+// shares per unit of collateral, so the sum of one scale stays below 2*10^49
+// and the exact growth of a gain below 2*10^76, within 256 bits.
 
 // maxScaleGap is the largest number of scales a position reads past its own.
 // P stays within [10^36, 10^45], so past that gap a position holds less than
@@ -94,11 +106,14 @@ func scalePower(k int) *uint256.Uint {
 }
 
 // cycleSums is what the positions of a cycle read their inventory and payout
-// from: the sums per scale and the product at the start of the open segment,
-// the segment's starting depth and payout, and the payout of the cycle so far.
-// The scale is the index of the last sum.
+// from: the sum of each scale and the product at the start of the open
+// segment, the segment's starting depth and payout, and the payout of the
+// cycle so far. Sums holds the sum of each scale that is not zero, keyed by
+// scale, so a read looks up the few scales it needs and a rescale stores
+// nothing.
 type cycleSums struct {
-	Sums          []*uint256.Uint
+	Sums          *avl.Tree // padded scale -> *uint256.Uint
+	Scale         int       // the current scale
 	Product       *uint256.Uint
 	SegmentDepth  *uint256.Uint
 	SegmentEarned *uint256.Uint
@@ -145,12 +160,17 @@ func newPosition() *position {
 }
 
 func newCycleSums() *cycleSums {
-	return &cycleSums{Sums: []*uint256.Uint{zero()}, Product: startProduct(),
-		SegmentDepth: zero(), SegmentEarned: zero(), Earned: zero()}
+	return &cycleSums{Sums: avl.NewTree(), Product: startProduct(), SegmentDepth: zero(),
+		SegmentEarned: zero(), Earned: zero()}
 }
 
-func (s *cycleSums) scale() int {
-	return len(s.Sums) - 1
+// sum returns S of scale k at the start of the open segment.
+func (s *cycleSums) sum(k int) *uint256.Uint {
+	v := s.Sums.Get(padded(k))
+	if v == nil {
+		return zero()
+	}
+	return v.(*uint256.Uint)
 }
 
 // open starts a segment at depth.
@@ -159,77 +179,107 @@ func (s *cycleSums) open(depth *uint256.Uint) {
 	s.SegmentEarned = s.Earned.Clone()
 }
 
-// folded returns the sums and the product that folding the open segment at
-// depth would leave, without changing the cycle. The segment's payout adds
-// ceil(P*(E-E_s)/D_s) to the last sum, and P becomes ceil(P*D/D_s), rescaled
-// by 10^9 while it is below 10^36. Every read and every fold uses it, so what a
-// view shows is what an action does. A depth of zero folds only the sums.
-func (s *cycleSums) folded(depth *uint256.Uint) ([]*uint256.Uint, *uint256.Uint) {
+// foldView is what folding the open segment would leave: the sum of the
+// current scale, the product and the scale after the rescalings.
+type foldView struct {
+	last    *uint256.Uint
+	product *uint256.Uint
+	scale   int
+}
+
+// view returns what folding the open segment at depth would leave, without
+// changing the cycle. The segment's payout adds ceil(P*(E-E_s)/D_s) to the sum
+// of the current scale, and P becomes ceil(P*D/D_s), rescaled by 10^9 while it
+// is below 10^36. Every read and every fold goes through it, so what a view
+// shows is what an action does. A depth of zero folds only the sum.
+func (s *cycleSums) view(depth *uint256.Uint) foldView {
+	last := s.sum(s.Scale)
 	if s.Earned.Eq(s.SegmentEarned) {
-		return s.Sums, s.Product
+		return foldView{last: last, product: s.Product, scale: s.Scale}
 	}
-	sums := make([]*uint256.Uint, len(s.Sums))
-	copy(sums, s.Sums)
-	k := len(sums) - 1
-	sums[k] = math.Add(sums[k], math.MulDivUp(s.Product,
-		math.Sub(s.Earned, s.SegmentEarned), s.SegmentDepth))
+	last = math.Add(last, math.MulDivUp(s.Product, math.Sub(s.Earned, s.SegmentEarned),
+		s.SegmentDepth))
 	if depth.IsZero() {
-		return sums, zero()
+		return foldView{last: last, product: zero(), scale: s.Scale}
 	}
 	num := math.Mul(s.Product, depth)
 	next := math.MulDivUp(num, uint256.One(), s.SegmentDepth)
+	scale := s.Scale
 	for next.Lt(minProduct()) {
 		num = math.Mul(num, scaleFactor())
 		next = math.MulDivUp(num, uint256.One(), s.SegmentDepth)
-		sums = append(sums, zero())
+		scale++
 	}
-	return sums, next
+	return foldView{last: last, product: next, scale: scale}
+}
+
+// sumAfter returns S of scale k after the fold that v describes. The scales
+// a fold adds start at zero.
+func (s *cycleSums) sumAfter(v foldView, k int) *uint256.Uint {
+	if k == s.Scale {
+		return v.last
+	}
+	if k > s.Scale {
+		return zero()
+	}
+	return s.sum(k)
 }
 
 // fold closes the open segment into P and S and opens a new segment at depth,
 // the inventory left by the segment's fills.
 func (s *cycleSums) fold(depth *uint256.Uint) {
-	s.Sums, s.Product = s.folded(depth)
+	if !s.Earned.Eq(s.SegmentEarned) {
+		v := s.view(depth)
+		s.Sums.Set(padded(s.Scale), v.last)
+		s.Product = v.product
+		s.Scale = v.scale
+	}
 	s.open(depth)
 }
 
 // holding returns the inventory the position holds at depth, in fine units:
 // ceil(d*P/(P_d*10^(9*gap))) after the fold, zero past maxScaleGap.
 func (s *cycleSums) holding(u *position, depth *uint256.Uint) *uint256.Uint {
-	sums, product := s.folded(depth)
-	gap := len(sums) - 1 - u.Scale
+	v := s.view(depth)
+	gap := v.scale - u.Scale
 	if gap > maxScaleGap {
 		return zero()
 	}
-	return math.MulDivUp(u.Amount, product, math.Mul(u.Product, scalePower(gap)))
+	return math.MulDivUp(u.Amount, v.product, math.Mul(u.Product, scalePower(gap)))
 }
 
 // gain returns the payout the position earned since its snapshot, in fine
 // units: ceil(d*G/P_d), where G is the growth of the folded sums since the
 // snapshot over the scales it reads, each later scale divided by 10^9 per step.
-// G is summed exactly in units of 10^-9k, so the gain rounds once.
+// G is summed exactly in units of 10^-9k, so the gain rounds once. It reads at
+// most maxScaleGap+1 sums.
 func (s *cycleSums) gain(u *position, depth *uint256.Uint) *uint256.Uint {
 	if u.Amount.IsZero() {
 		return zero()
 	}
-	sums, _ := s.folded(depth)
-	gap := len(sums) - 1 - u.Scale
+	v := s.view(depth)
+	gap := v.scale - u.Scale
 	if gap > maxScaleGap {
 		gap = maxScaleGap
 	}
-	growth := math.Mul(math.Sub(sums[u.Scale], u.Sum), scalePower(gap))
+	growth := math.Mul(math.Sub(s.sumAfter(v, u.Scale), u.Sum), scalePower(gap))
 	for j := 1; j <= gap; j++ {
-		growth = math.Add(growth, math.Mul(sums[u.Scale+j], scalePower(gap-j)))
+		growth = math.Add(growth, math.Mul(s.sumAfter(v, u.Scale+j), scalePower(gap-j)))
 	}
 	return math.MulDivUp(u.Amount, growth, math.Mul(u.Product, scalePower(gap)))
 }
 
-func cycleKey(poolId string, cycle int) string {
-	s := strconv.Itoa(cycle)
+// padded writes n with ten digits, so keys sort in numeric order.
+func padded(n int) string {
+	s := strconv.Itoa(n)
 	for len(s) < 10 {
 		s = "0" + s
 	}
-	return poolId + "/" + s
+	return s
+}
+
+func cycleKey(poolId string, cycle int) string {
+	return poolId + "/" + padded(cycle)
 }
 
 func newLevelAccount(poolId string) *levelAccount {
@@ -366,8 +416,8 @@ func (a *levelAccount) settleEnded(u *position) {
 func (a *levelAccount) snapshot(u *position, amount *uint256.Uint) {
 	u.Amount = amount
 	u.Product = a.Live.Product.Clone()
-	u.Sum = a.Live.Sums[a.Live.scale()].Clone()
-	u.Scale = a.Live.scale()
+	u.Sum = a.Live.sum(a.Live.Scale).Clone()
+	u.Scale = a.Live.Scale
 	u.Cycle = a.Cycle
 	u.Taken = zero()
 }
@@ -513,7 +563,7 @@ func (a *levelAccount) levelUnits() *uint256.Uint {
 // positionUnits returns the liquidity units of a position of the current
 // cycle: its deposit measured like levelUnits.
 func (a *levelAccount) positionUnits(u *position) *uint256.Uint {
-	gap := a.Live.scale() - u.Scale
+	gap := a.Live.Scale - u.Scale
 	if !a.current(u) || gap > maxScaleGap {
 		return zero()
 	}

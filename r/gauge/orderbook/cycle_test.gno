@@ -233,8 +233,8 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 		}
 	}
 	live := existingAskPool(marketId, false, 5000).Account.Live
-	if live.scale() != 3 || !live.Product.Eq(minProduct()) {
-		t.Fatalf("scale %d, product %s", live.scale(), live.Product.String())
+	if live.Scale != 3 || !live.Product.Eq(minProduct()) {
+		t.Fatalf("scale %d, product %s", live.Scale, live.Product.String())
 	}
 	eqUint(t, "alice pending after twelve rounds", askPending(marketId, alice(), 5000), 5994)
 
@@ -250,8 +250,8 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 	eqUint(t, "carol withdrawn", withdrawn, 500)
 	eqUint(t, "carol claimed", claimed, 250)
 	live = existingAskPool(marketId, false, 5000).Account.Live
-	if live.scale() != 4 {
-		t.Fatalf("scale after the withdrawal folded the shared fill: %d", live.scale())
+	if live.Scale != 4 {
+		t.Fatalf("scale after the withdrawal folded the shared fill: %d", live.Scale)
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	withdrawn, claimed = WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
@@ -715,8 +715,8 @@ func TestFoldNeverLowersAGain(cur realm, t *testing.T) {
 			}
 		}
 	}
-	if a.Live.scale() != 6 {
-		t.Fatalf("the replay reached scale %d, want 6", a.Live.scale())
+	if a.Live.Scale != 6 {
+		t.Fatalf("the replay reached scale %d, want 6", a.Live.Scale)
 	}
 }
 
@@ -910,5 +910,58 @@ func TestAccountMatchesExactReference(cur realm, t *testing.T) {
 	}
 	if a.Cycle < 2 {
 		t.Fatalf("the sequence stayed in cycle %d", a.Cycle)
+	}
+}
+
+// TestManyScalesKeepPreviewAndActionEqual runs a long history on the level
+// accounting alone. In forty rounds a fill takes all but one unit and alice
+// tops the level back up to a thousand, which rescales the product thirteen
+// times; bob joins in round four and carol in round twenty-one, so their
+// snapshots lie many scales back. Alice's withdrawal of everything ends the
+// cycle under bob and carol, whose holdings have rounded to nothing, and a
+// last fill ends alice's next cycle. Every view must equal what the following
+// action pays, and the cycle records must be gone once all have claimed.
+func TestManyScalesKeepPreviewAndActionEqual(cur realm, t *testing.T) {
+	resetRealm()
+	a := newLevelAccount("many-scales")
+	alicePos, bobPos, carolPos := newPosition(), newPosition(), newPosition()
+	a.deposit(alicePos, math.I64(1000))
+	for round := 0; round < 40; round++ {
+		a.fill(math.Sub(a.Inventory, uint256.One()), math.I64(500))
+		a.deposit(alicePos, math.I64(999))
+		if round == 3 {
+			a.deposit(bobPos, math.I64(1000))
+		}
+		if round == 20 {
+			a.deposit(carolPos, math.I64(1000))
+		}
+	}
+	if a.Live.Scale != 13 {
+		t.Fatalf("scale after forty rounds: %d", a.Live.Scale)
+	}
+	eqUint(t, "bob withdrawable", a.withdrawable(bobPos), 0)
+	eqUint(t, "bob pending", a.pending(bobPos), 250)
+	eqUint(t, "carol pending", a.pending(carolPos), 250)
+
+	eqUint(t, "alice withdrawable", a.withdrawable(alicePos), 1000)
+	eqUint(t, "alice pending", a.pending(alicePos), 19499)
+	eqUint(t, "alice withdraws all", a.withdraw(alicePos, uint256.Zero(), "shares"), 1000)
+	eqUint(t, "alice claims", a.claim(alicePos), 19499)
+	if !a.dormant(bobPos) || !a.dormant(carolPos) {
+		t.Fatal("bob and carol should be dormant after the last whole unit left")
+	}
+	eqUint(t, "dormant bob pending", a.pending(bobPos), 250)
+
+	a.deposit(alicePos, math.I64(1000))
+	a.fill(math.I64(1000), math.I64(700))
+	for i, u := range []*position{alicePos, bobPos, carolPos} {
+		want := a.pending(u)
+		eqUint(t, "claim of position "+strconv.Itoa(i), a.claim(u), math.ToInt64(want))
+	}
+	eqUint(t, "alice paid", alicePos.Paid, 20199)
+	eqUint(t, "earned", a.Earned, 20700)
+	eqUint(t, "claimed", a.Claimed, 20699)
+	if ended.Size() != 0 {
+		t.Fatalf("%d ended cycle records remain", ended.Size())
 	}
 }

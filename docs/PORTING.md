@@ -493,6 +493,14 @@ accounting in `r/gauge/orderbook/cycle.gno`.
   keeps them and counts them in its custody checks, no position can take them,
   and the level starts a new cycle. The uncredited payout of an ended cycle is
   reserved the same way once its last dormant position has settled.
+- Limits. A provider whose exact share lies within the rounding margin below a
+  whole unit reads and can take that unit; the caps keep the level solvent,
+  and the shortfall, at most that unit, falls on whoever acts last. A position
+  more than three scales behind the level reads no inventory and earns nothing
+  more; for a deposit below 2^63 units it holds less than 10^-8 of a unit by
+  then. Withdrawing every whole unit gives up the inventory fraction, and a
+  payout fraction is paid only once later payouts complete it. A read looks up
+  at most four sums, and a rescale stores nothing.
 - The views keep their shapes. The second value of `AskInfo` and `BidInfo` and
   the first value of `AskPositionOf` and `BidPositionOf` are liquidity units:
   the inventory, or the position's deposit, measured at the start of the cycle,
