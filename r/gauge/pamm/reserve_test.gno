@@ -34,6 +34,9 @@ var aliceClaims = func(cur realm, t *testing.T, marketId string) {
 func TestUnclaimedWinningsAreNotSplittable(cur realm, t *testing.T) {
 	resetRealm()
 	a := unclaimedWinnings(cur, t, "Winnings owed after a split")
+	if free := FreeReserve(CollateralUgnot); free != 0 {
+		t.Fatalf("the unclaimed winnings left %d of free reserve", free)
+	}
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	bobBefore := coinOf(bob())
@@ -123,5 +126,8 @@ func TestPaymentIsNotSharedReserve(cur realm, t *testing.T) {
 	eqUint(t, "alice's market locked", GetMarket(a).CollateralLocked, 300_000)
 	if got := ReserveOf(CollateralUgnot); got != 300_000 {
 		t.Fatalf("reserve: %d", got)
+	}
+	if free := FreeReserve(CollateralUgnot); free != 0 {
+		t.Fatalf("free reserve: %d", free)
 	}
 }

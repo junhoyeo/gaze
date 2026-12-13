@@ -156,6 +156,9 @@ func TestDeploymentRealmSpendsItsCredit(cur realm, t *testing.T) {
 	})
 	testing.IssueCoins(pammAddr(), chain.NewCoins(chain.NewCoin(CollateralUgnot, 1_000)))
 	Credit(cross(cur), math.I64(1_000))
+	if free := FreeReserve(CollateralUgnot); free != 1_000 {
+		t.Fatalf("free reserve after the credit: %d", free)
+	}
 
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/demo/other"))
 	mustAbortWith(t, "split by an unlisted realm", "direct user call or a deployment realm", func() {
@@ -172,6 +175,9 @@ func TestDeploymentRealmSpendsItsCredit(cur realm, t *testing.T) {
 	eqUint(t, "market locked", GetMarket(m).CollateralLocked, 6_000)
 	if got := ReserveOf(CollateralUgnot); got != 6_000 {
 		t.Fatalf("reserve: %d", got)
+	}
+	if free := FreeReserve(CollateralUgnot); free != 0 {
+		t.Fatalf("free reserve after the split: %d", free)
 	}
 }
 

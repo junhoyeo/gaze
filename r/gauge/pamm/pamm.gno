@@ -415,6 +415,13 @@ func ReserveOf(denom string) int64 {
 	return reserveOf(denom)
 }
 
+// FreeReserve returns the reserve of a denom minus everything the realm owes in
+// it. Every mint is paid in the call that makes it, so the free reserve is zero
+// after every message; a negative value would be a shortfall.
+func FreeReserve(denom string) int64 {
+	return reserveOf(denom) - math.ToInt64(owedTotal(denom))
+}
+
 // bank returns the realm banker used for collateral custody.
 func bank(cur realm) banker.Banker {
 	return banker.NewBanker(banker.BankerTypeRealmSend, cur)

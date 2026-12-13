@@ -430,6 +430,10 @@ func TestFillOrdersThenSwap(cur realm, t *testing.T) {
 	if fromBook.IsZero() {
 		t.Fatal("the book did not fill")
 	}
+	// The AMM leg credits the market realm and spends the credit on the buy.
+	if free := pamm.FreeReserve(Denom); free != 0 {
+		t.Fatalf("the market realm holds %d of free reserve", free)
+	}
 	eqUint(t, "book shares", fromBook, 100)
 	if total.Lte(fromBook) {
 		t.Fatalf("the remainder did not reach the AMM: %s", total.String())

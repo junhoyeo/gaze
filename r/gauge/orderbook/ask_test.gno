@@ -21,6 +21,10 @@ func TestMintAndPoolPlacesAsk(cur realm, t *testing.T) {
 	if poolId == "" {
 		t.Fatal("empty pool id")
 	}
+	// The book credits the market realm and spends the credit on the split.
+	if free := pamm.FreeReserve(Denom); free != 0 {
+		t.Fatalf("the market realm holds %d of free reserve", free)
+	}
 
 	// Alice keeps the YES side and the pool offers the NO side.
 	eqUint(t, "alice yes", shares.BalanceOf(alice(), marketId), 10)
