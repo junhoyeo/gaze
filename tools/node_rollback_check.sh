@@ -49,11 +49,13 @@
 #      no key signs for and a NO deposit for the signer, and a paid
 #      router.FundBudget. The resolver closes it through pamm. The first
 #      router.SettleRebalanceBudget allocates the budget and reports zero
-#      pairs, and no share moves. Pauses give the two deposits different times
-#      in the vault, and L, the scores, the pots and each provider's reward
-#      match the values this script computes from the block times of the
-#      bootstrap, the deposits and the close (VAULT-SPEC D6). A repeated
-#      settlement allocates nothing. The resolver resolves YES, and
+#      pairs, and no share moves. The script waits for new chain seconds and
+#      requires bootstrap <= YES deposit < NO deposit < close, all within a
+#      minute, so the two sides supply the vault for different times. L, the
+#      scores, the pots and each provider's reward, zero before the allocation,
+#      match the values this script computes from those block times
+#      (VAULT-SPEC D6). A repeated settlement allocates nothing. The resolver
+#      resolves YES, and
 #      router.FinalizeMarket finalizes the market with both deposits still in
 #      place: router.IsFinalized reads true, the treasury receives nothing
 #      because every share and every unit of the budget has an owner, the
@@ -62,10 +64,11 @@
 #      hours its deposit set. A repeated FinalizeMarket moves no coin and emits
 #      no second MarketFinalized event.
 #  11. A fresh market with a NO deposit for the signer and a paid budget is
-#      closed and resolved NO, then finalized before any settlement.
-#      Finalization allocates the budget itself, and the deposit keeps its
-#      winning shares and the whole budget as its reward. A later
-#      SettleRebalanceBudget returns zero and zero.
+#      closed at a later chain second than the deposit and resolved NO, then
+#      finalized before any settlement. Finalization allocates the budget
+#      itself, and the deposit keeps its winning shares and the whole budget as
+#      its reward, which was zero before. A later SettleRebalanceBudget returns
+#      zero and zero.
 #  12. A fresh market with a paid budget and no deposit is closed, resolved and
 #      finalized. No side qualifies for the budget, so the treasury (the
 #      signer) receives exactly the budget, and a repeated FinalizeMarket sends
@@ -75,7 +78,9 @@
 # administrator: gnodev deploys the packages with the same key that signs these
 # transactions, and each realm records the account that deployed it.
 #
-# The script exits non-zero on any mismatch.
+# The script exits non-zero on any mismatch, on an empty value, which is what a
+# failed query prints, and when the number of checks that ran is not the number
+# the script contains.
 #
 # Requirements: gnodev and gnokey on PATH, python3, and GNOROOT pointing at a
 # gnolang/gno checkout.
@@ -148,16 +153,21 @@ TX_FLAGS=(-home "$KEYS" -remote "$NODE_ADDR" -chainid "$CHAIN_ID" -gas-fee "${FE
 	-gas-wanted 100000000 -broadcast -insecure-password-stdin)
 
 FAILURES=0
+CHECKS=0
 
 # qeval EXPR prints the data line of a vm/qeval query.
 qeval() {
 	gnokey query vm/qeval -remote "$NODE_ADDR" -data "$1" | sed -n 's/^data: //p'
 }
 
-# balance ADDR prints the ugnot balance of an address.
+# balance ADDR prints the ugnot balance of an address, or nothing when the
+# query fails.
 balance() {
 	gnokey query bank/balances/"$1" -remote "$NODE_ADDR" | sed -n 's/^data: //p' |
-		python3 -c 'import re, sys; m = re.search(r"(\d+)ugnot", sys.stdin.read()); print(m.group(1) if m else 0)'
+		python3 -c 'import re, sys
+for line in sys.stdin:
+    m = re.search(r"(\d+)ugnot", line)
+    print(m.group(1) if m else 0)'
 }
 
 render() {
@@ -169,6 +179,7 @@ render() {
 tx() {
 	local label="$1" want="$2"
 	shift 2
+	CHECKS=$((CHECKS + 1))
 	local out
 	out="$(echo '' | gnokey maketx "$@" 2>&1 || true)"
 	printf '%s\n' "$out" >"$WORK/last.out"
@@ -196,9 +207,11 @@ tx() {
 	FAILURES=$((FAILURES + 1))
 }
 
-# compare LABEL WANT GOT
+# compare LABEL WANT GOT. An empty value never matches: it is what a failed
+# query or computation prints.
 compare() {
-	if [ "$2" = "$3" ]; then
+	CHECKS=$((CHECKS + 1))
+	if [ -n "$2" ] && [ "$2" = "$3" ]; then
 		echo "   $1: $3 (expected $2) ok"
 	else
 		echo "   MISMATCH $1: got $3, expected $2" >&2
@@ -220,7 +233,8 @@ unchanged() {
 	snapshot
 	compare "$1: router ugnot" "$router_before" "$ROUTER_BAL"
 	compare "$1: caller ugnot" "$((caller_before - FEE))" "$CALLER_BAL"
-	if [ "$view_before" = "$VIEW" ]; then
+	CHECKS=$((CHECKS + 1))
+	if [ -n "$VIEW" ] && [ "$view_before" = "$VIEW" ]; then
 		echo "   $1: router Render unchanged ok"
 	else
 		echo "   MISMATCH $1: router Render changed" >&2
@@ -374,6 +388,27 @@ tx_time() {
 latest_time() {
 	unixtime "$(curl -sf -m 5 "http://$NODE_ADDR/status" |
 		python3 -c 'import json, sys; print(json.load(sys.stdin)["result"]["sync_info"]["latest_block_time"])')"
+}
+
+# tick waits, at most ten seconds for each part, until the block after the last
+# transaction is committed and then until the clock shows a later second. The
+# next transaction reads the commit time of that block, and this node votes with
+# this machine's clock, so the transaction after the next one reads a later
+# time than the next one.
+tick() {
+	local height committed
+	height="$(sed -n 's/^HEIGHT: *//p' "$WORK/last.out" | head -1)"
+	for _ in $(seq 1 50); do
+		[ "$(curl -sf -m 5 "http://$NODE_ADDR/status" |
+			python3 -c 'import json, sys; print(json.load(sys.stdin)["result"]["sync_info"]["latest_block_height"])')" \
+			-gt "$height" ] && break
+		sleep 0.2
+	done
+	committed="$(date +%s)"
+	for _ in $(seq 1 50); do
+		[ "$(date +%s)" -gt "$committed" ] && return
+		sleep 0.2
+	done
 }
 
 # events TYPE prints how many TYPE events the router emitted in the last
@@ -662,12 +697,10 @@ F_MARKET="$(result 0)"
 F_NO_ID="$(result 1)"
 t_boot="$(tx_time)"
 echo "   market: $F_MARKET"
-# A block takes its time from the commit of the block before it, so a call
-# reads about the time at which the previous transaction was committed. This
-# pause makes the NO deposit read a later time than the YES deposit, and the
-# pause before FundBudget gives both deposits whole seconds before the close:
-# the two sides then supply the vault for different times.
-sleep 2
+# This tick makes the NO deposit read a later time than the YES deposit, and
+# the tick before FundBudget makes the close read a later time than the NO
+# deposit, so the two sides supply the vault for different times.
+tick
 paidcall "MintAndVault depositing YES for the inactive provider" "$F_YES" router MintAndVault \
 	"$F_MARKET" "$F_YES" false "$INACTIVE"
 t_yes="$(tx_time)"
@@ -681,15 +714,20 @@ compare "inactive provider's NO shares" "$F_YES" \
 compare "inactive provider's position" "$F_YES 0 0" "$(position "$F_MARKET" "$INACTIVE")"
 compare "signer's position" "0 $F_NO 0" "$(position "$F_MARKET" "$DEPLOYER")"
 
-sleep 2
+tick
 router_before="$(balance "$ROUTER")"
 paidcall "FundBudget" "$F_BUDGET" router FundBudget "$F_MARKET" "$F_BUDGET"
 compare "router ugnot" "$((router_before + F_BUDGET))" "$(balance "$ROUTER")"
 compare "incentive state while trading" "false 0 0 0 $F_BUDGET" "$(incentives "$F_MARKET")"
+compare "inactive provider's reward while trading" "0 0" "$(reward "$F_MARKET" "$INACTIVE")"
+compare "signer's reward while trading" "0 0" "$(reward "$F_MARKET" "$DEPLOYER")"
 
 unpaidcall "pamm.CloseMarket by the resolver" pamm CloseMarket "$F_MARKET"
 t_close="$(tx_time)"
 echo "   bootstrap at $t_boot, YES deposit at $t_yes, NO deposit at $t_no, close at $t_close"
+compare "bootstrap <= YES deposit < NO deposit < close <= bootstrap + 60, in chain seconds" true \
+	"$(python3 -c 'import sys; b, y, n, c = map(int, sys.argv[1:]); print(str(b <= y < n < c <= b + 60).lower())' \
+		"$t_boot" "$t_yes" "$t_no" "$t_close")"
 compare "close time" "$t_close" "$(values pamm "GetMarket(\"$F_MARKET\").Close")"
 compare "trading open" false "$(values pamm "TradingOpen(\"$F_MARKET\")")"
 # The pool was seeded with as many YES as NO shares and nothing trades in it,
@@ -701,6 +739,8 @@ compare "L of the YES and the NO side" "$l_yes $l_no" "$(values router "Exposure
 compare "inactive provider's score" "$l_yes 0" "$(score "$F_MARKET" "$INACTIVE")"
 compare "signer's score" "0 $l_no" "$(score "$F_MARKET" "$DEPLOYER")"
 compare "incentive state before settlement" "false 0 0 0 $F_BUDGET" "$(incentives "$F_MARKET")"
+compare "inactive provider's reward before settlement" "0 0" "$(reward "$F_MARKET" "$INACTIVE")"
+compare "signer's reward before settlement" "0 0" "$(reward "$F_MARKET" "$DEPLOYER")"
 
 # cooldowns LABEL checks that each deposit's cooldown is the six hours it set
 # while the close was still far away. WithdrawCooldownRemaining reads the time
@@ -773,15 +813,20 @@ echo "   market: $G_MARKET"
 paidcall "MintAndVault depositing NO for the signer" "$G_NO" router MintAndVault \
 	"$G_MARKET" "$G_NO" true "$DEPLOYER"
 t_gno="$(tx_time)"
-# As in step 10, the pause gives the deposit whole seconds before the close.
-sleep 2
+# As in step 10, the tick makes the close read a later time than the deposit.
+tick
 paidcall "FundBudget" "$G_BUDGET" router FundBudget "$G_MARKET" "$G_BUDGET"
 unpaidcall "pamm.CloseMarket by the resolver" pamm CloseMarket "$G_MARKET"
 t_gclose="$(tx_time)"
 echo "   bootstrap at $t_gboot, NO deposit at $t_gno, close at $t_gclose"
+compare "bootstrap <= NO deposit < close <= bootstrap + 60, in chain seconds" true \
+	"$(python3 -c 'import sys; b, n, c = map(int, sys.argv[1:]); print(str(b <= n < c <= b + 60).lower())' \
+		"$t_gboot" "$t_gno" "$t_gclose")"
 read -r gl_yes gl_no gpot_yes gpot_no g_unallocated <<<"$(budget_split "$G_BUDGET" 0 "$t_gclose" \
 	"$G_NO" "$t_gno" "$t_gboot" "$t_gclose" 5000)"
 unpaidcall "pamm.Resolve NO by the resolver" pamm Resolve "$G_MARKET" false
+compare "signer's reward before FinalizeMarket" "0 0" "$(reward "$G_MARKET" "$DEPLOYER")"
+compare "signer's position before FinalizeMarket" "0 $G_NO 0" "$(position "$G_MARKET" "$DEPLOYER")"
 finalize "FinalizeMarket before any settlement" "$G_MARKET" "$g_unallocated" 1
 compare "L of the YES and the NO side" "$gl_yes $gl_no" "$(values router "ExposureOf(\"$G_MARKET\")")"
 compare "incentive state" "true 5000 $gpot_yes $gpot_no 0" "$(incentives "$G_MARKET")"
@@ -807,14 +852,20 @@ unpaidcall "pamm.CloseMarket by the resolver" pamm CloseMarket "$U_MARKET"
 unpaidcall "pamm.Resolve YES by the resolver" pamm Resolve "$U_MARKET" true
 finalize "FinalizeMarket" "$U_MARKET" "$U_BUDGET" 1
 compare "incentive state" "true 5000 0 0 0" "$(incentives "$U_MARKET")"
+compare "L of the YES and the NO side" "0 0" "$(values router "ExposureOf(\"$U_MARKET\")")"
+compare "signer's reward" "0 0" "$(reward "$U_MARKET" "$DEPLOYER")"
+compare "signer's position" "0 0 0" "$(position "$U_MARKET" "$DEPLOYER")"
 finalize "repeated FinalizeMarket" "$U_MARKET" 0 0
 compare "router ugnot held for the rewards of steps 10 and 11" \
 	"$((router_start + pot_yes + pot_no + gpot_yes + gpot_no))" "$(balance "$ROUTER")"
 compare "vault of the market of step 1" "$first_vault" "$(vault "$MARKET")"
 
 echo
-if [ "$FAILURES" -ne 0 ]; then
-	echo "FAIL: $FAILURES mismatches" >&2
+# Every check above runs unconditionally, so a run with another count skipped or
+# repeated some of them.
+EXPECTED_CHECKS=186
+if [ "$FAILURES" -ne 0 ] || [ "$CHECKS" -ne "$EXPECTED_CHECKS" ]; then
+	echo "FAIL: $FAILURES mismatches; $CHECKS checks ran, expected $EXPECTED_CHECKS" >&2
 	exit 1
 fi
-echo "PASS: every paid MsgCall moved exactly its send, every failed transaction left the router and the caller unchanged apart from the fee, and every finalization kept the deposits and rewards and paid the treasury only what no one owns, once"
+echo "PASS: $CHECKS checks. Every paid MsgCall moved exactly its send, every failed transaction left the router and the caller unchanged apart from the fee, and every finalization kept the deposits and rewards and paid the treasury only what no one owns, once"
