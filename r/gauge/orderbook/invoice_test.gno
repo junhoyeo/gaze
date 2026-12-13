@@ -6,6 +6,40 @@ import (
 	"gno.land/p/gauge/math"
 )
 
+// The first invoice is shared in sevenths. Bob earns 5/7 of two coins
+// and then (20/7)/5 of the third. Neither component is a whole coin.
+func TestProviderShareAcrossRoundedAsks(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Sevenths across ask invoices")
+	placeAsk(cur, t, marketId, bob(), 5, 3500)
+	placeAsk(cur, t, marketId, alice(), 2, 3500)
+	eqUint(t, "three shares", buyAsk(cur, t, marketId, 3, 3500), 2)
+	placeAsk(cur, t, marketId, carol(), 1, 3500)
+	eqUint(t, "next five shares", buyAsk(cur, t, marketId, 5, 3500), 1)
+	eqUint(t, "preview", askPending(marketId, bob(), 3500), 2)
+	eqUint(t, "paid", claimAskAs(cur, marketId, bob(), 3500), 2)
+	eqUint(t, "other providers' fractions", OwedOf(marketId), 1)
+	checkInvariants(t, marketId)
+}
+
+// Each coin buys ten shares. The first two bidders' payouts are exact
+// multiples of ten, even though their shares of the first fill are not.
+func TestProviderSharesAcrossBidInvoices(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Sevenths across bid invoices")
+	placeBid(cur, t, marketId, bob(), 5, 1000)
+	placeBid(cur, t, marketId, alice(), 2, 1000)
+	eqUint(t, "first payment", sellBid(cur, t, marketId, 30, 1000), 3)
+	placeBid(cur, t, marketId, carol(), 1, 1000)
+	eqUint(t, "final payment", sellBid(cur, t, marketId, 50, 1000), 5)
+	for i, owner := range []address{carol(), alice(), bob()} {
+		want := []int64{10, 20, 50}[i]
+		eqUint(t, "preview", bidPending(marketId, owner, 1000), want)
+		eqUint(t, "received", claimBidAs(cur, marketId, owner, 1000), want)
+	}
+	checkInvariants(t, marketId)
+}
+
 // The reference computes the invoice from the cumulative quantity, whereas
 // the level keeps only a bounded remainder. Zero increments are never executed.
 func TestInvoiceSplitsUseOneRoundingPerCycle(t *testing.T) {
