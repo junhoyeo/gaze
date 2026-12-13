@@ -15,7 +15,7 @@ func Split(cur realm, marketId string, collateralIn *uint256.Uint, to address) (
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
@@ -57,7 +57,7 @@ func Merge(cur realm, marketId string, sharesIn *uint256.Uint, to address) (*uin
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved {
 		errors.Fail(errors.State, "market closed")
 	}
@@ -103,7 +103,7 @@ func claimSingle(cur realm, marketId string, amount *uint256.Uint, to address) (
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if !m.Resolved {
 		errors.Fail(errors.State, "market not resolved")
 	}
@@ -124,7 +124,7 @@ func ClaimMany(cur realm, marketIds []string, to address) *uint256.Uint {
 		if !markets.Has(marketId) {
 			continue
 		}
-		m := GetMarket(marketId)
+		m := getMarket(marketId)
 		if !m.Resolved {
 			continue
 		}

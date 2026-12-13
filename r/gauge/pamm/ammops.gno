@@ -13,7 +13,7 @@ import (
 // EnsurePool registers the canonical pool of a market with the AMM realm and
 // returns its pool id.
 func EnsurePool(cur realm, marketId, feeId string) string {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	id0, _, _, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
 	amm.OpenMarket(cross(cur), m.Id, m.NoId, feeId, marketId, m.Close, m.Id == id0, feehookConfigOf(marketId), nowUnix())
 	// A new fee tier can be registered after resolution. Existing pools are
@@ -27,7 +27,7 @@ func EnsurePool(cur realm, marketId, feeId string) string {
 
 // PoolKey exposes the canonical ids and pool id of a market pool.
 func PoolKey(marketId, feeId string) (string, string, string, string) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	return amm.PoolKey(m.Id, m.NoId, feeId)
 }
 
@@ -46,7 +46,7 @@ func SplitAndAddLiquidity(
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
@@ -96,7 +96,7 @@ func RemoveLiquidityToCollateral(
 	if liquidity.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	EnsurePool(cur, marketId, feeId)
 	id0, _, _, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
 
@@ -183,7 +183,7 @@ func BuyYes(
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
@@ -211,7 +211,7 @@ func BuyNo(
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
@@ -243,7 +243,7 @@ func SellYes(
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
@@ -303,7 +303,7 @@ func SellNo(
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
@@ -382,7 +382,7 @@ func sellForExactCollateral(
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
@@ -507,7 +507,7 @@ func GetUserPositions(user address, start, count int) []UserPositionView {
 }
 
 func userPositionOf(user address, marketId string) UserPositionView {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	claimable := uint256.Zero()
 	if m.Resolved {
 		winId := m.NoId

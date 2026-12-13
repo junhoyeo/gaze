@@ -106,8 +106,17 @@ func GetNoId(marketId string) string {
 	return hexOf(h)
 }
 
-// GetMarket returns the market record or panics.
+// GetMarket returns a copy of the market record or panics. With the stored
+// record, a caller in another realm could write to this realm's storage
+// through the CollateralLocked pointer.
 func GetMarket(marketId string) *Market {
+	m := *getMarket(marketId)
+	m.CollateralLocked = m.CollateralLocked.Clone()
+	return &m
+}
+
+// getMarket returns the stored market record or panics.
+func getMarket(marketId string) *Market {
 	v := markets.Get(marketId)
 	if v == nil {
 		errors.Fail(errors.NotFound, "market not found")
@@ -122,7 +131,7 @@ func MarketById(marketId string) bool {
 
 // TradingOpen reports whether new positions may be opened.
 func TradingOpen(marketId string) bool {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	return !m.Resolved && nowUnix() < m.Close
 }
 
@@ -200,7 +209,7 @@ func indexKey(i int) string {
 
 // CloseMarket lets a resolver end trading early.
 func CloseMarket(cur realm, marketId string) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	caller := callerAddr()
 	if caller != m.Resolver {
 		errors.Fail(errors.Unauthorized, "only the resolver may close")
@@ -221,7 +230,7 @@ func CloseMarket(cur realm, marketId string) {
 
 // Resolve sets the winning outcome.
 func Resolve(cur realm, marketId string, outcome bool) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	caller := callerAddr()
 	if caller != m.Resolver {
 		errors.Fail(errors.Unauthorized, "only the resolver may resolve")
@@ -303,7 +312,7 @@ func MarketAt(i int) (string, bool) {
 
 // WinningId returns the id of the winning side once a market resolved.
 func WinningId(marketId string) string {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Outcome {
 		return m.Id
 	}
@@ -313,7 +322,7 @@ func WinningId(marketId string) string {
 // ImpliedYesOdds returns the pot split that the parimutuel style odds imply,
 // expressed as the NO share of total supply.
 func ImpliedYesOdds(marketId string) int64 {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	yesSupply := shares.TotalSupply(m.Id)
 	noSupply := shares.TotalSupply(m.NoId)
 	total := math.Add(yesSupply, noSupply)

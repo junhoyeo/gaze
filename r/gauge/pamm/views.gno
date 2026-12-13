@@ -27,7 +27,7 @@ type MarketView struct {
 
 // MarketInfo returns a view of one market.
 func MarketInfo(marketId string) MarketView {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	return MarketView{
 		Id:               m.Id,
 		NoId:             m.NoId,
@@ -46,28 +46,28 @@ func MarketInfo(marketId string) MarketView {
 
 // DescriptionOf returns the market description.
 func DescriptionOf(marketId string) string {
-	return GetMarket(marketId).Description
+	return getMarket(marketId).Description
 }
 
 // CloseOf returns the market close time.
 func CloseOf(marketId string) int64 {
-	return GetMarket(marketId).Close
+	return getMarket(marketId).Close
 }
 
 // ResolvedOf reports resolution state and outcome.
 func ResolvedOf(marketId string) (bool, bool) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	return m.Resolved, m.Outcome
 }
 
 // CollateralOf returns the collateral denom.
 func CollateralOf(marketId string) string {
-	return GetMarket(marketId).Collateral
+	return getMarket(marketId).Collateral
 }
 
 // ResolverOf returns the resolver address.
 func ResolverOf(marketId string) address {
-	return GetMarket(marketId).Resolver
+	return getMarket(marketId).Resolver
 }
 
 // Markets returns up to limit market ids starting at offset.
@@ -90,7 +90,7 @@ func Render(path string) string {
 		b.WriteString("markets: " + strconv.Itoa(marketCount) + "\n\n")
 		for i := 0; i < marketCount; i++ {
 			id, _ := MarketAt(i)
-			m := GetMarket(id)
+			m := getMarket(id)
 			status := "open"
 			if m.Resolved {
 				status = "resolved " + boolString(m.Outcome)
@@ -104,7 +104,7 @@ func Render(path string) string {
 		}
 		return b.String()
 	}
-	m := GetMarket(path)
+	m := getMarket(path)
 	b.WriteString("# " + m.Description + "\n\n")
 	b.WriteString("- yes id: " + m.Id + "\n")
 	b.WriteString("- no id: " + m.NoId + "\n")
