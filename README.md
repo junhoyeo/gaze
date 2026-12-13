@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 504 test functions across 17 packages, all passing |
+| Test suite | 506 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -175,7 +175,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 504 test functions
+1. `gno test ./...` compiles every package and realm and runs 506 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -1060,8 +1060,9 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 4. Router vault accounting, order routing, and merge paths.
 5. Time weighted prices, including the vault's price windows, the bound on a
    swap held for one block, the fill price after a real move and its floor at
-   the block-open probability, the rebalance that waits for the window to catch
-   up, times past 2^32 seconds, and what the vault refuses without a window,
+   the block-open probability, quotes that match the buy in the next block, the
+   rebalance that waits for the window to catch up and its boundary at 200 basis
+   points, times past 2^32 seconds, and what the vault refuses without a window,
    unpaid multicast operations, and MsgCall arguments.
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
@@ -1075,7 +1076,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 504 test functions is:
+The distribution of the 506 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -1090,13 +1091,13 @@ The distribution of the 504 test functions is:
 | `r/gauge/amm` | 21 |
 | `r/gauge/pamm` | 53 |
 | `r/gauge/pm` | 17 |
-| `r/gauge/router` | 131 |
+| `r/gauge/router` | 133 |
 | `r/gauge/orderbook` | 65 |
 | `r/gauge/pmrouter` | 29 |
 | `r/gauge/resolver` | 42 |
 | `r/gauge/gaspm` | 32 |
 | `r/gauge/stateoracle` | 18 |
-| Total | 504 |
+| Total | 506 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
