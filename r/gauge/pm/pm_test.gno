@@ -305,8 +305,8 @@ func TestMarketIdKeepsTheFieldBoundary(cur realm, t *testing.T) {
 	yes, no := CreateMarket(cross(cur), desc, alice(), nowUnix()+3600, false)
 	a := alice().String()
 	for _, moved := range []string{
-		GetMarketId(desc+a[:1], address(a[1:])),
-		GetMarketId(desc[:len(desc)-1], address(desc[len(desc)-1:]+a)),
+		GetMarketId(alice(), desc+a[:1], address(a[1:])),
+		GetMarketId(alice(), desc[:len(desc)-1], address(desc[len(desc)-1:]+a)),
 	} {
 		if moved == yes || moved == no {
 			t.Fatalf("a moved field boundary gives the id %s of the market", moved)
