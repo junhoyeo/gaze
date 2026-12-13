@@ -44,5 +44,9 @@ status=0
 grep -E '^(STORAGE|MONEY)' "$scratch/run.log" || true
 if [ "$status" -ne 0 ]; then
 	grep -v '^--- GAS' "$scratch/run.log" | tail -n 40
+	exit "$status"
 fi
-exit "$status"
+if ! grep -q '^MONEY ' "$scratch/run.log" || ! grep -q '^STORAGE ' "$scratch/run.log"; then
+	echo "missing account balances or storage measurements for $rev" >&2
+	exit 1
+fi
