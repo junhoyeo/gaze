@@ -93,12 +93,7 @@ func mappingKey(key []byte, slot byte) []byte {
 // 1e18.
 func CreatePayoutMarket(cur realm, description string, chainId uint64, contractAddr, conditionId string,
 	blockNumberMin uint64, threshold *uint256.Uint, close int64, dispute int64, canClose bool) (string, string) {
-	if chainId == 0 {
-		errors.Fail(errors.Validation, "chain id is zero")
-	}
-	if _, ok := mpt.AddressBytes(contractAddr); !ok {
-		errors.Fail(errors.Validation, "contract must be a 20 byte hex address")
-	}
+	requireBinding(chainId, contractAddr)
 	if blockNumberMin == 0 {
 		errors.Fail(errors.Validation, "block number is zero")
 	}

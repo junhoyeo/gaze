@@ -66,9 +66,11 @@ averages below 1400 USDC settles the market NO and still passes.
 
 The script exits non zero when a transaction fails, and
 `tools/demo_check_node.py` exits non zero unless the node holds three resolved
-markets, the two average markets settled on opposite sides, one recorded average,
-and a `VerifyHex` call that returns true. A query that the node answers with an
-error also fails the run.
+markets with the same ids and outcomes in `r/gauge/pamm` and `r/gauge/resolver`,
+the two average markets settled on opposite sides on the blocks, the value and the
+seconds of the one recorded average, each with the price that the average decodes
+to at the market's decimals, and a `VerifyHex` call that returns true. A query that
+the node answers with an error also fails the run.
 
 ## A recorded run
 

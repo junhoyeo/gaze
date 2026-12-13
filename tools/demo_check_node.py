@@ -5,9 +5,12 @@ tools/demo_state_oracle.sh runs this after its three node transactions. The
 script prints the market, resolver, and state oracle views, then exits non zero
 unless the node holds exactly the state that the transactions produce:
 
-1. three markets in r/gauge/pamm, all resolved
+1. three markets in r/gauge/pamm, all resolved, with the same ids and outcomes in
+   r/gauge/resolver
 2. one storage market, and two average markets on one range with opposite outcomes
-3. one recorded average in r/gauge/stateoracle
+3. one recorded average in r/gauge/stateoracle, and each average market with its
+   own blocks, average and seconds equal to that record, and a price that decodes
+   from that average with the market's decimals
 4. a VerifyHex call that returns true for the live slot of the run
 
   python3 tools/demo_check_node.py <node rpc> <file with the VerifyHex expression>
@@ -45,6 +48,11 @@ def check(condition, message):
         raise SystemExit("node check failed: " + message)
 
 
+def fields(record, name):
+    """Return the value of every "- name: value" line of a record."""
+    return re.findall(r"^- %s: (.+)$" % name, record, re.M)
+
+
 def main():
     rpc, verify_file = sys.argv[1], sys.argv[2]
     views = {}
@@ -55,26 +63,47 @@ def main():
 
     pamm = views["pamm"]
     check(re.search(r"^markets: 3$", pamm, re.M), "r/gauge/pamm does not hold three markets")
-    statuses = re.findall(r"status: (.*)", pamm)
-    check(len(statuses) == 3 and all(s.startswith("resolved ") for s in statuses),
-          "not every market is resolved: %s" % statuses)
+    # The collateral realm and the resolver must agree on every market: the same
+    # ids, every market resolved, and the same outcome on both sides.
+    collateral = dict(re.findall(r"^  id: ([0-9a-f]{64})\n  status: resolved (true|false)$", pamm, re.M))
+    check(len(collateral) == 3, "not every market in r/gauge/pamm is resolved")
 
     resolver = views["resolver"]
+    outcomes = dict(re.findall(r"^## ([0-9a-f]{64})\n(?:- .*\n)*?- outcome: (true|false)$", resolver, re.M))
+    check(outcomes == collateral,
+          "r/gauge/pamm and r/gauge/resolver disagree: %s against %s" % (collateral, outcomes))
+
     storage = resolver.split("## Storage markets")[1].split("## Average markets")[0]
     averages = resolver.split("## Average markets")[1].split("## Payout markets")[0]
-    check(storage.count("\n### ") == 1 and "- value: " in storage, "the storage market is not settled")
-    average_ids = re.findall(r"^### ([0-9a-f]{64})$", averages, re.M)
+    storage_ids = re.findall(r"^### ([0-9a-f]{64})$", storage, re.M)
+    check(len(storage_ids) == 1 and "- value: " in storage, "the storage market is not settled")
+    average_records = re.findall(r"^### ([0-9a-f]{64})\n((?:- .*\n)*)", averages, re.M)
+    average_ids = [market_id for market_id, _ in average_records]
     check(len(average_ids) == 2, "the resolver does not hold two average markets")
-    outcomes = {}
-    for market_id in average_ids:
-        block = resolver.split("## " + market_id + "\n")[1].split("\n## ")[0]
-        found = re.search(r"- outcome: (true|false)", block)
-        check(found is not None, "average market %s has no outcome" % market_id)
-        outcomes[market_id] = found.group(1)
-    check(sorted(outcomes.values()) == ["false", "true"],
-          "the two average markets did not settle on opposite sides: %s" % outcomes)
+    check(sorted(storage_ids + average_ids) == sorted(collateral), "the bound markets are not the three markets")
+    check(sorted(outcomes[i] for i in average_ids) == ["false", "true"],
+          "the two average markets did not settle on opposite sides")
 
-    check(re.search(r"^averages: 1$", views["stateoracle"], re.M), "the state oracle does not hold one average")
+    # Each average market reads the one average that the state oracle recorded.
+    oracle = views["stateoracle"]
+    check(re.search(r"^averages: 1$", oracle, re.M), "the state oracle does not hold one average")
+    recorded = oracle.split("## Averages")[1]
+    blocks, average, seconds = fields(recorded, "blocks"), fields(recorded, "average"), fields(recorded, "seconds")
+    check(len(blocks) == 1 and len(average) == 1 and len(seconds) == 1,
+          "the state oracle does not record one range, one average and one duration")
+    for market_id, record in average_records:
+        check(fields(record, "blocks") == blocks, "average market %s does not cover the recorded blocks" % market_id)
+        check(fields(record, "average") == average,
+              "average market %s did not settle on the recorded average" % market_id)
+        check(fields(record, "seconds") == seconds,
+              "average market %s did not settle over the recorded seconds" % market_id)
+        # stateoracle.TwapPrice decodes the Q112.112 average into a price scaled by 1e18,
+        # adjusted by the decimals of the pair.
+        decimals = fields(record, "decimals")
+        check(len(decimals) == 1 and decimals[0].isdigit(), "average market %s shows no decimals" % market_id)
+        price = int(average[0]) * 10 ** (18 + int(decimals[0])) // 2**112
+        check(fields(record, "price") == [str(price)],
+              "average market %s settled on price %s, not %d" % (market_id, fields(record, "price"), price))
 
     answer = qeval(rpc, open(verify_file, encoding="utf-8").read())
     print("   VerifyHex -> " + answer.strip().replace("\n", " "))

@@ -256,8 +256,9 @@ flag.
 ## 4. Cumulative price averages
 
 A storage slot is a sample of one block, and a single sample can be moved by a
-trade inside that block. A market that settles on a price needs a value that a
-single block cannot move, and the cumulative counters of a Uniswap V2 pair give one.
+trade inside that block. A market that settles on a price needs a value that
+weights each price by how long it held, and the cumulative counters of a Uniswap V2
+pair give one. Section 4.3 states how far a distorted price moves that average.
 
 ### 4.1 The counter
 
@@ -308,16 +309,21 @@ is the number of USDC per WETH scaled by 1e18.
 
 ### 4.3 Resistance to manipulation
 
-A trade inside one block can move the spot price arbitrarily. It cannot move the
-average over a window of W seconds by more than the share of that block in the
-window, which is the seconds of one block divided by W, and it pays the swap fee
-on the full size of the move. An attacker that wants to shift the average by one
-percent over a thirty minute window must therefore hold the distorted price for
-about eighteen seconds of accumulated weight and pay the fee and the slippage of
-the trades that produce it. The cost grows with the window, so a market that
-settles on an average should choose blocks at least thirty minutes apart. The
-realm does not enforce a minimum window. It records the window in seconds next to
-the average, and a client should check it before trading.
+A trade inside one block can move the spot price arbitrarily. A time weighted
+average gives each price a weight proportional to how long it held, so a price that
+is moved by `ΔP` for `Δt` seconds of a window of `W` seconds moves the average by
+
+```
+ΔTWAP = ΔP × Δt / W
+```
+
+The effect therefore depends on the size of the move as well as on its duration. A
+longer window dilutes a short distortion, but a large enough move held for one
+block still shifts the average, and a trader who holds a distorted price pays the
+swap fee and the slippage of the trades that produce it for as long as it is held.
+Gauge recommends a window of at least thirty minutes. The realm does not enforce a
+minimum window. It records the window in seconds next to the average, and a client
+should check it before trading.
 
 The window is measured by the pair's own clock, from the last update that the pair
 recorded at or before block A to the last update at or before block B. When the
@@ -496,7 +502,7 @@ storage proof so that a caller can reuse one account proof for several slots.
 | `CreateStorageMarket(cur, description, chain, contract, slot, blockMin, op, threshold, upper, close, dispute, canClose)` | opens a market and binds it to a slot |
 | `ResolveFromStateOracle(cur, marketId, block, accountProof, storageProof)` | settles from a proof |
 | `ResolveFromVerifiedSlot(cur, marketId, block)` | settles from a cached value |
-| `CreateTwapMarket(cur, description, chain, contract, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | opens an average market |
+| `CreateTwapMarket(cur, description, chain, contract, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | opens an average market; refuses a zero chain, a malformed contract or slot, the same slot twice, and decimals outside 0 to 36 |
 | `ResolveTwapFromStateOracle(cur, marketId, proofsA..., proofsB...)` | verifies six proofs, records the average, and settles |
 | `ResolveTwapFromVerifiedAverage(cur, marketId)` | settles from an average that is already recorded for the same range |
 | `PayoutSlots(conditionId)` | returns the YES numerator slot and the denominator slot of a ConditionalTokens condition |
@@ -553,7 +559,7 @@ Every abort starts with `gauge: <CODE>` and a client reads the code with
 
 | Code | When |
 | --- | --- |
-| `VALIDATION` | a malformed root, signature, key, slot, threshold, or window |
+| `VALIDATION` | a malformed root, signature, key, contract, slot, threshold, decimals, or window |
 | `UNAUTHORIZED` | a caller that is not the owner or not a registered relayer |
 | `STATE` | a header with a different root, a settlement of a settled market, a quorum that is not met, an average with no update, a payout that is not reported, a report or an expiry on a proof bound market |
 | `TIMING` | a block below the minimum of a condition, a market that is not closed |
