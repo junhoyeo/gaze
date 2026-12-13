@@ -4,15 +4,16 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 )
 
 func alice() address {
-	return address("g1alice0000000000000000000000000000000000")
+	return testutils.TestAddress("alice")
 }
 
 func bob() address {
-	return address("g1bob000000000000000000000000000000000000")
+	return testutils.TestAddress("bob")
 }
 
 func mintAsPamm(cur realm, to address, id string, amount int64) {
@@ -60,7 +61,7 @@ func TestUserTransfersOwnShares(cur realm, t *testing.T) {
 	Mint(cross(cur), alice(), id, math.I64(100))
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Transfer(cross(cur), bob(), id, math.I64(40))
+	Transfer(cross(cur), bob(), id, 40)
 	if BalanceOf(bob(), id).String() != "40" {
 		t.Fatalf("bob: %s", BalanceOf(bob(), id).String())
 	}
@@ -80,7 +81,7 @@ func TestOperatorAndAllowance(cur realm, t *testing.T) {
 		t.Fatal("operator not recorded")
 	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	TransferFrom(cross(cur), alice(), bob(), id, math.I64(25))
+	TransferFrom(cross(cur), alice(), bob(), id, 25)
 	if BalanceOf(bob(), id).String() != "25" {
 		t.Fatalf("bob: %s", BalanceOf(bob(), id).String())
 	}
@@ -88,16 +89,55 @@ func TestOperatorAndAllowance(cur realm, t *testing.T) {
 	// An allowance without an operator must be spent down.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	SetOperator(cross(cur), bob(), false)
-	Approve(cross(cur), bob(), id, math.I64(10))
+	Approve(cross(cur), bob(), id, "10")
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	TransferFrom(cross(cur), alice(), bob(), id, math.I64(10))
+	TransferFrom(cross(cur), alice(), bob(), id, 10)
 	if Allowance(alice(), bob(), id).String() != "0" {
 		t.Fatalf("allowance: %s", Allowance(alice(), bob(), id).String())
 	}
 	if exc := revive(func() {
-		TransferFrom(cross(cur), alice(), bob(), id, math.I64(1))
+		TransferFrom(cross(cur), alice(), bob(), id, 1)
 	}); exc == nil {
 		t.Fatal("spending beyond allowance must abort")
+	}
+}
+
+func TestWalletAllowanceRangeAndRevocation(cur realm, t *testing.T) {
+	id := "wallet-allowance"
+	mintAsPamm(cur, alice(), id, 10)
+	maximum := new(uint256.Uint).SetAllOne()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	Approve(cross(cur), bob(), id, maximum.String())
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	TransferFrom(cross(cur), alice(), bob(), id, 3)
+	if !Allowance(alice(), bob(), id).Eq(maximum) || BalanceOf(bob(), id).String() != "3" {
+		t.Fatal("unlimited allowance was not preserved across the transfer")
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	Approve(cross(cur), bob(), id, "0")
+	if !Allowance(alice(), bob(), id).IsZero() {
+		t.Fatal("revocation left a positive allowance")
+	}
+}
+
+func TestWalletRejectsInvalidShareArguments(cur realm, t *testing.T) {
+	id := "wallet-inputs"
+	mintAsPamm(cur, alice(), id, 5)
+	for i, call := range []func(){
+		func() { Transfer(cross(cur), alice(), id, -1) },
+		func() { Transfer(cross(cur), address(""), id, 2) },
+		func() { TransferFrom(cross(cur), alice(), bob(), id, -1) },
+		func() { Approve(cross(cur), bob(), id, "-5") },
+		func() { Approve(cross(cur), address("invalid"), id, "1") },
+		func() { SetOperator(cross(cur), address(""), true) },
+	} {
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		if exc := revive(call); exc == nil {
+			t.Fatalf("invalid share call %d succeeded", i)
+		}
+	}
+	if BalanceOf(alice(), id).String() != "5" || !Allowance(alice(), bob(), id).IsZero() {
+		t.Fatal("invalid arguments changed the balance or allowance")
 	}
 }
 

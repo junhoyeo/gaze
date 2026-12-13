@@ -62,7 +62,7 @@ func TestRegressionMergeClampsToBalances(cur realm, t *testing.T) {
 
 	// Alice moves half of her NO shares away, so the pair is unbalanced.
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	shares.Transfer(cross(cur), bob(), noId, math.I64(100_000))
+	shares.Transfer(cross(cur), bob(), noId, 100_000)
 
 	before := realmBalance()
 	merged, out := Merge(cross(cur), marketId, math.I64(300_000), alice())
