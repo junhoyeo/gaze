@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/amm"
+	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
@@ -217,5 +218,53 @@ func TestAccumulatorAtTheCloseIgnoresLiquidityAfterTheClose(cur realm, t *testin
 	}
 	if got := CumulativeAtClose(poolId); !got.Eq(want) {
 		t.Fatalf("accumulator at the close %s, want %s", got.String(), want.String())
+	}
+}
+
+// TestBlockOpenProbabilityIsThePriceBeforeTheBlock covers the probability a
+// pool records at the first update of a block. Swaps in either direction, an
+// exact output swap and a deposit within the block leave it at the YES
+// probability before the block's first swap. In the next block it is the
+// probability at the end of the previous block, before and after that block's
+// first update. The market's YES token is token1, and the record follows it.
+func TestBlockOpenProbabilityIsThePriceBeforeTheBlock(cur realm, t *testing.T) {
+	resetRealm()
+	id0, id1, _, poolId := PoolKey("open-yes", "open-no", "open")
+	seedShares(cur, alice(), id0, id1, 2_000_000)
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
+	OpenMarket(cross(cur), id0, id1, "open", "market-open", nowUnix()+86_400, false, feeDefault())
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	AddLiquidity(cross(cur), alice(), id0, id1, "open",
+		math.I64(600_000), math.I64(400_000), uint256.Zero(), uint256.Zero(), alice())
+	yesBps := func() int64 {
+		r0, r1 := Reserves(poolId)
+		return feehook.ProbabilityBps(r1, r0)
+	}
+
+	testing.SkipHeights(1)
+	open := yesBps()
+	if open != 6000 || BlockOpenYesBps(poolId) != open {
+		t.Fatalf("block-open %d, YES %d before the first swap", BlockOpenYesBps(poolId), open)
+	}
+	SwapExactIn(cross(cur), alice(), poolId, math.I64(30_000), uint256.Zero(), true, alice())
+	lifted := yesBps()
+	SwapExactOut(cross(cur), alice(), poolId, math.I64(50_000), math.I64(100_000), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, math.I64(80_000), uint256.Zero(), false, alice())
+	AddLiquidity(cross(cur), alice(), id0, id1, "open",
+		math.I64(10_000), math.I64(10_000), uint256.Zero(), uint256.Zero(), alice())
+	end := yesBps()
+	if lifted <= open || end >= open || BlockOpenYesBps(poolId) != open {
+		t.Fatalf("YES went to %d and %d in the block; block-open %d, want %d", lifted, end,
+			BlockOpenYesBps(poolId), open)
+	}
+
+	testing.SkipHeights(1)
+	if BlockOpenYesBps(poolId) != end {
+		t.Fatalf("next block opens at %d, the previous block ended at %d", BlockOpenYesBps(poolId), end)
+	}
+	SwapExactIn(cross(cur), alice(), poolId, math.I64(20_000), uint256.Zero(), true, alice())
+	if yesBps() == end || BlockOpenYesBps(poolId) != end {
+		t.Fatalf("after the first swap of the block: YES %d, block-open %d, want %d", yesBps(),
+			BlockOpenYesBps(poolId), end)
 	}
 }

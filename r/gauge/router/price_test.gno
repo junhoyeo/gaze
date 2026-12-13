@@ -4,6 +4,7 @@ import (
 	"chain"
 	"strconv"
 	"testing"
+	"time"
 
 	poolmath "gno.land/p/gauge/amm"
 	"gno.land/p/gauge/math"
@@ -14,7 +15,7 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-// Tests of the vault's price source (VAULT-SPEC D7, section 7 items 20 to 25).
+// Tests of the vault's price source (VAULT-SPEC D7, section 7 items 20 to 28).
 // p is the average of the pool's YES probability accumulator over a window of
 // MinTwapInterval to 2 * MinTwapInterval seconds that starts at a checkpoint.
 // A swap adds to the accumulator only for the seconds it lasts, so a swap that
@@ -610,4 +611,221 @@ func TestVaultFillsSellAtTheHigherOfTheWindowAndTheBlockOpenPrice(cur realm, t *
 	eqUint(t, "YES the merge took", math.Sub(yesD, v.yes.total), 50_000)
 	eqUint(t, "YES provider's collateral from the merge", math.Sub(v.yes.collateral, earned), cost)
 	eqUint(t, "budget the merge spent", math.Sub(budget, v.Budget), cost)
+}
+
+// blockOpenBps returns the YES probability of a market's pool before the first
+// update of the current block.
+func blockOpenBps(market string) int64 {
+	poolId, _ := poolFor(market)
+	return amm.BlockOpenYesBps(poolId)
+}
+
+// sideBps returns the price of one side for a YES price.
+func sideBps(yesBps int64, isYes bool) int64 {
+	if isYes {
+		return yesBps
+	}
+	return math.BPS - yesBps
+}
+
+// Item 26: a vault fill sells a side at the higher of its p and its block-open
+// probability, the pool's probability before the first update of the block. For
+// each side, Dave moves the pool so that the side rises to about 6600 and keeps
+// it. In the next block Mallory sells the side into the pool until its spot is
+// below p, buys from the vault and swaps back. The push does not change the
+// block-open price, so she pays it plus the spread, and the side's provider
+// earns it. Before the change she paid p plus the spread.
+func TestAPushBackToPBuysAtTheBlockOpenPrice(cur realm, t *testing.T) {
+	for _, isYes := range []bool{true, false} {
+		resetRealm()
+		market := bootstrap(cur, t, "Push back to p "+boolString(isYes), 1_000_000)
+		depositSide(cur, bob(), market, isYes, 300_000)
+		warmUp()
+		side := getVault(market).side(isYes)
+		splitFor(cur, dave(), market, 400_000)
+		swapChunks(cur, dave(), market, !isYes, math.I64(400_000))
+		testing.SkipHeights(1)
+		p, open := sideBps(TwapPriceBps(market), isYes), sideBps(blockOpenBps(market), isYes)
+		if spot := sideBps(yesSpot(market), isYes); open != spot || open < p+1_000 {
+			t.Fatalf("five seconds after the move: p %d, block-open %d, spot %d", p, open, spot)
+		}
+
+		splitFor(cur, mallory(), market, 600_000)
+		got := swapChunks(cur, mallory(), market, isYes, math.I64(600_000))
+		low := sideBps(yesSpot(market), isYes)
+		if low >= p || sideBps(blockOpenBps(market), isYes) != open {
+			t.Fatalf("the push left the side at %d, p %d, block-open %d", low, p,
+				sideBps(blockOpenBps(market), isYes))
+		}
+		price := buyPrice(open)
+		total, earned := side.total.Clone(), side.collateral.Clone()
+		pay(cur, mallory(), 20_000)
+		Buy(cross(cur), market, isYes, 20_000, 0, mallory())
+		testing.SetOriginSend(chain.NewCoins())
+		swapChunks(cur, mallory(), market, !isYes, got)
+		t.Logf("YES side %v: p %d, block-open %d, pushed to %d; the fill paid %d", isYes, p, open, low, price)
+		fill := sharesForCollateral(math.I64(20_000), price)
+		eqUint(t, "shares the vault sold", math.Sub(total, side.total), math.ToInt64(fill))
+		eqUint(t, "provider's collateral", math.Sub(side.collateral, earned),
+			math.ToInt64(collateralForShares(fill, price)))
+	}
+}
+
+// Item 26: a depositor who raises the spot of its side within a block does not
+// raise the fill price for the buyers after it in that block. Bob holds the
+// vault's inventory of the side. In one block he sells the other side into the
+// pool, which lifts his side from 5000 to about 6600, and Erin then buys the
+// side from the vault at 5000 plus the spread, the price at which the block
+// opened. Before the change she paid the lifted spot plus the spread.
+func TestADepositorWhoRaisesTheSpotDoesNotRaiseTheFillPrice(cur realm, t *testing.T) {
+	for _, isYes := range []bool{true, false} {
+		resetRealm()
+		market := bootstrap(cur, t, "Depositor lifts the spot "+boolString(isYes), 1_000_000)
+		depositSide(cur, bob(), market, isYes, 300_000)
+		warmUp()
+		side := getVault(market).side(isYes)
+		splitFor(cur, bob(), market, 400_000)
+		swapChunks(cur, bob(), market, !isYes, math.I64(400_000))
+		lifted := sideBps(yesSpot(market), isYes)
+		if lifted < 6_500 || TwapPriceBps(market) != 5000 || blockOpenBps(market) != 5000 {
+			t.Fatalf("lifted to %d, p %d, block-open %d", lifted, TwapPriceBps(market), blockOpenBps(market))
+		}
+		price := buyPrice(5000)
+		total, earned := side.total.Clone(), side.collateral.Clone()
+		pay(cur, erin(), 20_000)
+		Buy(cross(cur), market, isYes, 20_000, 0, erin())
+		testing.SetOriginSend(chain.NewCoins())
+		fill := sharesForCollateral(math.I64(20_000), price)
+		eqUint(t, "shares the vault sold", math.Sub(total, side.total), math.ToInt64(fill))
+		eqUint(t, "provider's collateral", math.Sub(side.collateral, earned),
+			math.ToInt64(collateralForShares(fill, price)))
+	}
+}
+
+// Item 27: after a real move RebalanceBootstrapVault aborts until p is within
+// RebalanceToleranceBps of the block-open YES probability, for a lift and for a
+// drop of YES. A keeper records a checkpoint 100 seconds before Dave moves the
+// pool by about 1600 basis points. Five seconds after the move and every
+// quarter window after that the rebalance aborts, because the windows still
+// start before the move. Once the keeper's checkpoint is MinTwapInterval old,
+// 100 of the window's 1800 seconds precede the move, p lags by about 90, and the
+// rebalance merges at p, not at the block-open price. Before the change it
+// merged right after the move, at the lagging p.
+func TestTheRebalanceWaitsUntilTheWindowCatchesUpWithAMove(cur realm, t *testing.T) {
+	for _, liftYes := range []bool{true, false} {
+		resetRealm()
+		market := bootstrap(cur, t, "Rebalance after a move "+boolString(liftYes), 1_000_000)
+		depositSide(cur, bob(), market, true, 300_000)
+		depositSide(cur, carol(), market, false, 300_000)
+		warmUp()
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		UpdateTwap(cross(cur), market)
+		testing.SkipHeights(20)
+		splitFor(cur, dave(), market, 400_000)
+		swapChunks(cur, dave(), market, !liftYes, math.I64(400_000))
+		aborted := 0
+		// 5 seconds, 455, 905 and 1355 seconds after the move, then 1800 seconds
+		// after the keeper's checkpoint.
+		for _, blocks := range []int64{1, 90, 90, 90, 69} {
+			testing.SkipHeights(blocks)
+			p, open := TwapPriceBps(market), blockOpenBps(market)
+			gap := p - open
+			if gap < 0 {
+				gap = -gap
+			}
+			testing.SetRealm(testing.NewUserRealm(mallory()))
+			if gap > RebalanceToleranceBps {
+				mustAbortWith(t, "rebalance at p "+strconv.FormatInt(p, 10), "lags the pool", func() {
+					RebalanceBootstrapVault(cross(cur), market, zero(), 0)
+				})
+				aborted++
+				continue
+			}
+			merged, yesPart := RebalanceBootstrapVault(cross(cur), market, zero(), 0)
+			t.Logf("YES lifted %v: after %d refusals, p %d and block-open %d; the YES side earned %s",
+				liftYes, aborted, p, open, yesPart.String())
+			if aborted != 4 || gap == 0 {
+				t.Fatalf("merged after %d refusals at a gap of %d", aborted, gap)
+			}
+			eqUint(t, "pairs merged", merged, 299_999)
+			eqUint(t, "YES side's part", yesPart, 299_999*p/math.BPS)
+		}
+		if aborted != 4 {
+			t.Fatal("the rebalance never merged")
+		}
+	}
+}
+
+// wideTimes is what TestPricesStayCorrectPast2To32Seconds compares: p before the
+// close, at the close and after liquidity moves after it, the settlement, and
+// whether the pool kept the block time of its last update.
+type wideTimes struct {
+	open, atClose, afterMoves    int64
+	distributed, merged, yesSide *uint256.Uint
+	fullTime                     bool
+}
+
+// wideTimeRun bootstraps a market, lifts YES half a window later, closes it
+// half a window after that, moves liquidity in two later blocks and settles.
+var wideTimeRun = func(cur realm, t *testing.T, desc string) wideTimes {
+	market := bootstrapClosable(cur, t, desc, 1_000_000)
+	depositSide(cur, bob(), market, true, 300_000)
+	depositSide(cur, carol(), market, false, 100_000)
+	pay(cur, alice(), 100_000)
+	FundBudget(cross(cur), market, 100_000)
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SkipHeights(MinTwapInterval / 10)
+	pay(cur, dave(), 100_000)
+	Buy(cross(cur), market, true, 100_000, 0, dave())
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SkipHeights(MinTwapInterval / 10)
+	out := wideTimes{open: TwapPriceBps(market)}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	pamm.CloseMarket(cross(cur), market)
+	out.atClose = TwapPriceBps(market)
+
+	poolId, _ := poolFor(market)
+	m := pamm.GetMarket(market)
+	lp := shares.BalanceOf(alice(), amm.LpId(poolId))
+	testing.SkipHeights(1)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.Div(lp, math.I64(3)), zero(), zero(), alice())
+	testing.SkipHeights(1_000)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	amm.AddLiquidity(cross(cur), alice(), m.Id, m.NoId, FeeIdOf(market), math.I64(12_345), math.I64(12_345),
+		zero(), zero(), alice())
+	out.fullTime = amm.TimestampLast(poolId) == nowUnix()
+	out.afterMoves = TwapPriceBps(market)
+	out.distributed, out.merged = SettleRebalanceBudget(cross(cur), market)
+	out.yesSide = getVault(market).yes.collateral.Clone()
+	return out
+}
+
+// Item 28: the pool keeps its times as full seconds, so the accumulator and its
+// value at the close stay correct past 2^32 seconds. The same sequence runs at
+// the usual test time and again with the clock moved so that the market
+// bootstraps 1,000 seconds before 2^32: its window at the close spans 2^32, and
+// the close and every update after it lie past it. Both runs give the same
+// prices and the same settlement. Before the change the pool kept its times
+// modulo 2^32, and the first liquidity move after a close past 2^32 broke the
+// value at the close.
+func TestPricesStayCorrectPast2To32Seconds(cur realm, t *testing.T) {
+	resetRealm()
+	usual := wideTimeRun(cur, t, "Times before 2^32")
+	ctx := testing.GetContext()
+	testing.SetContext(testing.Context{Height: ctx.Height + 1, Time: time.Unix(1<<32-1_000, 0)})
+	wide := wideTimeRun(cur, t, "Times past 2^32")
+	t.Logf("p before the close %d and %d, at the close %d and %d, after the liquidity moves %d and %d",
+		usual.open, wide.open, usual.atClose, wide.atClose, usual.afterMoves, wide.afterMoves)
+	if usual.open <= 5000 || usual.afterMoves != usual.atClose || !usual.fullTime || !wide.fullTime {
+		t.Fatalf("usual run: p %d, %d at the close, %d after the moves", usual.open, usual.atClose,
+			usual.afterMoves)
+	}
+	if wide.open != usual.open || wide.atClose != usual.atClose || wide.afterMoves != usual.afterMoves ||
+		!wide.distributed.Eq(usual.distributed) || !wide.merged.Eq(usual.merged) ||
+		!wide.yesSide.Eq(usual.yesSide) {
+		t.Fatalf("past 2^32: p %d, %d at the close, %d after the moves, YES side %s; before: %d, %d, %d, %s",
+			wide.open, wide.atClose, wide.afterMoves, wide.yesSide.String(),
+			usual.open, usual.atClose, usual.afterMoves, usual.yesSide.String())
+	}
 }
