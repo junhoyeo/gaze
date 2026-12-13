@@ -191,23 +191,32 @@ func (s *cycleSums) holding(u *position, depth *uint256.Uint) *uint256.Uint {
 
 // gain returns the payout the position earned since its snapshot, in fine
 // units: the folded sums over the scales it can still hold, then its part of
-// the open segment.
+// the open segment. A position of the current scale reads the open segment
+// with one rounding. A position of an earlier scale reads it as the sum it
+// will be folded into, rounded the same way, so a fold never lowers its gain.
 func (s *cycleSums) gain(u *position) *uint256.Uint {
 	if u.Amount.IsZero() {
 		return zero()
 	}
 	k := s.scale()
+	gap := k - u.Scale
 	g := math.Sub(s.Sums[u.Scale], u.Sum)
 	for j := 1; j <= maxScaleGap && u.Scale+j <= k; j++ {
 		g = math.Add(g, math.Div(s.Sums[u.Scale+j], scalePower(j)))
 	}
-	total := math.MulDiv(u.Amount, g, u.Product)
-	w, gap, ok := s.weighted(u)
-	if !ok || s.SegmentDepth.IsZero() {
-		return total
+	open := math.Sub(s.Earned, s.SegmentEarned)
+	if gap == 0 {
+		total := math.MulDiv(u.Amount, g, u.Product)
+		if s.SegmentDepth.IsZero() {
+			return total
+		}
+		w := math.MulDiv(u.Amount, s.Product, u.Product)
+		return math.Add(total, math.MulDiv(w, open, s.SegmentDepth))
 	}
-	part := math.MulDiv(w, math.Sub(s.Earned, s.SegmentEarned), s.SegmentDepth)
-	return math.Add(total, math.Div(part, scalePower(gap)))
+	if gap <= maxScaleGap && !s.SegmentDepth.IsZero() {
+		g = math.Add(g, math.Div(math.MulDiv(s.Product, open, s.SegmentDepth), scalePower(gap)))
+	}
+	return math.MulDiv(u.Amount, g, u.Product)
 }
 
 func cycleKey(poolId string, cycle int) string {

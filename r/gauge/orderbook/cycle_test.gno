@@ -650,3 +650,68 @@ func TestDirectAndSweepFillsMatch(cur realm, t *testing.T) {
 	checkInvariants(t, direct)
 	checkInvariants(t, swept)
 }
+
+// TestFoldNeverLowersAGain replays deposits, near-complete fills, a
+// withdrawal and claims that rescale the product six times, on the level
+// accounting alone, and checks after every step that no position's gain is
+// below what it was already credited. A position from an earlier scale once
+// read the open segment with a different rounding than the fold that later
+// closed it, which could lower its gain by a fine unit and make its next
+// credit abort.
+func TestFoldNeverLowersAGain(cur realm, t *testing.T) {
+	resetRealm()
+	a := newLevelAccount("fold")
+	positions := []*position{newPosition(), newPosition(), newPosition()}
+	steps := []struct {
+		op   string
+		who  int
+		x, y string
+	}{
+		{"deposit", 0, "473886862117290651", ""},
+		{"fill", 0, "465843606677760656", "65831153253159314"},
+		{"fill", 0, "8043255439529993", "2179882022392903"},
+		{"deposit", 1, "780632046375070520", ""},
+		{"fill", 0, "637178836117666393", "1208596192079225317"},
+		{"deposit", 0, "457912557355369737", ""},
+		{"fill", 0, "601365767612773865", "1591279219637921178"},
+		{"deposit", 0, "216450870918529483", ""},
+		{"deposit", 1, "943214181142840901", ""},
+		{"deposit", 0, "823194069991849988", ""},
+		{"fill", 0, "1982859122053220370", "3033877443055568480"},
+		{"fill", 0, "2", "6"},
+		{"deposit", 2, "731161941072111530", ""},
+		{"deposit", 1, "386419294597808241", ""},
+		{"withdraw", 1, "206715476507919681", ""},
+		{"fill", 0, "186854892260881218", "459524372694685210"},
+		{"claim", 0, "", ""},
+		{"deposit", 2, "178568370154710565", ""},
+	}
+	for n, s := range steps {
+		switch s.op {
+		case "deposit":
+			a.deposit(positions[s.who], math.ParseDecimal(s.x))
+		case "fill":
+			a.fill(math.ParseDecimal(s.x), math.ParseDecimal(s.y))
+		case "withdraw":
+			a.withdraw(positions[s.who], math.ParseDecimal(s.x), "shares")
+		case "claim":
+			a.claim(positions[s.who])
+		}
+		for i, u := range positions {
+			if u.Amount.IsZero() {
+				continue
+			}
+			sums := a.Live
+			if u.Cycle != a.Cycle {
+				sums = a.endedOf(u).Final
+			}
+			if g := sums.gain(u); g.Lt(u.Taken) {
+				t.Fatalf("step %d: position %d gain %s below its credited %s", n, i, g.String(),
+					u.Taken.String())
+			}
+		}
+	}
+	if a.Live.scale() != 6 {
+		t.Fatalf("the replay reached scale %d, want 6", a.Live.scale())
+	}
+}
