@@ -90,6 +90,7 @@ gates. `stop` stops the node.
 import argparse
 import base64
 import calendar
+import fcntl
 import hashlib
 import json
 import os
@@ -520,6 +521,15 @@ class Soak:
             os.killpg(pid, signal.SIGKILL)
         self.record("node", event="stopped", pid=pid, why=why)
         self.say("== node %d stopped: %s" % (pid, why))
+
+    def lock(self):
+        """Hold the run's lock while this process may send transactions, so
+        two runners never act on one run."""
+        self.lock_file = open(self.dir / "runner.lock", "w")
+        try:
+            fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise SystemExit("another runner holds %s" % (self.dir / "runner.lock"))
 
     def recover_key(self):
         self.keys = tempfile.mkdtemp(prefix="gaze-soak-keys-")
@@ -1095,6 +1105,8 @@ def cmd_resume(args):
     s = Soak(args.dir)
     if not s.state.get("phases"):
         raise SystemExit("%s holds no started run" % s.dir)
+    s.lock()
+    s.state = json.loads(s.state_path.read_text())
     pending = []
     for name, fn, expected in PHASES:
         status = s.state["phases"].get(name, {}).get("status")
@@ -1138,6 +1150,7 @@ def cmd_start(args):
     if not os.environ.get("GNOROOT"):
         raise SystemExit("set GNOROOT to a gnolang/gno checkout")
     s.dir.mkdir(parents=True, exist_ok=True)
+    s.lock()
     s.state = {"created": now_iso(), "runner": str(Path(__file__).resolve())}
     s.say("== starting gnodev on 127.0.0.1:%d for %s" % (args.port, s.dir))
     try:
