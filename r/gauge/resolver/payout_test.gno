@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -126,6 +127,35 @@ func TestPayoutMarketResolvesNo(cur realm, t *testing.T) {
 	}
 }
 
+// A payout market accepts any registered block at or above its minimum: the
+// oracle reports at a block that nobody knows when the mirror opens, and the
+// payout never changes once written. The capture lies above the minimum of this
+// mirror, and the view keeps the minimum next to the block that settled it.
+func TestPayoutMarketSettlesAtALaterBlock(cur realm, t *testing.T) {
+	resetBoth()
+	bootstrapOracle(cur)
+	submitCTFHeader(cur)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+
+	ctf := proofs.PolygonCTF
+	minimum := ctf.BlockNumber - 1000
+	marketId, _ := CreatePayoutMarket(cross(cur), uniqueLabel("Mirror opened before the report"), ctf.ChainId,
+		ctf.Account, resolvedYesCondition, minimum, math.Q(), nowUnix()+7200, 0, true)
+	if !resolvePayout(cur, marketId) {
+		t.Fatal("a [1, 0] payout at a later block should resolve the mirror to YES")
+	}
+	condition, _ := PayoutConditionOf(marketId)
+	if !condition.Settled || condition.BlockNumberMin != minimum || condition.BlockNumber != ctf.BlockNumber {
+		t.Fatalf("the mirror recorded the minimum %d and the block %d", condition.BlockNumberMin,
+			condition.BlockNumber)
+	}
+	out := Render("")
+	if !strings.Contains(out, "- block at least: "+strconv.FormatUint(minimum, 10)+"\n") ||
+		!strings.Contains(out, "- settled at block: "+strconv.FormatUint(ctf.BlockNumber, 10)+"\n") {
+		t.Fatalf("the payout view does not show the minimum and the settled block: %s", out)
+	}
+}
+
 // An open condition proves a zero numerator, which a one slot market would read
 // as NO. The payout market refuses it because the denominator is still zero.
 func TestPayoutMarketRefusesAnOpenCondition(cur realm, t *testing.T) {
@@ -204,23 +234,26 @@ func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 60
 	storageId, _ := CreateStorageMarket(cross(cur), uniqueLabel("fixed term liquidity"), 137, poly.Account,
 		poly.SlotKeys[0], poly.BlockNumber, GTE, math.I64(1), uint256.Zero(), closeAt, 0, false)
+	cachedId, _ := CreateStorageMarket(cross(cur), uniqueLabel("fixed term liquidity, cached"), 137, poly.Account,
+		poly.SlotKeys[0], poly.BlockNumber, GTE, math.I64(1), uint256.Zero(), closeAt, 0, false)
 	twapId, _ := CreateTwapMarket(cross(cur), uniqueLabel("fixed term average"), 1, a.Account,
 		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE,
 		math.ParseDecimal("1400000000000000000000"), uint256.Zero(), closeAt, 0, false)
 	payoutId, _ := CreatePayoutMarket(cross(cur), uniqueLabel("fixed term mirror"), ctf.ChainId, ctf.Account,
 		resolvedYesCondition, ctf.BlockNumber, math.Q(), closeAt, 0, false)
-	ids := []string{storageId, twapId, payoutId}
+	ids := []string{storageId, cachedId, twapId, payoutId}
 
 	// Before the close a fixed term market cannot settle, even from a valid proof.
 	mustAbort(t, "proof before the close", func() {
-		ResolveFromStateOracle(cross(cur), storageId, poly.BlockNumber, poly.AccountProof,
-			poly.SlotProof(poly.SlotKeys[0]))
+		ResolveFromStateOracle(cross(cur), storageId, poly.AccountProof, poly.SlotProof(poly.SlotKeys[0]))
 	})
 
-	testing.SkipHeights(100)
+	// Past the close by the expiry grace of a report market, the expiry path
+	// still refuses every proof market.
+	setTime(closeAt + MinExpiryGrace)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	for _, id := range ids {
-		mustAbort(t, "expiry of a proof market", func() {
+		mustAbortWith(t, "expiry of a proof market", "settles from a state proof", func() {
 			ResolveExpiredFalse(cross(cur), id)
 		})
 		if resolved, _ := pamm.ResolvedOf(id); resolved {
@@ -228,9 +261,13 @@ func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
 		}
 	}
 
-	if !ResolveFromStateOracle(cross(cur), storageId, poly.BlockNumber, poly.AccountProof,
-		poly.SlotProof(poly.SlotKeys[0])) {
+	if !ResolveFromStateOracle(cross(cur), storageId, poly.AccountProof, poly.SlotProof(poly.SlotKeys[0])) {
 		t.Fatal("the storage market should resolve YES after the close")
+	}
+	// The proof cached the slot at the block, so the second market on it settles
+	// without a proof.
+	if !ResolveFromVerifiedSlot(cross(cur), cachedId) {
+		t.Fatal("the cached storage market should resolve YES after the close")
 	}
 	if !ResolveTwapFromStateOracle(cross(cur), twapId,
 		a.AccountProof, a.SlotProof(a.SlotKeys[2]), a.SlotProof(a.SlotKeys[0]),

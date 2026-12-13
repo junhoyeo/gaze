@@ -30,8 +30,7 @@ func main(cur realm) {
 		"Polygon pool liquidity above one at block "+strconv.FormatUint(poly.BlockNumber, 10),
 		poly.ChainId, poly.Account, slot, poly.BlockNumber, resolver.GTE, math.I64(1), uint256.Zero(),
 		time.Now().Unix()+7200, 0, true)
-	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.BlockNumber,
-		poly.AccountProof, poly.SlotProof(slot))
+	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.AccountProof, poly.SlotProof(slot))
 	condition, _ := resolver.StorageConditionOf(marketId)
 	if outcome != condition.Value.Gte(math.I64(1)) {
 		panic("the storage market disagrees with the verified liquidity")

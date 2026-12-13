@@ -1,7 +1,9 @@
-// Market constructors, condition registration, and settlement previews.
+// Market constructors, settlement previews, and the expiry of unreported markets.
 //
 // Resolver.sol creates numeric and ratio markets, seeds them, and settles a
-// market that ended without a report. This file ports those entries.
+// market that ended without a report. This file ports those entries. A market
+// takes its condition in the call that opens it; no entry attaches a condition
+// to a market afterwards.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). See docs/PORTING.md for the adaptation.
@@ -211,49 +213,6 @@ func CreateRatioMarketSeedAndBuy(cur realm, description string, op Op, threshold
 	return marketId, bought
 }
 
-// RegisterConditionForExistingMarket attaches an oracle condition to a market
-// that already exists in the market realm, which is how the source resolver
-// serves markets that were created elsewhere.
-func RegisterConditionForExistingMarket(cur realm, marketId string, kind Kind, op Op,
-	threshold, upper *uint256.Uint, dispute int64) {
-	validateThreshold(kind, threshold)
-	if dispute < 0 {
-		errors.Fail(errors.Timing, "invalid dispute window")
-	}
-	if markets.Has(marketId) {
-		errors.Fail(errors.State, "condition already registered")
-	}
-	info := pamm.MarketInfo(marketId)
-	if info.Resolver != thisAddr() {
-		errors.Fail(errors.Validation, "market has a different resolver")
-	}
-	if info.Resolved || info.Close <= nowUnix() {
-		errors.Fail(errors.State, "market is already closed")
-	}
-	m := &Market{
-		MarketId:  marketId,
-		Kind:      kind,
-		Op:        op,
-		Threshold: threshold.Clone(),
-		Upper:     upper.Clone(),
-		Dispute:   dispute,
-		CreatedAt: nowUnix(),
-	}
-	markets.Set(marketId, m)
-	marketIndex.Set(indexKey(marketCount), marketId)
-	marketCount++
-	chain.Emit("ConditionRegistered", "marketId", marketId, "kind", math.FormatI64(int64(kind)),
-		"op", math.FormatI64(int64(op)), "threshold", threshold.String(), "upper", upper.String())
-}
-
-// RegisterRatioConditionForExistingMarket attaches a ratio condition to a market
-// that already exists.
-func RegisterRatioConditionForExistingMarket(cur realm, marketId string, op Op,
-	threshold *uint256.Uint, dispute int64) {
-	RegisterConditionForExistingMarket(cross(cur), marketId, Ratio, op, threshold, uint256.Zero(),
-		dispute)
-}
-
 // Preview returns what a settlement would decide right now: whether a report
 // exists, whether the condition holds, the reported value, and whether the
 // market is ready to settle.
@@ -267,25 +226,27 @@ func Preview(marketId string) (bool, bool, *uint256.Uint, bool) {
 	return true, outcome, m.Report.Value.Clone(), reportReady(m, info, outcome, nowUnix())
 }
 
-// ResolveExpiredFalse settles a market whose close time passed without a report.
+// ResolveExpiredFalse settles NO a report market that received no report by its
+// close plus its expiry grace: its dispute window, and at least MinExpiryGrace.
 // The source resolver pushes a resolution for a market that ended without its
-// condition ever becoming observable. A market with a proof binding never takes a
-// report, so it is refused here and stays pending after its close until a proof
-// settles it.
+// condition ever becoming observable. The grace leaves the relayers time to
+// report the value at the close, and SubmitReport refuses a first report from
+// the second this call is allowed, so a market without a report has one
+// outcome. A market with a proof binding never takes a report, so it is refused
+// here and stays pending after its close until a proof settles it.
 func ResolveExpiredFalse(cur realm, marketId string) bool {
 	m := getMarket(marketId)
 	if m.Finalized {
 		errors.Fail(errors.State, "market already settled")
 	}
-	if m.Reported {
-		errors.Fail(errors.State, "a report exists for the market")
-	}
 	if hasProofBinding(marketId) {
 		errors.Fail(errors.State, "market settles from a state proof")
 	}
-	info := pamm.MarketInfo(marketId)
-	if nowUnix() < info.Close {
-		errors.Fail(errors.Timing, "market is not closed yet")
+	if m.Reported {
+		errors.Fail(errors.State, "a report exists for the market")
+	}
+	if !reportWindowEnded(m, pamm.CloseOf(marketId), nowUnix()) {
+		errors.Fail(errors.Timing, "the reporting window has not ended")
 	}
 	m.Finalized = true
 	m.Outcome = false
