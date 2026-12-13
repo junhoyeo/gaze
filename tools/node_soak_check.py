@@ -256,7 +256,11 @@ class Soak:
             os.fsync(f.fileno())
 
     def say(self, text):
-        print(text, flush=True)
+        # A closed terminal must not end a run; the receipts keep the record.
+        try:
+            print(text, flush=True)
+        except OSError:
+            pass
 
     def check(self, label, expected, got):
         """Compare two values as text. A missing value never matches."""
@@ -703,10 +707,19 @@ def wait_until(s, gate, what, watch=None):
     the gate 15 minutes after this machine's clock passed it."""
     s.say("== waiting for chain time %d (%s): %s" % (gate, now_iso(gate), what))
     last_height, last_change, last_wall, last_beat, late_since = None, time.time(), time.time(), 0.0, None
+    errors = 0
     while True:
         if not s.node_alive():
             raise Stop("the node exited while waiting for %s" % what)
-        height, t = s.status()
+        try:
+            height, t = s.status()
+            errors = 0
+        except OSError as e:
+            errors += 1
+            if errors > 12:
+                raise Stop("the node did not answer for a minute: %s" % e)
+            time.sleep(5)
+            continue
         wall = time.time()
         if wall - last_wall > 60:
             # This machine slept: no block was due, and blocks resume with its clock.
@@ -1015,11 +1028,10 @@ def preflight(s):
     m = s.market
     height, t = s.status()
     s.say("== preflight at height %d, chain time %d (%s)" % (height, t, now_iso(t)))
-    if t < m["cooldown_end"]:
-        left = int(s.view("preflight cooldown", "router", 'WithdrawCooldownRemaining("%s", address("%s"))'
-                          % (m["id"], DEPLOYER), "i")[1])
-        if left + s.status()[1] < m["cooldown_end"] - 5 or left == 0:
-            raise Stop("the signer's cooldown no longer ends at chain time %d" % m["cooldown_end"])
+    t, left = s.view("preflight cooldown", "router", 'WithdrawCooldownRemaining("%s", address("%s"))'
+                     % (m["id"], DEPLOYER), "i")
+    if int(left) != max(m["cooldown_end"] - t, 0):
+        raise Stop("the signer's cooldown does not end at chain time %d: %s s left at %d" % (m["cooldown_end"], left, t))
     s.offer("preflight offer")
     s.quote("preflight quote", VAULT_FILL * m["expected_offer_bps"] // BPS)
     s.reserves("preflight reserves")
@@ -1031,7 +1043,6 @@ def preflight(s):
     s.view("preflight score", "router", 'ScoreOf("%s", address("%s"))' % (m["id"], DEPLOYER), "uu")
     s.view("preflight budget", "router", 'BudgetOf("%s")' % m["id"], "u")
     s.view("preflight finalized", "router", 'IsFinalized("%s")' % m["id"], "b")
-    s.view("preflight deposit", "router", 'HasYesDeposit("%s", address("%s"))' % (m["id"], DEPLOYER), "b")
     s.view("preflight full position", "router",
            'GetUserFullPosition("%s", address("%s")).Claimable' % (m["id"], DEPLOYER), "u")
     s.view("preflight market", "pamm",
@@ -1046,7 +1057,8 @@ def preflight(s):
                                    "-args", m["id"], "-args", DEPLOYER]),
                         ("withdrawal script", ["run", withdraw_script(s)])]:
         out = s.simulate(args)
-        if "OK!" not in out and "WITHDRAWAL_TOO_SOON" not in out and "nothing to claim" not in out:
+        if not any(text in out for text in ["OK!", "WITHDRAWAL_TOO_SOON", "nothing to claim",
+                                            "no vault deposit on this side"]):
             raise Stop("the simulated %s did not run: %s" % (label, out[-600:]))
         s.say("   simulated %s: %s" % (label, "succeeds" if "OK!" in out else out.split("Data: ")[-1].splitlines()[0]))
 
@@ -1091,7 +1103,11 @@ def cmd_resume(args):
     s.require_node()
     s.recover_key()
     try:
-        preflight(s)
+        try:
+            preflight(s)
+        except Stop as e:
+            s.say("FAIL: preflight: %s. Nothing was sent, and the node keeps running." % e)
+            sys.exit(1)
         for name, fn, expected in pending:
             run_phase(s, name, fn, expected)
             if s.state["phases"][name]["status"] == "stopped":
