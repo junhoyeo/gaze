@@ -13,7 +13,7 @@ import (
 
 func TestVaultDepositAfterPartialSale(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Partial vault fill", 0)
+	market := pricedMarket(cur, t, "Partial vault fill")
 	noId := pamm.GetMarket(market).NoId
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	// Choose a supply that does not divide the scaled sale proceeds.
@@ -57,7 +57,7 @@ func TestVaultDepositAfterPartialSale(cur realm, t *testing.T) {
 
 func TestDepletedVaultReopensBeforeOldHolderExits(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Reopened vault", 0)
+	market := pricedMarket(cur, t, "Reopened vault")
 	noId := pamm.GetMarket(market).NoId
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
@@ -87,7 +87,7 @@ func TestDepletedVaultReopensBeforeOldHolderExits(cur realm, t *testing.T) {
 
 func TestMintFallbackRetainsSaleProceeds(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Returning mint buyer", 0)
+	market := pricedMarket(cur, t, "Returning mint buyer")
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
 	Buy(cross(cur), market, true, 100_000, 0, bob())
@@ -127,7 +127,7 @@ func dave() address {
 var buyNoLeaving = func(cur realm, market string, dust int64) {
 	v := getVault(market)
 	want := math.Sub(v.no.total, math.I64(dust))
-	c := collateralForShares(want, buyPrice(midPrice(market, false)))
+	c := collateralForShares(want, fillPrice(market, false))
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(math.ToInt64(c))
 	Buy(cross(cur), market, false, math.ToInt64(c), 0, alice())
@@ -171,7 +171,7 @@ var dustRounds = func(cur realm, market string, rounds int, dust int64) {
 
 var exitOrderPayouts = func(cur realm, t *testing.T, bobFirst bool) (int64, int64, int64, int64) {
 	resetRealm()
-	market := bootstrap(cur, t, "Exit order "+boolString(bobFirst), 0)
+	market := pricedMarket(cur, t, "Exit order "+boolString(bobFirst))
 	dustRounds(cur, market, 4, 2)
 	buyNoLeaving(cur, market, 2)
 	vaultIn(cur, bob(), market, 1_000_000)
@@ -210,7 +210,7 @@ func TestPayoutsDoNotDependOnExitOrder(cur realm, t *testing.T) {
 
 func TestDustRefillsDoNotOverflowTheVault(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Dust refills", 0)
+	market := pricedMarket(cur, t, "Dust refills")
 	dustRounds(cur, market, 30, 1)
 	if !invariantOk(market) {
 		t.Fatal("vault books broke during the refills")
@@ -228,7 +228,7 @@ func TestDustRefillsDoNotOverflowTheVault(cur realm, t *testing.T) {
 // keeps a deposit forever and the market can never be finalized.
 func TestWithdrawRemovesADepositThatCompoundedToZero(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Zero compounded deposit", 0)
+	market := pricedMarket(cur, t, "Zero compounded deposit")
 	vaultIn(cur, bob(), market, 1)
 	vaultIn(cur, carol(), market, 1_000_000)
 	buyNoLeaving(cur, market, 3)

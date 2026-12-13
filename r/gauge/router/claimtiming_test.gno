@@ -98,7 +98,7 @@ func sameLifetimePayouts(t *testing.T, actors []address, base, early []payout,
 // every provider claims after the trades and after settlement.
 var floorRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) {
 	resetRealm()
-	market := bootstrapClosable(cur, t, "Claim timing floor "+boolString(extra), 0)
+	market := pricedClosable(cur, t, "Claim timing floor "+boolString(extra))
 	useTestTreasury()
 	// Alice buys; her purchase may mint its last share, which makes her a
 	// provider of the other side too.
@@ -159,7 +159,7 @@ func TestClaimTimingKeepsPayoutsAtTheFloor(cur realm, t *testing.T) {
 // settlement.
 var lowOwnedRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) {
 	resetRealm()
-	market := bootstrapClosable(cur, t, "Claim timing low owned "+boolString(extra), 0)
+	market := pricedClosable(cur, t, "Claim timing low owned "+boolString(extra))
 	useTestTreasury()
 	actors := []address{bob(), carol(), alice()}
 	depositSide(cur, bob(), market, true, 999_999)
@@ -259,22 +259,17 @@ var nextClaimOp = func(market string, r *rng, actors []address) (claimOp, bool) 
 			return op, false
 		}
 		q := math.Add(math.I64(1), math.Mod(math.I64(r.next(1<<31)), avail))
-		op.amount = math.ToInt64(collateralForShares(q, buyPrice(midPrice(market, op.isYes))))
+		op.amount = math.ToInt64(collateralForShares(q, fillPrice(market, op.isYes)))
 		if op.amount == 0 {
 			return op, false
 		}
 	case 3:
-		held := shares.BalanceOf(op.who, sideOf(market, op.isYes))
-		amount := math.Min(held, v.side(!op.isYes).forSale())
-		amount = math.Min(amount, math.I64(1+r.next(100_000)))
-		price := buyPrice(midPrice(market, !op.isYes))
-		for !amount.IsZero() && collateralForShares(amount, price).Gt(v.Budget) {
-			amount = math.Div(amount, math.I64(2))
-		}
-		if amount.IsZero() {
+		// A one-share sale merges against the opposite vault side, as in the
+		// sequence of TestRandomRouterSequenceKeepsVaultBooks.
+		if shares.BalanceOf(op.who, sideOf(market, op.isYes)).IsZero() || v.side(!op.isYes).forSale().IsZero() {
 			return op, false
 		}
-		op.amount = math.ToInt64(amount)
+		op.amount = 1
 	case 5:
 		op.amount = 1 + r.next(50_000)
 	}
@@ -297,7 +292,7 @@ func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	}
 
 	resetRealm()
-	market := bootstrapClosable(cur, t, "Claim timing random", 0)
+	market := pricedClosable(cur, t, "Claim timing random")
 	useTestTreasury()
 	start := starts(market)
 	r := &rng{seed: 20261212}
@@ -314,7 +309,7 @@ func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	_, base, baseTreasury := closeAndExit(cur, t, market, actors, false, start)
 
 	resetRealm()
-	market = bootstrapClosable(cur, t, "Claim timing random replay", 0)
+	market = pricedClosable(cur, t, "Claim timing random replay")
 	start = starts(market)
 	insert := &rng{seed: 777}
 	claims := 0
@@ -329,7 +324,9 @@ func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	}
 	n, early, earlyTreasury := closeAndExit(cur, t, market, actors, true, start)
 	claims += n
-	if claims < 30 {
+	// One-share sales merge against the vault for no collateral, so fewer
+	// claims find collateral than when sales without a pool paid the budget.
+	if claims < 20 {
 		t.Fatalf("only %d extra claims ran", claims)
 	}
 	sameLifetimePayouts(t, actors, base, early, baseTreasury, earlyTreasury)

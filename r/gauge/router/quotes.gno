@@ -174,7 +174,9 @@ func QuoteSellWithSweep(marketId string, sellYes bool, sharesIn *uint256.Uint,
 	return collateralOut, remaining
 }
 
-// MarketSummary is the state of a market across every venue.
+// MarketSummary is the state of a market across every venue. PriceBps is the
+// pool's spot price, which nothing in the vault uses. TwapBps is TwapPriceBps,
+// the price the vault uses, or 0 while no window qualifies.
 type MarketSummary struct {
 	MarketId      string
 	Description   string
@@ -245,7 +247,9 @@ func GetCloseWindowSeconds(marketId string) int64 {
 }
 
 // LiquidityBreakdown shows where the depth of one side of a market sits: the
-// vault, the AMM, and the leading order book levels.
+// vault, the AMM, and the leading order book levels. EffectiveBps is the price
+// of the side from TwapPriceBps, or 0 while no window qualifies; the vault does
+// not sell without it.
 type LiquidityBreakdown struct {
 	MarketId    string
 	BuyYes      bool
@@ -281,6 +285,10 @@ func GetLiquidityBreakdown(marketId string, buyYes bool) LiquidityBreakdown {
 	if (buyYes && yesIsId0) || (!buyYes && !yesIsId0) {
 		ammDepth = r0
 	}
+	effective := TwapPriceBps(marketId)
+	if effective != 0 && !buyYes {
+		effective = math.BPS - effective
+	}
 	return LiquidityBreakdown{
 		MarketId:     marketId,
 		BuyYes:       buyYes,
@@ -288,7 +296,7 @@ func GetLiquidityBreakdown(marketId string, buyYes bool) LiquidityBreakdown {
 		AmmDepth:     ammDepth.Clone(),
 		BookAsk:      asks,
 		BookBid:      bids,
-		EffectiveBps: midPrice(marketId, buyYes),
+		EffectiveBps: effective,
 	}
 }
 

@@ -27,12 +27,22 @@ var bootstrapClosable = func(cur realm, t *testing.T, desc string, seed int64) s
 	return marketId
 }
 
+// pricedClosable is pricedMarket for a market that its resolver may close. A
+// close in the block after the warm up lies MinTwapInterval after the bootstrap
+// checkpoint, so settlement prices the market at 5000.
+var pricedClosable = func(cur realm, t *testing.T, desc string) string {
+	t.Helper()
+	market := bootstrapClosable(cur, t, desc, pricedSeed)
+	warmUp()
+	return market
+}
+
 // TestSettleRebalanceBudget covers the settlement of a market that stopped
 // trading: the balanced vault inventory becomes collateral and the budget is
 // distributed to the providers.
 func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 	resetRealm()
-	marketId := bootstrapClosable(cur, t, "Settle budget market", 0)
+	marketId := pricedClosable(cur, t, "Settle budget market")
 
 	// A buyer mints a position, which leaves the opposite side in the vault.
 	testing.SetRealm(testing.NewUserRealm(bob()))

@@ -92,6 +92,8 @@ func TestInvariantBudgetNeverNegative(cur realm, t *testing.T) {
 		t.Fatalf("budget: %s", budget.String())
 	}
 	// Spending more than the budget must abort and leave the budget unchanged.
+	// Without pool liquidity the sale has no price either, so it aborts before
+	// it reaches the budget.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
 	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
@@ -145,7 +147,8 @@ func TestInvariantProceedsOnlyAfterFill(cur realm, t *testing.T) {
 		t.Fatal("claim before any fill should abort")
 	}
 
-	// A vault sale creates proceeds for the LP.
+	// A vault sale creates proceeds for the LP, once the market has a price.
+	warmUp()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(30_000)
 	Buy(cross(cur), marketId, true, 30_000, 0, alice())

@@ -40,6 +40,7 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 	requirePayment(cur, collateral)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
+	recordCheckpoint(marketId)
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
@@ -104,6 +105,7 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut *u
 	minPriceBps int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint, int, string) {
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
+	recordCheckpoint(marketId)
 	if sharesIn.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}

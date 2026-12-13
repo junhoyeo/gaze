@@ -242,7 +242,7 @@ func TestVaultSideModel(t *testing.T) {
 
 func TestBudgetChecksParticipationAfterMerge(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrapClosable(cur, t, "Merge crosses the gain participation floor", 0)
+	market := pricedClosable(cur, t, "Merge crosses the gain participation floor")
 	depositSide(cur, bob(), market, true, 1)
 	depositSide(cur, carol(), market, true, 999_999_999)
 	buyFromVault(cur, market, true, math.I64(999_999_999))

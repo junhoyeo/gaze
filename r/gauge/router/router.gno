@@ -2,11 +2,11 @@
 //
 // It ports PMHookRouter and PMRouter. Each bootstrapped market gets a vault of
 // shares that liquidity providers deposit, a collateral budget that pays the
-// scarce side, and a two checkpoint TWAP of the pool price. A buyer is filled
-// by the vault first, then by the AMM, then by a mint fallback. A seller is
-// filled by the vault when selling the scarce side, otherwise by the AMM, and
-// whatever remains is merged into collateral with the quadratic solver of
-// package p/gauge/router.
+// scarce side, and checkpoints of the pool's price accumulator that price the
+// vault (price.gno). A buyer is filled by the vault first, then by the AMM, then
+// by a mint fallback. A seller is filled by the vault when selling the scarce
+// side, otherwise by the AMM, and whatever remains is merged into collateral
+// with the quadratic solver of package p/gauge/router.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). The economic design is theirs; the Gno
@@ -23,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	poolmath "gno.land/p/gauge/amm"
 	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	rmath "gno.land/p/gauge/router"
@@ -97,16 +96,6 @@ type Vault struct {
 	Budget       *uint256.Uint
 }
 
-// TwapObs holds the two checkpoints used for time weighted pricing.
-type TwapObs struct {
-	T0         int64
-	T1         int64
-	C0         *uint256.Uint
-	C1         *uint256.Uint
-	CachedBps  int64
-	CacheBlock int64
-}
-
 // Position is one provider's stake in each side of the vault.
 type Position struct {
 	yes, no     *sideStake
@@ -114,16 +103,16 @@ type Position struct {
 }
 
 var (
-	vaults       *avl.Tree // marketId -> *Vault
-	observations *avl.Tree // marketId -> *TwapObs
-	positions    *avl.Tree // "marketId/user" -> *Position
-	feeIds       *avl.Tree // marketId -> string
-	markets      *avl.Tree // marketId -> true, market ids registered here
+	vaults      *avl.Tree // marketId -> *Vault
+	checkpoints *avl.Tree // marketId -> *checkpointLog
+	positions   *avl.Tree // "marketId/user" -> *Position
+	feeIds      *avl.Tree // marketId -> string
+	markets     *avl.Tree // marketId -> true, market ids registered here
 )
 
 func init() {
 	vaults = avl.NewTree()
-	observations = avl.NewTree()
+	checkpoints = avl.NewTree()
 	positions = avl.NewTree()
 	feeIds = avl.NewTree()
 	markets = avl.NewTree()
@@ -151,14 +140,6 @@ func getVault(marketId string) *Vault {
 		errors.Fail(errors.State, "market is not bootstrapped")
 	}
 	return v.(*Vault)
-}
-
-func getObs(marketId string) *TwapObs {
-	v := observations.Get(marketId)
-	if v == nil {
-		errors.Fail(errors.State, "market is not bootstrapped")
-	}
-	return v.(*TwapObs)
 }
 
 func getPosition(marketId string, user address) *Position {
@@ -247,7 +228,9 @@ func selfCoin() int64 {
 }
 
 // BootstrapMarket creates a market through the market realm, seeds the pool, and
-// registers the vault and the TWAP observation of the market.
+// registers the vault of the market and its first price checkpoint. A market
+// seeded with no collateral has an empty pool and gets its first checkpoint once
+// the pool has liquidity.
 func BootstrapMarket(
 	cur realm, description string, resolver address, close int64, canClose bool,
 	feeId string, collateralForLP int64, to address,
@@ -271,15 +254,8 @@ func BootstrapMarket(
 		LastActivity: nowUnix(),
 		Budget:       zero(),
 	})
-	obs := &TwapObs{
-		T0:         0,
-		T1:         0,
-		C0:         zero(),
-		C1:         zero(),
-		CachedBps:  0,
-		CacheBlock: 0,
-	}
-	observations.Set(marketId, obs)
+	checkpoints.Set(marketId, &checkpointLog{})
+	recordCheckpoint(marketId)
 	if !seed.IsZero() {
 		runtime.AssertOriginCall()
 	}
@@ -293,58 +269,15 @@ func poolFor(marketId string) (string, bool) {
 	return poolId, id0 == marketId
 }
 
+// yesSpotPrice returns the pool's YES price from its reserves at the moment of
+// the call. Only the market summary view reports it; nothing that changes state
+// reads it (price.gno).
 func yesSpotPrice(poolId string, yesIs0 bool) int64 {
 	r0, r1 := amm.Reserves(poolId)
 	if yesIs0 {
 		return feehook.ProbabilityBps(r0, r1)
 	}
 	return feehook.ProbabilityBps(r1, r0)
-}
-
-// UpdateTwap records a new observation. Permissionless, but only one update per
-// interval is accepted.
-func UpdateTwap(cur realm, marketId string) int64 {
-	requireBootstrapped(marketId)
-	obs := getObs(marketId)
-	now := nowUnix()
-	if obs.T1 != 0 && now-obs.T1 < MinTwapInterval {
-		return obs.CachedBps
-	}
-	poolId, yesIs0 := poolFor(marketId)
-	if amm.LpSupply(poolId).IsZero() {
-		return 5000
-	}
-	// Observe YES odds at both endpoints, even when YES sorts second.
-	cumulative := amm.CumulativeAt(poolId, now, yesIs0)
-	if obs.T1 == 0 {
-		obs.T0 = now
-		obs.C0 = cumulative.Clone()
-		obs.T1 = now
-		obs.C1 = cumulative.Clone()
-		obs.CachedBps = yesSpotPrice(poolId, yesIs0)
-		return obs.CachedBps
-	}
-	obs.T0 = obs.T1
-	obs.C0 = obs.C1.Clone()
-	obs.T1 = now
-	obs.C1 = cumulative.Clone()
-	obs.CachedBps = poolmath.TwapBetween(obs.C0, obs.C1, obs.T0, now)
-	return obs.CachedBps
-}
-
-// TwapPriceBps returns the time weighted YES probability.
-func TwapPriceBps(marketId string) int64 {
-	requireBootstrapped(marketId)
-	obs := getObs(marketId)
-	poolId, yesIs0 := poolFor(marketId)
-	if obs.T1 == 0 {
-		return yesSpotPrice(poolId, yesIs0)
-	}
-	now := nowUnix()
-	if now-obs.T1 >= MinTwapInterval {
-		return poolmath.TwapBetween(obs.C1, amm.CumulativeAt(poolId, now, yesIs0), obs.T1, now)
-	}
-	return obs.CachedBps
 }
 
 // spreadFor returns the vault spread for a probability.
@@ -402,6 +335,7 @@ func depositFrom(cur realm, marketId string, isYes bool, shareAmount *uint256.Ui
 	}
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
+	recordCheckpoint(marketId)
 	if shareAmount.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}
@@ -468,6 +402,7 @@ func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vault
 func withdrawFor(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint,
 	owner, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
+	recordCheckpoint(marketId)
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
@@ -520,6 +455,7 @@ func moveOut(cur realm, marketId string, to address, yesOut, noOut *uint256.Uint
 // deposit.
 func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	requireBootstrapped(marketId)
+	recordCheckpoint(marketId)
 	caller := callerAddr()
 	requireWithdrawCooldown(marketId, caller)
 	if to == (address("")) {
@@ -543,24 +479,21 @@ func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	return total
 }
 
-func midPrice(marketId string, isYes bool) int64 {
-	yes := TwapPriceBps(marketId)
-	if isYes {
-		return yes
-	}
-	return math.BPS - yes
-}
-
 // Apply the spread after selecting the buyer's side. A complement of the
 // spread-adjusted YES price would give the NO buyer a discount instead. The
 // vault offers what the bought side has for sale: all but one share while it
-// has a deposit.
+// has a deposit. Without a price window it sells nothing, and the buy goes to
+// the AMM and the mint path.
 func quoteVaultBuy(marketId string, buyYes bool, collateral *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
 	available := getVault(marketId).side(buyYes).forSale()
 	if available.IsZero() || collateral.IsZero() {
 		return zero(), zero()
 	}
-	price := buyPrice(midPrice(marketId, buyYes))
+	mid, ok := midPrice(marketId, buyYes)
+	if !ok {
+		return zero(), zero()
+	}
+	price := buyPrice(mid)
 	fill := math.Min(sharesForCollateral(collateral, price), available)
 	cost := collateralForShares(fill, price)
 	if cost.IsZero() {
@@ -606,6 +539,7 @@ func buyFor(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut 
 	payer, to address) (*uint256.Uint, string) {
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
+	recordCheckpoint(marketId)
 	if collateralIn.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
@@ -713,6 +647,7 @@ func sellFrom(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 	seller, to address) (*uint256.Uint, string) {
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
+	recordCheckpoint(marketId)
 	if sharesIn.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}
@@ -750,9 +685,8 @@ func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 	source := "amm"
 	collateralOut := zero()
 	if rIn.IsZero() || rOut.IsZero() {
-		// No pool liquidity, so the whole position is merged by minting the
-		// opposite side. This can only succeed when the market is open, and the
-		// opposite side is bought with fresh collateral.
+		// No pool liquidity, so the whole position would merge against the
+		// vault. A pool without liquidity has no price, so mergeByMint refuses.
 		collateralOut = mergeByMint(cur, marketId, sellYes, sharesIn, to)
 		source = "mint"
 	} else {
@@ -806,14 +740,20 @@ func mergePair(cur realm, marketId string, amount *uint256.Uint, to address) *ui
 
 // mergeByMint acquires the opposite side from the vault inventory and merges
 // the pair. The budget pays the vault LPs at the spread price, so the market
-// maker ends flat and the seller receives collateral without a pool.
+// maker ends flat. It aborts without a price window (price.gno), which a pool
+// that never had liquidity does not have.
 func mergeByMint(cur realm, marketId string, sellYes bool, amount *uint256.Uint, to address) *uint256.Uint {
 	v := getVault(marketId)
 	side := v.side(!sellYes)
 	if side.forSale().Lt(amount) {
 		errors.Fail(errors.State, "vault lacks the opposite side for the merge")
 	}
-	priceBps := buyPrice(midPrice(marketId, !sellYes))
+	yes := requireOpenPrice(marketId)
+	mid := yes
+	if sellYes {
+		mid = math.BPS - yes
+	}
+	priceBps := buyPrice(mid)
 	cost := collateralForShares(amount, priceBps)
 	if v.Budget.Lt(cost) {
 		errors.Fail(errors.State, "rebalance budget too small")
@@ -833,6 +773,7 @@ func FundBudget(cur realm, marketId string, amount int64) {
 	requirePayment(cur, budget)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
+	recordCheckpoint(marketId)
 	v := getVault(marketId)
 	v.Budget = math.Add(v.Budget, budget)
 	v.LastActivity = nowUnix()
@@ -1006,7 +947,7 @@ func Render(path string) string {
 			b.WriteString("- vault yes: " + v.yes.total.String() + "\n")
 			b.WriteString("- vault no: " + v.no.total.String() + "\n")
 			b.WriteString("- budget: " + v.Budget.String() + "\n")
-			b.WriteString("- twap bps: " + strconv.FormatInt(TwapPriceBps(key), 10) + "\n")
+			b.WriteString("- twap bps: " + priceText(TwapPriceBps(key)) + "\n")
 			return false
 		})
 		return b.String()
@@ -1017,9 +958,17 @@ func Render(path string) string {
 	b.WriteString("- vault yes: " + v.yes.total.String() + "\n")
 	b.WriteString("- vault no: " + v.no.total.String() + "\n")
 	b.WriteString("- budget: " + v.Budget.String() + "\n")
-	b.WriteString("- twap bps: " + strconv.FormatInt(TwapPriceBps(path), 10) + "\n")
+	b.WriteString("- twap bps: " + priceText(TwapPriceBps(path)) + "\n")
 	b.WriteString("- invariant ok: " + boolString(invariantOk(path)) + "\n")
 	return b.String()
+}
+
+// priceText shows a price in basis points, or "none" while no window qualifies.
+func priceText(bps int64) string {
+	if bps == 0 {
+		return "none"
+	}
+	return strconv.FormatInt(bps, 10)
 }
 
 // Op is one operation in a multicast. Gno realms cannot accept raw calldata, so

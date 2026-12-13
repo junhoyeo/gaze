@@ -16,7 +16,7 @@ import (
 
 func resetRealm() {
 	vaults = avl.NewTree()
-	observations = avl.NewTree()
+	checkpoints = avl.NewTree()
 	positions = avl.NewTree()
 	feeIds = avl.NewTree()
 	markets = avl.NewTree()
@@ -71,6 +71,16 @@ func ageDeposit(marketId string, user address) {
 	}
 }
 
+// fillPrice returns the price a vault fill of one side pays now. It panics when
+// the market has no price window.
+func fillPrice(market string, isYes bool) int64 {
+	mid, ok := midPrice(market, isYes)
+	if !ok {
+		panic("the market has no price window")
+	}
+	return buyPrice(mid)
+}
+
 func mustAbort(t *testing.T, label string, fn func()) {
 	t.Helper()
 	if exc := revive(fn); exc == nil {
@@ -99,6 +109,31 @@ var bootstrap = func(cur realm, t *testing.T, desc string, seed int64) string {
 		t.Fatal("market not bootstrapped")
 	}
 	return marketId
+}
+
+// pricedSeed is the smallest pool seed the AMM accepts. The vault prices a
+// market only from its pool's accumulator (VAULT-SPEC D7), and a pool this
+// small takes no buy of more than a few hundred units within its price impact
+// ceiling. Tests that need the vault to sell at even odds while vault fills and
+// the mint path serve the buys, which used to run on a market without a pool,
+// run on such a market.
+const pricedSeed int64 = 1_001
+
+// warmUp advances the chain by MinTwapInterval seconds, so that the checkpoint
+// a market recorded at bootstrap opens its first price window. Calls in the
+// same block then price the vault over that window. Like every SkipHeights, it
+// clears the realm and the coins the test set.
+func warmUp() {
+	testing.SkipHeights(MinTwapInterval / 5)
+}
+
+// pricedMarket bootstraps a market with pricedSeed and warms it up. Its pool
+// stays at even odds, so the vault sells at 5000 plus the spread.
+var pricedMarket = func(cur realm, t *testing.T, desc string) string {
+	t.Helper()
+	market := bootstrap(cur, t, desc, pricedSeed)
+	warmUp()
+	return market
 }
 
 func TestBootstrapSeedsPool(cur realm, t *testing.T) {
@@ -188,6 +223,8 @@ func TestBuyFillsFromVaultFirst(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	DepositToVault(cross(cur), marketId, true, bought, bob())
 
+	// The vault sells once the market has a price.
+	warmUp()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
 	out, source := Buy(cross(cur), marketId, true, 100_000, 0, alice())
@@ -259,70 +296,35 @@ func TestQuoteSellMatchesExecutionInterval(cur realm, t *testing.T) {
 	}
 }
 
-func TestTwapStaysAtSpotInsideInterval(cur realm, t *testing.T) {
+// A pool without liquidity has no accumulator, so a market seeded with nothing
+// has no price however long it waits (VAULT-SPEC D7). A sale that would merge
+// against the vault is refused even with a budget, and the vault sells nothing.
+func TestMarketWithoutPoolLiquidityHasNoPrice(cur realm, t *testing.T) {
 	resetRealm()
-	marketId := bootstrap(cur, t, "Twap interval", 1_000_000)
-	spot := amm.SpotPriceBps(mustPool(marketId))
-	if spot != 5000 {
-		t.Fatalf("spot: %d", spot)
-	}
-	twap := TwapPriceBps(marketId)
-	if twap < 4900 || twap > 5100 {
-		t.Fatalf("twap: %d", twap)
-	}
-	first := UpdateTwap(cross(cur), marketId)
-	testing.SkipHeights(10)
-	second := UpdateTwap(cross(cur), marketId)
-	if second != first {
-		t.Fatal("twap updated inside the minimum interval")
-	}
-	testing.SkipHeights(400)
-	UpdateTwap(cross(cur), marketId)
-	UpdateTwap(cross(cur), marketId)
-	twap = TwapPriceBps(marketId)
-	if twap < 1 || twap > 9999 {
-		t.Fatalf("twap out of range: %d", twap)
-	}
-}
-
-func mustPool(marketId string) string {
-	poolId, _ := poolFor(marketId)
-	return poolId
-}
-
-// revive observes an abort but does not roll back the mutations made before it,
-// so the abort test and the success test use separate markets.
-func TestBudgetRequiredForScarceSideMerge(cur realm, t *testing.T) {
-	resetRealm()
-	marketId := bootstrap(cur, t, "Budget abort market", 0)
+	marketId := bootstrap(cur, t, "Market without pool liquidity", 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
-	// With no pool the sell path needs the rebalance budget.
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	mustAbort(t, "sell without budget", func() {
-		Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
-	})
-}
-
-func TestMergeByMintWithBudget(cur realm, t *testing.T) {
-	resetRealm()
-	marketId := bootstrap(cur, t, "Budget merge market", 0)
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundRouter(100_000)
-	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
-
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	fundRouter(100_000)
+	if _, source := Buy(cross(cur), marketId, true, 100_000, 0, bob()); source != "mint" {
+		t.Fatalf("source: %s", source)
+	}
+	pay(cur, alice(), 100_000)
 	FundBudget(cross(cur), marketId, 100_000)
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	// The NO side keeps its last share, so the merge can take all but one.
-	out, source := Sell(cross(cur), marketId, true, math.Sub(bought, uint256.One()), uint256.Zero(), bob())
-	if out.IsZero() || source != "mint" {
-		t.Fatalf("expected mint merge, got %s %s", source, out.String())
+	testing.SetOriginSend(chain.NewCoins())
+	for i := 0; i < 3; i++ {
+		warmUp()
+		UpdateTwap(cross(cur), marketId)
 	}
-	eqUint(t, "budget after purchasing NO", BudgetOf(marketId), 49_501)
-	eqUint(t, "NO provider proceeds", GetUserFullPosition(marketId, bob()).Claimable, 50_499)
+	if p := TwapPriceBps(marketId); p != 0 {
+		t.Fatalf("a market without pool liquidity has price %d", p)
+	}
+	if quote := QuoteBootstrapBuy(marketId, false, math.I64(10_000)); !quote.VaultShares.IsZero() {
+		t.Fatal("the vault quoted a fill without a price")
+	}
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "sale against the vault", "no price", func() {
+		Sell(cross(cur), marketId, true, math.I64(1_000), uint256.Zero(), bob())
+	})
+	eqUint(t, "budget", BudgetOf(marketId), 100_000)
 }
 
 func TestPammViewOfRouterMarket(cur realm, t *testing.T) {

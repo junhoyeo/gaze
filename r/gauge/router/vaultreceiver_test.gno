@@ -67,13 +67,13 @@ func TestThirdPartyCannotDepositForAReceiverWithAPosition(cur realm, t *testing.
 	for _, isYes := range []bool{true, false} {
 		resetRealm()
 		// A receiver with a deposit on one side.
-		market := bootstrap(cur, t, "Receiver with a deposit "+boolString(isYes), 0)
+		market := pricedMarket(cur, t, "Receiver with a deposit "+boolString(isYes))
 		depositSide(cur, bob(), market, isYes, 50_000)
 		minted := depositsForBobAbort(cur, t, market)
 
 		// A receiver whose only position is pending collateral. A deposit for it
 		// would restart the cooldown that its claim waits for.
-		market = bootstrap(cur, t, "Receiver with pending "+boolString(isYes), 0)
+		market = pricedMarket(cur, t, "Receiver with pending "+boolString(isYes))
 		leavePendingOnly(cur, t, market, bob(), isYes)
 		if !depositsForBobAbort(cur, t, market) && !minted {
 			t.Fatal("no market reached the mint fallback")
@@ -115,7 +115,7 @@ func TestDepositForAFreshReceiverStartsItsCooldown(cur realm, t *testing.T) {
 
 func TestReceiverMayAddToItsOwnPosition(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Own deposit", 0)
+	market := pricedMarket(cur, t, "Own deposit")
 	leavePendingOnly(cur, t, market, bob(), false)
 	_, _, pending := PositionOf(market, bob())
 	splitFor(cur, bob(), market, 10_000)

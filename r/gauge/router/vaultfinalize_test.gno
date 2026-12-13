@@ -27,7 +27,7 @@ func exitSide(cur realm, market string, who address, isYes bool) {
 
 func TestFinalizeSendsCollateralDustAndKeepsPendingClaimable(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrapClosable(cur, t, "Finalize collateral dust", 0)
+	market := pricedClosable(cur, t, "Finalize collateral dust")
 	useTestTreasury()
 
 	// Three providers with sizes that do not divide the sale proceeds.
@@ -103,7 +103,7 @@ func TestFinalizeSendsCollateralDustAndKeepsPendingClaimable(cur realm, t *testi
 // while the market trades, and the market is then resolved.
 var clearedMarket = func(cur realm, t *testing.T, desc string) string {
 	resetRealm()
-	market := bootstrapClosable(cur, t, desc, 0)
+	market := pricedClosable(cur, t, desc)
 	useTestTreasury()
 	depositSide(cur, bob(), market, true, 7)
 	depositSide(cur, carol(), market, true, 3)

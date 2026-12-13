@@ -8,8 +8,9 @@ import (
 	"gno.land/r/gauge/pamm"
 )
 
-// skewTwap buys YES through the pool and takes two idle observations, so the
-// TWAP is a YES price above even odds.
+// skewTwap buys YES through the pool in the bootstrap block and warms the
+// market up, so the first window averages the idle pool at a YES price above
+// even odds.
 var skewTwap = func(cur realm, t *testing.T, market string) int64 {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -18,11 +19,8 @@ var skewTwap = func(cur realm, t *testing.T, market string) int64 {
 		t.Fatalf("source: %s", source)
 	}
 	testing.SetOriginSend(chain.NewCoins())
-	testing.SkipHeights(100)
-	UpdateTwap(cross(cur), market)
-	testing.SkipHeights(400)
-	UpdateTwap(cross(cur), market)
-	p := ClampPrice(TwapPriceBps(market))
+	warmUp()
+	p := TwapPriceBps(market)
 	if p < 5300 {
 		t.Fatalf("TWAP not skewed: %d", p)
 	}
@@ -69,7 +67,7 @@ func TestBudgetSplitFollowsInventoryValueBeforeTheMerge(cur realm, t *testing.T)
 // D6, section 7 item 12).
 func TestSettlementSkipsASideThatCannotTakeGains(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrapClosable(cur, t, "Budget skips dust side", 0)
+	market := pricedClosable(cur, t, "Budget skips dust side")
 	// The NO side sells all but one share and its providers leave: NO holds dust.
 	depositSide(cur, bob(), market, false, 100_000)
 	depositSide(cur, dave(), market, false, 33_333)
@@ -103,7 +101,7 @@ func TestSettlementSkipsASideThatCannotTakeGains(cur realm, t *testing.T) {
 	v.no.total = zero()
 	v.no.unowned = zero()
 	before = v.yes.collateral.Clone()
-	distributeBudget(market, math.I64(1_000), math.I64(1), zero())
+	distributeBudget(market, math.I64(1_000), math.I64(1), zero(), 5000)
 	if !math.Sub(v.yes.collateral, before).Eq(math.I64(1_000)) {
 		t.Fatal("the YES side did not take the whole budget")
 	}
@@ -113,7 +111,7 @@ func TestSettlementSkipsASideThatCannotTakeGains(cur realm, t *testing.T) {
 // toward the side's share of the settlement budget.
 func TestBudgetSplitExcludesAbandonedFractions(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrapClosable(cur, t, "Budget with fractional ownership", 0)
+	market := pricedClosable(cur, t, "Budget with fractional ownership")
 	depositSide(cur, bob(), market, true, 30_000)
 	depositSide(cur, carol(), market, true, 30_000)
 	buyFromVault(cur, market, true, math.I64(59_999))
@@ -150,7 +148,7 @@ func TestBudgetSkipsASideBelowTheParticipationFloor(cur realm, t *testing.T) {
 	// bob keeps 10^-20 of the last YES share after two rounds in which a
 	// provider fills the side and every share but one sells.
 	belowFloor := func(desc string) string {
-		market := bootstrapClosable(cur, t, desc, 0)
+		market := pricedClosable(cur, t, desc)
 		depositSide(cur, bob(), market, true, 1)
 		for _, who := range []address{carol(), dave()} {
 			depositSide(cur, who, market, true, 9_999_999_999)

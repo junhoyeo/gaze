@@ -95,17 +95,16 @@ func TestSkewedPoolPricesAndLiquidityRefunds(cur realm, t *testing.T) {
 		}
 		yesBefore, noBefore := ammReserve(market, true), ammReserve(market, false)
 		want := math.ToInt64(math.MulDiv(noBefore, math.I64(math.BPS), math.Add(yesBefore, noBefore)))
-		if want <= 5000 || GetMarketSummary(market).PriceBps != want || TwapPriceBps(market) != want {
+		if want <= 5000 || GetMarketSummary(market).PriceBps != want {
 			t.Fatalf("incorrect YES spot for token order %v", yesFirst)
 		}
-		// Take both observations while the pool is idle.
-		testing.SkipHeights(100)
-		if UpdateTwap(cross(cur), market) != want {
-			t.Fatal("initial observation ignored current YES spot")
+		// No price before the bootstrap checkpoint is MinTwapInterval old. Then
+		// the window of the idle pool gives the YES price for either token order.
+		if TwapPriceBps(market) != 0 {
+			t.Fatal("a price before the first window")
 		}
-		testing.SkipHeights(400)
-		if TwapPriceBps(market) != want || UpdateTwap(cross(cur), market) != want ||
-			TwapPriceBps(market) != want {
+		warmUp()
+		if TwapPriceBps(market) != want || UpdateTwap(cross(cur), market) != want {
 			t.Fatalf("incorrect idle YES TWAP for token order %v", yesFirst)
 		}
 
@@ -190,6 +189,7 @@ func TestMintAndSellOther(cur realm, t *testing.T) {
 func TestRebalanceBootstrapVault(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Rebalance vault market", 1_000_000)
+	warmUp()
 
 	// Bob deposits NO and Carol deposits YES.
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -358,8 +358,10 @@ func TestMarketSummary(cur realm, t *testing.T) {
 	if summary.PriceBps < 1 || summary.PriceBps > 9999 {
 		t.Fatalf("summary price: %d", summary.PriceBps)
 	}
-	if summary.TwapBps < 1 || summary.TwapBps > 9999 {
-		t.Fatalf("summary twap: %d", summary.TwapBps)
+	// The vault has no price until the bootstrap checkpoint is MinTwapInterval
+	// old, and the summary reports that as 0.
+	if summary.TwapBps != 0 {
+		t.Fatalf("summary twap before the first window: %d", summary.TwapBps)
 	}
 	if !summary.Open || summary.Resolved {
 		t.Fatal("summary lifecycle is wrong")
@@ -369,6 +371,11 @@ func TestMarketSummary(cur realm, t *testing.T) {
 	}
 	if summary.BootstrapOpen != true {
 		t.Fatal("the mint window should be open a day out")
+	}
+	// The first window averages the idle pool since the buy.
+	warmUp()
+	if twap := GetMarketSummary(marketId).TwapBps; twap != summary.PriceBps {
+		t.Fatalf("summary twap %d after the warm up, spot %d", twap, summary.PriceBps)
 	}
 }
 

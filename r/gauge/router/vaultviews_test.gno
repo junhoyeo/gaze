@@ -13,7 +13,7 @@ import (
 func TestHasDepositReportsAFractionalDeposit(cur realm, t *testing.T) {
 	defer keepTreasury()()
 	resetRealm()
-	market := bootstrapClosable(cur, t, "Fractional deposit views", 0)
+	market := pricedClosable(cur, t, "Fractional deposit views")
 	useTestTreasury()
 	if HasYesDeposit(market, bob()) || HasNoDeposit(market, bob()) {
 		t.Fatal("a fresh user reports a deposit")
@@ -49,7 +49,7 @@ func TestHasDepositReportsAFractionalDeposit(cur realm, t *testing.T) {
 
 func TestHasYesDepositTracksFractionalStake(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrapClosable(cur, t, "Fractional YES deposit view", 0)
+	market := pricedClosable(cur, t, "Fractional YES deposit view")
 	depositSide(cur, bob(), market, true, 1)
 	depositSide(cur, carol(), market, true, 1_000_000)
 	buyFromVault(cur, market, true, math.I64(999_998))

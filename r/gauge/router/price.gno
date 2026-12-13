@@ -1,0 +1,180 @@
+// Price source of the vault.
+//
+// Every use of the YES price p in the vault reads it from the pool's price
+// accumulator over a window, never from the reserves at the moment of the call:
+// the vault fill, mergeByMint, the rebalance, the settlement merge and the
+// budget split (VAULT-SPEC D7). A caller can move the reserves inside one
+// transaction and restore them before it ends, so a price read from the
+// reserves at call time is a price the caller chose. The accumulator adds the
+// price times the seconds it held, so a distortion moves the average over a
+// window of at least MinTwapInterval seconds only by its weight in that window.
+//
+// A window [t_a, t_b] qualifies when t_a is a recorded checkpoint and
+// MinTwapInterval <= t_b - t_a <= 2 * MinTwapInterval. Before the close t_b is
+// the block time; at settlement it is the market's close time. p is
+// (C(t_b) - C(t_a)) / (t_b - t_a), where C is the pool's YES price accumulator,
+// converted to basis points and clamped to [1, 9999]. When several checkpoints
+// qualify, the newest one gives the window, which is the shortest window of at
+// least MinTwapInterval seconds.
+package router
+
+import (
+	"gno.land/p/gauge/errors"
+	"strconv"
+
+	poolmath "gno.land/p/gauge/amm"
+	"gno.land/p/gauge/math"
+	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/amm"
+	"gno.land/r/gauge/pamm"
+)
+
+// checkpoint is one observation of a market's pool: the block time and the YES
+// price accumulator at that time. It holds no price.
+type checkpoint struct {
+	Time       int64
+	Cumulative *uint256.Uint
+}
+
+// checkpointLog holds the recent checkpoints of a market, oldest first.
+type checkpointLog struct {
+	list []checkpoint
+}
+
+func getCheckpoints(marketId string) *checkpointLog {
+	v := checkpoints.Get(marketId)
+	if v == nil {
+		errors.Fail(errors.State, "market is not bootstrapped")
+	}
+	return v.(*checkpointLog)
+}
+
+// recordCheckpoint records the YES accumulator of a market's pool at the block
+// time. The router calls it at bootstrap and on every call that acts on the
+// market, and UpdateTwap lets anyone add one. It records at most one checkpoint
+// per block, none after the close, where settlement needs none, and none while
+// the pool holds no liquidity, because the accumulator does not advance then.
+//
+// The log stays at most four checkpoints long. A new checkpoint replaces the
+// newest one when the checkpoint before that lies within MinTwapInterval of
+// the new one, and checkpoints older than 2 * MinTwapInterval are dropped.
+// Replacing keeps consecutive checkpoints at most MinTwapInterval apart when
+// the market has a checkpoint at least every MinTwapInterval seconds, so from
+// MinTwapInterval after the first checkpoint on, every window end t_b has a
+// checkpoint in [t_b - 2 * MinTwapInterval, t_b - MinTwapInterval]. Two
+// checkpoints that are two places apart in the log are always more than
+// MinTwapInterval apart, which bounds the log.
+func recordCheckpoint(marketId string) {
+	log := getCheckpoints(marketId)
+	now := nowUnix()
+	n := len(log.list)
+	if n > 0 && log.list[n-1].Time == now {
+		return
+	}
+	if !pamm.TradingOpen(marketId) {
+		return
+	}
+	poolId, yesIs0 := poolFor(marketId)
+	r0, r1 := amm.Reserves(poolId)
+	if r0.IsZero() || r1.IsZero() {
+		return
+	}
+	list := log.list
+	if n >= 2 && now-list[n-2].Time <= MinTwapInterval {
+		list = list[:n-1]
+	}
+	kept := make([]checkpoint, 0, len(list)+1)
+	for _, c := range list {
+		if now-c.Time <= 2*MinTwapInterval {
+			kept = append(kept, c)
+		}
+	}
+	log.list = append(kept, checkpoint{Time: now, Cumulative: amm.CumulativeAt(poolId, now, yesIs0)})
+}
+
+// windowPrice returns p over the newest qualifying window that ends at end,
+// where cumulative is the pool's YES accumulator at end. ok is false when no
+// checkpoint lies in [end - 2 * MinTwapInterval, end - MinTwapInterval].
+func windowPrice(marketId string, end int64, cumulative *uint256.Uint) (int64, bool) {
+	log := getCheckpoints(marketId)
+	for i := len(log.list) - 1; i >= 0; i-- {
+		c := log.list[i]
+		age := end - c.Time
+		if age < MinTwapInterval {
+			continue
+		}
+		if age > 2*MinTwapInterval {
+			break
+		}
+		return ClampPrice(poolmath.TwapBetween(c.Cumulative, cumulative, c.Time, end)), true
+	}
+	return 0, false
+}
+
+// openPrice returns p for a use before the close, over a window that ends at
+// the block time.
+func openPrice(marketId string) (int64, bool) {
+	poolId, yesIs0 := poolFor(marketId)
+	now := nowUnix()
+	return windowPrice(marketId, now, amm.CumulativeAt(poolId, now, yesIs0))
+}
+
+// closePrice returns p for settlement, over a window that ends at the market's
+// close time. The pool keeps its accumulator at the close even when liquidity
+// moves after it, so trades and checkpoints after the close change nothing.
+func closePrice(marketId string) (int64, bool) {
+	poolId, yesIs0 := poolFor(marketId)
+	return windowPrice(marketId, pamm.GetMarket(marketId).Close, amm.CumulativeAtClose(poolId, yesIs0))
+}
+
+// requireOpenPrice returns p before the close, or aborts when no window
+// qualifies.
+func requireOpenPrice(marketId string) int64 {
+	p, ok := openPrice(marketId)
+	if !ok {
+		errors.Fail(errors.State, "no price: the market has no checkpoint from "+
+			strconv.FormatInt(MinTwapInterval, 10)+" to "+strconv.FormatInt(2*MinTwapInterval, 10)+
+			" seconds ago")
+	}
+	return p
+}
+
+// midPrice returns the price of one side before the close.
+func midPrice(marketId string, isYes bool) (int64, bool) {
+	yes, ok := openPrice(marketId)
+	if !ok || isYes {
+		return yes, ok
+	}
+	return math.BPS - yes, true
+}
+
+// TwapPriceBps returns the YES price p of a market in basis points, in
+// [1, 9999], or 0 when no window qualifies. While the market trades the window
+// ends at the block time. After the close it ends at the close, so this is the
+// price that settlement uses; with 0 there, settlement skips its merge and
+// splits the budget at 5000.
+func TwapPriceBps(marketId string) int64 {
+	requireBootstrapped(marketId)
+	var p int64
+	var ok bool
+	if pamm.TradingOpen(marketId) {
+		p, ok = openPrice(marketId)
+	} else {
+		p, ok = closePrice(marketId)
+	}
+	if !ok {
+		return 0
+	}
+	return p
+}
+
+// UpdateTwap records a checkpoint of the market's pool accumulator, as every
+// router call that acts on the market does, and returns TwapPriceBps. Anyone
+// may call it. A market that gets a checkpoint at least every MinTwapInterval
+// seconds always has a price; after a longer gap it has one again
+// MinTwapInterval seconds after the next checkpoint.
+func UpdateTwap(cur realm, marketId string) int64 {
+	requireBootstrapped(marketId)
+	recordCheckpoint(marketId)
+	return TwapPriceBps(marketId)
+}
