@@ -393,6 +393,11 @@ What one run proves:
    the resolver and gaspm constructors receive reach the market realm, and
    neither keeps any. After the last call the market realm's free reserve
    (`pamm.FreeReserve`) is zero.
+9. A MsgCall of `pm.CreateMarket` whose resolver argument is `ugnot` fails with
+   "invalid resolver", and the pm market count does not change. The chain passes
+   an address argument as a string that nothing checks, and the share id
+   collision between pm and pamm used this resolver. Before the realm checked
+   the address, the same MsgCall created the market.
 
 A passing run (gno a9d308e):
 
