@@ -571,9 +571,9 @@ A proof bound market of any kind refuses `ResolveExpiredFalse`. Its close time
 ends trading, and the market then waits for a proof, because the expiry rule of
 the report path, which settles a market NO when no report arrived by its close
 plus its expiry grace, would let any caller settle a mirror before the source
-chain reports. The market realm has no
-cancellation or refund path today, so a market whose source never reports stays
-unsettled, and a holder can only merge a YES and NO pair back into collateral.
+chain reports. The market realm has no cancellation or refund path today, so a
+market whose source never reports stays unsettled, and a holder can only merge a
+YES and NO pair back into collateral.
 
 ### 6.3 Events
 
