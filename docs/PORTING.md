@@ -580,11 +580,12 @@ A condition can also be attached to a market that another realm created, through
 provided that the open market already names this realm as its resolver.
 
 The port adds a second settlement path that the source does not have. A market can
-bind to one storage slot of a foreign contract, and any caller can settle it by
-presenting the Merkle Patricia Trie proof of that slot at a block whose state root
-a relayer registered. `p/gauge/mpt` verifies the proof and `r/gauge/stateoracle`
-holds the roots, so the settlement needs no report and no dispute window. A second
-form of the same path settles on a two block price average of a Uniswap V2 pair.
+bind to one storage slot of a foreign contract at one block, and any caller can
+settle it by presenting the Merkle Patricia Trie proof of that slot at that block,
+once a relayer registered the state root of the block. `p/gauge/mpt` verifies the
+proof and `r/gauge/stateoracle` holds the roots, so the settlement needs no report
+and no dispute window. A second form of the same path settles on a two block price
+average of a Uniswap V2 pair.
 A price that is moved by `ΔP` for `Δt` seconds of a window of `W` seconds moves
 that average by `ΔP × Δt / W`, so a longer window dilutes a short distortion but
 does not bound it. `docs/STATE-ORACLE-SPEC.md` specifies the header layer, the

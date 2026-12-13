@@ -525,10 +525,18 @@ change to a consumer:
 3. A zero knowledge proof of a header and a batch of storage proofs, which removes
    the per slot cost of the trie walk.
 
-A storage market's `BlockNumberMin` is an **absolute lower bound** on the proof
-block. For example, a minimum of 1,000 rejects block 999 and accepts both block
-1,000 and a newly produced block 1,200. It does not count confirmations, compare
+A storage market names one **exact** proof block, `BlockNumber`, when it opens,
+as an average market names its two blocks. Settlement reads that block and no
+other: the proof entry verifies the proofs against the header of that block, and
+the cache entry reads the value cached at that block. For example, a market on
+block 1,000 refuses the values at block 999 and at block 1,200, even when both
+headers are registered. The block number does not count confirmations, compare
 the block with a canonical tip, or verify consensus finality.
+
+A payout market is the one exception. Its `BlockNumberMin` is a lower bound,
+because the source writes a payout once, at a block that nobody knows when the
+mirror opens, so every block at which the payout is set holds the same answer
+(section 3.5).
 
 Relayers must apply the source chain's finality policy **before** attesting each
 header, including both endpoints of a price average. The registry rejects a
@@ -649,25 +657,30 @@ market from a verified value.
 
 | Function | Effect |
 | --- | --- |
-| `CreateStorageMarket(cur, description, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one storage slot, with the lowest accepted block and the comparison |
-| `ResolveFromStateOracle(cur, marketId, blockNumber, accountProof, storageProof)` | Verifies the slot against a registered header and settles the market |
-| `ResolveFromVerifiedSlot(cur, marketId, blockNumber)` | Settles from the slot cache, so the second and later markets on one slot need no proof |
+| `CreateStorageMarket(cur, description, chainId, contractAddr, storageSlot, blockNumber, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one storage slot at one nonzero block, with the comparison |
+| `ResolveFromStateOracle(cur, marketId, accountProof, storageProof)` | Verifies the slot against the header of the market's block, caches the value, and settles the market |
+| `ResolveFromVerifiedSlot(cur, marketId)` | Settles from the value cached for the slot at the market's block, so the second and later markets on one slot and block need no proof |
 | `CreateTwapMarket(cur, description, chainId, contractAddr, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one average over two blocks |
 | `ResolveTwapFromStateOracle(cur, marketId, accountProofA, cumulativeProofA, timestampProofA, accountProofB, cumulativeProofB, timestampProofB)` | Verifies both blocks, computes and records the average, and settles the market |
 | `ResolveTwapFromVerifiedAverage(cur, marketId)` | Settles from the average that is already recorded for the same contract, slots, and blocks, with no proof |
-| `CreatePayoutMarket(cur, description, chainId, contractAddr, conditionId, blockNumberMin, threshold, close, dispute, canClose)` | Opens a market on the payout that a ConditionalTokens contract records for one condition |
-| `ResolvePayoutFromStateOracle(cur, marketId, blockNumber, accountProof, numeratorProof, denominatorProof)` | Verifies the YES numerator and the denominator at one block and settles, refusing a condition with no reported payout |
+| `CreatePayoutMarket(cur, description, chainId, contractAddr, conditionId, blockNumberMin, threshold, close, dispute, canClose)` | Opens a market on the payout that a ConditionalTokens contract records for one condition, with the lowest accepted block |
+| `ResolvePayoutFromStateOracle(cur, marketId, blockNumber, accountProof, numeratorProof, denominatorProof)` | Verifies the YES numerator and the denominator at one registered block at or above the minimum and settles, refusing a condition with no reported payout |
 
 The operator is the same set that the report path uses: `EQ`, `GT`, `LT`, `GTE`,
 `LTE`, and `NEQ`. A condition with a non zero upper bound also requires the value
-to stay at or below it, which expresses a range. The market stores the block and
-the value that the proof established, so a second settlement cannot use a
-different block or a different value. The proof path needs no report and no
-dispute window, because the value is a cryptographic fact about the root. A market
-with a proof binding refuses `SubmitReport` and `ResolveExpiredFalse`, so neither a
-relayer report nor the close time can settle it against the proof. After its close
-it waits for a proof. The report path keeps its dispute window for the condition
-types that have no slot to prove.
+to stay at or below it, which expresses a range. A storage market and an average
+market fix their blocks when they open, and their settlement entries take no
+block: the proof entry verifies against the header of the market's block, and
+the cache entry reads the value or the average recorded for exactly that block.
+`StorageConditionOf`, `TwapConditionOf`, and `Render` show those blocks before and
+after the settlement. A payout market takes the block from its caller, at or
+above its minimum, and records the block that settled it. Once a market settles,
+the realm keeps the value and refuses a second settlement. The proof path needs
+no report and no dispute window, because the value is a cryptographic fact about
+the root. A market with a proof binding refuses `SubmitReport` and
+`ResolveExpiredFalse`, so neither a relayer report nor the close time can settle
+it against the proof. After its close it waits for a proof. The report path keeps
+its dispute window for the condition types that have no slot to prove.
 
 The average record is keyed by the chain, the contract, the two slots, and the two
 blocks. Every slot is keyed by its 32 byte word, so `0xa` and its zero padded form
@@ -712,6 +725,15 @@ denominator is zero.
 A payout market is a binary market on the payout ratio. A 50-50 resolution writes
 `[1, 1]`, which resolves YES at a threshold of 5e17 and NO above it, while a
 Polymarket position on the same split pays half to each side.
+
+The minimum is a lower bound on purpose, unlike the exact block of a storage
+market. The oracle reports at a block that nobody knows when the mirror opens, so
+an exact block chosen at creation could fall before the report and leave the
+mirror unable to settle. The lower bound still gives one answer: `reportPayouts`
+writes the numerators and their sum once, in one transaction, and refuses a second
+report, so every block at which the denominator is set holds the same payout, and
+every earlier block is refused. This relies on the bound contract being
+ConditionalTokens. A contract that can rewrite those slots has no such guarantee.
 
 The following assumptions matter when evaluating a mirror:
 

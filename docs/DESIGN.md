@@ -89,9 +89,13 @@ where a single call can observe them.
    operations compose as several MsgCalls in one transaction, which is atomic:
    a failing message reverts every message and the coins they sent.
 8. Proof settlement. A storage market resolves on a value that the verifier
-   derived from a header root. The realm stores the block and the value that the
-   proof established, so a second settlement of the same market cannot use a
-   different block or a different value.
+   derived from a header root. The market names one block when it opens, and
+   both of its settlement entries, from a proof or from the slot cache, read
+   that block and no other, so the binding, the view and the settled value
+   always name the same height. A payout market instead accepts any block at or
+   above its minimum, because the source writes a payout once and every block
+   at which the payout is set holds the same answer. The realm stores the value
+   that settled a market and refuses a second settlement.
 9. Orderbook backing. The collateral a market owes to its bid pools and its
    unclaimed ask proceeds never exceeds the balance of the orderbook realm, and
    the shares it holds equal the ask inventory it offers plus the shares its bid
