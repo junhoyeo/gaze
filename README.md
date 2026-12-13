@@ -706,9 +706,9 @@ captured Ethereum pair:
 
 | Settlement | Gas |
 | --- | ---: |
-| First market on a range, from six proofs | 415,087,819 |
-| Second market on the range, from six proofs again | 410,676,220 |
-| Third market on the range, from the recorded average | 9,241,565 |
+| First market on a range, from six proofs | 446,411,637 |
+| Second market on the range, from six proofs again | 442,036,161 |
+| Third market on the range, from the recorded average | 8,472,578 |
 
 ### 3.5 Mirroring a Polymarket market
 
