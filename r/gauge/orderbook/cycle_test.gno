@@ -232,8 +232,8 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 		}
 	}
 	live := existingAskPool(marketId, false, 5000).Account.Live
-	if live.scale() != 3 || !live.Product.Eq(minProduct()) {
-		t.Fatalf("scale %d, product %s", live.scale(), live.Product.String())
+	if live.Scale != 3 || !live.Product.Eq(minProduct()) {
+		t.Fatalf("scale %d, product %s", live.Scale, live.Product.String())
 	}
 	eqUint(t, "alice pending after twelve rounds", askPending(marketId, alice(), 5000), 6000)
 
@@ -249,8 +249,8 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 	eqUint(t, "carol withdrawn", withdrawn, 500)
 	eqUint(t, "carol claimed", claimed, 250)
 	live = existingAskPool(marketId, false, 5000).Account.Live
-	if live.scale() != 4 {
-		t.Fatalf("scale after the withdrawal folded the shared fill: %d", live.scale())
+	if live.Scale != 4 {
+		t.Fatalf("scale after the withdrawal folded the shared fill: %d", live.Scale)
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	withdrawn, claimed = WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
@@ -714,8 +714,8 @@ func TestFoldNeverLowersAGain(cur realm, t *testing.T) {
 			}
 		}
 	}
-	if a.Live.scale() != 6 {
-		t.Fatalf("the replay reached scale %d, want 6", a.Live.scale())
+	if a.Live.Scale != 6 {
+		t.Fatalf("the replay reached scale %d, want 6", a.Live.Scale)
 	}
 }
 
