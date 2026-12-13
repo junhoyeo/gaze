@@ -17,6 +17,10 @@
 // converted to basis points and clamped to [1, 9999]. When several checkpoints
 // qualify, the newest one gives the window, which is the shortest window of at
 // least MinTwapInterval seconds.
+//
+// The window lags a real move of the pool, so vault fills and mergeByMint sell
+// a side at the higher of its p and its spot price, plus the spread. The
+// rebalance, the settlement merge and the budget split use p alone.
 package router
 
 import (
@@ -140,13 +144,21 @@ func requireOpenPrice(marketId string) int64 {
 	return p
 }
 
-// midPrice returns the price of one side before the close.
-func midPrice(marketId string, isYes bool) (int64, bool) {
-	yes, ok := openPrice(marketId)
-	if !ok || isYes {
-		return yes, ok
+// salePrice returns the price, before the spread, at which the vault sells one
+// side given the YES price p: the higher of the side's p and the side's spot
+// price at the moment of the call. A caller who lowers the spot cannot buy below
+// p, and a window that lags a real move cannot make the vault sell below the
+// pool. The NO side's prices are 10000 minus the YES prices.
+func salePrice(marketId string, isYes bool, p int64) int64 {
+	poolId, yesIs0 := poolFor(marketId)
+	spot := yesSpotPrice(poolId, yesIs0)
+	if !isYes {
+		p, spot = math.BPS-p, math.BPS-spot
 	}
-	return math.BPS - yes, true
+	if spot > p {
+		return spot
+	}
+	return p
 }
 
 // TwapPriceBps returns the YES price p of a market in basis points, in
