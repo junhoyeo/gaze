@@ -390,20 +390,20 @@ The economic model is the one in the source contract.
    shares and pays what it earns to its liquidity providers.
 2. A bid pool buys one side at a fixed price level. It holds the collateral and
    hands the acquired shares to its liquidity providers.
-3. Both pools issue liquidity units for a deposit. A deposit after a fill is
-   priced at the current ratio of units to inventory, which is
-   `mulDiv(amount, totalScaled, totalInventory)` rounded down, so a late provider
-   pays the full value of the rewards that are already booked. A reward debt per
-   position, together with an accumulator (`accCollPerScaled` for an ask pool and
-   `accSharesPerScaled` for a bid pool), keeps the pending amount of each position
-   correct across partial fills, cancellations, and claims.
+3. A fill takes from every provider of a level in proportion to the inventory
+   it still holds and pays it in the same proportion, so a provider that joins
+   late earns only from later fills. The source issues liquidity units priced at
+   the ratio of units to inventory; the port keeps the proportions but not the
+   units, as described in "Level accounting" below.
 4. An ask fill pays `ceil(shares * price / 10000)`, a bid fill pays
    `ceil(shares * price / 10000)` from the bidder to the seller, and both round
    up so that the provider is never shortchanged by a unit of collateral.
-5. Cancelling a position claims its pending rewards first and then returns the
-   unfilled inventory. A pool that is fully filled has no inventory to price a
-   withdrawal against, so `ExitDepletedAskPool` and `ExitDepletedBidPool` burn
-   the units directly; without them the level would stay locked forever.
+5. Cancelling a position returns its whole units of unfilled inventory and pays
+   its pending payout in the same call. A fill that takes all of a level's
+   inventory ends the level's cycle, and the next deposit starts a new cycle at
+   once; the providers of the ended cycle keep their payout and claim it at any
+   time. `ExitDepletedAskPool` and `ExitDepletedBidPool` close a position that
+   has no whole unit left to withdraw and pay its payout.
 6. `MigrateAskPosition` and `MigrateBidPosition` move a position between levels
    without sending the inventory out of the realm.
 
@@ -445,6 +445,49 @@ The views of the source contract map as follows.
 | `getSpread` | `orderbook.GetSpread` |
 | `getUserPosition` | `orderbook.AskPositionOf` |
 | `getBidPosition` | `orderbook.BidPositionOf` |
+
+### Level accounting
+
+The source contract prices a deposit at the ratio of liquidity units to
+inventory. Units issued against a shrinking inventory grow without bound after
+repeated partial fills, and a level that a fill emptied cannot price a deposit
+at all, so the source keeps it closed until every provider has exited. The port
+keeps the proportions of every fill and replaces the units with its own
+accounting in `r/gauge/orderbook/cycle.gno`.
+
+- A level runs in cycles. A cycle ends when the level's inventory reaches zero,
+  and the next deposit starts a new one at once. A position of an ended cycle
+  is dormant: it holds no inventory, and its payout reads from a record of the
+  cycle, which is dropped once every dormant position has settled.
+- Fills change only the inventory D and the cycle's payout E. A deposit or a
+  withdrawal folds the fills since the previous one into a product P, the part
+  of a deposit that the fills left, and a sum S, the payout per unit of deposit
+  weighted by P. A position records its deposit d in fine units of 10^-18 with
+  the P and S of its snapshot. It holds d*(P/P_d)*(D/D_s), where D_s is the
+  inventory at the last fold, and it has earned d*(S-S_d)/P_d plus its part of
+  the fills since that fold. P starts at 10^45 and is multiplied by 10^9 when it
+  falls below 10^36, with S kept per scale, so precision does not decay and
+  every operation does a bounded amount of work.
+- Reading a position rounds down. A fold rounds P and S up, by less than one
+  part in 10^36, so a deposit or a withdrawal never lowers what another
+  position reads. A withdrawal takes at most the level's inventory, and a cycle
+  never credits more payout than its fills paid. A position whose snapshot
+  follows the last fold reads with one rounding, so whole-number shares read
+  exactly.
+- Claims take no snapshot and fold nothing, so the time of a claim never
+  changes a payout. Payouts are paid in whole units, and the fraction stays
+  with the position.
+- A position that withdraws every whole unit leaves its fraction of a unit in
+  the level. When the last position leaves a cycle, the inventory still in the
+  level and the payout no position was credited become reserved: the realm
+  keeps them and counts them in its custody checks, no position can take them,
+  and the level starts a new cycle. The uncredited payout of an ended cycle is
+  reserved the same way once its last dormant position has settled.
+- The views keep their shapes. The second value of `AskInfo` and `BidInfo` and
+  the first value of `AskPositionOf` and `BidPositionOf` are liquidity units:
+  the inventory, or the position's deposit, measured at the start of the cycle,
+  which fills do not change. The fourth value of the position views is the
+  payout already paid to the position.
 
 ## The escrowed order layer
 
