@@ -11,7 +11,8 @@ import (
 )
 
 // Split locks collateral and mints a YES and a NO share per unit.
-func Split(cur realm, marketId string, collateralIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+func Split(cur realm, marketId string, collateralIn int64, to address) (*uint256.Uint, *uint256.Uint) {
+	collateral := math.Amount("collateralIn", collateralIn)
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
@@ -19,18 +20,18 @@ func Split(cur realm, marketId string, collateralIn *uint256.Uint, to address) (
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
-	if collateralIn.IsZero() {
+	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
-	requireBacked(cur, m.Collateral, collateralIn)
+	requireBacked(cur, m.Collateral, collateral)
 
-	m.CollateralLocked = math.Add(m.CollateralLocked, collateralIn)
-	shares.Mint(cross(cur), to, m.Id, collateralIn)
-	shares.Mint(cross(cur), to, m.NoId, collateralIn)
+	m.CollateralLocked = math.Add(m.CollateralLocked, collateral)
+	shares.Mint(cross(cur), to, m.Id, collateral)
+	shares.Mint(cross(cur), to, m.NoId, collateral)
 	recordUser(to, m.Id)
 	chain.Emit("Split", "to", to.String(), "marketId", marketId,
-		"shares", collateralIn.String(), "used", collateralIn.String())
-	return collateralIn.Clone(), collateralIn.Clone()
+		"shares", collateral.String(), "used", collateral.String())
+	return collateral.Clone(), collateral.Clone()
 }
 
 // splitToSelf is the internal variant that mints to the realm, used by the buy

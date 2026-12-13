@@ -68,8 +68,7 @@ var newMarket = func(cur realm, t *testing.T, desc string, seed int64) string {
 		testing.IssueCoins(collateralAddr(), coins)
 		testing.SetOriginSend(coins)
 		pamm.Deposit(cross(cur), seed)
-		pamm.SplitAndAddLiquidity(cross(cur), marketId, math.I64(seed), "30",
-			uint256.Zero(), uint256.Zero(), uint256.Zero(), alice(), 0)
+		pamm.SplitAndAddLiquidity(cross(cur), marketId, seed, "30", 0, 0, 0, alice(), 0)
 	} else {
 		pamm.EnsurePool(cross(cur), marketId, "30")
 	}
@@ -83,7 +82,7 @@ var mintShares = func(cur realm, t *testing.T, marketId string, amount int64, to
 	testing.IssueCoins(collateralAddr(), coins)
 	testing.SetOriginSend(coins)
 	pamm.Deposit(cross(cur), amount)
-	pamm.Split(cross(cur), marketId, math.I64(amount), to)
+	pamm.Split(cross(cur), marketId, amount, to)
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {

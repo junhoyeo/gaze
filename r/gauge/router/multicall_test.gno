@@ -35,7 +35,7 @@ var splitFor = func(cur realm, who address, market string, amount int64) {
 	testing.SetOriginSend(coins)
 	pamm.Deposit(cross(cur), amount)
 	testing.SetOriginSend(chain.NewCoins())
-	pamm.Split(cross(cur), market, math.I64(amount), who)
+	pamm.Split(cross(cur), market, amount, who)
 }
 
 // checkProvider verifies Bob's units on one side and the vault inventory and

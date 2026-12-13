@@ -15,14 +15,13 @@ func TestExactCollateralSaleAfterPoolPriceMoves(cur realm, t *testing.T) {
 		testing.SetRealm(testing.NewUserRealm(alice()))
 		fund(cur, t, 1_000_000)
 		marketId, noId, _ := CreateMarketAndSeed(cross(cur), "Exact sale after trade "+math.FormatI64(int64(i)),
-			alice(), CollateralUgnot, nowUnix()+86400, false, math.I64(1_000_000), "30",
-			uint256.Zero(), alice(), 0)
+			alice(), CollateralUgnot, nowUnix()+86400, false, 1_000_000, "30", 0, alice(), 0)
 		testing.SetRealm(testing.NewUserRealm(bob()))
 		fund(cur, t, 100_000)
 		if sellYes {
-			BuyYes(cross(cur), marketId, math.I64(100_000), uint256.Zero(), uint256.Zero(), "30", bob(), 0)
+			BuyYes(cross(cur), marketId, 100_000, 0, 0, "30", bob(), 0)
 		} else {
-			BuyNo(cross(cur), marketId, math.I64(100_000), uint256.Zero(), uint256.Zero(), "30", bob(), 0)
+			BuyNo(cross(cur), marketId, 100_000, 0, 0, "30", bob(), 0)
 		}
 		inId := marketId
 		if !sellYes {
@@ -61,10 +60,10 @@ func TestSplitAndAddLiquidityRefundsUnusedPoolShares(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fund(cur, t, 1_000_000)
 	marketId, noId, _ := CreateMarketAndSeed(cross(cur), "Liquidity after imbalance", alice(), CollateralUgnot,
-		nowUnix()+86400, false, math.I64(1_000_000), "30", uint256.Zero(), alice(), 0)
+		nowUnix()+86400, false, 1_000_000, "30", 0, alice(), 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fund(cur, t, 100_000)
-	BuyYes(cross(cur), marketId, math.I64(100_000), uint256.Zero(), uint256.Zero(), "30", bob(), 0)
+	BuyYes(cross(cur), marketId, 100_000, 0, 0, "30", bob(), 0)
 	id0, _, _, poolId := PoolKey(marketId, "30")
 	r0, r1 := amm.Reserves(poolId)
 	if r0.Eq(r1) {
@@ -76,8 +75,7 @@ func TestSplitAndAddLiquidityRefundsUnusedPoolShares(cur realm, t *testing.T) {
 	beforePammNo := shares.BalanceOf(pammAddr(), noId)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fund(cur, t, 100_000)
-	SplitAndAddLiquidity(cross(cur), marketId, math.I64(100_000), "30", uint256.Zero(),
-		uint256.Zero(), uint256.Zero(), bob(), 0)
+	SplitAndAddLiquidity(cross(cur), marketId, 100_000, "30", 0, 0, 0, bob(), 0)
 	a0, a1 := amm.Reserves(poolId)
 	usedYes := math.Sub(a0, r0)
 	usedNo := math.Sub(a1, r1)
@@ -122,7 +120,7 @@ func TestLiquidityRemovalPreservesOutcomeOrientation(cur realm, t *testing.T) {
 			seedLiquidity(cur, t, marketId, 1_000_000, "30")
 			testing.SetRealm(testing.NewUserRealm(bob()))
 			fund(cur, t, 100_000)
-			BuyYes(cross(cur), marketId, math.I64(100_000), uint256.Zero(), uint256.Zero(), "30", bob(), 0)
+			BuyYes(cross(cur), marketId, 100_000, 0, 0, "30", bob(), 0)
 			_, _, _, poolId := PoolKey(marketId, "30")
 			lp := shares.BalanceOf(alice(), amm.LpId(poolId))
 			r0, r1 := amm.Reserves(poolId)
@@ -172,7 +170,7 @@ func TestTradingPreservesBootstrapStart(cur realm, t *testing.T) {
 	_, _, _, poolId := PoolKey(marketId, "30")
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fund(cur, t, 10_000)
-	BuyYes(cross(cur), marketId, math.I64(10_000), uint256.Zero(), uint256.Zero(), "30", bob(), 0)
+	BuyYes(cross(cur), marketId, 10_000, 0, 0, "30", bob(), 0)
 	if amm.BootstrapStartOf(poolId) != start {
 		t.Fatal("trading restarted the bootstrap window")
 	}

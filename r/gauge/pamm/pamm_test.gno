@@ -82,7 +82,7 @@ func TestCreateAndSplit(cur realm, t *testing.T) {
 	}
 
 	fund(cur, t, 1_000_000)
-	Split(cross(cur), marketId, math.I64(500_000), alice())
+	Split(cross(cur), marketId, 500_000, alice())
 	if shares.BalanceOf(alice(), marketId).String() != "500000" {
 		t.Fatalf("yes balance: %s", shares.BalanceOf(alice(), marketId).String())
 	}
@@ -102,7 +102,7 @@ func TestSplitRequiresCollateral(cur realm, t *testing.T) {
 	marketId, _ := CreateMarket(cross(cur), "Backed market", alice(), "ugnot", closeAt, false)
 	noFunds()
 	mustFatal(t, "split without coins", func() {
-		Split(cross(cur), marketId, math.I64(1000), alice())
+		Split(cross(cur), marketId, 1000, alice())
 	})
 }
 
@@ -112,7 +112,7 @@ func TestMergeReturnsCollateral(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 3600
 	marketId, noId := CreateMarket(cross(cur), "Merge market", alice(), "ugnot", closeAt, false)
 	fund(cur, t, 1_000_000)
-	Split(cross(cur), marketId, math.I64(400_000), alice())
+	Split(cross(cur), marketId, 400_000, alice())
 
 	before := realmBalance()
 	Merge(cross(cur), marketId, math.I64(400_000), alice())
@@ -139,7 +139,7 @@ func TestResolveAndClaimWithFee(cur realm, t *testing.T) {
 	SetResolverFeeBps(cross(cur), 250)
 
 	fund(cur, t, 1_000_000)
-	Split(cross(cur), marketId, math.I64(300_000), alice())
+	Split(cross(cur), marketId, 300_000, alice())
 
 	// Move past the close time: five seconds per block.
 	testing.SkipHeights(2)
@@ -172,7 +172,7 @@ func TestClaimRejectsLoser(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 5
 	marketId, _ := CreateMarket(cross(cur), "Loser market", alice(), "ugnot", closeAt, false)
 	fund(cur, t, 1_000_000)
-	Split(cross(cur), marketId, math.I64(100_000), bob())
+	Split(cross(cur), marketId, 100_000, bob())
 	testing.SkipHeights(2)
 	Resolve(cross(cur), marketId, true)
 
@@ -189,13 +189,13 @@ func TestTradingStopsAfterClose(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 5
 	marketId, _ := CreateMarket(cross(cur), "Closing market", alice(), "ugnot", closeAt, true)
 	fund(cur, t, 1_000_000)
-	Split(cross(cur), marketId, math.I64(100_000), alice())
+	Split(cross(cur), marketId, 100_000, alice())
 	testing.SkipHeights(2)
 	if TradingOpen(marketId) {
 		t.Fatal("trading should be closed")
 	}
 	mustFatal(t, "split after close", func() {
-		Split(cross(cur), marketId, math.I64(100_000), alice())
+		Split(cross(cur), marketId, 100_000, alice())
 	})
 }
 
@@ -217,8 +217,7 @@ func TestSplitAndAddLiquidity(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 3600
 	marketId, _ := CreateMarket(cross(cur), "Liquidity market", alice(), "ugnot", closeAt, false)
 	fund(cur, t, 2_000_000)
-	sharesOut, liquidity := SplitAndAddLiquidity(cross(cur), marketId, math.I64(1_000_000), "30",
-		uint256.Zero(), uint256.Zero(), uint256.Zero(), alice(), 0)
+	sharesOut, liquidity := SplitAndAddLiquidity(cross(cur), marketId, 1_000_000, "30", 0, 0, 0, alice(), 0)
 	if sharesOut.String() != "1000000" {
 		t.Fatalf("shares: %s", sharesOut.String())
 	}

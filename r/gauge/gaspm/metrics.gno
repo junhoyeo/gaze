@@ -227,9 +227,9 @@ func pammAddr() address {
 func buySide(cur realm, marketId string, buyYes bool, collateral *uint256.Uint, feeId string) *uint256.Uint {
 	fundPamm(cur, collateral)
 	if buyYes {
-		return pamm.BuyYes(cross(cur), marketId, collateral, uint256.Zero(), uint256.Zero(), feeId, callerAddr(), 0)
+		return pamm.BuyYes(cross(cur), marketId, math.ToInt64(collateral), 0, 0, feeId, callerAddr(), 0)
 	}
-	return pamm.BuyNo(cross(cur), marketId, collateral, uint256.Zero(), uint256.Zero(), feeId, callerAddr(), 0)
+	return pamm.BuyNo(cross(cur), marketId, math.ToInt64(collateral), 0, 0, feeId, callerAddr(), 0)
 }
 
 // seedAndBuy seeds the pool of a new market and buys one side of it, which is
@@ -238,8 +238,8 @@ func seedAndBuy(cur realm, marketId string, seed *uint256.Uint, buyYes bool,
 	collateral *uint256.Uint, feeId string) *uint256.Uint {
 	if !seed.IsZero() {
 		fundPamm(cur, seed)
-		pamm.SplitAndAddLiquidity(cross(cur), marketId, seed, feeId, uint256.Zero(),
-			uint256.Zero(), uint256.Zero(), callerAddr(), 0)
+		pamm.SplitAndAddLiquidity(cross(cur), marketId, math.ToInt64(seed), feeId, 0, 0, 0,
+			callerAddr(), 0)
 	}
 	sharesOut := buySide(cur, marketId, buyYes, collateral, feeId)
 	chain.Emit("MarketCreatedAndBought", "marketId", marketId, "buyYes", boolString(buyYes),

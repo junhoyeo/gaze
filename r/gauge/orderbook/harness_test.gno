@@ -94,7 +94,7 @@ func splitTo(cur realm, t *testing.T, marketId string, amount int64, to address)
 	coins := chain.NewCoins(chain.NewCoin(Denom, amount))
 	testing.IssueCoins(collateralAddr(), coins)
 	pamm.Credit(cross(cur), math.I64(amount))
-	pamm.Split(cross(cur), marketId, math.I64(amount), to)
+	pamm.Split(cross(cur), marketId, amount, to)
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {

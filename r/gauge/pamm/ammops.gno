@@ -39,9 +39,13 @@ func checkDeadline(deadline int64) {
 
 // SplitAndAddLiquidity splits collateral and seeds the pool in one call.
 func SplitAndAddLiquidity(
-	cur realm, marketId string, collateralIn *uint256.Uint, feeId string,
-	amount0Min, amount1Min, minLiquidity *uint256.Uint, to address, deadline int64,
+	cur realm, marketId string, collateralIn int64, feeId string,
+	amount0Min, amount1Min, minLiquidity int64, to address, deadline int64,
 ) (*uint256.Uint, *uint256.Uint) {
+	collateral := math.Amount("collateralIn", collateralIn)
+	min0 := math.Amount("amount0Min", amount0Min)
+	min1 := math.Amount("amount1Min", amount1Min)
+	minLp := math.Amount("minLiquidity", minLiquidity)
 	checkDeadline(deadline)
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
@@ -50,12 +54,12 @@ func SplitAndAddLiquidity(
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
-	split := splitToSelf(cur, m, collateralIn)
+	split := splitToSelf(cur, m, collateral)
 	EnsurePool(cur, marketId, feeId)
 	id0, id1, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	used0, used1, liquidity := amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
-		split, split, amount0Min, amount1Min, to, nowUnix())
-	if liquidity.Lt(minLiquidity) {
+		split, split, min0, min1, to, nowUnix())
+	if liquidity.Lt(minLp) {
 		errors.Fail(errors.Liquidity, "insufficient liquidity minted")
 	}
 	// The AMM returns unused shares to its payer, which is this realm. Send
@@ -74,11 +78,10 @@ func SplitAndAddLiquidity(
 // CreateMarketAndSeed creates a market and posts the first liquidity.
 func CreateMarketAndSeed(
 	cur realm, description string, resolver address, collateral string, close int64, canClose bool,
-	collateralIn *uint256.Uint, feeId string, minLiquidity *uint256.Uint, to address, deadline int64,
+	collateralIn int64, feeId string, minLiquidity int64, to address, deadline int64,
 ) (string, string, *uint256.Uint) {
 	marketId, noId := CreateMarket(cur, description, resolver, collateral, close, canClose)
-	_, liquidity := SplitAndAddLiquidity(cur, marketId, collateralIn, feeId,
-		uint256.Zero(), uint256.Zero(), minLiquidity, to, deadline)
+	_, liquidity := SplitAndAddLiquidity(cur, marketId, collateralIn, feeId, 0, 0, minLiquidity, to, deadline)
 	return marketId, noId, liquidity
 }
 
@@ -176,9 +179,12 @@ func RemoveLiquidityToCollateral(
 
 // BuyYes splits collateral and swaps the NO leg for YES.
 func BuyYes(
-	cur realm, marketId string, collateralIn, minYesOut, minSwapOut *uint256.Uint,
+	cur realm, marketId string, collateralIn, minYesOut, minSwapOut int64,
 	feeId string, to address, deadline int64,
 ) *uint256.Uint {
+	collateral := math.Amount("collateralIn", collateralIn)
+	minYes := math.Amount("minYesOut", minYesOut)
+	minSwap := math.Amount("minSwapOut", minSwapOut)
 	checkDeadline(deadline)
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
@@ -187,14 +193,14 @@ func BuyYes(
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
-	split := splitToSelf(cur, m, collateralIn)
+	split := splitToSelf(cur, m, collateral)
 	poolId := EnsurePool(cur, marketId, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	noIsZeroForOne := id0 == m.NoId
 
-	yesFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwapOut, noIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
+	yesFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwap, noIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
 	yesOut := math.Add(split, yesFromSwap)
-	if yesOut.Lt(minYesOut) {
+	if yesOut.Lt(minYes) {
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	shares.Move(cross(cur), thisAddr(), to, m.Id, yesOut)
@@ -204,9 +210,12 @@ func BuyYes(
 
 // BuyNo splits collateral and swaps the YES leg for NO.
 func BuyNo(
-	cur realm, marketId string, collateralIn, minNoOut, minSwapOut *uint256.Uint,
+	cur realm, marketId string, collateralIn, minNoOut, minSwapOut int64,
 	feeId string, to address, deadline int64,
 ) *uint256.Uint {
+	collateral := math.Amount("collateralIn", collateralIn)
+	minNo := math.Amount("minNoOut", minNoOut)
+	minSwap := math.Amount("minSwapOut", minSwapOut)
 	checkDeadline(deadline)
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
@@ -215,14 +224,14 @@ func BuyNo(
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
-	split := splitToSelf(cur, m, collateralIn)
+	split := splitToSelf(cur, m, collateral)
 	poolId := EnsurePool(cur, marketId, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	yesIsZeroForOne := id0 == m.Id
 
-	noFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwapOut, yesIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
+	noFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwap, yesIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
 	noOut := math.Add(split, noFromSwap)
-	if noOut.Lt(minNoOut) {
+	if noOut.Lt(minNo) {
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	shares.Move(cross(cur), thisAddr(), to, m.NoId, noOut)

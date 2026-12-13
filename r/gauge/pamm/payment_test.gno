@@ -36,7 +36,7 @@ func TestUnpaidDepositCannotTakeLockedCollateral(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fund(cur, t, 500_000)
 	a, _ := CreateMarket(cross(cur), "Victim market", alice(), CollateralUgnot, nowUnix()+7200, false)
-	Split(cross(cur), a, math.I64(500_000), alice())
+	Split(cross(cur), a, 500_000, alice())
 	noFunds()
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -45,7 +45,7 @@ func TestUnpaidDepositCannotTakeLockedCollateral(cur realm, t *testing.T) {
 	})
 	b, _ := CreateMarket(cross(cur), "Attacker market", bob(), CollateralUgnot, nowUnix()+7200, false)
 	mustFatal(t, "unbacked split", func() {
-		Split(cross(cur), b, math.I64(500_000), bob())
+		Split(cross(cur), b, 500_000, bob())
 	})
 	if got := ReserveOf(CollateralUgnot); got != 500_000 {
 		t.Fatalf("reserve: %d", got)
@@ -123,6 +123,37 @@ func TestDepositRejectsANegativeAmount(cur realm, t *testing.T) {
 	noFunds()
 	mustAbortWith(t, "negative Deposit", "VALIDATION amount is negative", func() {
 		Deposit(cross(cur), -1)
+	})
+	if got := ReserveOf(CollateralUgnot); got != 0 {
+		t.Fatalf("reserve: %d", got)
+	}
+}
+
+// The five entry points that mint take int64 amounts, which a MsgCall can pass,
+// and a negative collateral or minimum aborts.
+func TestMintsRejectANegativeAmount(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	noFunds()
+	m, _ := CreateMarket(cross(cur), "Negative amounts", bob(), CollateralUgnot, nowUnix()+3600, false)
+	mustAbortWith(t, "negative Split", "VALIDATION collateralIn is negative", func() {
+		Split(cross(cur), m, -1, bob())
+	})
+	mustAbortWith(t, "negative BuyYes", "VALIDATION collateralIn is negative", func() {
+		BuyYes(cross(cur), m, -1, 0, 0, "30", bob(), 0)
+	})
+	mustAbortWith(t, "negative minYesOut", "VALIDATION minYesOut is negative", func() {
+		BuyYes(cross(cur), m, 1_000, -1, 0, "30", bob(), 0)
+	})
+	mustAbortWith(t, "negative minSwapOut", "VALIDATION minSwapOut is negative", func() {
+		BuyNo(cross(cur), m, 1_000, 0, -1, "30", bob(), 0)
+	})
+	mustAbortWith(t, "negative minLiquidity", "VALIDATION minLiquidity is negative", func() {
+		SplitAndAddLiquidity(cross(cur), m, 1_000, "30", 0, 0, -1, bob(), 0)
+	})
+	mustAbortWith(t, "negative seed", "VALIDATION collateralIn is negative", func() {
+		CreateMarketAndSeed(cross(cur), "Negative seed", bob(), CollateralUgnot, nowUnix()+3600,
+			false, -1, "30", 0, bob(), 0)
 	})
 	if got := ReserveOf(CollateralUgnot); got != 0 {
 		t.Fatalf("reserve: %d", got)

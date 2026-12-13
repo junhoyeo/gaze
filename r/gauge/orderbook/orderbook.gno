@@ -635,7 +635,7 @@ func MintAndPool(cur realm, marketId string, collateralIn int64, keepYes bool,
 	requirePrice(priceBps)
 	userPaid := requireCollateral(collateral)
 	fundPamm(cur, collateral)
-	pamm.Split(cross(cur), marketId, collateral, thisAddr())
+	pamm.Split(cross(cur), marketId, math.ToInt64(collateral), thisAddr())
 
 	keepId := tokenId(marketId, keepYes)
 	shares.Move(cross(cur), thisAddr(), to, keepId, collateral)

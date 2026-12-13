@@ -259,8 +259,7 @@ func BootstrapMarket(
 	marketId, noId := pamm.CreateMarket(cross(cur), description, resolver, Denom, close, canClose)
 	if !seed.IsZero() {
 		fundPamm(cur, seed)
-		pamm.SplitAndAddLiquidity(cross(cur), marketId, seed, feeId,
-			uint256.Zero(), uint256.Zero(), uint256.Zero(), to, 0)
+		pamm.SplitAndAddLiquidity(cross(cur), marketId, math.ToInt64(seed), feeId, 0, 0, 0, to, 0)
 	} else {
 		pamm.EnsurePool(cross(cur), marketId, feeId)
 	}
@@ -678,9 +677,9 @@ func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, mi
 func mintAndSwap(cur realm, marketId string, buyYes bool, collateral *uint256.Uint, to address) *uint256.Uint {
 	fundPamm(cur, collateral)
 	if buyYes {
-		return pamm.BuyYes(cross(cur), marketId, collateral, zero(), zero(), FeeIdOf(marketId), to, 0)
+		return pamm.BuyYes(cross(cur), marketId, math.ToInt64(collateral), 0, 0, FeeIdOf(marketId), to, 0)
 	}
-	return pamm.BuyNo(cross(cur), marketId, collateral, zero(), zero(), FeeIdOf(marketId), to, 0)
+	return pamm.BuyNo(cross(cur), marketId, math.ToInt64(collateral), 0, 0, FeeIdOf(marketId), to, 0)
 }
 
 // mintDirect splits collateral and hands the desired shares to the buyer while
@@ -689,7 +688,7 @@ func mintDirect(cur realm, marketId string, buyYes bool, collateral *uint256.Uin
 	requireDepositReceiver(marketId, payer, to)
 	// The market realm takes the collateral and mints to the router.
 	fundPamm(cur, collateral)
-	pamm.Split(cross(cur), marketId, collateral, thisAddr())
+	pamm.Split(cross(cur), marketId, math.ToInt64(collateral), thisAddr())
 	desiredId := marketId
 	if !buyYes {
 		desiredId = pamm.GetMarket(marketId).NoId

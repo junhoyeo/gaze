@@ -3,8 +3,6 @@ package pamm
 import (
 	"testing"
 
-	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -15,7 +13,7 @@ var unclaimedWinnings = func(cur realm, t *testing.T, desc string) string {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	marketId, _ := CreateMarket(cross(cur), desc, alice(), CollateralUgnot, nowUnix()+5, false)
 	fund(cur, t, 500_000)
-	Split(cross(cur), marketId, math.I64(500_000), alice())
+	Split(cross(cur), marketId, 500_000, alice())
 	noFunds()
 	testing.SkipHeights(2)
 	Resolve(cross(cur), marketId, true)
@@ -42,14 +40,14 @@ func TestUnclaimedWinningsAreNotSplittable(cur realm, t *testing.T) {
 	b, _ := CreateMarket(cross(cur), "Split against the winnings", bob(), CollateralUgnot,
 		nowUnix()+7200, false)
 	mustAbortWith(t, "unpaid split", "collateral not deposited", func() {
-		Split(cross(cur), b, math.I64(500_000), bob())
+		Split(cross(cur), b, 500_000, bob())
 	})
 	if gained := coinOf(bob()) - bobBefore; gained != 0 {
 		t.Fatalf("bob gained %d", gained)
 	}
 	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
 	mustAbortWith(t, "uncredited split of a deployment realm", "collateral not deposited", func() {
-		Split(cross(cur), b, math.I64(500_000), bob())
+		Split(cross(cur), b, 500_000, bob())
 	})
 	aliceClaims(cur, t, a)
 }
@@ -66,7 +64,7 @@ func TestUnpaidBuyCannotTakeUnclaimedWinnings(cur realm, t *testing.T) {
 	seedLiquidity(cur, t, b, 1_000_000, "30")
 	noFunds()
 	mustAbortWith(t, "unpaid BuyYes", "collateral not deposited", func() {
-		BuyYes(cross(cur), b, math.I64(100_000), uint256.Zero(), uint256.Zero(), "30", bob(), 0)
+		BuyYes(cross(cur), b, 100_000, 0, 0, "30", bob(), 0)
 	})
 	if !shares.BalanceOf(bob(), b).IsZero() {
 		t.Fatal("bob received YES shares")
@@ -83,8 +81,8 @@ func TestUnpaidSeedCannotTakeUnclaimedWinnings(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	noFunds()
 	mustAbortWith(t, "unpaid CreateMarketAndSeed", "collateral not deposited", func() {
-		CreateMarketAndSeed(cross(cur), "Seed against the winnings", bob(), CollateralUgnot, nowUnix()+7200,
-			false, math.I64(500_000), "30", uint256.Zero(), bob(), 0)
+		CreateMarketAndSeed(cross(cur), "Seed against the winnings", bob(), CollateralUgnot,
+			nowUnix()+7200, false, 500_000, "30", 0, bob(), 0)
 	})
 	aliceClaims(cur, t, a)
 }

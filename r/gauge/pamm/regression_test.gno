@@ -58,7 +58,7 @@ func TestRegressionMergeClampsToBalances(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 3600
 	marketId, noId := CreateMarket(cross(cur), "Regression merge clamp", alice(), "ugnot", closeAt, false)
 	fund(cur, t, 300_000)
-	Split(cross(cur), marketId, math.I64(300_000), alice())
+	Split(cross(cur), marketId, 300_000, alice())
 
 	// Alice moves half of her NO shares away, so the pair is unbalanced.
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -95,9 +95,9 @@ func TestRegressionClaimIsIdempotent(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 5
 	marketId, _ := CreateMarket(cross(cur), "Regression claim once", alice(), "ugnot", closeAt, false)
 	fund(cur, t, 200_000)
-	Split(cross(cur), marketId, math.I64(200_000), bob())
+	Split(cross(cur), marketId, 200_000, bob())
 	fund(cur, t, 200_000)
-	Split(cross(cur), marketId, math.I64(200_000), alice())
+	Split(cross(cur), marketId, 200_000, alice())
 
 	testing.SkipHeights(2)
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -117,7 +117,7 @@ func TestRegressionZeroAmountsRejected(cur realm, t *testing.T) {
 	marketId, _ := CreateMarket(cross(cur), "Regression zero amount", alice(), "ugnot", closeAt, false)
 	fund(cur, t, 10_000)
 	mustFatal(t, "zero split", func() {
-		Split(cross(cur), marketId, uint256.Zero(), alice())
+		Split(cross(cur), marketId, 0, alice())
 	})
 	mustFatal(t, "zero merge", func() {
 		Merge(cross(cur), marketId, uint256.Zero(), alice())
@@ -132,12 +132,12 @@ func TestRegressionResolvedMarketGuards(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 5
 	marketId, _ := CreateMarket(cross(cur), "Regression resolved guard", alice(), "ugnot", closeAt, false)
 	fund(cur, t, 100_000)
-	Split(cross(cur), marketId, math.I64(100_000), alice())
+	Split(cross(cur), marketId, 100_000, alice())
 	testing.SkipHeights(2)
 	Resolve(cross(cur), marketId, true)
 
 	mustFatal(t, "split after resolve", func() {
-		Split(cross(cur), marketId, math.I64(1_000), alice())
+		Split(cross(cur), marketId, 1_000, alice())
 	})
 	mustFatal(t, "merge after resolve", func() {
 		Merge(cross(cur), marketId, math.I64(1_000), alice())
