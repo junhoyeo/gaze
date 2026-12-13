@@ -172,3 +172,26 @@ func TestMergeSwapSearchIsBounded(t *testing.T) {
 	eqUint(t, "uncapped swap", swap, 962_887_462_388)
 	eqUint(t, "uncapped merged", merged, 799_999)
 }
+
+// TestMergeSwapRefusesSalesAboveTheInt64Range covers the bound of a plan: the
+// largest int64 sale plans the swaps of a sale of 2^62, and one share more,
+// or the largest uint256, has no route.
+func TestMergeSwapRefusesSalesAboveTheInt64Range(t *testing.T) {
+	r0, r1 := math.I64(1_200_000), math.I64(800_000)
+	largest := math.I64(9_223_372_036_854_775_807)
+	swap, merged := MergeSwap(largest, r0, r1, true, true, 30, 1200)
+	eqUint(t, "capped swap", swap, 371_725)
+	eqUint(t, "capped merged", merged, 188_772)
+	swap, merged = MergeSwap(largest, r0, r1, true, true, 30, 0)
+	eqUint(t, "uncapped swap", swap, 962_887_462_388)
+	eqUint(t, "uncapped merged", merged, 799_999)
+	for _, s := range []*uint256.Uint{math.Add(largest, uint256.One()), maxUint()} {
+		for _, ceiling := range []int64{0, 1200} {
+			swap, merged = MergeSwap(s, r0, r1, true, true, 30, ceiling)
+			if !swap.IsZero() || !merged.IsZero() {
+				t.Fatalf("a sale of %s plans a swap of %s merging %s", s.String(), swap.String(),
+					merged.String())
+			}
+		}
+	}
+}

@@ -717,8 +717,8 @@ func sellFrom(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 // collateral, the smaller of the unswapped shares and the swap's output. It
 // reads the pool's reserves and fee once and picks the swap with
 // rmath.MergeSwap. A sale has no route, and merged is zero, when the pool is
-// halted or lacks two-sided liquidity, or when no swap within the pool's price
-// impact ceiling merges a pair.
+// halted or lacks two-sided liquidity, when no swap within the pool's price
+// impact ceiling merges a pair, or when it sells more than 2^63 - 1 shares.
 func sellRoute(marketId string, sellYes bool, sharesIn *uint256.Uint) (*uint256.Uint, *uint256.Uint, bool) {
 	poolId, yesIsId0 := poolFor(marketId)
 	zeroForOne := sellYes == yesIsId0

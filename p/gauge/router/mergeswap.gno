@@ -6,6 +6,9 @@ import (
 	"gno.land/p/onbloc/uint256/v0"
 )
 
+// maxSaleShares is the largest sale that MergeSwap plans.
+const maxSaleShares = 1<<63 - 1
+
 // MergeSwap plans the AMM leg of a sale of one side of a market: the swap x of
 // the sold shares that merges the most pairs, min(sharesIn - x, out(x)), with
 // the shares it leaves unswapped, and those pairs. Both are zero when no swap
@@ -19,6 +22,11 @@ import (
 // pairs it returns the smallest, which leaves the seller the most unsold
 // shares.
 //
+// A sale of more than 2^63 - 1 shares has no route. The realms mint shares
+// against int64 collateral amounts and pay collateral in int64 coins, so such
+// a sale is outside the range they trade, and the bound keeps each search
+// within 63 steps.
+//
 // out never falls as x grows and the unsold rest falls by one per share, so the
 // pairs follow out up to the last x whose output does not exceed the rest, and
 // fall after it. The price impact never falls as x grows either, so when the
@@ -28,6 +36,9 @@ import (
 // and a few single quotes.
 func MergeSwap(sharesIn, r0, r1 *uint256.Uint, zeroForOne, yesIsToken0 bool, feeBps, ceilingBps int64) (
 	*uint256.Uint, *uint256.Uint) {
+	if sharesIn.GtUint64(maxSaleShares) {
+		return uint256.Zero(), uint256.Zero()
+	}
 	rIn, rOut := r1, r0
 	if zeroForOne {
 		rIn, rOut = r0, r1

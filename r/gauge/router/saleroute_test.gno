@@ -162,6 +162,33 @@ func TestSellWithoutARouteAborts(cur realm, t *testing.T) {
 	}
 }
 
+// TestSaleQuotesRefuseSharesAboveTheInt64Range covers sales of more than
+// 2^63 - 1 shares, which have no route: QuoteSell and QuoteSellWithBootstrap
+// report none, also for the largest uint256, and Sell aborts before it takes a
+// share. The largest int64 sale still has a route.
+func TestSaleQuotesRefuseSharesAboveTheInt64Range(cur realm, t *testing.T) {
+	resetRealm()
+	market := saleMarket(cur, t, "Sale route oversized", true, 1_000_000, 0)
+	largest := math.I64(9_223_372_036_854_775_807)
+	if QuoteSell(market, true, largest).IsZero() {
+		t.Fatal("the largest int64 sale has no route")
+	}
+	above := math.Add(largest, uint256.One())
+	for _, s := range []*uint256.Uint{above, new(uint256.Uint).SetAllOne()} {
+		full := QuoteSellWithBootstrap(market, true, s)
+		if !QuoteSell(market, true, s).IsZero() || full.Source != "none" || !full.Collateral.IsZero() ||
+			!full.SharesSwapped.IsZero() {
+			t.Fatalf("a sale of %s quoted a route (%s)", s.String(), full.Source)
+		}
+	}
+	splitFor(cur, bob(), market, 10)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "a sale above the int64 range", "no route for the sale", func() {
+		Sell(cross(cur), market, true, above, uint256.Zero(), bob())
+	})
+	eqUint(t, "shares kept", shares.BalanceOf(bob(), market), 10)
+}
+
 // TestSellTakesTheLargestOutputUnderTheCeiling covers a sale whose best swap
 // would breach the pool's price impact ceiling, which had no route before: the
 // route takes the smallest swap with the largest output the ceiling allows, the
