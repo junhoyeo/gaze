@@ -1,0 +1,204 @@
+# Bounded order execution in `r/gauge/pmrouter`
+
+This note describes how the escrowed order layer finds, fills and lists resting
+orders without reading the order history. It covers the live order index, the
+limits of `FillOrdersThenSwap`, expiry, and the views. The fill arithmetic and
+the payment rules are unchanged; [PORTING.md](PORTING.md#the-escrowed-order-layer)
+describes them.
+
+## The live index
+
+The realm keeps one index for each market, side (YES or NO) and direction (buy
+orders or sell orders). An index lists the orders that are neither filled nor
+cancelled. Its key has two parts.
+
+1. The price part is `floor(collateral * 2^128 / shares)`, written as 48 hex
+   digits. Order amounts enter as int64, so both amounts are below 2^63. Two
+   different prices then differ by more than 2^-126, and their scaled values
+   differ by more than four, so equal price parts mean equal prices. A buy order
+   inverts the bits of the price part, so the highest bid sorts first.
+2. The placement part is the order's `Index`, its position among the orders of
+   its market, written as 16 hex digits. Orders at the same price therefore
+   sort in the order they were placed.
+
+A walk from the start of an index meets the orders in the order a taker fills
+them: sell orders from the lowest price, buy orders from the highest price, and
+equal prices first come, first served.
+
+| Event | Index change |
+| --- | --- |
+| `MakeOrder` | lists the order |
+| A partial fill | none; the order keeps its place |
+| The fill that completes an order | removes it |
+| `CancelOrder` | removes it; a second cancel changes nothing |
+| A route reads an expired order | removes it |
+| `PruneExpiredOrders` reads an expired order | removes it |
+
+Removing an order from the index does not change the order. Its maker still
+cancels it to take back the escrow and claims its proceeds as before. Every
+operation on an index costs `O(log n)` in the number of orders that the index
+lists. Filled and cancelled orders are not listed, so the cost does not depend
+on the history of the market.
+
+The history views `GetMarketOrderHashes` and `GetUserOrderHashes` keep every
+order. Their keys now carry a 19-digit position, so a page starts at the key of
+its offset instead of counting the earlier keys.
+
+## Routes
+
+`FillOrdersThenSwap(marketId, isYes, isBuy, amount, limit, limitPriceBps,
+minOut, to, deadline)` fills resting orders first and sends the rest to the
+AMM. A buy fills sell orders with the collateral `amount`. A sale fills buy
+orders with the share `amount`. `limitPriceBps` is new; every argument is a
+string, a boolean, an int64 or an address, so a `MsgCall` can pass them, and
+`PruneExpiredOrders` follows the same rule.
+
+The route first plans the book part without changing anything, then fills the
+planned orders. The plan and `FillOrder` share one function for the amounts of
+a fill, so a fill moves exactly what the plan counted. The walk handles each
+index entry in this way:
+
+1. An expired order is removed from the index.
+2. The first order beyond the price limit ends the walk. Every later order has
+   a worse price.
+3. An order is skipped when the rest of the amount cannot fill it: an order
+   that must be filled in full and costs more than the rest of a budget, an
+   order that offers more shares than the rest of a sale, or a partial fill
+   that would move nothing. A skipped order stays listed.
+4. Otherwise the order is filled, in full when the rest of the amount covers it.
+   A buy that cannot cover a sell order inverts its cumulative price to find the
+   most shares the rest of the budget pays for. A sale that cannot cover a buy
+   order sells the rest of its shares.
+
+### Limits
+
+| Argument or constant | Value | Rule |
+| --- | --- | --- |
+| `limit` | 0 to 50 | The number of orders filled at most. Zero means `DefaultRouteFills`, 50. A negative limit, or one above `MaxRouteFills`, 50, aborts the call instead of filling fewer orders than requested. |
+| `limitPriceBps` | 0 or more | The worst price at which a resting order may fill, in basis points of collateral per share: a ceiling for a buy and a floor for a sale. Zero sets no limit, and a negative value aborts. |
+| `MaxRouteScan` | 100 | The number of index entries one route reads: filled, skipped and expired orders, and the first order beyond the price limit. |
+| `minOut` | 0 or more | The minimum output of the book and the AMM together, as before. |
+
+The price limit compares the exact price of each order, `collateral / shares`,
+with `limitPriceBps / 10,000`, so an order between two basis points is admitted
+or refused exactly. It applies only to resting orders; the AMM part is bounded
+by `minOut`. A partial fill follows the payment rule of its order: a fill of a
+sell order pays the rounded-up cumulative price minus what earlier fills paid,
+and a fill of a buy order receives the rounded-down price, with the last fill
+taking the rest of the escrow. One partial fill can therefore pay or receive
+up to one unit of collateral more or less than its share of the order's price,
+while the fills of an order add up to its exact total.
+
+### Where the walk stops
+
+The walk stops for one of five reasons. `QuoteOrderFills` returns the reason,
+and the route reports it in the `OrdersRouted` event.
+
+| Reason | Meaning |
+| --- | --- |
+| `amount` | The amount is used up. |
+| `limit` | The fill limit is reached and more orders are listed. |
+| `scan` | `MaxRouteScan` entries were read and more orders are listed. |
+| `price` | The next order is beyond the price limit. |
+| `end` | No listed order is left, which includes an empty book. |
+
+Whatever the book part leaves goes to the AMM, as before: a buy splits the rest
+of the budget and swaps the opposite side, and a sale swaps part of the rest of
+its shares and merges the pairs. Buy dust that the AMM cannot use after a book
+fill goes back to the payer, and share dust that cannot form a pair stays with
+the seller. When the walk stops at `scan` or `limit`, orders that the walk did
+not read can have better prices than the AMM. The route does not hide this: the
+event and the quote report the reason, and `minOut` bounds the total. A caller
+that needs those orders can read them with `GetActiveOrdersPage` and fill them
+with `FillOrder`, or call the route again after expired orders are removed.
+
+`QuoteOrderFills(marketId, isYes, isBuy, amount, limit, limitPriceBps)` runs
+the same plan as a view. It returns the shares and the collateral that the
+resting orders would trade, the part of the amount left for the AMM, the number
+of fills, the expired orders the route would remove, the entries it would read,
+and the stop reason. It does not check that the market is trading.
+
+## Expiry
+
+An order expires after its deadline, which `MakeOrder` caps at the close of the
+market. An expired order cannot be filled. It stays listed until one of these
+removes it:
+
+- a route that reads it, which counts it toward `MaxRouteScan`;
+- its maker's `CancelOrder`;
+- `PruneExpiredOrders(marketId, isYes, isBuy, cursor, limit)`, which anyone may
+  call. It reads up to `limit` entries after `cursor`, `MaxPruneScan`, 100, for
+  a limit of zero, removes the expired orders among them, and returns how many
+  it removed with the cursor of the next call. An empty cursor starts at the
+  best price, and an empty next cursor means the walk reached the end of the
+  index. A limit above `MaxPruneScan` aborts.
+
+The views skip expired orders that are still listed. Removing expired orders
+takes nothing from their makers.
+
+## Views
+
+| View | Behavior |
+| --- | --- |
+| `GetActiveOrders(marketId, isYes, isBuy, limit)` | The first page of `GetActiveOrdersPage`. It used to list orders in placement order by reading the whole market history. |
+| `GetActiveOrdersPage(marketId, isYes, isBuy, cursor, limit)` | Unexpired orders after `cursor`, best price first and in placement order at equal prices, and the cursor of the next page. |
+| `GetListedOrderCount(marketId, isYes, isBuy)` | Orders in the index, including expired orders not yet removed. |
+| `GetOrderbook(marketId, isYes, depth)` | Bid and ask levels in basis points that aggregate the best `depth` unexpired orders of each direction. It used to aggregate the latest `depth` orders of the market, so a better older order could be missing. |
+| `GetMarketOrderHashes`, `GetUserOrderHashes` | History pages in placement order, as before. |
+| `QuoteOrderFills` | The plan of a route, described above. |
+
+The page size of every view is `DefaultViewOrders`, 50, for a limit or depth of
+zero or less, and at most `MaxViewOrders`, 100. One page of
+`GetActiveOrdersPage` reads at most `MaxViewScan`, 400, index entries. A page
+can therefore be short, or empty, while its next cursor is not empty; only an
+empty next cursor means that no listed order follows. A page continues after
+the key of its cursor, so it never repeats an order of the previous page, even
+when the book changes between calls.
+
+`GetOrderbook` groups orders by their price rounded down to a basis point.
+Several exact prices can share one level, and the last level can hold only part
+of the orders at its price. A price above the int64 range of basis points shows
+as the largest int64 instead of aborting the view.
+
+## Events
+
+| Event | Fields |
+| --- | --- |
+| `OrdersRouted` | `marketId`, `isYes`, `isBuy` (the taker's direction), `fills`, `scanned`, `stop` |
+| `OrdersPruned` | `marketId`, `isYes`, `isBuy` (the direction of the removed orders), `count` |
+
+`OrderPlaced`, `OrderFilled`, `OrderCancelled` and `ProceedsClaimed` are
+unchanged.
+
+## Gas
+
+Measured with `gno test` on books of up to 100 orders and no other history.
+The numbers are the gas of that test environment, not a fee estimate on a
+network. "Before" is the parent commit of this change.
+
+| Operation | Before | Now |
+| --- | ---: | ---: |
+| `MakeOrder` of a sell order, per order | 3.4 million | 4.2 million |
+| Route fill, per order | 2.4 million | 2.8 million |
+| Route that fills 40 orders | 99.5 million | 116 million |
+| Route that fills 50 orders | | 142 million |
+| Route that removes 50 expired orders and fills 50 | | 170 million |
+| Route, skipped order, per entry | | about 0.16 million |
+| Route, expired order removed, per entry | | about 0.5 million |
+| `PruneExpiredOrders` that removes 100 orders | | 48 million |
+| `GetActiveOrdersPage` of 100 orders | | 13 million |
+| `GetOrderbook` over 100 orders | | 13 million |
+| `QuoteOrderFills` that plans 50 fills | | 47 million |
+
+The block gas limit that `gnoland start` sets is 3 billion. Before this change
+a route read every order the market had ever received and sorted the live
+ones, so its gas grew with the history. Now the history adds nothing: the
+bounds above cap the worst route near 170 million on books of this size, and a
+larger index adds only the logarithmic cost of its lookups.
+
+## Not covered
+
+- The price-level orderbook in `r/gauge/orderbook` keeps its own level index.
+- The index has no cap on the number of listed orders. Placement costs grow with
+  the logarithm of the number of orders an index lists.
+- `SwapShares` still takes `uint256` arguments, so a `MsgCall` cannot call it.
