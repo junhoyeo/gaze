@@ -64,6 +64,13 @@ type Pool struct {
 	// accumulator past the close.
 	YesCumulativeAtClose *uint256.Uint
 
+	// OpenHeight is the block of the latest update, and OpenYesBps the YES
+	// probability in basis points before the first update of that block: the
+	// price at the end of the previous block, which no update in the block
+	// changes.
+	OpenHeight int64
+	OpenYesBps int64
+
 	Hook Hook
 }
 
@@ -147,6 +154,23 @@ func (p *Pool) YesProbability() *uint256.Uint {
 	return math.MulDiv(no, math.I64(ProbabilityScale), math.Add(yes, no))
 }
 
+// YesBps returns the probability of YES at the current reserves in basis
+// points, rounded down, or 5000 while the pool is empty.
+func (p *Pool) YesBps() int64 {
+	yes, no := feehook.Reserves(p.yesIsToken0(), p.Reserve0, p.Reserve1)
+	return feehook.ProbabilityBps(yes, no)
+}
+
+// BlockOpenYesBps returns the YES probability in basis points before the first
+// update of the block at height: the value that update recorded, or the current
+// probability while the block has no update.
+func (p *Pool) BlockOpenYesBps(height int64) int64 {
+	if p.OpenHeight == height {
+		return p.OpenYesBps
+	}
+	return p.YesBps()
+}
+
 // CumulativeAt extends the YES accumulator through idle time at the current
 // probability without writing it. Times are full seconds: ZAMM keeps them modulo
 // 2^32, which wraps in 2106, and a wrapped time compared with the unwrapped close
@@ -160,11 +184,16 @@ func (p *Pool) CumulativeAt(now int64) *uint256.Uint {
 }
 
 // Update adds the probability of the previous interval to the accumulator
-// before replacing the reserves.
-func (p *Pool) Update(balance0, balance1 *uint256.Uint, now int64) {
+// before replacing the reserves. now and height are the block time and height;
+// the first update of a block records the probability before it.
+func (p *Pool) Update(balance0, balance1 *uint256.Uint, now, height int64) {
 	if balance0.Gt(uint256.NewUint(uint64(math.MaxUint112))) ||
 		balance1.Gt(uint256.NewUint(uint64(math.MaxUint112))) {
 		errors.Fail(errors.State, "reserve exceeds uint112")
+	}
+	if height != p.OpenHeight {
+		p.OpenHeight = height
+		p.OpenYesBps = p.YesBps()
 	}
 	closeAt := p.Hook.State.Close
 	if closeAt != 0 && p.BlockTimestampLast <= closeAt && closeAt < now {
@@ -227,9 +256,10 @@ func (p *Pool) AmountIn(amountOut *uint256.Uint, zeroForOne bool, feeBps int64) 
 }
 
 // AddLiquidity deposits the optimal amounts for the current reserves and mints
-// liquidity. It returns the amounts actually used and the liquidity minted.
+// liquidity. It returns the amounts actually used and the liquidity minted. now
+// and height are the block time and height.
 func (p *Pool) AddLiquidity(
-	amount0Desired, amount1Desired, amount0Min, amount1Min *uint256.Uint, now int64,
+	amount0Desired, amount1Desired, amount0Min, amount1Min *uint256.Uint, now, height int64,
 ) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	var amount0 *uint256.Uint
 	var amount1 *uint256.Uint
@@ -278,7 +308,7 @@ func (p *Pool) AddLiquidity(
 		p.Supply = math.Add(p.Supply, liquidity)
 	}
 
-	p.Update(math.Add(p.Reserve0, amount0), math.Add(p.Reserve1, amount1), now)
+	p.Update(math.Add(p.Reserve0, amount0), math.Add(p.Reserve1, amount1), now, height)
 	return amount0, amount1, liquidity
 }
 
@@ -301,9 +331,9 @@ func (p *Pool) RemoveLiquidity(
 }
 
 // SwapExactIn executes a swap and returns the output amount after mutating the
-// pool reserves.
+// pool reserves. now and height are the block time and height.
 func (p *Pool) SwapExactIn(
-	amountIn, amountOutMin *uint256.Uint, zeroForOne bool, feeBps int64, now int64,
+	amountIn, amountOutMin *uint256.Uint, zeroForOne bool, feeBps int64, now, height int64,
 ) *uint256.Uint {
 	if amountIn.IsZero() {
 		errors.Fail(errors.State, "insufficient input amount")
@@ -323,16 +353,17 @@ func (p *Pool) SwapExactIn(
 		errors.Fail(errors.State, "insufficient liquidity")
 	}
 	if zeroForOne {
-		p.Update(math.Add(p.Reserve0, amountIn), math.Sub(p.Reserve1, amountOut), now)
+		p.Update(math.Add(p.Reserve0, amountIn), math.Sub(p.Reserve1, amountOut), now, height)
 	} else {
-		p.Update(math.Sub(p.Reserve0, amountOut), math.Add(p.Reserve1, amountIn), now)
+		p.Update(math.Sub(p.Reserve0, amountOut), math.Add(p.Reserve1, amountIn), now, height)
 	}
 	return amountOut
 }
 
 // SwapExactOut executes a swap for an exact output and returns the input spent.
+// now and height are the block time and height.
 func (p *Pool) SwapExactOut(
-	amountOut, amountInMax *uint256.Uint, zeroForOne bool, feeBps int64, now int64,
+	amountOut, amountInMax *uint256.Uint, zeroForOne bool, feeBps int64, now, height int64,
 ) *uint256.Uint {
 	amountIn := p.AmountIn(amountOut, zeroForOne, feeBps)
 	if amountIn.IsZero() {
@@ -349,9 +380,9 @@ func (p *Pool) SwapExactOut(
 		errors.Fail(errors.State, "insufficient liquidity")
 	}
 	if zeroForOne {
-		p.Update(math.Add(p.Reserve0, amountIn), math.Sub(p.Reserve1, amountOut), now)
+		p.Update(math.Add(p.Reserve0, amountIn), math.Sub(p.Reserve1, amountOut), now, height)
 	} else {
-		p.Update(math.Sub(p.Reserve0, amountOut), math.Add(p.Reserve1, amountIn), now)
+		p.Update(math.Sub(p.Reserve0, amountOut), math.Add(p.Reserve1, amountIn), now, height)
 	}
 	return amountIn
 }
