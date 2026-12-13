@@ -1,7 +1,9 @@
-// Market constructors, condition registration, and settlement previews.
+// Market constructors, settlement previews, and the expiry of unreported markets.
 //
 // Resolver.sol creates numeric and ratio markets, seeds them, and settles a
-// market that ended without a report. This file ports those entries.
+// market that ended without a report. This file ports those entries. A market
+// takes its condition in the call that opens it; no entry attaches a condition
+// to a market afterwards.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). See docs/PORTING.md for the adaptation.
@@ -209,49 +211,6 @@ func CreateRatioMarketSeedAndBuy(cur realm, description string, op Op, threshold
 		runtime.AssertOriginCall()
 	}
 	return marketId, bought
-}
-
-// RegisterConditionForExistingMarket attaches an oracle condition to a market
-// that already exists in the market realm, which is how the source resolver
-// serves markets that were created elsewhere.
-func RegisterConditionForExistingMarket(cur realm, marketId string, kind Kind, op Op,
-	threshold, upper *uint256.Uint, dispute int64) {
-	validateThreshold(kind, threshold)
-	if dispute < 0 {
-		errors.Fail(errors.Timing, "invalid dispute window")
-	}
-	if markets.Has(marketId) {
-		errors.Fail(errors.State, "condition already registered")
-	}
-	info := pamm.MarketInfo(marketId)
-	if info.Resolver != thisAddr() {
-		errors.Fail(errors.Validation, "market has a different resolver")
-	}
-	if info.Resolved || info.Close <= nowUnix() {
-		errors.Fail(errors.State, "market is already closed")
-	}
-	m := &Market{
-		MarketId:  marketId,
-		Kind:      kind,
-		Op:        op,
-		Threshold: threshold.Clone(),
-		Upper:     upper.Clone(),
-		Dispute:   dispute,
-		CreatedAt: nowUnix(),
-	}
-	markets.Set(marketId, m)
-	marketIndex.Set(indexKey(marketCount), marketId)
-	marketCount++
-	chain.Emit("ConditionRegistered", "marketId", marketId, "kind", math.FormatI64(int64(kind)),
-		"op", math.FormatI64(int64(op)), "threshold", threshold.String(), "upper", upper.String())
-}
-
-// RegisterRatioConditionForExistingMarket attaches a ratio condition to a market
-// that already exists.
-func RegisterRatioConditionForExistingMarket(cur realm, marketId string, op Op,
-	threshold *uint256.Uint, dispute int64) {
-	RegisterConditionForExistingMarket(cross(cur), marketId, Ratio, op, threshold, uint256.Zero(),
-		dispute)
 }
 
 // Preview returns what a settlement would decide right now: whether a report

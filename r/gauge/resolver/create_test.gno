@@ -113,47 +113,28 @@ func TestCreateSeedAndBuy(cur realm, t *testing.T) {
 	checkFreeReserve(t, "seed and buy")
 }
 
-// TestRegisterConditionForExistingMarket covers attaching a condition to a market
-// that another realm created.
-func TestRegisterConditionForExistingMarket(cur realm, t *testing.T) {
-	resetRealm()
+// A market that names this realm as its resolver but was opened in the market
+// realm directly has no condition, and no entry point attaches one afterwards:
+// the market takes no report, no expiry, and no settlement.
+func TestMarketOpenedElsewhereHasNoCondition(cur realm, t *testing.T) {
+	resetBoth()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	otherResolver, _ := pamm.CreateMarket(cross(cur), "Other resolver", alice(), Denom,
-		nowUnix()+7200, true)
-	mustAbort(t, "incompatible resolver", func() {
-		RegisterConditionForExistingMarket(cross(cur), otherResolver, Scalar, GTE, math.I64(42),
-			uint256.Zero(), 60)
+	RegisterRelayer(cross(cur), alice(), pubKeyForTest())
+	closeAt := nowUnix() + 600
+	marketId, _ := pamm.CreateMarket(cross(cur), uniqueLabel("Opened in the market realm"), resolverAddr(), Denom,
+		closeAt, true)
+	mustAbortWith(t, "report", "NOT_FOUND", func() {
+		SubmitReport(cross(cur), marketId, math.I64(1), uint256.Zero(), "")
 	})
-	marketId, _ := pamm.CreateMarket(cross(cur), "Foreign market", resolverAddr(), Denom,
-		nowUnix()+7200, true)
-
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	RegisterConditionForExistingMarket(cross(cur), marketId, Scalar, GTE, math.I64(42),
-		uint256.Zero(), 60)
-	m := GetMarket(marketId)
-	if m.Op != GTE || m.Threshold.String() != "42" {
-		t.Fatal("the condition was not stored")
-	}
-	mustAbort(t, "double registration", func() {
-		RegisterConditionForExistingMarket(cross(cur), marketId, Scalar, GTE, math.I64(42),
-			uint256.Zero(), 60)
-	})
-
+	setTime(closeAt + MinExpiryGrace)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	RegisterRelayer(cross(cur), bob(), pubKeyForTest())
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	SubmitReport(cross(cur), marketId, math.I64(42), uint256.Zero(), "")
-	testing.SkipHeights(21)
-	if !Finalize(cross(cur), marketId) || !pamm.MarketInfo(marketId).Resolved {
-		t.Fatal("a registered condition must actually be able to settle its market")
+	mustAbortWith(t, "expiry", "NOT_FOUND", func() { ResolveExpiredFalse(cross(cur), marketId) })
+	mustAbortWith(t, "finalization", "NOT_FOUND", func() { Finalize(cross(cur), marketId) })
+	if MarketCount() != 0 || IsResolved(marketId) {
+		t.Fatal("the resolver took a market that it did not open")
 	}
-
-	// The ratio variant is a thin wrapper over the same path.
-	otherId, _ := pamm.CreateMarket(cross(cur), "Foreign ratio market", resolverAddr(), Denom,
-		nowUnix()+7200, true)
-	RegisterRatioConditionForExistingMarket(cross(cur), otherId, LTE, math.I64(3), 0)
-	if GetMarket(otherId).Kind != Ratio {
-		t.Fatal("the ratio condition was not stored")
+	if resolved, _ := pamm.ResolvedOf(marketId); resolved {
+		t.Fatal("the market resolved without a condition")
 	}
 }
 
