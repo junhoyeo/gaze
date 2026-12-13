@@ -137,13 +137,15 @@ func CreateMarketAndSeed(
 // markets merge the balanced pair and refund the remainder. Resolved markets
 // claim the winning side and refund the losing shares as dust.
 func RemoveLiquidityToCollateral(
-	cur realm, marketId string, feeId string, liquidity, amount0Min, amount1Min, minCollateralOut *uint256.Uint,
+	cur realm, marketId string, feeId string, liquidityIn, min0, min1, minOut int64,
 	to address, deadline int64,
 ) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	checkDeadline(deadline)
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
+	errors.RequireAddress("receiver", to)
+	liquidity := math.Amount("liquidity", liquidityIn)
+	amount0Min := math.Amount("amount0Min", min0)
+	amount1Min := math.Amount("amount1Min", min1)
+	minCollateralOut := math.Amount("minCollateralOut", minOut)
 	if liquidity.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
@@ -306,129 +308,79 @@ func BuyNo(
 // SellYes swaps part of the YES position into NO and merges the pair into
 // collateral.
 func SellYes(
-	cur realm, marketId string, yesAmount, swapAmount, minCollateralOut, minSwapOut *uint256.Uint,
+	cur realm, marketId string, yesAmount, swapAmount, minCollateralOut, minSwapOut int64,
 	feeId string, to address, deadline int64,
 ) *uint256.Uint {
-	checkDeadline(deadline)
-	if yesAmount.IsZero() {
-		errors.Fail(errors.Validation, "amount is zero")
-	}
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
-	m := getMarket(marketId)
-	if m.Resolved || nowUnix() >= m.Close {
-		errors.Fail(errors.State, "market closed")
-	}
-	caller := callerAddr()
-	shares.Move(cross(cur), caller, thisAddr(), m.Id, yesAmount)
-
-	yesToSwap := swapAmount.Clone()
-	if yesToSwap.IsZero() {
-		yesToSwap = math.Div(yesAmount, math.I64(2))
-	}
-	if yesToSwap.Gt(yesAmount) {
-		errors.Fail(errors.Validation, "invalid swap amount")
-	}
-	poolId := ensurePool(cur, m, feeId)
-	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
-	yesIsZeroForOne := id0 == m.Id
-
-	noFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, yesToSwap, minSwapOut,
-		yesIsZeroForOne, thisAddr())
-
-	yesRemaining := math.Sub(yesAmount, yesToSwap)
-	merged := yesRemaining
-	if noFromSwap.Lt(merged) {
-		merged = noFromSwap
-	}
-	collateralOut := merged.Clone()
-	if collateralOut.Lt(minCollateralOut) {
-		errors.Fail(errors.State, "insufficient collateral out")
-	}
-	shares.Burn(cross(cur), thisAddr(), m.Id, merged)
-	shares.Burn(cross(cur), thisAddr(), m.NoId, merged)
-	m.CollateralLocked = math.Sub(m.CollateralLocked, collateralOut)
-	sendCoins(cur, to, m.Collateral, collateralOut)
-
-	leftoverYes := math.Sub(yesRemaining, merged)
-	leftoverNo := math.Sub(noFromSwap, merged)
-	if !leftoverYes.IsZero() {
-		shares.Move(cross(cur), thisAddr(), caller, m.Id, leftoverYes)
-	}
-	if !leftoverNo.IsZero() {
-		shares.Move(cross(cur), thisAddr(), caller, m.NoId, leftoverNo)
-	}
-	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
-		"merged", merged.String(), "collateralOut", collateralOut.String())
-	return collateralOut
+	return sellShares(cur, marketId, true, yesAmount, swapAmount, minCollateralOut, minSwapOut, feeId, to, deadline)
 }
 
 // SellNo swaps part of the NO position into YES and merges the pair.
 func SellNo(
-	cur realm, marketId string, noAmount, swapAmount, minCollateralOut, minSwapOut *uint256.Uint,
+	cur realm, marketId string, noAmount, swapAmount, minCollateralOut, minSwapOut int64,
+	feeId string, to address, deadline int64,
+) *uint256.Uint {
+	return sellShares(cur, marketId, false, noAmount, swapAmount, minCollateralOut, minSwapOut, feeId, to, deadline)
+}
+
+func sellShares(
+	cur realm, marketId string, sellYes bool, sharesIn, swapAmount, minCollateralOut, minSwapOut int64,
 	feeId string, to address, deadline int64,
 ) *uint256.Uint {
 	checkDeadline(deadline)
-	if noAmount.IsZero() {
+	errors.RequireAddress("receiver", to)
+	amount := math.Amount("sharesIn", sharesIn)
+	toSwap := math.Amount("swapAmount", swapAmount)
+	minCollateral := math.Amount("minCollateralOut", minCollateralOut)
+	minSwap := math.Amount("minSwapOut", minSwapOut)
+	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
+	if toSwap.IsZero() {
+		toSwap = math.Div(amount, math.I64(2))
+	}
+	if toSwap.Gt(amount) {
+		errors.Fail(errors.Validation, "invalid swap amount")
 	}
 	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
+	inId, outId := m.Id, m.NoId
+	if !sellYes {
+		inId, outId = m.NoId, m.Id
+	}
 	caller := callerAddr()
-	shares.Move(cross(cur), caller, thisAddr(), m.NoId, noAmount)
-
-	noToSwap := swapAmount.Clone()
-	if noToSwap.IsZero() {
-		noToSwap = math.Div(noAmount, math.I64(2))
-	}
-	if noToSwap.Gt(noAmount) {
-		errors.Fail(errors.Validation, "invalid swap amount")
-	}
+	shares.Move(cross(cur), caller, thisAddr(), inId, amount)
 	poolId := ensurePool(cur, m, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
-	noIsZeroForOne := id0 == m.NoId
-
-	yesFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, noToSwap, minSwapOut,
-		noIsZeroForOne, thisAddr())
-
-	noRemaining := math.Sub(noAmount, noToSwap)
-	merged := noRemaining
-	if yesFromSwap.Lt(merged) {
-		merged = yesFromSwap
-	}
-	collateralOut := merged.Clone()
-	if collateralOut.Lt(minCollateralOut) {
+	swapped := amm.SwapExactIn(cross(cur), thisAddr(), poolId, toSwap, minSwap, id0 == inId, thisAddr())
+	remaining := math.Sub(amount, toSwap)
+	merged := math.Min(remaining, swapped)
+	if merged.Lt(minCollateral) {
 		errors.Fail(errors.State, "insufficient collateral out")
 	}
 	shares.Burn(cross(cur), thisAddr(), m.Id, merged)
 	shares.Burn(cross(cur), thisAddr(), m.NoId, merged)
-	m.CollateralLocked = math.Sub(m.CollateralLocked, collateralOut)
-	sendCoins(cur, to, m.Collateral, collateralOut)
+	m.CollateralLocked = math.Sub(m.CollateralLocked, merged)
+	sendCoins(cur, to, m.Collateral, merged)
 
-	leftoverYes := math.Sub(yesFromSwap, merged)
-	leftoverNo := math.Sub(noRemaining, merged)
-	if !leftoverYes.IsZero() {
-		shares.Move(cross(cur), thisAddr(), caller, m.Id, leftoverYes)
+	// The payee receives the collateral. Unpaired shares stay with the seller.
+	if remaining.Gt(merged) {
+		shares.Move(cross(cur), thisAddr(), caller, inId, math.Sub(remaining, merged))
 	}
-	if !leftoverNo.IsZero() {
-		shares.Move(cross(cur), thisAddr(), caller, m.NoId, leftoverNo)
+	if swapped.Gt(merged) {
+		shares.Move(cross(cur), thisAddr(), caller, outId, math.Sub(swapped, merged))
 	}
 	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
-		"merged", merged.String(), "collateralOut", collateralOut.String())
-	return collateralOut
+		"merged", merged.String(), "collateralOut", merged.String())
+	return merged
 }
 
 // SellYesForExactCollateral sells YES and pays exactly collateralOut to the
 // recipient. The seller provides the collateral worth of YES plus whatever the
 // AMM needs to buy the matching NO leg, then the pair is merged.
 func SellYesForExactCollateral(
-	cur realm, marketId string, collateralOut, maxYesIn, maxSwapIn *uint256.Uint,
+	cur realm, marketId string, collateralOut, maxYesIn, maxSwapIn int64,
 	feeId string, to address, deadline int64,
 ) (*uint256.Uint, *uint256.Uint) {
 	return sellForExactCollateral(cur, marketId, true, collateralOut, maxYesIn, maxSwapIn, feeId,
@@ -437,7 +389,7 @@ func SellYesForExactCollateral(
 
 // SellNoForExactCollateral is the NO side twin of SellYesForExactCollateral.
 func SellNoForExactCollateral(
-	cur realm, marketId string, collateralOut, maxNoIn, maxSwapIn *uint256.Uint,
+	cur realm, marketId string, collateralOut, maxNoIn, maxSwapIn int64,
 	feeId string, to address, deadline int64,
 ) (*uint256.Uint, *uint256.Uint) {
 	return sellForExactCollateral(cur, marketId, false, collateralOut, maxNoIn, maxSwapIn, feeId,
@@ -445,15 +397,16 @@ func SellNoForExactCollateral(
 }
 
 func sellForExactCollateral(
-	cur realm, marketId string, sellYes bool, collateralOut, maxIn, maxSwapIn *uint256.Uint,
+	cur realm, marketId string, sellYes bool, requested, inputLimit, swapLimit int64,
 	feeId string, to address, deadline int64,
 ) (*uint256.Uint, *uint256.Uint) {
 	checkDeadline(deadline)
+	errors.RequireAddress("receiver", to)
+	collateralOut := math.Amount("collateralOut", requested)
+	maxIn := math.Amount("maxIn", inputLimit)
+	maxSwapIn := math.Amount("maxSwapIn", swapLimit)
 	if collateralOut.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
-	}
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
 	}
 	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {

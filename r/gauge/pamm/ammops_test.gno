@@ -1,10 +1,10 @@
 package pamm
 
 import (
+	"chain/banker"
 	"testing"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -66,7 +66,7 @@ func TestSellYesReturnsCollateral(cur realm, t *testing.T) {
 
 	// Sell half the position back.
 	half := math.Div(yesOut, math.I64(2))
-	collateralOut := SellYes(cross(cur), marketId, half, uint256.Zero(), uint256.Zero(), uint256.Zero(),
+	collateralOut := SellYes(cross(cur), marketId, math.ToInt64(half), 0, 0, 0,
 		"30", bob(), 0)
 	if collateralOut.IsZero() {
 		t.Fatal("no collateral returned")
@@ -94,7 +94,7 @@ func TestRemoveLiquidityToCollateralUnresolved(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	before := realmBalance()
 	collateralOut, leftoverYes, leftoverNo := RemoveLiquidityToCollateral(cross(cur), marketId, "30",
-		lp, uint256.Zero(), uint256.Zero(), uint256.Zero(), alice(), 0)
+		math.ToInt64(lp), 0, 0, 0, alice(), 0)
 	after := realmBalance()
 	if before-after != math.ToInt64(collateralOut) {
 		t.Fatalf("realm paid %d, reported %s", before-after, collateralOut.String())
@@ -120,7 +120,7 @@ func TestRemoveLiquidityResolvedPaysWinningSide(cur realm, t *testing.T) {
 	Resolve(cross(cur), marketId, true)
 	before := realmBalance()
 	collateralOut, _, _ := RemoveLiquidityToCollateral(cross(cur), marketId, "30",
-		lp, uint256.Zero(), uint256.Zero(), uint256.Zero(), alice(), 0)
+		math.ToInt64(lp), 0, 0, 0, alice(), 0)
 	after := realmBalance()
 	if collateralOut.IsZero() {
 		t.Fatal("no collateral out")
@@ -139,7 +139,37 @@ func TestSellAfterCloseRejected(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	CloseMarket(cross(cur), marketId)
 	mustFatal(t, "sell after close", func() {
-		SellYes(cross(cur), marketId, math.I64(1000), uint256.Zero(), uint256.Zero(), uint256.Zero(),
+		SellYes(cross(cur), marketId, 1000, 0, 0, 0,
 			"30", alice(), 0)
 	})
+}
+
+func TestWalletNoSaleChecksLimitsBeforeMovingShares(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	id, noId := CreateMarket(cross(cur), "NO wallet sale", alice(), "ugnot", nowUnix()+7200, false)
+	seedLiquidity(cur, t, id, 1_000_000, "30")
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fund(cur, t, 100_000)
+	noOut := BuyNo(cross(cur), id, 100_000, 0, 0, "30", bob(), 0)
+	mustAbortWith(t, "negative minimum", "negative", func() {
+		SellNo(cross(cur), id, 10_000, 0, 0, -1, "30", alice(), 0)
+	})
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "negative swap maximum", "negative", func() {
+		SellNoForExactCollateral(cross(cur), id, 1_000, 0, -1, "30", alice(), 0)
+	})
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	if !shares.BalanceOf(bob(), noId).Eq(noOut) {
+		t.Fatal("bad limits moved shares")
+	}
+	before := banker.NewReadonlyBanker().GetCoin(alice(), "ugnot")
+	paid := SellNo(cross(cur), id, 10_000, 4_000, 1, 1, "30", alice(), 0)
+	if paid.IsZero() || banker.NewReadonlyBanker().GetCoin(alice(), "ugnot")-before != math.ToInt64(paid) {
+		t.Fatal("the named payee did not receive the merged collateral")
+	}
+	spent := math.Sub(noOut, shares.BalanceOf(bob(), noId))
+	if !spent.Eq(math.Add(math.I64(4_000), paid)) {
+		t.Fatal("unpaired NO shares were not returned to the seller")
+	}
 }
