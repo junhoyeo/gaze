@@ -411,7 +411,7 @@ The economic model is the one in the source contract.
 6. `MigrateAskPosition` and `MigrateBidPosition` move a position between levels
    without sending the inventory out of the realm.
 
-Three pieces are adapted to Gno.
+Four pieces are adapted to Gno.
 
 1. The price bitmap of the source contract becomes an ordered index per market
    and side, keyed by the zero padded price. Both structures answer the same
@@ -435,6 +435,15 @@ Three pieces are adapted to Gno.
    the unspent part back, then routes the remainder through the vault, the AMM,
    and the mint path. A sell moves the position into the router, the book takes
    only the shares it consumes, and the remainder stays for the other venues.
+4. A MsgCall passes only primitive arguments, so every entry point of the book
+   that changes state takes its amounts as `int64` and converts them with
+   `math.Amount` before anything moves. This includes the entry points that
+   take no payment: `DepositShares`, `WithdrawFromPool`, `MigrateAskPosition`,
+   `SellToBid`, `WithdrawFromBidPool`, `MigrateBidPosition`, and `SweepBids`.
+   A negative amount aborts with a `VALIDATION` error. Zero keeps its meaning:
+   a withdrawal or a migration of zero takes every whole unit, and a minimum of
+   zero sets no limit. When the router sells through `SweepBids`, it converts
+   its checked amount back with `math.ToInt64`.
 
 The views of the source contract map as follows.
 
