@@ -65,11 +65,11 @@ func requireTreasury() address {
 // split by the value of each side's owned inventory, as the source router splits
 // by inventory value: the YES side gets
 // amount * yesOwned * p / (yesOwned * p + noOwned * (10000 - p)), with p the
-// clamped TWAP YES price and yesOwned, noOwned the owned inventories (D * F - U)
+// YES price in basis points and yesOwned, noOwned the owned inventories (D * F - U)
 // before the settlement merge, and the NO side the rest. Ownerless inventory
 // counts in neither part. When one side takes part it gets all. The caller
 // ensures that at least one side takes part.
-func distributeBudget(marketId string, amount, yesOwned, noOwned *uint256.Uint) {
+func distributeBudget(marketId string, amount, yesOwned, noOwned *uint256.Uint, p int64) {
 	v := getVault(marketId)
 	if !v.no.takesGains() {
 		v.yes.gainOnly(amount)
@@ -79,9 +79,8 @@ func distributeBudget(marketId string, amount, yesOwned, noOwned *uint256.Uint) 
 		v.no.gainOnly(amount)
 		return
 	}
-	twap := ClampPrice(TwapPriceBps(marketId))
-	yesValue := math.Mul(yesOwned, math.I64(twap))
-	noValue := math.Mul(noOwned, math.I64(math.BPS-twap))
+	yesValue := math.Mul(yesOwned, math.I64(p))
+	noValue := math.Mul(noOwned, math.I64(math.BPS-p))
 	yesAmount := math.MulDiv(amount, yesValue, math.Add(yesValue, noValue))
 	v.yes.gainOnly(yesAmount)
 	v.no.gainOnly(math.Sub(amount, yesAmount))
@@ -96,8 +95,11 @@ func ClampPrice(bps int64) int64 {
 // Before resolution it merges the pairs both vault sides have for sale, as
 // RebalanceBootstrapVault does, and then it distributes the budget to the sides
 // that can take gains, weighted by the value of their owned inventory before
-// the merge. It returns the total collateral distributed (merged collateral
-// plus budget) and the pairs merged.
+// the merge. Both use the YES price p of the accumulator window that ends at
+// the close (price.gno). When no checkpoint lies between 2 * MinTwapInterval
+// and MinTwapInterval seconds before the close, the merge is skipped and the
+// budget splits at 5000, which involves no price. It returns the total
+// collateral distributed (merged collateral plus budget) and the pairs merged.
 func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	if pamm.TradingOpen(marketId) {
@@ -106,15 +108,19 @@ func SettleRebalanceBudget(cur realm, marketId string) (*uint256.Uint, *uint256.
 	v := getVault(marketId)
 	merged := zero()
 	yesOwned, noOwned := v.yes.owned(), v.no.owned()
+	p, priced := closePrice(marketId)
 
 	resolved, _ := pamm.ResolvedOf(marketId)
-	if !resolved {
-		merged, _ = mergeVaultPairs(cur, marketId)
+	if !resolved && priced {
+		merged, _ = mergeVaultPairs(cur, marketId, p)
+	}
+	if !priced {
+		p = 5000
 	}
 
 	distributed := merged.Clone()
 	if !v.Budget.IsZero() && (v.yes.takesGains() || v.no.takesGains()) {
-		distributeBudget(marketId, v.Budget, yesOwned, noOwned)
+		distributeBudget(marketId, v.Budget, yesOwned, noOwned, p)
 		distributed = math.Add(distributed, v.Budget)
 		v.Budget = zero()
 	}

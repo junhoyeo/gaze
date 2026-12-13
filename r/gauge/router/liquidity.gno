@@ -100,6 +100,9 @@ func ProvideLiquidity(cur realm, marketId string, collateral int64, vaultYesShar
 	if !leftNo.IsZero() {
 		shares.Move(cross(cur), thisAddr(), to, m.NoId, leftNo)
 	}
+	// Recorded after the deposit, which may give an empty pool its first
+	// liquidity.
+	recordCheckpoint(marketId)
 	chain.Emit("LiquidityProvided", "marketId", marketId, "user", to.String(),
 		"yesVault", vaultYesMinted.String(), "noVault", vaultNoMinted.String(),
 		"ammLiquidity", ammLiquidity.String())
@@ -117,6 +120,7 @@ func MintAndVault(cur realm, marketId string, collateralIn int64, keepYes bool,
 	requirePayment(cur, collateral)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
+	recordCheckpoint(marketId)
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
@@ -148,6 +152,7 @@ func MintAndSellOther(cur realm, marketId string, collateralIn int64, keepYes bo
 	requirePayment(cur, collateral)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
+	recordCheckpoint(marketId)
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
@@ -190,18 +195,20 @@ func MintAndSellOther(cur realm, marketId string, collateralIn int64, keepYes bo
 // RebalanceBootstrapVault merges the YES and NO shares that both vault sides
 // have for sale into collateral. It takes the smaller of the two quantities for
 // sale, burns that many pairs, and records a sale of them on each side. The YES
-// side earns the merged collateral times the clamped TWAP YES price and the NO
-// side earns the rest. It returns the pairs merged and the collateral the YES
-// side earned; the NO side earned the pairs merged minus that amount. It aborts
+// side earns the merged collateral times the YES price p of the accumulator
+// window that ends now (price.gno) and the NO side earns the rest. It returns
+// the pairs merged and the collateral the YES side earned; the NO side earned
+// the pairs merged minus that amount. It aborts when no window qualifies and
 // when fewer than minOut pairs can be merged.
 func RebalanceBootstrapVault(cur realm, marketId string, minOut *uint256.Uint,
 	deadline int64) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
+	recordCheckpoint(marketId)
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
-	merged, yesValue := mergeVaultPairs(cur, marketId)
+	merged, yesValue := mergeVaultPairs(cur, marketId, requireOpenPrice(marketId))
 	if merged.Lt(minOut) {
 		errors.Fail(errors.Slippage, "rebalance merged fewer pairs than the minimum")
 	}
@@ -215,16 +222,16 @@ func RebalanceBootstrapVault(cur realm, marketId string, minOut *uint256.Uint,
 }
 
 // mergeVaultPairs burns the pairs that both vault sides have for sale and
-// records the merge as a sale on each side, splitting the collateral by the
-// clamped TWAP YES price. It returns the pairs merged and the YES side's share
+// records the merge as a sale on each side, splitting the collateral by the YES
+// price p in basis points. It returns the pairs merged and the YES side's share
 // of the collateral, which the router keeps for the depositors.
-func mergeVaultPairs(cur realm, marketId string) (*uint256.Uint, *uint256.Uint) {
+func mergeVaultPairs(cur realm, marketId string, p int64) (*uint256.Uint, *uint256.Uint) {
 	v := getVault(marketId)
 	merged := math.Min(v.yes.forSale(), v.no.forSale())
 	if merged.IsZero() {
 		return zero(), zero()
 	}
-	yesValue := collateralForShares(merged, ClampPrice(TwapPriceBps(marketId)))
+	yesValue := collateralForShares(merged, p)
 	mergePair(cur, marketId, merged, thisAddr())
 	v.yes.sale(merged, yesValue)
 	v.no.sale(merged, math.Sub(merged, yesValue))

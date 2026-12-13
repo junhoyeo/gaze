@@ -89,7 +89,7 @@ func TestMintBlockedByVaultImbalance(cur realm, t *testing.T) {
 // of the side that is already scarce moves inventory to the empty side.
 func TestMintReplenishesTheScarceSide(cur realm, t *testing.T) {
 	resetRealm()
-	marketId := bootstrap(cur, t, "Mint scarce side market", 0)
+	marketId := pricedMarket(cur, t, "Mint scarce side market")
 
 	// The first buy mints YES and leaves NO in the vault, so YES is scarce.
 	testing.SetRealm(testing.NewUserRealm(bob()))

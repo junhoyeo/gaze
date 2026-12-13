@@ -23,10 +23,14 @@
 #      panics leaves the same three values unchanged.
 #   4. A MsgRun script that calls router.Buy with -send is refused, with the same
 #      three values unchanged: a script's coins never leave its caller.
-#   5. Two MsgCalls of router.MintAndVault deposit into both vault sides.
+#   5. Two MsgCalls of router.MintAndVault deposit into both vault sides. The
+#      market is younger than MinTwapInterval, so router.TwapPriceBps reads 0:
+#      the vault has no price yet (VAULT-SPEC D7).
 #   6. A paid MsgCall of router.Buy whose minSharesOut is one share more than
 #      the buy delivers fails, with the same three values unchanged.
-#   7. The same Buy with a minSharesOut equal to what it delivers succeeds.
+#   7. The same Buy with a minSharesOut equal to what it delivers succeeds. The
+#      vault refuses to sell without a price, so the AMM fills the buy and the
+#      vault's YES side keeps its shares.
 #   8. One paid entry point of every other realm is called by MsgCall with the
 #      exact -send, and the realm's balance or position changes by exactly the
 #      amount: orderbook.CreateBidPool, pmrouter.MakeOrder, pamm.Split,
@@ -369,6 +373,7 @@ paidcall "MintAndVault keeping NO" "$DEPOSIT" router MintAndVault "$MARKET" "$DE
 compare "vault yes" "$((yes_before + DEPOSIT))" "$(vault_side yes)"
 compare "vault no" "$((no_before + DEPOSIT))" "$(vault_side no)"
 compare "pamm ugnot" "$((pamm_before + 2 * DEPOSIT))" "$(balance "$PAMM")"
+compare "price before the first window" 0 "$(uqeval "gno.land/r/gauge/router.TwapPriceBps(\"$MARKET\")")"
 
 echo
 echo "== 6. paid MsgCall of router.Buy with ${SEND}ugnot and an unreachable minSharesOut"
@@ -389,8 +394,11 @@ echo
 echo "== 7. the same Buy with minSharesOut $QUOTE"
 yes_before="$(shares_of "$MARKET")"
 caller_before="$(balance "$DEPLOYER")"
+vault_yes_before="$(vault_side yes)"
 paidcall "Buy with minSharesOut $QUOTE" "$SEND" router Buy "$MARKET" true "$SEND" "$QUOTE" "$DEPLOYER"
 compare "Buy output" "$QUOTE" "$(result 0)"
+compare "Buy source" amm "$(result 1)"
+compare "vault yes after the Buy" "$vault_yes_before" "$(vault_side yes)"
 compare "caller YES shares" "$((yes_before + QUOTE))" "$(shares_of "$MARKET")"
 compare "caller ugnot" "$((caller_before - SEND - $(cost)))" "$(balance "$DEPLOYER")"
 

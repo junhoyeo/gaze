@@ -19,7 +19,7 @@ records where each area landed.
 | `CalcSwapAmountFuzz.t.sol` nineteen property and guard tests | `p/gauge/router/mergemath_test.gno` |
 | `PMHookRouterSellPath.t.sol` | `r/gauge/router/router_test.gno` |
 | `VaultShareAccountingInvariants.t.sol`, `PMHookRouterInvariants.t.sol` | `r/gauge/router/invariants_test.gno` |
-| `PMHookRouterSpotTWAPConsistency.t.sol`, `PMHookRouterMulticallETH.t.sol` | `r/gauge/router/router_test.gno` |
+| `PMHookRouterSpotTWAPConsistency.t.sol`, `PMHookRouterMulticallETH.t.sol` | `r/gauge/router/price_test.gno`, `r/gauge/router/router_test.gno` |
 | `Resolver.t.sol` | `r/gauge/resolver/resolver_test.gno` |
 | `GasPM.t.sol` | `r/gauge/gaspm/gaspm_test.gno` |
 | `BugFixVerification.t.sol`, `TestMergeFix.t.sol`, `TestVaultMaskBug.t.sol`, `VerifyGetNoId.t.sol` | `r/gauge/pamm/regression_test.gno` |
@@ -321,6 +321,18 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   treasury.
 - `FundBudget` is allowed only while the market trades, so the budget cannot
   grow after trading stops, and settlement distributes it once.
+- The price of every vault use comes from the pool's accumulator over a window
+  of `MinTwapInterval` to twice that, starting at a checkpoint the router
+  recorded (VAULT-SPEC D7). The source router reads the spot price until its
+  first TWAP update and keeps the price of that update for the interval; the
+  port records no price and never reads the reserves for the vault. Checkpoints
+  are recorded at bootstrap, on every router call that acts on the market, at
+  most once per block, and by `UpdateTwap`. Without a qualifying window the
+  vault does not fill, the merge against the opposite side and
+  `RebalanceBootstrapVault` abort, and settlement skips its merge and splits the
+  budget at 5000. Settlement's window ends at the close, and the pool keeps its
+  accumulator at the close because liquidity can still move after it.
+  `TwapPriceBps` reads 0 while no window qualifies.
 - Every division rounds down, and no remainder goes to the last provider.
   `FinalizeMarket` sends the unowned remainders, shares and collateral, to the
   treasury after the last deposit leaves and clears D and U of both sides, and pending collateral stays
@@ -345,17 +357,20 @@ Three routing paths exist, in the same order as the source.
 
 1. The vault fills from its inventory of the bought side at the time weighted
    price plus half the spread. The fill is a sale on that side, so its providers
-   give up the shares and earn the collateral.
+   give up the shares and earn the collateral. Without a price window the vault
+   does not fill and the next venues take the order.
 2. The AMM fills the remainder through the market realm buy helper, which splits
    collateral and swaps the opposite leg.
 3. The mint path splits collateral, delivers the wanted side to the buyer, and
    deposits the opposite side into the vault on behalf of the buyer.
 
 The sell path uses the quadratic solver for the AMM leg, merges the balanced
-pair, and returns the leftovers. When the pool has no inventory the router fills
+pair, and returns the leftovers. When the solver swaps nothing the router fills
 from the vault inventory of the opposite side at the spread price, paid from the
-rebalance budget. Without both, the sale aborts, because a market with no
-counterparty cannot pay a seller.
+rebalance budget. That fill needs a price window. A pool with liquidity has one
+once a checkpoint is old enough, and its solver swaps nothing only for a
+one-share sale. A pool without liquidity never has one, so a sale on a market
+whose pool has no inventory aborts, as one without a vault counterparty does.
 
 ## The orderbook
 
@@ -503,9 +518,9 @@ message. The port keeps that shape:
   through the AMM and the vault.
 - `RebalanceBootstrapVault` merges the pairs that both vault sides have for
   sale into collateral, instead of swapping through the AMM as the source does.
-  The YES side earns the merged collateral times the clamped TWAP YES price and
-  the NO side the rest. It returns the pairs merged and the YES side's
-  collateral.
+  The YES side earns the merged collateral times the YES price of the
+  accumulator window that ends now, and the NO side the rest. It returns the
+  pairs merged and the YES side's collateral, and it aborts without a window.
 - `WithdrawFromVaultWithDeadline` and `DepositToVaultWithDeadline` add the
   deadline the source checks, and the withdrawal cooldown is enforced: six hours
   after a normal deposit and twenty four hours when the deposit landed within
@@ -706,7 +721,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 473 test functions
+1. `gno test ./...` compiles every package and realm and runs 482 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
@@ -737,6 +752,16 @@ resets bank balances. Every test therefore clears the market registry of its own
 package first and funds its own coins in the same function. The negative tests
 use the test builtin `revive`, because a panic that crosses a realm boundary is
 transaction fatal and cannot be caught by `defer` and `recover`.
+
+Every test function starts at the same block time and height, and
+`testing.SkipHeights` advances five seconds per block. The vault has no price
+until a checkpoint is `MinTwapInterval` old, so router tests that sell from the
+vault, rebalance or settle with a merge first call `warmUp`, which skips 360
+blocks. Tests that used to run the vault on a market without a pool, at the
+empty pool's even odds, now seed the smallest pool the AMM accepts
+(`pricedSeed`, 1,001) through `pricedMarket` or `pricedClosable`: the pool stays
+at even odds, and its price impact ceiling keeps it from taking any but tiny
+buys, so vault fills and the mint path still serve the orders.
 
 A test function always runs with the storage of its own package.
 `testing.SetRealm` changes only the caller that later crossing calls see, and

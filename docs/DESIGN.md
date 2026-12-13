@@ -213,7 +213,9 @@ splits the budget between the sides that have a deposit and own at least
 10^-18 share. The part of a side that does not take part goes to the other
 side, or stays for the treasury when neither takes part. The
 split follows the value of each side's owned inventory, D * 10^36 - U times its
-price at the clamped TWAP, measured before the merge. Ownerless inventory counts
+price p, measured before the merge. The merge and the split take p from the
+window that ends at the close (see Pricing); without one, the merge is skipped
+and the split uses 5000. Ownerless inventory counts
 in neither part. `FundBudget` is allowed only while the market trades, so the
 budget cannot grow after trading stops and settlement distributes it once.
 After resolution providers withdraw their
@@ -226,11 +228,11 @@ the budget, and the collateral that no provider earned to the treasury, and
 sets D and U of both sides to zero. Pending collateral stays claimable.
 
 `RebalanceBootstrapVault` is permissionless. It merges the pairs both sides have
-for sale and splits the merged collateral at the clamped TWAP YES price
-(VAULT-SPEC D2). The split is only as good as the TWAP: if the TWAP is off by
-dP, then dP times the merged collateral moves from one side's depositors to the
-other's. The settlement merge splits at the same price. The TWAP reads the pool
-accumulator, which only chain time advances (see Pricing).
+for sale and splits the merged collateral at the YES price p (VAULT-SPEC D2).
+The split is only as good as p: if p is off by dP, then dP times the merged
+collateral moves from one side's depositors to the other's. That is why p never
+comes from the reserves at the moment of the call (see Pricing). Without a price
+window the rebalance aborts.
 
 A deposit credited to another account is allowed only while that account has no
 deposit and no pending collateral in the market's vault. Withdrawals and claims
@@ -256,6 +258,57 @@ since the previous update times the block seconds in between and records the
 block time as the last update. A swap, a deposit, and a withdrawal read that
 time inside `r/gauge/amm`, so a caller cannot date a trade to move the time
 weighted price, and a second update in the same block adds nothing.
+
+### The vault's price
+
+Every price the vault uses, p, comes from that accumulator over a window, never
+from the reserves at the moment of the call (VAULT-SPEC D7). A caller can move
+the reserves inside one transaction and restore them before it ends, so a price
+read from the reserves is a price the caller chose. The accumulator at the
+current time does not change within a block, so a swap that is undone in the
+transaction that reads p moves nothing, and a swap that lasts adds its price
+only for the seconds it lasts. This covers vault fills and their quotes,
+`mergeByMint`, the rebalance, the settlement merge and the budget split. The
+market summary still reports the spot price as `PriceBps`, and nothing reads it.
+
+- A window [t_a, t_b] qualifies when t_a is a checkpoint and W <= t_b - t_a <=
+  2W, with W = `MinTwapInterval` = 1800 seconds. p is the average of the YES
+  accumulator over it, converted to basis points and clamped to [1, 9999]. The
+  newest qualifying checkpoint gives the window.
+- A checkpoint is a block time and the accumulator at that time. The router
+  records one at bootstrap and on every entry point that acts on a market's
+  vault or pool, at most one per block, none after the close, and none while the
+  pool has no liquidity, because its accumulator does not advance then.
+  `UpdateTwap` lets anyone record one. No checkpoint stores a price.
+- A market keeps at most four checkpoints. A new checkpoint replaces the newest
+  one when the checkpoint before that is at most W older than the new one, and
+  checkpoints more than 2W old are dropped. Replacing keeps consecutive
+  checkpoints at most W apart whenever calls come at least every W seconds, so
+  a window then exists at every time from W after the first checkpoint on.
+  Keeping a new checkpoint only when the newest kept one is a quarter window
+  older would not: a call dropped just under a quarter window after a kept
+  checkpoint, followed by the next call W later, leaves almost 1.25W between
+  kept checkpoints.
+- Before the close t_b is the block time. With no qualifying window, in the
+  first W seconds after bootstrap, after a gap of more than W without a
+  checkpoint, and always for a pool that never had liquidity, the vault sells
+  nothing and a buy goes to the AMM and the mint path, `mergeByMint` aborts, and
+  `RebalanceBootstrapVault` aborts.
+- At settlement t_b is the close. Swaps halt at the close, but liquidity can
+  still be added and removed, and those updates move the stored accumulator
+  past the close and change the reserves by rounding. The pool therefore keeps
+  its accumulators at the close on the first update after it, and the router
+  reads them with `amm.CumulativeAtClose`. Checkpoint attempts and liquidity
+  after the close change nothing. With no checkpoint in [close - 2W, close - W]
+  the settlement merge is skipped and the budget splits at 5000.
+- `TwapPriceBps` returns p, or 0 while no window qualifies, and after the close
+  it returns the settlement price. `MarketSummary.TwapBps` and
+  `LiquidityBreakdown.EffectiveBps` follow it, and `Render` shows `none`.
+
+A pool without liquidity has no accumulator, so a market seeded with nothing has
+no price until its pool gets liquidity and a checkpoint is W old. A pool with
+liquidity takes every sale of two shares or more through the swap and merge
+path, so `mergeByMint` now serves only one-share sales.
 
 ## Fee policy
 

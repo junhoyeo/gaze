@@ -410,6 +410,13 @@ func CumulativeAt(poolId string, now int64, token0 bool) *uint256.Uint {
 	return getPool(poolId).CurrentCumulative(now, token0)
 }
 
+// CumulativeAtClose returns a pool's price accumulator at its market close,
+// for a market that has closed. It stays exact when liquidity moves after the
+// close: the first update after the close keeps the value.
+func CumulativeAtClose(poolId string, token0 bool) *uint256.Uint {
+	return getPool(poolId).CumulativeAtClose(token0)
+}
+
 // TimestampLast exposes the last pool update time.
 func TimestampLast(poolId string) int64 {
 	return getPool(poolId).BlockTimestampLast

@@ -119,7 +119,7 @@ var randomStep = func(cur realm, market string, r *rng, actors []address) string
 			return "skip"
 		}
 		q := math.Add(math.I64(1), math.Mod(math.I64(r.next(1<<31)), avail))
-		c := math.ToInt64(collateralForShares(q, buyPrice(midPrice(market, isYes))))
+		c := math.ToInt64(collateralForShares(q, fillPrice(market, isYes)))
 		if c == 0 {
 			return "skip"
 		}
@@ -127,19 +127,14 @@ var randomStep = func(cur realm, market string, r *rng, actors []address) string
 		Buy(cross(cur), market, isYes, c, 0, who)
 		return "Buy"
 	case 4:
-		// With no pool liquidity a sale merges against the opposite vault side,
-		// paid from the budget.
-		held := shares.BalanceOf(who, sideOf(market, isYes))
-		amount := math.Min(held, v.side(!isYes).forSale())
-		amount = math.Min(amount, math.I64(1+r.next(100_000)))
-		price := buyPrice(midPrice(market, !isYes))
-		for !amount.IsZero() && collateralForShares(amount, price).Gt(v.Budget) {
-			amount = math.Div(amount, math.I64(2))
-		}
-		if amount.IsZero() {
+		// The pool swaps nothing for a single share, so a one-share sale merges
+		// against the opposite vault side at the window price, for a cost that
+		// rounds down to zero. A larger sale trades with the pool and leaves the
+		// vault alone.
+		if shares.BalanceOf(who, sideOf(market, isYes)).IsZero() || v.side(!isYes).forSale().IsZero() {
 			return "skip"
 		}
-		Sell(cross(cur), market, isYes, amount, zero(), who)
+		Sell(cross(cur), market, isYes, math.I64(1), zero(), who)
 		return "Sell"
 	case 5:
 		RebalanceBootstrapVault(cross(cur), market, zero(), 0)
@@ -179,9 +174,9 @@ func exitEverything(cur realm, t *testing.T, market string, who address) {
 
 func TestRandomRouterSequenceKeepsVaultBooks(cur realm, t *testing.T) {
 	resetRealm()
-	// No pool liquidity, so sales merge against the vault and buys that the
-	// vault cannot fill mint.
-	market := bootstrapClosable(cur, t, "Random vault sequence", 0)
+	// The pool is too small for any but tiny trades, so buys that the vault
+	// cannot fill mint, and one-share sales merge against the vault.
+	market := pricedClosable(cur, t, "Random vault sequence")
 	useTestTreasury()
 	actors := []address{alice(), bob(), carol(), dave(), erin()}
 	r := &rng{seed: 20261212}
@@ -224,7 +219,7 @@ func TestRandomRouterSequenceKeepsVaultBooks(cur realm, t *testing.T) {
 
 func TestTurnoverKeepsTheWholeSideForSale(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Turnover", 0)
+	market := pricedMarket(cur, t, "Turnover")
 	providers := []address{bob(), carol(), dave()}
 	vaultIn(cur, dave(), market, 1_000_000)
 	for i := 0; i < 40; i++ {
@@ -251,7 +246,7 @@ func TestTurnoverKeepsTheWholeSideForSale(cur realm, t *testing.T) {
 // q shares for sale sells all of them. It returns the collateral the vault
 // takes for them.
 var buyFromVault = func(cur realm, market string, isYes bool, q *uint256.Uint) int64 {
-	price := buyPrice(midPrice(market, isYes))
+	price := fillPrice(market, isYes)
 	pay := math.MulDivUp(q, math.I64(price), math.I64(math.BPS))
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(math.ToInt64(pay))
@@ -262,7 +257,7 @@ var buyFromVault = func(cur realm, market string, isYes bool, q *uint256.Uint) i
 
 func TestLargePoolSellsAllButOneShare(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Large pool", 0)
+	market := pricedMarket(cur, t, "Large pool")
 	noId := pamm.GetMarket(market).NoId
 	vaultIn(cur, bob(), market, int64(1)<<62-1_000_000)
 	vaultIn(cur, carol(), market, 1_000_000)
@@ -296,7 +291,7 @@ func TestLargePoolSellsAllButOneShare(cur realm, t *testing.T) {
 func TestEveryProviderExitsAfterResolution(cur realm, t *testing.T) {
 	for _, outcome := range []bool{true, false} {
 		resetRealm()
-		market := bootstrapClosable(cur, t, "Resolution exits "+boolString(outcome), 0)
+		market := pricedClosable(cur, t, "Resolution exits "+boolString(outcome))
 		m := pamm.GetMarket(market)
 		useTestTreasury()
 		depositSide(cur, bob(), market, true, 100_000)
@@ -366,12 +361,9 @@ func TestRebalanceSplitsByTwapAndConservesValue(cur realm, t *testing.T) {
 		t.Fatalf("source: %s", source)
 	}
 	testing.SetOriginSend(chain.NewCoins())
-	// Two observations of the idle pool make the TWAP its skewed spot price.
-	testing.SkipHeights(100)
-	UpdateTwap(cross(cur), market)
-	testing.SkipHeights(400)
-	UpdateTwap(cross(cur), market)
-	p := ClampPrice(TwapPriceBps(market))
+	// The first window averages the idle pool at its skewed price.
+	warmUp()
+	p := TwapPriceBps(market)
 	if p < 5300 {
 		t.Fatalf("TWAP not skewed: %d", p)
 	}
@@ -425,6 +417,7 @@ func exitAllSide(cur realm, market string, who address, isYes bool) (int64, int6
 func TestVaultSideKeepsOneShareFromSale(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrap(cur, t, "One-share floor", 1_000_000)
+	warmUp()
 	depositSide(cur, bob(), market, true, 10_000)
 	v := getVault(market)
 	eqUint(t, "YES for sale", v.yes.forSale(), 9_999)
