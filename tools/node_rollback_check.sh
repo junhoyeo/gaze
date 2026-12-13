@@ -23,14 +23,18 @@
 #      panics leaves the same three values unchanged.
 #   4. A MsgRun script that calls router.Buy with -send is refused, with the same
 #      three values unchanged: a script's coins never leave its caller.
-#   5. Two MsgCalls of router.MintAndVault deposit into both vault sides. The
-#      market is younger than MinTwapInterval, so router.TwapPriceBps reads 0:
-#      the vault has no price yet (VAULT-SPEC D7).
+#   5. Two MsgCalls of router.MintAndVault deposit into both vault sides. A
+#      side sells only once the market's pool has held liquidity on both sides
+#      for a full 1800 second window and the least reserve over that window
+#      covers the side's offer (VAULT-SPEC D7). The pool is younger than that,
+#      so the vault offers nothing yet. No router checkpoint is needed for a
+#      quote: the checkpoints feed only the informational router.TwapPriceBps.
 #   6. A paid MsgCall of router.Buy whose minSharesOut is one share more than
 #      the buy delivers fails, with the same three values unchanged.
+#      router.QuoteBuy reports the shares the buy delivers, none of them from
+#      the vault.
 #   7. The same Buy with a minSharesOut equal to what it delivers succeeds. The
-#      vault refuses to sell without a price, so the AMM fills the buy and the
-#      vault's YES side keeps its shares.
+#      AMM fills the buy and the vault's YES side keeps its shares.
 #   8. One paid entry point of every other realm is called by MsgCall with the
 #      exact -send, and the realm's balance or position changes by exactly the
 #      amount: orderbook.CreateBidPool, pmrouter.MakeOrder, pamm.Split,
@@ -40,6 +44,32 @@
 #   9. A MsgCall of pm.CreateMarket whose resolver argument is "ugnot" fails:
 #      the chain passes an address argument as a string that nothing checks, so
 #      the realm must refuse it.
+#  10. A fresh market that its resolver, the signer, may close early gets two
+#      paid MsgCalls of router.MintAndVault, a YES deposit for an address that
+#      no key signs for and a NO deposit for the signer, and a paid
+#      router.FundBudget. The resolver closes it through pamm. The first
+#      router.SettleRebalanceBudget allocates the budget and reports zero
+#      pairs, and no share moves. Pauses give the two deposits different times
+#      in the vault, and L, the scores, the pots and each provider's reward
+#      match the values this script computes from the block times of the
+#      bootstrap, the deposits and the close (VAULT-SPEC D6). A repeated
+#      settlement allocates nothing. The resolver resolves YES, and
+#      router.FinalizeMarket finalizes the market with both deposits still in
+#      place: router.IsFinalized reads true, the treasury receives nothing
+#      because every share and every unit of the budget has an owner, the
+#      router keeps the inactive provider's winning shares, both positions keep
+#      their shares and rewards, and each withdrawal cooldown is still the six
+#      hours its deposit set. A repeated FinalizeMarket moves no coin and emits
+#      no second MarketFinalized event.
+#  11. A fresh market with a NO deposit for the signer and a paid budget is
+#      closed and resolved NO, then finalized before any settlement.
+#      Finalization allocates the budget itself, and the deposit keeps its
+#      winning shares and the whole budget as its reward. A later
+#      SettleRebalanceBudget returns zero and zero.
+#  12. A fresh market with a paid budget and no deposit is closed, resolved and
+#      finalized. No side qualifies for the budget, so the treasury (the
+#      signer) receives exactly the budget, and a repeated FinalizeMarket sends
+#      nothing.
 #
 # Before the steps it checks that every realm names the deployer as its
 # administrator: gnodev deploys the packages with the same key that signs these
@@ -262,11 +292,13 @@ paidcall() {
 }
 
 # cost prints what the last successful transaction cost its caller apart from
-# the coins it sent: the flat fee plus the storage fee.
+# the coins it sent or received: the flat fee plus the storage fee, less the
+# storage refund of a transaction that frees storage.
 cost() {
-	local storage
+	local storage refund
 	storage="$(sed -n 's/^STORAGE FEE: *\([0-9]*\)ugnot.*/\1/p' "$WORK/last.out")"
-	echo $((FEE + ${storage:-0}))
+	refund="$(sed -n 's/^STORAGE REFUND: *\([0-9]*\)ugnot.*/\1/p' "$WORK/last.out")"
+	echo $((FEE + ${storage:-0} - ${refund:-0}))
 }
 
 # result N prints the N-th return value of the last transaction: a string, an
@@ -292,6 +324,113 @@ uqeval() {
 
 shares_of() {
 	uqeval "gno.land/r/gauge/shares.BalanceOf(address(\"$DEPLOYER\"), \"$1\").String()"
+}
+
+# values PKG EXPR evaluates EXPR in gno.land/r/gauge/PKG and prints its results
+# separated by spaces: booleans, integers, strings, and *uint256.Uint values as
+# decimals. A failed query prints nothing to stdout and its error to stderr.
+values() {
+	python3 - "$(gnokey query vm/qeval -remote "$NODE_ADDR" -data "gno.land/r/gauge/$1.$2" 2>&1 || true)" <<'PY'
+import re, sys
+
+lines = sys.argv[1].splitlines()
+start = next((i for i, l in enumerate(lines) if l.startswith("data: ")), None)
+if start is None:
+    print("\n".join(lines[:3]), file=sys.stderr)
+    sys.exit(0)
+lines[start] = lines[start][len("data: "):]
+out = []
+for line in lines[start:]:
+    line = line.strip()
+    if not line.startswith("("):
+        continue
+    limbs = re.findall(r"\((\d+) uint64\)", line)
+    if "uint256" in line and len(limbs) == 4:
+        out.append(str(sum(int(v) << (64 * i) for i, v in enumerate(limbs))))
+    else:
+        out.append(re.match(r'\("?(.*?)"? \S+\)$', line).group(1))
+print(" ".join(out))
+PY
+}
+
+# unixtime prints an RFC 3339 time of the node in whole Unix seconds, the value
+# a realm reads from time.Now().Unix().
+unixtime() {
+	python3 -c 'import calendar, sys, time; print(calendar.timegm(time.strptime(sys.argv[1][:19], "%Y-%m-%dT%H:%M:%S")))' "$1"
+}
+
+# tx_time prints the time of the block that included the last transaction, which
+# is the time every realm call in that transaction reads. A block takes its time
+# from the votes on the block before it, so it is the time that earlier block
+# was committed, not the moment the transaction was sent.
+tx_time() {
+	local height
+	height="$(sed -n 's/^HEIGHT: *//p' "$WORK/last.out" | head -1)"
+	unixtime "$(curl -sf -m 5 "http://$NODE_ADDR/block?height=$height" |
+		python3 -c 'import json, sys; print(json.load(sys.stdin)["result"]["block"]["header"]["time"])')"
+}
+
+# latest_time prints the time of the last block, which every query reads.
+latest_time() {
+	unixtime "$(curl -sf -m 5 "http://$NODE_ADDR/status" |
+		python3 -c 'import json, sys; print(json.load(sys.stdin)["result"]["sync_info"]["latest_block_time"])')"
+}
+
+# events TYPE prints how many TYPE events the router emitted in the last
+# transaction.
+events() {
+	python3 - "$1" "$WORK/last.out" <<'PY'
+import json, sys
+
+line = next(l for l in open(sys.argv[2]) if l.startswith("EVENTS:"))
+print(sum(1 for e in json.loads(line[len("EVENTS:"):])
+          if e.get("type") == sys.argv[1] and e.get("pkg_path") == "gno.land/r/gauge/router"))
+PY
+}
+
+# unpaidcall LABEL PKG FUNC ARGS... sends a MsgCall of gno.land/r/gauge/PKG
+# without coins that must succeed.
+unpaidcall() {
+	local label="$1" pkg="$2" fn="$3"
+	shift 3
+	local -a args=(call -pkgpath "gno.land/r/gauge/$pkg" -func "$fn")
+	for arg in "$@"; do
+		args+=(-args "$arg")
+	done
+	tx "$label" ok "${args[@]}" "${TX_FLAGS[@]}" deployer
+}
+
+# budget_split B QYES TYES QNO TNO TBOOT TCLOSE P prints what VAULT-SPEC D6
+# gives a budget B in a market bootstrapped at TBOOT and closed at TCLOSE when
+# QYES shares sit on the YES side from TYES and QNO shares on the NO side from
+# TNO, with no sale, and the lifetime YES price is P basis points: L of the YES
+# and the NO side in fine-unit seconds (10^-36 share times a second), the YES
+# pot, the NO pot, and the part that no side qualifies for. A side qualifies
+# when its average owned inventory floor(L / H), with H = TCLOSE - TBOOT, is at
+# least 10^18 fine units. A sole provider's score on its side equals L, so its
+# reward is the whole pot of that side.
+budget_split() {
+	python3 - "$@" <<'PY'
+import sys
+
+b, qyes, tyes, qno, tno, tboot, tclose, p = map(int, sys.argv[1:])
+F = 10**36
+lyes = qyes * F * (tclose - tyes)
+lno = qno * F * (tclose - tno)
+h = tclose - tboot
+ayes = lyes // h if h > 0 else 0
+ano = lno // h if h > 0 else 0
+if ayes >= 10**18 and ano >= 10**18:
+    yes = b * (ayes * p) // (ayes * p + ano * (10000 - p))
+    pots = (yes, b - yes, 0)
+elif ayes >= 10**18:
+    pots = (b, 0, 0)
+elif ano >= 10**18:
+    pots = (0, b, 0)
+else:
+    pots = (0, 0, b)
+print(lyes, lno, *pots)
+PY
 }
 
 echo
@@ -373,7 +512,6 @@ paidcall "MintAndVault keeping NO" "$DEPOSIT" router MintAndVault "$MARKET" "$DE
 compare "vault yes" "$((yes_before + DEPOSIT))" "$(vault_side yes)"
 compare "vault no" "$((no_before + DEPOSIT))" "$(vault_side no)"
 compare "pamm ugnot" "$((pamm_before + 2 * DEPOSIT))" "$(balance "$PAMM")"
-compare "price before the first window" 0 "$(uqeval "gno.land/r/gauge/router.TwapPriceBps(\"$MARKET\")")"
 
 echo
 echo "== 6. paid MsgCall of router.Buy with ${SEND}ugnot and an unreachable minSharesOut"
@@ -383,6 +521,10 @@ tx "simulated Buy" ok call -pkgpath gno.land/r/gauge/router -func Buy -args "$MA
 	-simulate only "${TX_FLAGS[@]}" deployer
 QUOTE="$(result 0)"
 echo "   the Buy delivers $QUOTE YES shares"
+# vm/qeval cannot name the uint256 package, so the amount is set on the router's
+# zero().
+compare "QuoteBuy shares and vault shares" "$QUOTE 0" \
+	"$(values router "QuoteBuy(\"$MARKET\", true, zero().SetUint64($SEND))")"
 snapshot
 tx "Buy with minSharesOut $((QUOTE + 1))" "insufficient output" \
 	call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" -args true \
@@ -475,9 +617,204 @@ tx "pm.CreateMarket with the resolver ugnot" "invalid resolver" \
 	-args ugnot -args "$CLOSE" -args true -simulate skip "${TX_FLAGS[@]}" deployer
 compare "pm markets" "$pm_markets" "$(uqeval 'gno.land/r/gauge/pm.MarketCount()')"
 
+# Views of a market's vault and of one provider in it.
+vault() { values router "VaultState(\"$1\")"; }
+incentives() { values router "IncentiveState(\"$1\")"; }
+position() { values router "PositionOf(\"$1\", address(\"$2\"))"; }
+reward() { values router "RewardOf(\"$1\", address(\"$2\"))"; }
+score() { values router "ScoreOf(\"$1\", address(\"$2\"))"; }
+held() { values shares "BalanceOf(address(\"$ROUTER\"), \"$1\")"; }
+
+# finalize LABEL MARKET PAID EVENTS sends router.FinalizeMarket and checks that
+# it reports PAID, that the router paid exactly that to the treasury, which is
+# the signer, that pamm paid nothing because no market here has ownerless
+# winning shares, and that the call emitted EVENTS MarketFinalized events.
+finalize() {
+	local router_before pamm_before caller_before
+	router_before="$(balance "$ROUTER")"
+	pamm_before="$(balance "$PAMM")"
+	caller_before="$(balance "$DEPLOYER")"
+	unpaidcall "$1" router FinalizeMarket "$2"
+	compare "$1: paid to the treasury" "$3" "$(result 0)"
+	compare "$1: MarketFinalized events" "$4" "$(events MarketFinalized)"
+	compare "$1: finalized" true "$(values router "IsFinalized(\"$2\")")"
+	compare "$1: router ugnot" "$((router_before - $3))" "$(balance "$ROUTER")"
+	compare "$1: pamm ugnot" "$pamm_before" "$(balance "$PAMM")"
+	compare "$1: treasury ugnot" "$((caller_before - $(cost) + $3))" "$(balance "$DEPLOYER")"
+}
+
+echo
+echo "== 10. a closable market finalizes while both of its providers keep their deposits"
+# The inactive provider's address is derived like a package address from a name
+# that no package has, so no key signs for it. It gets a deposit from the
+# signer's MintAndVault and never acts.
+INACTIVE="$(pkgaddr node-check/inactive-provider)"
+F_SEED=200000
+F_YES=60000
+F_NO=40000
+F_BUDGET=90000
+echo "   inactive provider: $INACTIVE"
+router_start="$(balance "$ROUTER")"
+first_vault="$(vault "$MARKET")"
+paidcall "BootstrapMarket of a closable market" "$F_SEED" router BootstrapMarket "Finalization check" \
+	"$DEPLOYER" "$CLOSE" true 30 "$F_SEED" "$DEPLOYER"
+F_MARKET="$(result 0)"
+F_NO_ID="$(result 1)"
+t_boot="$(tx_time)"
+echo "   market: $F_MARKET"
+# A block takes its time from the commit of the block before it, so a call
+# reads about the time at which the previous transaction was committed. This
+# pause makes the NO deposit read a later time than the YES deposit, and the
+# pause before FundBudget gives both deposits whole seconds before the close:
+# the two sides then supply the vault for different times.
+sleep 2
+paidcall "MintAndVault depositing YES for the inactive provider" "$F_YES" router MintAndVault \
+	"$F_MARKET" "$F_YES" false "$INACTIVE"
+t_yes="$(tx_time)"
+paidcall "MintAndVault depositing NO for the signer" "$F_NO" router MintAndVault \
+	"$F_MARKET" "$F_NO" true "$DEPLOYER"
+t_no="$(tx_time)"
+compare "vault shares and budget" "$F_YES $F_NO 0" "$(vault "$F_MARKET")"
+compare "router YES and NO shares" "$F_YES $F_NO" "$(held "$F_MARKET") $(held "$F_NO_ID")"
+compare "inactive provider's NO shares" "$F_YES" \
+	"$(values shares "BalanceOf(address(\"$INACTIVE\"), \"$F_NO_ID\")")"
+compare "inactive provider's position" "$F_YES 0 0" "$(position "$F_MARKET" "$INACTIVE")"
+compare "signer's position" "0 $F_NO 0" "$(position "$F_MARKET" "$DEPLOYER")"
+
+sleep 2
+router_before="$(balance "$ROUTER")"
+paidcall "FundBudget" "$F_BUDGET" router FundBudget "$F_MARKET" "$F_BUDGET"
+compare "router ugnot" "$((router_before + F_BUDGET))" "$(balance "$ROUTER")"
+compare "incentive state while trading" "false 0 0 0 $F_BUDGET" "$(incentives "$F_MARKET")"
+
+unpaidcall "pamm.CloseMarket by the resolver" pamm CloseMarket "$F_MARKET"
+t_close="$(tx_time)"
+echo "   bootstrap at $t_boot, YES deposit at $t_yes, NO deposit at $t_no, close at $t_close"
+compare "close time" "$t_close" "$(values pamm "GetMarket(\"$F_MARKET\").Close")"
+compare "trading open" false "$(values pamm "TradingOpen(\"$F_MARKET\")")"
+# The pool was seeded with as many YES as NO shares and nothing trades in it,
+# so its lifetime YES price is 5000.
+read -r l_yes l_no pot_yes pot_no unallocated <<<"$(budget_split "$F_BUDGET" "$F_YES" "$t_yes" \
+	"$F_NO" "$t_no" "$t_boot" "$t_close" 5000)"
+echo "   expected pots: YES $pot_yes, NO $pot_no, unallocated $unallocated"
+compare "L of the YES and the NO side" "$l_yes $l_no" "$(values router "ExposureOf(\"$F_MARKET\")")"
+compare "inactive provider's score" "$l_yes 0" "$(score "$F_MARKET" "$INACTIVE")"
+compare "signer's score" "0 $l_no" "$(score "$F_MARKET" "$DEPLOYER")"
+compare "incentive state before settlement" "false 0 0 0 $F_BUDGET" "$(incentives "$F_MARKET")"
+
+# cooldowns LABEL checks that each deposit's cooldown is the six hours it set
+# while the close was still far away. WithdrawCooldownRemaining reads the time
+# of the last block.
+cooldowns() {
+	local now
+	now="$(latest_time)"
+	compare "$1: inactive provider's cooldown" "$((t_yes + 6 * 3600 - now))" \
+		"$(values router "WithdrawCooldownRemaining(\"$F_MARKET\", address(\"$INACTIVE\"))")"
+	compare "$1: signer's cooldown" "$((t_no + 6 * 3600 - now))" \
+		"$(values router "WithdrawCooldownRemaining(\"$F_MARKET\", address(\"$DEPLOYER\"))")"
+}
+cooldowns "after the early close"
+
+router_before="$(balance "$ROUTER")"
+pamm_before="$(balance "$PAMM")"
+caller_before="$(balance "$DEPLOYER")"
+unpaidcall "first SettleRebalanceBudget" router SettleRebalanceBudget "$F_MARKET"
+compare "allocated" "$((pot_yes + pot_no))" "$(result 0)"
+compare "pairs merged" 0 "$(result 1)"
+compare "vault shares and unallocated budget" "$F_YES $F_NO $unallocated" "$(vault "$F_MARKET")"
+compare "router YES and NO shares" "$F_YES $F_NO" "$(held "$F_MARKET") $(held "$F_NO_ID")"
+compare "router ugnot" "$router_before" "$(balance "$ROUTER")"
+compare "pamm ugnot" "$pamm_before" "$(balance "$PAMM")"
+compare "caller ugnot" "$((caller_before - $(cost)))" "$(balance "$DEPLOYER")"
+compare "incentive state" "true 5000 $pot_yes $pot_no $unallocated" "$(incentives "$F_MARKET")"
+compare "inactive provider's reward" "$pot_yes 0" "$(reward "$F_MARKET" "$INACTIVE")"
+compare "signer's reward" "0 $pot_no" "$(reward "$F_MARKET" "$DEPLOYER")"
+compare "inactive provider's position" "$F_YES 0 $pot_yes" "$(position "$F_MARKET" "$INACTIVE")"
+compare "signer's position" "0 $F_NO $pot_no" "$(position "$F_MARKET" "$DEPLOYER")"
+
+unpaidcall "repeated SettleRebalanceBudget" router SettleRebalanceBudget "$F_MARKET"
+compare "allocated by the repeat" 0 "$(result 0)"
+compare "pairs merged by the repeat" 0 "$(result 1)"
+compare "incentive state after the repeat" "true 5000 $pot_yes $pot_no $unallocated" \
+	"$(incentives "$F_MARKET")"
+
+unpaidcall "pamm.Resolve YES by the resolver" pamm Resolve "$F_MARKET" true
+compare "finalized before FinalizeMarket" false "$(values router "IsFinalized(\"$F_MARKET\")")"
+finalize "FinalizeMarket" "$F_MARKET" "$unallocated" 1
+compare "vault shares and budget after FinalizeMarket" "$F_YES $F_NO 0" "$(vault "$F_MARKET")"
+compare "router's winning YES shares and NO shares" "$F_YES $F_NO" "$(held "$F_MARKET") $(held "$F_NO_ID")"
+compare "inactive provider's YES deposit" true \
+	"$(values router "HasYesDeposit(\"$F_MARKET\", address(\"$INACTIVE\"))")"
+compare "signer's NO deposit" true "$(values router "HasNoDeposit(\"$F_MARKET\", address(\"$DEPLOYER\"))")"
+compare "inactive provider's reward after FinalizeMarket" "$pot_yes 0" "$(reward "$F_MARKET" "$INACTIVE")"
+compare "signer's reward after FinalizeMarket" "0 $pot_no" "$(reward "$F_MARKET" "$DEPLOYER")"
+compare "inactive provider's position after FinalizeMarket" "$F_YES 0 $pot_yes" \
+	"$(position "$F_MARKET" "$INACTIVE")"
+compare "signer's position after FinalizeMarket" "0 $F_NO $pot_no" "$(position "$F_MARKET" "$DEPLOYER")"
+cooldowns "after FinalizeMarket"
+
+finalize "repeated FinalizeMarket" "$F_MARKET" 0 0
+compare "inactive provider's position after the repeat" "$F_YES 0 $pot_yes" \
+	"$(position "$F_MARKET" "$INACTIVE")"
+compare "signer's position after the repeat" "0 $F_NO $pot_no" "$(position "$F_MARKET" "$DEPLOYER")"
+compare "router ugnot held for the rewards" "$((router_start + pot_yes + pot_no))" "$(balance "$ROUTER")"
+
+echo
+echo "== 11. a closable market finalized before any settlement keeps its provider's deposit and reward"
+G_SEED=200000
+G_NO=50000
+G_BUDGET=30000
+paidcall "BootstrapMarket of a closable market" "$G_SEED" router BootstrapMarket "Finalize first check" \
+	"$DEPLOYER" "$CLOSE" true 30 "$G_SEED" "$DEPLOYER"
+G_MARKET="$(result 0)"
+G_NO_ID="$(result 1)"
+t_gboot="$(tx_time)"
+echo "   market: $G_MARKET"
+paidcall "MintAndVault depositing NO for the signer" "$G_NO" router MintAndVault \
+	"$G_MARKET" "$G_NO" true "$DEPLOYER"
+t_gno="$(tx_time)"
+# As in step 10, the pause gives the deposit whole seconds before the close.
+sleep 2
+paidcall "FundBudget" "$G_BUDGET" router FundBudget "$G_MARKET" "$G_BUDGET"
+unpaidcall "pamm.CloseMarket by the resolver" pamm CloseMarket "$G_MARKET"
+t_gclose="$(tx_time)"
+echo "   bootstrap at $t_gboot, NO deposit at $t_gno, close at $t_gclose"
+read -r gl_yes gl_no gpot_yes gpot_no g_unallocated <<<"$(budget_split "$G_BUDGET" 0 "$t_gclose" \
+	"$G_NO" "$t_gno" "$t_gboot" "$t_gclose" 5000)"
+unpaidcall "pamm.Resolve NO by the resolver" pamm Resolve "$G_MARKET" false
+finalize "FinalizeMarket before any settlement" "$G_MARKET" "$g_unallocated" 1
+compare "L of the YES and the NO side" "$gl_yes $gl_no" "$(values router "ExposureOf(\"$G_MARKET\")")"
+compare "incentive state" "true 5000 $gpot_yes $gpot_no 0" "$(incentives "$G_MARKET")"
+compare "signer's reward" "$gpot_yes $gpot_no" "$(reward "$G_MARKET" "$DEPLOYER")"
+compare "signer's position" "0 $G_NO $gpot_no" "$(position "$G_MARKET" "$DEPLOYER")"
+compare "router's winning NO shares" "$G_NO" "$(held "$G_NO_ID")"
+compare "signer's NO deposit" true "$(values router "HasNoDeposit(\"$G_MARKET\", address(\"$DEPLOYER\"))")"
+unpaidcall "SettleRebalanceBudget after FinalizeMarket" router SettleRebalanceBudget "$G_MARKET"
+compare "allocated after FinalizeMarket" 0 "$(result 0)"
+compare "pairs merged after FinalizeMarket" 0 "$(result 1)"
+compare "signer's position after the settlement" "0 $G_NO $gpot_no" "$(position "$G_MARKET" "$DEPLOYER")"
+
+echo
+echo "== 12. a closable market whose budget no provider earned pays it to the treasury once"
+U_SEED=200000
+U_BUDGET=25000
+paidcall "BootstrapMarket of a closable market" "$U_SEED" router BootstrapMarket "Unearned budget check" \
+	"$DEPLOYER" "$CLOSE" true 30 "$U_SEED" "$DEPLOYER"
+U_MARKET="$(result 0)"
+echo "   market: $U_MARKET"
+paidcall "FundBudget" "$U_BUDGET" router FundBudget "$U_MARKET" "$U_BUDGET"
+unpaidcall "pamm.CloseMarket by the resolver" pamm CloseMarket "$U_MARKET"
+unpaidcall "pamm.Resolve YES by the resolver" pamm Resolve "$U_MARKET" true
+finalize "FinalizeMarket" "$U_MARKET" "$U_BUDGET" 1
+compare "incentive state" "true 5000 0 0 0" "$(incentives "$U_MARKET")"
+finalize "repeated FinalizeMarket" "$U_MARKET" 0 0
+compare "router ugnot held for the rewards of steps 10 and 11" \
+	"$((router_start + pot_yes + pot_no + gpot_yes + gpot_no))" "$(balance "$ROUTER")"
+compare "vault of the market of step 1" "$first_vault" "$(vault "$MARKET")"
+
 echo
 if [ "$FAILURES" -ne 0 ]; then
 	echo "FAIL: $FAILURES mismatches" >&2
 	exit 1
 fi
-echo "PASS: every paid MsgCall moved exactly its send, and every failed transaction left the router and the caller unchanged apart from the fee"
+echo "PASS: every paid MsgCall moved exactly its send, every failed transaction left the router and the caller unchanged apart from the fee, and every finalization kept the deposits and rewards and paid the treasury only what no one owns, once"
