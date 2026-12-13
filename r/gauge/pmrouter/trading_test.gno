@@ -77,7 +77,7 @@ func TestCombinedBuyUsesFractionalOrderPrice(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundLayer(20)
 	total, fromBook := FillOrdersThenSwap(cross(cur), marketId, true, true, 20,
-		0, 100, bob(), 0)
+		0, 0, 100, bob(), 0)
 	eqUint(t, "shares bought", total, 100)
 	eqUint(t, "book quantity", fromBook, 100)
 	eqUint(t, "order payment", GetOrder(hash).CollateralFilled, 20)
@@ -97,7 +97,7 @@ func TestCombinedSalesPayCollateralOnBothSides(cur realm, t *testing.T) {
 		testing.SetRealm(testing.NewUserRealm(bob()))
 		before := coinOf(carol())
 		total, fromBook := FillOrdersThenSwap(cross(cur), marketId, isYes, false, 1_000,
-			0, 100, carol(), 0)
+			0, 0, 100, carol(), 0)
 		eqUint(t, "shares filled by book", fromBook, 200)
 		if total.Lte(math.I64(100)) {
 			t.Fatal("AMM remainder produced no collateral")

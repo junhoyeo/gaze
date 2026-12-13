@@ -331,7 +331,7 @@ func indexOrder(marketId, hash string, owner address) int {
 func FillOrder(cur realm, orderHash string, sharesToFill int64,
 	to address) (*uint256.Uint, *uint256.Uint) {
 	fillShares := math.Amount("sharesToFill", sharesToFill)
-	movedShares, movedCollateral, userPaid := fillOrder(cur, orderHash, fillShares, to, true)
+	movedShares, movedCollateral, userPaid := fillOrder(cur, getOrder(orderHash), fillShares, to, true)
 	if userPaid {
 		runtime.AssertOriginCall()
 	}
@@ -342,13 +342,12 @@ func FillOrder(cur realm, orderHash string, sharesToFill int64,
 // checkPayment it checks that the message paid exactly this fill and reports
 // whether a user paid. FillOrdersThenSwap checks its whole budget itself,
 // because one payment covers several fills there.
-func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
+func fillOrder(cur realm, order *Order, sharesToFill *uint256.Uint,
 	to address, checkPayment bool) (*uint256.Uint, *uint256.Uint, bool) {
 	taker := callerAddr()
 	if to == (address("")) {
 		to = taker
 	}
-	order := getOrder(orderHash)
 	if !order.Active {
 		errors.Fail(errors.State, "order is not active")
 	}
@@ -372,48 +371,21 @@ func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 
-	var movedShares *uint256.Uint
-	var movedCollateral *uint256.Uint
+	movedShares, movedCollateral := fillAmounts(order, fill)
 	userPaid := false
-
 	if order.IsBuy {
 		// The taker sells shares and receives collateral from the escrow.
-		movedShares = fill
-		movedCollateral = math.MulDiv(fill, order.Collateral, order.Shares)
-		if fill.Eq(remainingShares) {
-			movedCollateral = order.EscrowCollateral.Clone()
-		}
-		if movedCollateral.IsZero() {
-			errors.Fail(errors.Validation, "amount is zero")
-		}
-		if order.EscrowCollateral.Lt(movedCollateral) {
-			movedCollateral = order.EscrowCollateral.Clone()
-		}
 		shares.Move(cross(cur), taker, thisAddr(), tokenId(order.MarketId, order.IsYes), movedShares)
 		order.EscrowCollateral = math.Sub(order.EscrowCollateral, movedCollateral)
 		order.ClaimableShares = math.Add(order.ClaimableShares, movedShares)
 		sendCoins(cur, to, movedCollateral)
 	} else {
 		// The taker buys shares and pays collateral to the escrow.
-		movedShares = fill
-		// Price the cumulative filled quantity and charge only its increment.
-		// This carries rounding across fills and makes the final total exact.
-		totalFilled := math.Add(order.SharesFilled, fill)
-		totalDue := math.MulDivUp(totalFilled, order.Collateral, order.Shares)
-		movedCollateral = math.Sub(totalDue, order.CollateralFilled)
-		// A partial fill must have a price and leave at least one unit of
-		// collateral for the remaining shares. Otherwise fill the rest together.
-		if !fill.Eq(remainingShares) && (movedCollateral.IsZero() || totalDue.Eq(order.Collateral)) {
-			errors.Fail(errors.Validation, "fill too small or leaves an unpriced remainder")
-		}
 		if selfCoin() < math.ToInt64(movedCollateral) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
 		if checkPayment {
 			userPaid = requirePaid(movedCollateral)
-		}
-		if order.EscrowShares.Lt(movedShares) {
-			movedShares = order.EscrowShares.Clone()
 		}
 		order.EscrowShares = math.Sub(order.EscrowShares, movedShares)
 		order.ClaimableColl = math.Add(order.ClaimableColl, movedCollateral)
@@ -427,10 +399,45 @@ func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 		unlist(order)
 	}
 	tradeTotal.Set(order.MarketId, math.Add(treeUint(tradeTotal, order.MarketId), movedShares))
-	chain.Emit("OrderFilled", "orderHash", orderHash, "taker", taker.String(),
+	chain.Emit("OrderFilled", "orderHash", order.Hash, "taker", taker.String(),
 		"shares", movedShares.String(), "collateral", movedCollateral.String(),
 		"to", to.String())
 	return movedShares, movedCollateral, userPaid
+}
+
+// fillAmounts returns the shares and the collateral that a fill of an order
+// moves. FillOrder and the route planner share it, so a planned fill moves
+// exactly what the plan counted.
+func fillAmounts(order *Order, fill *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
+	remainingShares := math.Sub(order.Shares, order.SharesFilled)
+	movedShares := fill.Clone()
+	if order.IsBuy {
+		movedCollateral := math.MulDiv(fill, order.Collateral, order.Shares)
+		if fill.Eq(remainingShares) {
+			movedCollateral = order.EscrowCollateral.Clone()
+		}
+		if movedCollateral.IsZero() {
+			errors.Fail(errors.Validation, "amount is zero")
+		}
+		if order.EscrowCollateral.Lt(movedCollateral) {
+			movedCollateral = order.EscrowCollateral.Clone()
+		}
+		return movedShares, movedCollateral
+	}
+	// Price the cumulative filled quantity and charge only its increment.
+	// This carries rounding across fills and makes the final total exact.
+	totalFilled := math.Add(order.SharesFilled, fill)
+	totalDue := math.MulDivUp(totalFilled, order.Collateral, order.Shares)
+	movedCollateral := math.Sub(totalDue, order.CollateralFilled)
+	// A partial fill must have a price and leave at least one unit of
+	// collateral for the remaining shares. Otherwise fill the rest together.
+	if !fill.Eq(remainingShares) && (movedCollateral.IsZero() || totalDue.Eq(order.Collateral)) {
+		errors.Fail(errors.Validation, "fill too small or leaves an unpriced remainder")
+	}
+	if order.EscrowShares.Lt(movedShares) {
+		movedShares = order.EscrowShares.Clone()
+	}
+	return movedShares, movedCollateral
 }
 
 // CancelOrder returns the escrow that is left and pays any proceeds that have
@@ -724,13 +731,25 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint25
 // filled from the cheapest price and the rest is bought from the AMM with the
 // remaining collateral. When isBuy is false the caller sells shares: the buy
 // orders are filled from the highest price and the rest is sold to the AMM.
-func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, limit, minOut int64,
-	to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+// Equally priced orders fill in the order they were placed.
+//
+// limit caps the number of orders filled: zero means DefaultRouteFills, and a
+// limit above MaxRouteFills aborts. limitPriceBps is the worst price, in basis
+// points of collateral per share, at which a resting order may fill: a ceiling
+// for a buy and a floor for a sale, compared with the exact price of each
+// order. Zero sets no price limit. The price limit applies only to resting
+// orders; minOut bounds the output of the book and the AMM together.
+//
+// The book part visits at most MaxRouteScan entries. It skips an order that
+// the rest of the amount cannot fill, removes an expired order from the index,
+// and ends at the first order beyond the price limit. Whatever it leaves goes
+// to the AMM. The OrdersRouted event reports why the book part stopped, and
+// QuoteOrderFills previews it.
+func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, limit, limitPriceBps,
+	minOut int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	budget := math.Amount("amount", amount)
 	minimum := math.Amount("minOut", minOut)
-	if limit < 0 {
-		errors.Fail(errors.Validation, "limit is negative")
-	}
+	maxFills := routeFills(limit, limitPriceBps)
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -754,49 +773,10 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 	filledShares := zero()
 	filledCollateral := zero()
 	remaining := budget.Clone()
-	maxOrders := 50
-	if limit != 0 {
-		maxOrders = int(limit)
-	}
-
-	// The live index lists the orders by exact price and then by placement.
-	// Apply the fill limit after skipping incompatible orders.
-	book := []*Order{}
-	if b := bookOf(marketId, isYes, !isBuy); b != nil {
-		now := nowUnix()
-		b.Iterate("", "", func(key string, value any) bool {
-			if o := value.(*Order); now <= o.Deadline {
-				book = append(book, o)
-			}
-			return false
-		})
-	}
-	for _, o := range book {
-		if maxOrders <= 0 || remaining.IsZero() {
-			break
-		}
-		q := math.Sub(o.Shares, o.SharesFilled)
-		if isBuy {
-			if remaining.Lt(math.Sub(o.Collateral, o.CollateralFilled)) {
-				if !o.PartialFill {
-					continue
-				}
-				// Invert FillOrder's cumulative ceiling to find the largest
-				// total quantity covered by the previous and current payments.
-				paidThrough := math.Add(o.CollateralFilled, remaining)
-				maxTotalShares := math.MulDiv(paidThrough, o.Shares, o.Collateral)
-				q = math.Sub(maxTotalShares, o.SharesFilled)
-			}
-		} else if remaining.Lt(q) {
-			if !o.PartialFill || math.MulDiv(remaining, o.Collateral, o.Shares).IsZero() {
-				continue
-			}
-			q = remaining
-		}
-		if q.IsZero() {
-			continue
-		}
-		movedShares, movedCollateral, _ := fillOrder(cur, o.Hash, q, to, false)
+	plan := planRoute(marketId, isYes, isBuy, budget, maxFills, limitPriceBps)
+	unlistExpired(marketId, isYes, !isBuy, plan.expired)
+	for i, o := range plan.fills {
+		movedShares, movedCollateral, _ := fillOrder(cur, o, plan.quantities[i], to, false)
 		filledShares = math.Add(filledShares, movedShares)
 		filledCollateral = math.Add(filledCollateral, movedCollateral)
 		if isBuy {
@@ -804,8 +784,10 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 		} else {
 			remaining = math.Sub(remaining, movedShares)
 		}
-		maxOrders--
 	}
+	chain.Emit("OrdersRouted", "marketId", marketId, "isYes", boolString(isYes),
+		"isBuy", boolString(isBuy), "fills", itoa(len(plan.fills)), "scanned", itoa(plan.scanned),
+		"stop", plan.stop)
 
 	swapped := zero()
 	if isBuy {

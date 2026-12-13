@@ -1,18 +1,30 @@
 package pmrouter
 
 import (
+	"chain"
 	"encoding/binary"
 	"encoding/hex"
 	"math/bits"
 	"strconv"
 	"strings"
 
+	"gno.land/p/gauge/errors"
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
+	"gno.land/p/onbloc/uint256/v0"
 )
 
 // Bounds of the live order index and of the walks that read it.
 const (
+	// DefaultRouteFills is the number of resting orders a route fills at most
+	// when its limit is zero.
+	DefaultRouteFills = 50
+	// MaxRouteFills is the largest fill limit a route accepts.
+	MaxRouteFills = 50
+	// MaxRouteScan is the number of index entries a route reads at most: the
+	// orders it fills, skips or removes as expired, and the first order beyond
+	// its price limit.
+	MaxRouteScan = 100
 	// DefaultViewOrders is the page size of a view called with zero or less.
 	DefaultViewOrders = 50
 	// MaxViewOrders is the largest page size of a view.
@@ -22,10 +34,20 @@ const (
 	MaxViewScan = 400
 )
 
+// The reasons a route stops walking the book, which QuoteOrderFills reports.
+const (
+	StopAmount = "amount" // the amount is used up
+	StopLimit  = "limit"  // the fill limit is reached
+	StopScan   = "scan"   // MaxRouteScan entries were visited
+	StopPrice  = "price"  // the next order is beyond the price limit
+	StopEnd    = "end"    // no listed order is left
+)
+
 // The live index keeps one tree per side and direction of a market. It lists
 // the orders that are neither filled nor cancelled, keyed by price and then by
 // position in the market, so a walk from the start meets them in the order a
-// taker fills them. An expired order stays listed until its maker cancels it.
+// taker fills them. An expired order stays listed until a route reaches it or
+// its maker cancels it.
 func bookKey(marketId string, isYes, isBuy bool) string {
 	side := "/no"
 	if isYes {
@@ -91,6 +113,18 @@ func list(o *Order) {
 // was placed, and an order that is no longer listed stays unchanged.
 func unlist(o *Order) {
 	bookOf(o.MarketId, o.IsYes, o.IsBuy).Remove(priceKey(o))
+}
+
+// unlistExpired removes expired orders of one book and reports the removal.
+func unlistExpired(marketId string, isYes, isBuy bool, expired []*Order) {
+	if len(expired) == 0 {
+		return
+	}
+	for _, o := range expired {
+		unlist(o)
+	}
+	chain.Emit("OrdersPruned", "marketId", marketId, "isYes", boolString(isYes),
+		"isBuy", boolString(isBuy), "count", itoa(len(expired)))
 }
 
 // after returns the first key a walk that continues after cursor may visit.
@@ -225,4 +259,159 @@ func levelsOf(marketId string, isYes, isBuy bool, depth int) []Level {
 		levels[n-1].Count++
 	}
 	return levels
+}
+
+// BookQuote previews the book part of FillOrdersThenSwap.
+type BookQuote struct {
+	Shares     *uint256.Uint // shares the resting orders would trade
+	Collateral *uint256.Uint // collateral the resting orders would trade
+	Left       *uint256.Uint // part of the amount left for the AMM
+	Fills      int           // resting orders that would be filled
+	Expired    int           // expired orders the route would remove from the index
+	Scanned    int           // index entries the route would visit
+	Stop       string        // why the walk would stop, one of the Stop constants
+}
+
+// QuoteOrderFills previews the resting orders that FillOrdersThenSwap with the
+// same arguments would fill now, and what it would leave for the AMM. It
+// changes nothing and does not check that the market is trading.
+func QuoteOrderFills(marketId string, isYes, isBuy bool, amount, limit, limitPriceBps int64) BookQuote {
+	p := planRoute(marketId, isYes, isBuy, math.Amount("amount", amount),
+		routeFills(limit, limitPriceBps), limitPriceBps)
+	return BookQuote{
+		Shares:     p.shares,
+		Collateral: p.collateral,
+		Left:       p.left,
+		Fills:      len(p.fills),
+		Expired:    len(p.expired),
+		Scanned:    p.scanned,
+		Stop:       p.stop,
+	}
+}
+
+// routeFills checks the limits of a route and returns its fill limit.
+func routeFills(limit, limitPriceBps int64) int {
+	if limit < 0 {
+		errors.Fail(errors.Validation, "limit is negative")
+	}
+	if limit > MaxRouteFills {
+		errors.Fail(errors.Validation, "limit is above MaxRouteFills")
+	}
+	if limitPriceBps < 0 {
+		errors.Fail(errors.Validation, "limitPriceBps is negative")
+	}
+	if limit == 0 {
+		return DefaultRouteFills
+	}
+	return int(limit)
+}
+
+// routePlan is the book part of a route, worked out before anything moves.
+type routePlan struct {
+	fills      []*Order
+	quantities []*uint256.Uint // shares to fill from each order of fills
+	expired    []*Order
+	shares     *uint256.Uint
+	collateral *uint256.Uint
+	left       *uint256.Uint
+	scanned    int
+	stop       string
+}
+
+// planRoute walks the resting orders that a taker meets: the sell orders for
+// a buy and the buy orders for a sale, best price first and in placement order
+// at equal prices. It plans each fill with the arithmetic of FillOrder, skips
+// an order that the rest of the amount cannot fill, collects expired orders
+// for removal, and stops at the first order beyond the price limit, after
+// maxFills fills, or after MaxRouteScan entries.
+func planRoute(marketId string, isYes, isBuy bool, amount *uint256.Uint, maxFills int,
+	limitPriceBps int64) *routePlan {
+	p := &routePlan{shares: zero(), collateral: zero(), left: amount.Clone(), stop: StopEnd}
+	b := bookOf(marketId, isYes, !isBuy)
+	if b != nil {
+		now := nowUnix()
+		b.Iterate("", "", func(key string, value any) bool {
+			if p.left.IsZero() {
+				return true
+			}
+			if len(p.fills) >= maxFills {
+				p.stop = StopLimit
+				return true
+			}
+			if p.scanned >= MaxRouteScan {
+				p.stop = StopScan
+				return true
+			}
+			p.scanned++
+			o := value.(*Order)
+			if now > o.Deadline {
+				p.expired = append(p.expired, o)
+				return false
+			}
+			if !withinPriceLimit(o, limitPriceBps) {
+				p.stop = StopPrice
+				return true
+			}
+			q := fillableShares(o, p.left, isBuy)
+			if q.IsZero() {
+				return false
+			}
+			movedShares, movedCollateral := fillAmounts(o, q)
+			p.fills = append(p.fills, o)
+			p.quantities = append(p.quantities, q)
+			p.shares = math.Add(p.shares, movedShares)
+			p.collateral = math.Add(p.collateral, movedCollateral)
+			if isBuy {
+				p.left = math.Sub(p.left, movedCollateral)
+			} else {
+				p.left = math.Sub(p.left, movedShares)
+			}
+			return false
+		})
+	}
+	if p.left.IsZero() {
+		p.stop = StopAmount
+	}
+	return p
+}
+
+// withinPriceLimit compares the exact price of a resting order with the
+// taker's limit in basis points of collateral per share: a sell order may cost
+// at most the limit and a buy order must pay at least the limit. A limit of
+// zero admits every order.
+func withinPriceLimit(o *Order, limitPriceBps int64) bool {
+	if limitPriceBps == 0 {
+		return true
+	}
+	price := math.Mul(o.Collateral, math.I64(math.BPS))
+	bound := math.Mul(math.I64(limitPriceBps), o.Shares)
+	if o.IsBuy {
+		return price.Gte(bound)
+	}
+	return price.Lte(bound)
+}
+
+// fillableShares returns how many shares of a resting order the rest of a
+// route fills: all of them when the amount covers them, the most the amount
+// pays for when the order accepts a partial fill, and zero otherwise.
+func fillableShares(o *Order, left *uint256.Uint, isBuy bool) *uint256.Uint {
+	q := math.Sub(o.Shares, o.SharesFilled)
+	if isBuy {
+		if left.Lt(math.Sub(o.Collateral, o.CollateralFilled)) {
+			if !o.PartialFill {
+				return zero()
+			}
+			// Invert FillOrder's cumulative ceiling to find the largest
+			// total quantity covered by the previous and current payments.
+			paidThrough := math.Add(o.CollateralFilled, left)
+			maxTotalShares := math.MulDiv(paidThrough, o.Shares, o.Collateral)
+			q = math.Sub(maxTotalShares, o.SharesFilled)
+		}
+	} else if left.Lt(q) {
+		if !o.PartialFill || math.MulDiv(left, o.Collateral, o.Shares).IsZero() {
+			return zero()
+		}
+		q = left.Clone()
+	}
+	return q
 }

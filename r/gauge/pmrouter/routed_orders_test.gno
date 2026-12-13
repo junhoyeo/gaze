@@ -25,7 +25,7 @@ func TestRoutedBuyUsesPriceThenArrival(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundLayer(10_000)
 	total, fromBook := FillOrdersThenSwap(cross(cur), marketId, true, true, 10_000,
-		1, 20_000, bob(), 0)
+		1, 0, 20_000, bob(), 0)
 	eqUint(t, "shares delivered", total, 20_000)
 	eqUint(t, "book shares", fromBook, 20_000)
 	eqUint(t, "first eligible ask", GetOrder(best).ClaimableColl, 10_000)
@@ -51,7 +51,7 @@ func TestRoutedSaleSkipsIncompatibleBids(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	before := coinOf(carol())
 	total, fromBook := FillOrdersThenSwap(cross(cur), marketId, true, false, 100,
-		1, 70, carol(), 0)
+		1, 0, 70, carol(), 0)
 	eqUint(t, "sale proceeds", total, 70)
 	eqUint(t, "book shares", fromBook, 100)
 	eqUint(t, "best eligible bid", GetOrder(best).SharesFilled, 100)
@@ -73,7 +73,7 @@ func TestRoutedBuyChecksTheEntireBudget(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundLayer(50)
 	mustAbort(t, "budget must include both book and AMM", func() {
-		FillOrdersThenSwap(cross(cur), marketId, true, true, 100, 0, 0, bob(), 0)
+		FillOrdersThenSwap(cross(cur), marketId, true, true, 100, 0, 0, 0, bob(), 0)
 	})
 	eqUint(t, "unchanged order", GetOrder(hash).SharesFilled, 0)
 	eqUint(t, "unchanged buyer balance", shares.BalanceOf(bob(), marketId), 0)
@@ -92,7 +92,7 @@ func TestRoutedSaleHandlesIntegerRemainders(cur realm, t *testing.T) {
 	// the pool yields one opposite share, which merges with the fourth.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	total, book := FillOrdersThenSwap(cross(cur), marketId, true, false, 4,
-		0, 1, bob(), 0)
+		0, 0, 1, bob(), 0)
 	eqUint(t, "small sale proceeds", total, 1)
 	eqUint(t, "skipped zero-payment bid", book, 0)
 	eqUint(t, "small sale input", shares.BalanceOf(bob(), marketId), 101)
@@ -105,7 +105,7 @@ func TestRoutedSaleHandlesIntegerRemainders(cur realm, t *testing.T) {
 		nowUnix()+3600, true, alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	total, book = FillOrdersThenSwap(cross(cur), marketId, true, false, 101,
-		0, 60, bob(), 0)
+		0, 0, 60, bob(), 0)
 	eqUint(t, "book proceeds", total, 60)
 	eqUint(t, "book sale", book, 100)
 	eqUint(t, "unchanged tiny bid", GetOrder(tiny).SharesFilled, 0)
@@ -124,7 +124,7 @@ func TestRoutedBuyReturnsDustToPayer(cur realm, t *testing.T) {
 	fundLayer(21)
 	before := coinOf(bob())
 	total, book := FillOrdersThenSwap(cross(cur), marketId, true, true, 21,
-		0, 100, carol(), 0)
+		0, 0, 100, carol(), 0)
 	eqUint(t, "shares bought", total, 100)
 	eqUint(t, "shares from book", book, 100)
 	eqUint(t, "maker proceeds", GetOrder(hash).ClaimableColl, 20)

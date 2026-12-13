@@ -49,7 +49,7 @@ func TestAmmSaleTakesTheBestSplit(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	before := coinOf(bob())
 	total, book := FillOrdersThenSwap(cross(cur), marketId, true, false, 19,
-		0, 0, bob(), 0)
+		0, 0, 0, bob(), 0)
 	eqUint(t, "sale proceeds", total, 9)
 	eqUint(t, "book shares", book, 0)
 	if coinOf(bob())-before != 9 {
@@ -65,6 +65,6 @@ func TestAmmSaleMeetsAMinimumReachableAtTheOptimum(cur realm, t *testing.T) {
 	mintShares(cur, t, marketId, 19, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	total, _ := FillOrdersThenSwap(cross(cur), marketId, true, false, 19,
-		0, 9, bob(), 0)
+		0, 0, 9, bob(), 0)
 	eqUint(t, "sale proceeds", total, 9)
 }
