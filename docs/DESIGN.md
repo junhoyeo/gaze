@@ -77,16 +77,11 @@ where a single call can observe them.
    buy.
 5. Pool constant product. A swap never decreases the product of the reserves,
    because the fee is retained in the pool.
-6. Vault inventory. Each vault side holds only its own token, and its total D
-   equals the router's balance of that token for the market until the market's
-   vault is cleared. `FinalizeMarket` (and `RedeemVaultWinningShares`) claims the
-   winning shares to the treasury and sets D and U to zero on both sides, while the
-   losing shares, now worthless, stay in the router. The compounded
-   deposits of a side add up to at most D, and the collateral that providers can
-   claim (pending plus earned) never exceeds what the router holds for them.
-   Every division rounds down, so what is left over belongs to nobody: shares
-   stay in D and collateral stays in the side until `FinalizeMarket` sends both
-   to the treasury. The section on vault accounting below explains the rules.
+6. Vault inventory. Providers retain their outcome tokens until sale or
+   withdrawal. Compounded deposits sum to at most the tracked owned inventory.
+   Treasury redemption is limited to whole, ownerless winning shares. A
+   finalized vault may still owe tokens, sale proceeds and budget rewards.
+   None of those obligations belongs to another market.
 7. Unpaid multicast. `Multicall` takes no payment. Its `[]Op` argument cannot be
    passed by a MsgCall, and a `MsgRun` script's coins never leave its caller, so
    it accepts only operations that spend no collateral. The paid kinds of the
@@ -156,115 +151,83 @@ buyers. The method is the product-sum method of "Scalable Reward Distribution
 with Compounding Stakes" (Liquity, 2020), also used by Liquity v1 (MIT), and
 `docs/VAULT-SPEC.md` gives the exact integer rules.
 
-How value moves on one side:
+### Who can take what
 
-1. A deposit adds q shares to the side total D and q * 10^36 to the provider's
-   deposit d, which is kept in fine units of 10^-36 share. It records two
-   snapshots: the running product P and the running sum S.
-2. A sale takes Q shares and brings E collateral. Three things sell vault
-   shares: a buyer filled from the vault, a seller whose order is merged against
-   the opposite side with budget collateral, and a rebalance that merges pairs
-   held by both sides. Every deposit on the side shrinks by the factor
-   (D - Q) / D and earns E * d / D. The router records this once per sale: S
-   grows by P * E / D and P is multiplied by (D - Q) / D.
-3. A gain without a sale (the settled budget) only grows S, by
-   P * E * 10^36 / owned, where owned = D * 10^36 - U is the inventory that
-   deposits own (see below). All of E goes to the deposits, up to rounding. A
-   side takes such a gain only when it has a deposit and owned is at least
-   10^18 fine units (10^-18 share).
-4. A provider's current deposit is d * P / P_t and its earned collateral is
-   d * (S - S_t) / (P_t * 10^36), where P_t and S_t are its snapshots. A
-   deposit or a withdrawal first settles: it moves the earned collateral not yet
-   claimed to the provider's pending collateral, sets d to the current deposit
-   in fine units, takes fresh snapshots and resets the claimed amount to zero.
-   Settling loses less than one fine unit, so it never cuts a deposit to whole
-   shares.
-5. A withdrawal pays whole shares. One that pays every whole share removes the
-   deposit, and its leftover fraction of a share becomes ownerless inventory.
-6. A claim does not settle. It pays the pending collateral plus the earned
-   collateral not yet claimed, and records the earned amount as claimed. The
-   deposit, its snapshots and the side stay as they are, and a claim never
-   removes a deposit.
+A vault sale changes only one inventory. For a sale of Q out of D shares,
+every depositor keeps the fraction `(D-Q)/D` of their previous stake. A running
+product P records those fractions. A per-scale sum S records the collateral
+per unit of initial stake. The snapshot lets one account settle in a bounded
+number of scale reads. Stake units are 10^-36 of a share, and withdrawals are
+in whole shares. U tracks the fractions left behind by completed withdrawals.
+It shrinks with sales and becomes `D * 10^36` on an empty side.
 
-Each side keeps U, its ownerless inventory in fine units: the fractions that
-removed deposits left behind, rounded down at every sale with the side, and
-the whole of D when the side empties. U is a lower bound of the inventory that
-truly has no owner, so owned is at least the sum of the deposits and a budget
-gain never pays out more than it brought. owned can exceed the deposits'
-value: each settle and each sale rounds down by less than one fine unit, and
-each sale rounds P down by at most 10^-27 of every deposit. With n settles and
-sales and s sales since the side last reset, a budget gain therefore leaves
-less than n * 10^-18 + s * 10^-27 of it unallocated, for the treasury, because
-a side takes part only with owned of at least 10^-18 share. Because a claim changes nothing but
-the collateral already earned, claim timing does not matter: a claim at any
-moment leaves every provider's lifetime payout (shares plus collateral) and the
-treasury's sweep exactly as they would have been.
+A claim pays pending earnings plus the increase since the last claim. It never
+replaces the stake or its snapshots. At a stake change the same unpaid amount
+moves to pending, and the new snapshot starts with nothing claimed. These
+payments telescope: inserting a claim between two changes to a particular
+position cannot change its final sale proceeds. Quoting and claiming do not
+trigger a trade in another account's inventory.
 
-Small numbers stay safe in three ways.
+### Budget: time supplied rather than a closing balance
 
-- P starts at 10^36. When a sale would push it below 10^27, P is multiplied by
-  10^9 and a scale counter goes up. S keeps one entry per scale, so it gains one
-  entry per rescale until the side resets. A deposit reads its earnings from
-  its snapshot scale and the next eight scales, and a deposit more than eight
-  scales old reads zero shares, because by then it holds less than one.
-- While a side has a deposit, a sale never takes its last share, so D and P
-  stay above zero. A withdrawal is never limited by this floor.
-- When the last deposit of a side leaves, P, the scale, and S restart. Rounding
-  dust stays in D, owned by nobody, and U becomes all of it.
+`FundBudget` deposits collateral for providers while the market trades. It
+cannot fund a seller's exit. The reward math has a separate time index T,
+measured in product times seconds. Before the deposited supply or its product
+changes, the side accrues `P * dt` to T and `owned * dt` to its total exposure
+L. The stake's score follows the same scale adjustment as S, with T in place
+of the sale index. A stake change preserves the score already earned, even
+when the last whole share leaves. Each change touches a bounded amount of
+state rather than all accounts.
 
-At settlement the vault first merges the pairs both sides have for sale, then
-splits the budget between the sides that have a deposit and own at least
-10^-18 share. The part of a side that does not take part goes to the other
-side, or stays for the treasury when neither takes part. The
-split follows the value of each side's owned inventory, D * 10^36 - U times its
-price p, measured before the merge. The merge and the split take p from the
-window that ends at the close (see Pricing); without one, the merge is skipped
-and the split uses 5000. Ownerless inventory counts
-in neither part. `FundBudget` is allowed only while the market trades, so the
-budget cannot grow after trading stops and settlement distributes it once.
-After resolution providers withdraw their
-shares and claim their collateral as before. `FinalizeMarket` runs only after
-the last deposit has left. A deposit whose whole shares read zero, or one more
-than eight scales old, still counts (`HasYesDeposit` and `HasNoDeposit` report
-it): `FinalizeMarket` waits until its owner withdraws it. That withdrawal delivers no shares, settles the deposit's
-collateral and removes the deposit from the side. `FinalizeMarket` then sends the winning shares the vault still holds,
-the budget, and the collateral that no provider earned to the treasury, and
-sets D and U of both sides to zero. Pending collateral stays claimable.
+For example, if two providers each supply 100 shares of the same side, one
+for 90 seconds and the other for 10, they earn 9,000 and 1,000 share-seconds.
+With no sales and no other side participating, a 30,000 ugnot pot pays them
+27,000 and 3,000 ugnot, respectively. It makes no difference which asks for
+payment first. Adding shares at the close cannot earn the preceding seconds.
 
-`RebalanceBootstrapVault` is permissionless. It merges the pairs both sides have
-for sale and splits the merged collateral at the YES price p (VAULT-SPEC D2).
-The split is only as good as p: if p is off by dP, then dP times the merged
-collateral moves from one side's depositors to the other's. That is why p never
-comes from the reserves at the moment of the call (see Pricing). Without a price
-window the rebalance aborts, and it also aborts while p is more than 200 basis
-points from the pool's block-open probability, which is the case from the block
-after a real move for up to 2W, while the window still holds the old price. The
-guard does not see a move earlier in the same block (see Known limits).
+At the actual close the two sides split the funded budget using each side's
+average owned inventory times the market's lifetime average probability for
+that side. An unseeded market uses equal probability weights rather than
+extrapolating the first available price back to bootstrap. A side needs an
+average owned inventory of at least 10^-18 share. With one qualifying side it
+receives the full budget. With none the budget is unallocated. Each entitled
+provider's award is the floor of its share of that side's pot. The sum cannot
+exceed the pot because scores are nonnegative, sum to at most L and share the
+same frozen denominator. The market cannot collect new funding after close.
 
-A deposit credited to another account is allowed only while that account has no
-deposit and no pending collateral in the market's vault. Withdrawals and claims
-wait for a cooldown after the last deposit, so a deposit by a third party could
-otherwise delay them. Every account credited with a deposit must be a canonical
-address (`errors.RequireAddress`, see Trust boundaries): only the owner of a
-deposit can withdraw it, and `FinalizeMarket` waits for every deposit, so a
-deposit for a spelling that no account acts from, such as a typo or an upper
-case address, would keep the market from finalizing. The check cannot tell
-whether anyone controls a canonical address, and a deposit for one that nobody
-controls holds `FinalizeMarket` all the same (see Known limits).
+### Finalization and late exits
+
+`SettleRebalanceBudget` keeps its two return values. The first reports newly
+allocated budget; the second is always zero. Neither settlement nor a public
+rebalance forces a transfer between sides. If an account acts first after
+close, the router accounts for the trading interval up to close before changing
+its inventory. The withdrawal and claim cooldown is selected when the deposit
+lands. A later early close cannot lengthen that cooldown.
+
+After resolution, `FinalizeMarket` can mark the market final even if no
+provider has exited. A sweep of q ownerless winning shares reduces D by q and
+U by `q * 10^36`, leaving `D * 10^36 - U` identical. The other side's shares
+are not redeemed as winning shares. A sweep cannot move accrued provider
+rewards or unpaid sale proceeds to the treasury. A repeat call can sweep new
+dust as it becomes available. `IsFinalized` is the terminal status, not a
+statement that every provider has claimed.
+
+The router checks the canonical address of a deposit receiver, and a third
+party cannot top up someone else's position. A holder can still collect a
+historical reward after leaving. A dormant owner can leave a liability on the
+books, but does not hold up other owners or the market's finalization.
 
 ## Pricing
 
 The AMM holds a pool of YES and NO shares. Because one of each redeems for one
 unit of collateral, the probability of YES is the NO reserve share of the pool:
-`P(YES) = r_no / (r_yes + r_no)`. Every price in the system is derived from that
-quantity, including the vault spread, the time weighted price, and the price
-impact limit.
+`P(YES) = r_no / (r_yes + r_no)`. The pool uses this probability for the
+impact limit, and the vault uses it for its price history and
+the lifetime incentive weights.
 
-The vault quotes the same probability with a spread of 100 to 500 basis points
-that widens as the pool moves away from even odds. Time weighted prices come from
-the pool's accumulator of the YES probability. A read includes the elapsed time
-at the last recorded reserves, even when the pool has not traded since the
-previous checkpoint.
+The vault applies half of a spread of 100 to 500 basis points that widens
+away from even odds. Time averages come from the cumulative YES probability,
+including idle time at the last nonzero reserves.
 
 Only chain time feeds the accumulator. Each update of a pool adds the YES
 probability since the previous update, with 10^18 precision, times the block
@@ -276,15 +239,6 @@ pool keeps full 64-bit seconds. ZAMM keeps them modulo 2^32, as Uniswap V2
 does, and once the clock passes 2^32 seconds, in 2106, a wrapped last update
 compared with the unwrapped close broke the accumulator at the close.
 
-The first update of each block also records the YES probability before it, in
-basis points: the block-open probability, the price at the end of the previous
-block (`amm.BlockOpenYesBps`). No trade in the block changes it, so a caller
-cannot move it within its own transaction. Moving it takes holding a price
-across one block boundary, which costs the round trip's pool fees and what
-arbitrage takes at the boundary: a push from 8037 to 5008 in a 1,000,000 pool
-cost 1,736 when nobody traded in between, and about 207,000 when an arbitrageur
-restored the pool first (see Known limits).
-
 The probability lies between 0 and 1, so a price that holds for d seconds of a
 window of L seconds moves the window's average by at most d / L, however far it
 moves the pool. ZAMM accumulates the reserve ratio instead, as Uniswap V2 does,
@@ -294,145 +248,50 @@ above 9,999 to 1 for five seconds outweighed 1 to 1 for the rest of the window.
 
 ### The vault's price
 
-Every price the vault uses, p, comes from that accumulator over a window, never
-from the reserves at the moment of the call (VAULT-SPEC D7). A caller can move
-the reserves inside one transaction and restore them before it ends, so a price
-read from the reserves is a price the caller chose. The accumulator at the
-current time does not change within a block, so a swap that is undone in the
-transaction that reads p moves nothing, and a swap that lasts adds its
-probability only for the seconds it lasts: one block moves p by at most 28
-basis points. This covers vault fills and their quotes, `mergeByMint`, the
-rebalance, the settlement merge and the budget split.
+There are three different questions behind a price query:
 
-- A window [t_a, t_b] qualifies when t_a is a checkpoint and W <= t_b - t_a <=
-  2W, with W = `MinTwapInterval` = 1800 seconds. p is the average of the YES
-  accumulator over it, converted to basis points and clamped to [1, 9999]. The
-  newest qualifying checkpoint gives the window.
-- A checkpoint is a block time and the accumulator at that time. The router
-  records one at bootstrap and on every entry point that acts on a market's
-  vault or pool, at most one per block, none after the close, and none while the
-  pool has no liquidity, because its accumulator does not advance then.
-  `UpdateTwap` lets anyone record one. No checkpoint stores a price.
-- A market keeps at most four checkpoints. A new checkpoint replaces the newest
-  one when the checkpoint before that is at most W older than the new one, and
-  checkpoints more than 2W old are dropped. Replacing keeps consecutive
-  checkpoints at most W apart whenever calls come at least every W seconds, so
-  a window then exists at every time from W after the first checkpoint on.
-  Keeping a new checkpoint only when the newest kept one is a quarter window
-  older would not: a call dropped just under a quarter window after a kept
-  checkpoint, followed by the next call W later, leaves almost 1.25W between
-  kept checkpoints.
-- Before the close t_b is the block time. With no qualifying window, in the
-  first W seconds after bootstrap, after a gap of more than W without a
-  checkpoint, and always for a pool that never had liquidity, the vault sells
-  nothing and a buy goes to the AMM and the mint path, `mergeByMint` aborts, and
-  `RebalanceBootstrapVault` aborts.
-- At settlement t_b is the close. Swaps halt at the close, but liquidity can
-  still be added and removed, and those updates move the stored accumulator
-  past the close and change the reserves by rounding. The pool therefore keeps
-  its accumulator at the close on the first update after it, and the router
-  reads it with `amm.CumulativeAtClose`. Checkpoint attempts and liquidity
-  after the close change nothing. With no checkpoint in [close - 2W, close - W]
-  the settlement merge is skipped and the budget splits at 5000.
-- `TwapPriceBps` returns p, or 0 while no window qualifies, and after the close
-  it returns the settlement price. `MarketSummary.TwapBps` and
-  `LiquidityBreakdown.EffectiveBps` follow it, and `Render` shows `none`.
+| Question | Observation |
+| --- | --- |
+| What was the average probability recently? | `TwapPriceBps`, two cumulative readings, zero if no window qualifies |
+| What is the minimum rate for a vault sale now? | The recent high for the side sold plus half the spread, capped at par |
+| How is the incentive split between sides? | The cumulative probability over the trading lifetime, weighted by average owned inventory |
 
-A window lags a real move of the pool, so vault fills sell a
-side at the higher of its p and its block-open probability, plus the spread,
-and `mergeByMint` pays the providers the same price. A window that lags a move
-in an earlier block cannot make the vault sell below the price at the start of
-the block, and no trade within the block lowers or raises that floor. A floor at
-the spot of the moment failed both ways. After a real move a caller pushed the
-spot back to p, bought at p and swapped back in one transaction: in a 1,000,000
-pool with 300,000 YES in the vault and a move to 8037, the round trip cost
-1,736, the providers lost 94,320 and the caller netted 87,453. And a depositor
-could raise the spot to raise the price for the buyers after it. The NO side's
-prices are 10000 minus the YES prices.
+For a sale the pool retains extrema for 12 complete 150-second intervals and
+the current interval. The first interval may extend the lookback by less than
+150 seconds. Retaining the pre-change and post-change state in an interval
+means an update in the current block is reflected immediately. Extrema do
+not require a caller to take a checkpoint. No update is needed just because
+the clock advanced: the current reserves also apply while the pool is idle.
 
-The quote views, `QuoteBuy` and `QuoteBootstrapBuy`, floor the vault's price at
-the pool's probability now instead. A query runs at the height of the last
-committed block, and the buy it describes lands in a later block, which opens at
-that probability when no other trade lands first. The quote then has the floor
-that the buy pays; only p can still move with the block time in between. A
-quote at the block-open probability of the queried block used the price before
-that block's trades: after a lift to 8028, it reported 198,019 shares from the
-vault for 100,000, and the buy in the next block got 121,966.
+A YES offer uses the highest YES probability, rounded up to basis points.
+A NO offer uses 10,000 minus the lowest YES probability, rounded down before
+taking the complement. In either case the minimum whole-unit invoice for q
+shares at b basis points is `ceil(q * b / 10000)`. The quantity must be
+within the amount affordable, so the invoice cannot exceed the buyer's budget.
+Quotes and purchases use the same rule with the same pool state. An actual
+trade may see different state. Buyers still supply a minimum output.
 
-`RebalanceBootstrapVault` merges at p, and before the close it aborts unless p
-is within `RebalanceToleranceBps`, 200, of the block-open YES probability. After
-a real move p lags for up to 2W, and a merge at the lagging p moves collateral
-between the sides for free: five seconds after a move to 8028, a caller who
-deposited NO and rebalanced left a provider's 300,000 YES with 150,238, where
-the same rebalance once p has caught up pays 240,838. Neither price changes
-within a block, so no trade in the caller's transaction can satisfy the guard.
-The guard does not see a move earlier in the same block, and a push held across
-one block boundary passes it (see Known limits). The settlement merge and the
-budget split use p alone, from the window that ends at the close. The market
-summary reports the spot price as `PriceBps`.
-
-A pool without liquidity has no accumulator, so a market seeded with nothing has
-no price until its pool gets liquidity and a checkpoint is W old. A pool with
-liquidity takes every sale through the swap and merge path except one too small
-for the merge solver to swap anything, so `mergeByMint` serves only those: a
-single share near even odds, and a few more of the likely side of a skewed pool
-(about 19 at 95%).
+The vault also requires 1,800 seconds of two-sided history. The least balance
+of either reserve over that history must cover all `D - 1` shares offered on
+the side being sold. A reduction in liquidity is reflected immediately. The
+router can continue through the AMM or the mint path if the vault cannot fill.
+A small sell with no viable route is not funded by the LP incentive pot.
 
 ### Known limits
 
-The window bounds what a distortion that lasts d seconds does to p, and the
-block-open floor and the rebalance guard stop a distortion that a caller makes
-and undoes within its own transaction. They do not stop the cases below. The
-review of the block-open floor measured them in a 1,000,000 pool with a
-provider's 300,000 YES in the vault, after a real move of YES from 5000 to about
-8030, with shares valued at the final spot.
-
-- A move earlier in the same block is invisible. The block-open probability is
-  the price before the block's first update, so in the block of a real move a
-  vault fill still sells at the old price, and the guard compares p with the old
-  price. A buyer who took the vault's YES right after the move gained about
-  89,000: the vault sold 299,998 YES at 5050. A caller who minted pairs,
-  deposited the NO and rebalanced in that block took about 91,000: the provider
-  earned 149,998 instead of 240,838. Neither caller swaps or pays for a push.
-  From the next block on, the fill pays the moved price and the rebalance
-  aborts.
-- A push held across one block boundary moves the block-open probability. A
-  caller pushed YES from 8037 back to p at the end of one block, bought the
-  vault's YES in the next block at that block's open and swapped back. It
-  netted about 87,000, and the providers lost 94,320. Holding the push cost
-  1,736 at the minimum fee when nobody traded in between, and 5,064 at the
-  launch fee. When an arbitrageur restored the pool at the start of the next
-  block, which leaves that block's open at the pushed price, holding the push
-  cost about 207,000 and the caller lost about 118,000. The push pays only once
-  the vault holds more than about 694,000 YES. A push to within 100 basis
-  points of p passes the rebalance guard the same way: it cost 4,845 and netted
-  about 85,000.
-- The settlement merge and the budget split use p alone, from the window that
-  ends at the close, so a real move in the last 2W before the close moves
-  collateral between the sides, and anyone may deposit the side that gains
-  before the close. After a move to 8029 in the block of the close, a caller who
-  had deposited 300,000 NO before the close took about 91,000 at settlement,
-  with no swap: the provider earned 149,998 instead of 240,838.
-- The guard's tolerance is a free option for anyone who deposits and
-  rebalances. At a gap of exactly 200 basis points the rebalance merged 299,999
-  pairs at p 5095 while the block-open probability was 5295, and the YES side
-  received 152,849 instead of 158,849: up to 2% of the merged collateral moves
-  between the sides at no cost.
-- The receiver check makes an address canonical, not controlled. A deposit of
-  one share for a valid address that nobody controls, such as the address of 20
-  zero bytes, can never be withdrawn. `FinalizeMarket` then waits forever, so
-  the treasury never sweeps that market, and the deposit's part of the budget
-  is never claimed. The other providers still withdraw and claim.
-- A pool that is thin next to the vault's inventory can be held at a distorted
-  price for a whole window when nobody arbitrages it: p and the block-open
-  probability then both report the distorted price. The cost of holding the
-  price is what arbitrage takes from the caller. In the review's example, a
-  10,000 pool with 300,000 YES in the vault, a caller pushed YES to 100 basis
-  points, kept it there for a window, and the vault sold 299,971 YES for
-  10,378; the caller then bought its YES back and lost 272 YES on the round
-  trip. Two remedies are open, and neither is chosen here: a minimum pool depth
-  relative to the vault's inventory before the vault sells, or locking the seed
-  liquidity so that the pool keeps its depth.
+- The high over a window is a conservative offer, not an external fair value.
+  A brief high can raise the cost of buying from the vault for the rest of
+  the window. Neither quotes nor fills guarantee an outcome outside this pool.
+- Sustained depth is a condition on a single inventory offering. It does not
+  lock the seed LP or bound total turnover when providers replenish shares.
+  A market with no continuous price history may have no vault sales.
+- Incentives pay for capital over time, including time before a budget top-up.
+  This is not an equal reward per wallet. An unusually large short-lived deposit
+  still earns in proportion to the time and size it actually supplied.
+- Rounding and incomplete claims can leave a residual balance. An address that
+  no longer has a signer keeps its entitlement; no timeout transfers that right.
+  Storage for positions, prior scales and unpaid entitlements can remain after
+  finalization. The fixed bounds on per-call work do not cap lifetime storage.
 
 ## Fee policy
 
