@@ -437,20 +437,28 @@ func sendCoins(cur realm, to address, denom string, amount *uint256.Uint) {
 	bank(cur).SendCoins(thisAddr(), to, chain.NewCoins(chain.NewCoin(denom, n)))
 }
 
-// requireBacked verifies that the realm holds enough collateral for every
-// outstanding market obligation plus the requested extra amount. This is the
-// invariant that replaces msg.value accounting: coins must physically exist in
-// the realm before shares are minted.
-func requireBacked(cur realm, denom string, extra *uint256.Uint) {
+// owedTotal returns everything the realm owes in a denom: the collateral that
+// unresolved markets lock and what resolved markets still owe the winners who
+// have not claimed. A claim lowers the CollateralLocked of a resolved market,
+// so the field is the unclaimed part in both cases.
+func owedTotal(denom string) *uint256.Uint {
 	total := uint256.Zero()
 	markets.Iterate("", "", func(key string, value any) bool {
 		m := value.(*Market)
-		if m.Collateral == denom && !m.Resolved {
+		if m.Collateral == denom {
 			total = math.Add(total, m.CollateralLocked)
 		}
 		return false
 	})
-	required := math.Add(total, extra)
+	return total
+}
+
+// requireBacked verifies that the reserve covers everything the realm owes in
+// the denom plus the requested extra amount. This is the invariant that
+// replaces msg.value accounting: coins must physically exist in the realm
+// before shares are minted.
+func requireBacked(cur realm, denom string, extra *uint256.Uint) {
+	required := math.Add(owedTotal(denom), extra)
 	have := uint256.NewUint(uint64(reserveOf(denom)))
 	if have.Lt(required) {
 		errors.Fail(errors.Transfer, "collateral not deposited for the call")
