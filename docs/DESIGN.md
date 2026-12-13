@@ -7,9 +7,9 @@ Gauge keeps two economic primitives and one market making layer.
    is fully backed at every moment.
 2. A parimutuel market pools collateral and pays the winning side pro rata. When
    one side is empty at resolution the pool refunds at par.
-3. A vault and an AMM make those shares tradable before resolution, and a solver
-   divides a sell order between the two venues so that the seller keeps the
-   better execution.
+3. Buyers can receive shares from the vault, the AMM or a mint. To turn one
+   outcome into collateral, the AMM sell route swaps part of the seller's
+   inventory and merges only pairs the seller supplied.
 
 ## Realms and packages
 
@@ -241,10 +241,9 @@ compared with the unwrapped close broke the accumulator at the close.
 
 The probability lies between 0 and 1, so a price that holds for d seconds of a
 window of L seconds moves the window's average by at most d / L, however far it
-moves the pool. ZAMM accumulates the reserve ratio instead, as Uniswap V2 does,
-and the ratio has no bound: with that accumulator, YES at 9999 for one block of
-a 30 minute window moved the vault's price from 5000 to 9709, because a ratio
-above 9,999 to 1 for five seconds outweighed 1 to 1 for the rest of the window.
+moves the pool, before basis-point rounding. For example, 1,795 seconds at
+50% and five seconds at 100% average 50.138888…%, or 5,013 bps after flooring.
+An average of reserve ratios does not have that property.
 
 ### How to read a position
 
@@ -253,12 +252,13 @@ returns the holder's share-time, including periods before a withdrawal. Both
 are measured in 10^-36 share-seconds. These views include elapsed time to the
 earlier of now and close, without writing state.
 
-`IncentiveState` shows whether the allocation has frozen, the price used, the
-two pots and any unallocated funding. `RewardOf` reports only the share of a
-frozen pot not yet moved to pending. A zero reward while the market is unfrozen
-is not a prediction of the closing amount. After `SettleRebalanceBudget`,
-`PositionOf` includes unpaid rewards. Do not add `RewardOf` a second time.
-`IsFinalized` can be true while `HasYesDeposit` or `HasNoDeposit` is true.
+`IncentiveState` reports the **stored** allocation. It remains unfrozen until
+settlement, an exit, a claim, redemption or finalization processes the close.
+In contrast, `RewardOf` previews the earned reward as soon as trading stops,
+even before a transaction freezes it. `PositionOf` and `GetUserFullPosition`
+include it once, so do not add the reward again. A cooldown can delay payment
+without changing that amount. `IsFinalized` can be true while a holder still
+has a recorded deposit.
 
 ### The vault's price
 

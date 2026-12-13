@@ -185,7 +185,7 @@ and `address.IsValid` accepts more than one spelling of an address: it decodes
 bech32, which also reads an all upper case string and a bech32m checksum. The
 realms compare a stored address with the address of a call, which the chain
 always writes in lower case with the bech32 checksum, so a role, a resolver, a
-relayer or a reporter stored in another spelling could never act. The four
+relayer or reporter stored in another spelling could never act. The role
 handovers, both `RegisterRelayer` functions, `AddReporter`, `pm.CreateMarket`
 and `pamm.CreateMarket` therefore call `errors.RequireAddress`, which requires
 `IsValid` and that the string equal the bech32 encoding of the bytes it decodes
@@ -194,7 +194,8 @@ call. `SetTreasury` first refused only the empty address, so a typo or the upper
 case spelling of the treasury locked the role. The router applies the same
 check to every account it credits with a vault deposit, in `depositHeld`, where
 `DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity` and
-the mint fallback of `Buy` all end. Only the owner of a deposit can withdraw it.
+the mint fallback of `Buy` or `BuyWithSweep` all end. Only the deposit owner
+can withdraw it.
 An inactive receiver retains its own rights after finalization. The canonical
 address check guarantees the spelling, not that somebody still has the key.
 
@@ -345,8 +346,8 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   earned incentive. Only proven dust or unallocated funding can be swept.
   `RedeemVaultWinningShares` never redeems a holder's share for the treasury.
 - A deposit credited to another account (`DepositToVault` with a receiver,
-  `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy`, and
-  `Multicall`) is allowed only while the receiver has no existing position or
+  `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy` or
+  `BuyWithSweep`, and `Multicall`) is allowed only if the receiver has no existing position or
   outstanding earnings. Otherwise a third party could restart the
   cooldown that the receiver's withdrawals and claims wait for. Every receiver
   of a deposit must be a canonical address.
@@ -667,16 +668,24 @@ and a person still reads the detail. The arithmetic helpers report `OVERFLOW`,
 the guards that the market policy raises report `HALTED`, and a swap past its
 engine limit reports `PRICE_IMPACT`, which is the selector of the source hook.
 
-Events follow one schema. The name is a CamelCase verb phrase, the first argument
-names the subject, and every value is a string so that a client can index the
-emitted attributes without a decoder:
+The following selection of events uses string attributes. Use the emitting
+realm as well as the event name, since several realms emit `ProceedsClaimed`.
 
 | Event | Emitted by | Attributes |
 | --- | --- | --- |
-| `MarketCreated` | `pamm`, `pm`, `gaspm` | `marketId`, `description`, `resolver`, `close` |
-| `MarketClosed`, `MarketResolved` | `pamm` | `marketId`, `outcome` |
-| `Split`, `Merged` | `pamm` | `to`, `marketId`, `amount` |
-| `Bought`, `Sold` | `pamm`, `router` | `marketId`, `buyer`, `shares`, `collateral`, `source` |
+| `Created` | `pamm` | `marketId`, `noId`, `resolver`, `collateral`, `close` |
+| `Closed` | `pamm` | `marketId`, `closedAt`, `by` |
+| `Resolved` | `pamm` | `marketId`, `outcome` |
+| `Split` | `pamm` | `to`, `marketId`, `shares`, `used` |
+| `Merged` | `pamm` | `to`, `marketId`, `merged`, `collateralOut` |
+| `Bought` | `pamm` | `to`, `id`, `amount` |
+| `Bought`, `Sold` | `pm` | `to`, `id`, `amount` |
+| `TreasurySet` | `router` | `treasury` |
+| `MintAndVault` | `router` | `marketId`, `user`, `keepYes`, `shares`, `vaultShares` (direct mint); `marketId`, `user`, `isYes`, `shares` (buy fallback) |
+| `MintAndSellOther` | `router` | `marketId`, `user`, `keepYes`, `collateralIn`, `collateralRecovered` |
+| `BudgetFunded` | `router` | `marketId`, `amount` |
+| `VaultWinningSharesRedeemed` | `router` | `marketId`, `outcome`, `shares`, `payout` |
+| `ProceedsClaimed` | `router` | `marketId`, `user`, `amount` |
 | `VaultDeposit` | `router` | `marketId`, `user`, `isYes`, `shares` |
 | `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `shares` |
 | `BudgetFrozen` | `router` | `marketId`, `priceBps`, `yesPot`, `noPot`, `unallocated` |
@@ -684,10 +693,14 @@ emitted attributes without a decoder:
 | `MarketFinalized` | `router` | `marketId`, `toDAO` (one terminal transition) |
 | `FinalizeSwept` | `router` | `marketId`, `redeemed`, `unallocatedBudget`, `saleDust`, `rewardResidual` |
 | `LiquidityProvided` | `router` | `marketId`, `user`, `yesVault`, `noVault`, `ammLiquidity` |
-| `OrderPlaced`, `OrderFilled`, `OrderCancelled`, `ProceedsClaimed` | `pmrouter` | `orderHash`, `marketId`, `owner`, `shares`, `collateral` |
-| `AskDeposited`, `AskFilled`, `BidDeposited`, `BidFilled` | `orderbook` | `marketId`, `isYes`, `priceBps`, `shares`, `collateral` |
+| `OrderPlaced` | `pmrouter` | `orderHash`, `marketId`, `owner`, `isYes`, `isBuy`, `shares`, `collateral`, `deadline`, `partialFill` |
+| `OrderFilled` | `pmrouter` | `orderHash`, `taker`, `shares`, `collateral`, `to` |
+| `OrderCancelled` | `pmrouter` | `orderHash`, `owner` |
+| `ProceedsClaimed` | `pmrouter` | `orderHash`, `to`, `shares`, `collateral` |
+| `AskFilled`, `BidFilled` | `orderbook` | `marketId`, `priceBps`, `shares`, `collateral` |
 | `Updated` | `gaspm` | `value` |
-| `ReportSubmitted`, `ConditionFinalized` | `resolver` | `marketId`, `value`, `outcome` |
+| `StorageMarketResolved` | `resolver` | `marketId`, `blockNumber`, `value`, `outcome` |
+| `TwapMarketResolved` | `resolver` | `marketId`, `average`, `price`, `seconds`, `outcome` |
 
 ## Behaviors that are not reproduced
 

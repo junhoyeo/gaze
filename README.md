@@ -277,7 +277,8 @@ The pool realm has three more rules.
   the fee and quote views that take a `now` argument, such as `QuoteExactIn`,
   change nothing. Swaps stop at the close, but liquidity can still move after
   it, so the first update after the close keeps the accumulator at the close,
-  and `CumulativeAtClose` returns it for the router's settlement price.
+  and `CumulativeAtClose` supplies that value to the lifetime incentive
+  calculation and the post-close TWAP view.
 - `GetPool` returns a copy of the pool. A method of a package type runs with the
   storage of the realm that owns its receiver, so a caller that held the stored
   pool could change it through the pool methods.
@@ -417,10 +418,10 @@ bech32m checksum, which name the same account but never equal the address of a
 call. A role therefore cannot go to a string that no account acts from, and
 `pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver. The router
 applies the same check to every account it credits with a vault deposit
-(`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity`, and
-the mint fallback of `Buy`). This checks the address spelling, not whether a
-recipient still controls a key. The owner alone can withdraw, but finalization
-does not depend on the owner acting.
+(`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity`,
+and the mint fallback of `Buy` or `BuyWithSweep`). This checks the spelling,
+not whether a recipient still controls a key. Only the owner can withdraw,
+but finalization does not depend on the owner acting.
 
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.
@@ -467,11 +468,10 @@ request. A client branches on the code and a person still reads the detail.
 
 Events follow one schema. The name is a CamelCase verb phrase, the first argument
 names the subject, and every value is a string, so a client indexes the emitted
-attributes without a decoder. `MarketCreated`, `Split`, `Merged`, `Bought`, `Sold`,
-`VaultDeposit`, `AskDeposited`, `BidFilled`, `OrderPlaced`, `OrderFilled`,
-`ReportSubmitted`, `ConditionFinalized`, `HeaderSubmitted`, `SlotVerified`,
-`TwapVerified`, `StorageMarketResolved`, and `TwapMarketResolved` are the events
-that a monitor consumes. The full table is in
+attributes without a decoder. A monitor can follow the vault through
+`VaultDeposit`, `VaultWithdraw`, `BudgetFunded`, `BudgetFrozen`,
+`ProceedsClaimed`, `MarketFinalized` and `FinalizeSwept`. Identify the emitting
+realm as well as the event name. Selected events are listed in
 [docs/PORTING.md](docs/PORTING.md#failure-codes-and-events), and the oracle events
 are in [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md#63-events).
 
@@ -1026,8 +1026,8 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 4. Vault conservation, claim timing, time-weighted budget allocation, late
    withdrawals, nonblocking finalization and order routing.
 5. Bounded pool history, two-sided pricing and depth, quote and execution
-   agreement, full-second timestamps beyond 2^32, and MsgCall arguments.
-   unpaid multicast operations, and MsgCall arguments.
+   agreement, full-second timestamps beyond 2^32, unpaid multicast operations
+   and MsgCall arguments.
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
 8. The price level orderbook: placement, partial and full fills, cancel and claim,
