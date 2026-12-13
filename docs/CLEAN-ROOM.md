@@ -22,14 +22,24 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
 
 - **Specification author** (the orchestrating agent). It read Liquity v2's `StabilityPool.sol` at
   d262669 on 2026-12-11 to study and test the design. On 2026-12-12 it wrote
-  `docs/VAULT-SPEC.md` in its own words (d406c5f). It amended the spec twice:
+  `docs/VAULT-SPEC.md` in its own words (d406c5f). It amended the spec seven times:
   - 113b516: the step 2 implementer reported that `ClaimProceeds` shares the withdrawal cooldown,
     and the author found that `FinalizeMarket` left collateral dust without an owner.
   - 77ca6a2: after the independent review of the core, and after comparing the budget split
     with the source router, z-fi/pm `PMHookRouter.sol` (MIT).
+  - 171d7eb: the owner's review showed that claim timing changed payouts. Deposits are kept in
+    fine units, the ownerless inventory U is tracked, and budgets are divided by owned inventory.
+  - 4553d2a: the reviewer's model showed that claims still changed payouts, so claims no longer
+    settle deposits, and U is cleared with D.
+  - 2563cab: the reviewer found gaps in the stated bounds. Fine units became 10^-36 share, a side
+    needs 10^-18 owned share to take part in a budget, and `FundBudget` works only while trading.
+  - a143df8: the reviewer's measurements corrected the budget shortfall bound in 3.8.
+  - f2083c9: a wording fix to that bound that the third reviewer asked for.
 
   The spec has no Liquity v2 code, identifiers or line references. The author wrote no vault code
   and resolved no conflicts inside vault code. It ran the gates and checked every commit.
+- **Owner review** (2026-12-12). The owner reviewed PR #1 and reproduced the claim timing issue.
+  The owner wrote no code; the spec author amended the spec in response.
 - **Research agents** (2026-12-11). They read Liquity v2 code and history to check the design.
   - One built a line-by-line Python port of v2 for fuzz testing. That port was a test oracle only and
     is kept outside every repository.
@@ -44,22 +54,43 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
   - this repository and the Gno toolchain
 
   Each was told not to read Liquity v2 sources, the Python port, the research notes, or the Gaze
-  blog posts about Liquity. Each confirmed in its report that it used only the permitted inputs.
+  blog posts about Liquity. Each that finished confirmed in its report that it used only the
+  permitted inputs. Four sessions stopped without a report. On 2026-12-13 the transcripts of every
+  implementer, reviewer and helper session listed here were checked: no tool call opened a
+  forbidden source.
   - Two sessions stopped before writing any code, one on a provider error and one on a lost
     worker. Nothing from them was committed.
   - Step 1, the accounting core: c8b67ec, 7de8df9.
   - Step 2, the router wiring and the deposit rule for another receiver: d1fe48a, 7da77a9.
   - Step 3, the spec amendments, the integration tests and the docs: 854958b to 9d9bebe.
-  - A follow-up session fixed payment checks that the review found in the router, the order
-    book and pmrouter, and closed the review's smaller items: 3ca5ad8 to 322d2a9.
-- **Reviewer.** A new agent session with the same inputs and restrictions. It wrote two models from
-  the spec alone, an integer model and an exact-fraction model (`tools/vault_side_model.py`). It
-  compared the core with the integer model after every operation, reviewed the router changes,
-  and checked that the tests catch deliberate faults. The comparison test is
-  `r/gauge/router/vaultside_model_test.gno` (54e1c2a).
+  - Payment checks that the review found, in two sessions: the router, the order book and
+    pmrouter with the review's smaller items (3ca5ad8 to 322d2a9), then pamm, pm, the resolver
+    and gaspm (21c204d to 555c53b).
+  - Fine units, ownerless inventory and owned-based budgets: 3f38784 to 1e46922.
+  - Claims that do not settle, and U cleared with D: 3c70b50, ddee582, d3f999d.
+  - 10^-36 fine units, the participation floor and the `FundBudget` rule: ce1c97a to ade40fa. Two
+    earlier sessions on this step stopped before committing; the session that finished reviewed
+    their uncommitted edits and kept them.
+- **Reviewers.** Each was a new agent session with the same inputs and restrictions. Helper
+  sessions they started had the same restrictions.
+  - The first wrote two models from the spec alone, an integer model and an exact-fraction model
+    (`tools/vault_side_model.py`). It compared the core with the integer model after every
+    operation, reviewed the router changes, and checked that the tests catch deliberate faults.
+    The comparison test is `r/gauge/router/vaultside_model_test.gno` (54e1c2a).
+  - The second updated both models for fine units and claims, added a claim timing replay that
+    requires exactly equal payouts, and added tests for faults the suite had missed: 27a0b92,
+    d6e392f, 586147a, c79cb3c, b00b814.
+  - The third updated the bound checks to the corrected 3.8: 3fbce4f.
+- **Other changes in the same PR** were made by sessions that were told not to read Liquity v2
+  sources and that did not change the vault accounting: exact payments in the order book and
+  pmrouter (0772666 to 47003d8), the node rollback check (6c7a30d, 3f510f4), and the int64
+  payment API for MsgCall (04bc7b2 to cac259d).
 
 The orchestrator later reworded commit subjects to the repository's style. Contents are unchanged,
 and the hashes above are the reworded ones.
+
+A machine restart on 2026-12-13 deleted the reviewers' report files, which were kept outside the
+repository. Their findings are recorded in the spec amendments and in the commit messages above.
 
 ## Credit
 
