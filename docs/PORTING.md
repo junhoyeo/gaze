@@ -36,7 +36,8 @@ Solidity 0.8 reverts on overflow. Gno integers are 64 bit and wrap. Every amount
 in the port is therefore a `uint256.Uint` from
 `gno.land/p/onbloc/uint256/v0`, and the helpers in `p/gauge/math` perform
 checked addition, subtraction, and multiplication that panic where Solidity
-reverts.
+reverts. `MulDiv` and `MulDivUp` use a full 512-bit intermediate when needed:
+the rounded quotient must fit in a uint256, not the intermediate product.
 
 Two deliberate exceptions exist, both taken from the source.
 
@@ -86,7 +87,14 @@ inside the Solidity contracts were split out.
    must also cover the transfer, so a payout cannot leave the realm short.
    Trusted deployment realms credit the reserve with `Credit` after they send
    coins, and users credit it with `Deposit` in the same message that carries
-   their coins.
+   their coins. `Deposit` accepts only a direct user call (`IsUserCall` and
+   `runtime.AssertOriginCall`) whose send equals the amount exactly, in `ugnot`
+   only. Without that check any caller could raise the reserve to the realm's
+   whole balance and mint against collateral that other markets locked.
+4. `r/gauge/pm` holds its pots on its own account. `BuyYes` and `BuyNo` replace
+   `msg.value` with the same check as `Deposit`: a direct user call whose send
+   equals the amount exactly. A buy also needs the realm balance to cover every
+   pot, including what resolved markets still owe winners who have not claimed.
 
 Each entry point takes the acting account explicitly where an operation is
 serviced on behalf of a holder, because `PreviousRealm` identifies the calling
@@ -118,27 +126,121 @@ AMM leg, which matches the effect of the post hook reverting the trade.
 ## Routers
 
 `PMHookRouter.sol` and `MasterRouter.sol` use `msg.value` accumulation and
-transient guards to support several operations in one transaction. Gno has no
-calldata, so the same capability is expressed as a typed operation list in
-`router.Multicall`.
+transient guards to support several operations in one transaction. The port
+splits this in two.
 
-- The collateral envelope is the origin send of the message.
-- Every buy draws from the envelope and the router credits the market realm
-  before it mints.
-- The unused remainder of the envelope is refunded to the caller.
-- An operation that would exceed the envelope aborts the transaction, which is
-  the overflow guard of the Solidity implementation.
+- Paid operations compose as several MsgCalls in one transaction. A gno.land
+  transaction carries a list of messages, each `MsgCall` carries its own send,
+  and the transaction is atomic: if one message fails, every message reverts,
+  including the coins they sent. Each paid entry point takes MsgCall arguments,
+  so it is called directly with its exact send. The overflow guard of the
+  Solidity envelope becomes the exact send of each message.
+- Unpaid operations compose in `router.Multicall`, a typed operation list,
+  because Gno has no calldata. A `[]Op` argument cannot be passed by a MsgCall,
+  so `Multicall` is called from a `gnokey maketx run` script, whose coins never
+  leave its caller. It therefore takes no payment: the kinds are `sell`,
+  `deposit`, `withdraw`, `merge`, `claim`, `ask`, and `sellBid`, and the paid
+  kinds of the source (`buy`, `split`, `bid`, `fillAsk`) abort as unknown
+  operations.
+- Every operation acts for the caller of `Multicall`: sells, deposits, asks
+  and bid sales take the caller's shares, and a withdrawal redeems the caller's
+  vault position.
 
-The vault uses the same accumulator and reward debt accounting as the source:
-`accYesCollateralPerShare` and `accNoCollateralPerShare` grow with each fill, and
-a position settles against its stored debt. Vault shares are one to one with the
-deposited shares, and the invariant that vault inventory equals the sum of
-position shares is checked by `invariantOk`.
+A MsgCall converts its arguments only into types whose base is a primitive
+(bool, string, integers, floats) or a byte slice or array, so no paid entry
+point takes a `*uint256.Uint`. Amounts, minimum outputs, limits and ceilings are
+`int64`, and market thresholds and bounds are decimal strings parsed by
+`math.ParseDecimal`. Each entry point converts them to `uint256.Uint` at its
+boundary, so the accounting is unchanged. A negative amount and a malformed
+decimal abort with a `VALIDATION` error. When the router pays the orderbook as a
+deployment realm, it converts the amount back to `int64` with an overflow check.
+A user pays a buy of 250000ugnot with at least 440000 YES shares out like this:
+
+```
+gnokey maketx call -pkgpath gno.land/r/gauge/router -func Buy \
+  -args <marketId> -args true -args 250000 -args 440000 -args <address> \
+  -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
+  -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
+```
+
+README section 2.5 shows how to put several such calls in one transaction.
+
+The single-call entry points that spend collateral (`Buy`, `BuyWithSweep`,
+`FundBudget`, `MintAndSellOther`, `MintAndVault`, `ProvideLiquidity`, and
+`BootstrapMarket` with a seed) accept it only from a direct user call whose send
+equals the collateral argument exactly. Solidity's `msg.value` cannot be forged,
+but Gno's `OriginSend` reports the message's coins to every realm in the call,
+so without this check a caller could spend collateral the router holds for
+others, such as budgets and unclaimed proceeds. `runtime.AssertOriginCall` counts
+call frames, so each entry point calls it in its own body, as the last step
+before it returns; the message is atomic, so a failure there reverts the call.
+
+The vault accounting differs from the source router. The earlier port kept
+the source's model: units that were a pro rata claim on a deposit basket, a
+proceeds index per unit, and baskets that closed when they sold out and could
+hold both tokens after a rebalance. Repeated sell-outs and refills made the units
+grow by about the refill over the remainder each time, until a whole sale added
+nothing to the proceeds index, and the rounding rules depended on who left last.
+The port now uses the product-sum method of "Scalable Reward Distribution with
+Compounding Stakes" (Liquity, 2020), which Liquity v1 (MIT) also uses, as
+specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes:
+
+- Each vault side holds only its own token. A provider's units on a side are its
+  compounded deposit, in whole shares. The side records deposits in fine units
+  of 10^-36 share, so settling, which every deposit and withdrawal does first,
+  never cuts a deposit to whole shares. `PreviewVaultWithdrawal` returns
+  that side's token and zero of the other, and a withdrawal pays at most the
+  deposit's whole shares. A withdrawal of every whole share removes the deposit,
+  and its leftover fraction joins the side's ownerless inventory U.
+- `ClaimProceeds` does not settle. It pays pending collateral plus the earned
+  collateral not yet claimed, records that amount as claimed, and leaves the
+  deposits and the side as they are, so a claim at any moment leaves every
+  lifetime payout exactly as it would have been. `HasYesDeposit` and `HasNoDeposit` report a deposit whose whole shares
+  read zero.
+- Every sale (a vault fill, a merge against the opposite side, a rebalance)
+  shrinks all deposits of the side by the same factor and pays them the
+  collateral in proportion. Positions settle their earned collateral before
+  their deposit changes, including on a mint fallback.
+- A side with deposits keeps one share that no sale can take, so its running
+  product never reaches zero.
+- `RebalanceBootstrapVault` merges pairs instead of swapping through the AMM, so
+  no side ever holds the other token.
+- The settled budget is shared between the sides by the value of their owned
+  inventory, D * 10^36 - U times price, measured before the settlement merge, as
+  the source weights by inventory value. Within a side the budget is divided by
+  the owned inventory, so ownerless inventory takes no part. A side takes part
+  only when it has a deposit and owns at least 10^-18 share; otherwise its part
+  goes to the other side, or stays for the treasury. Rounding leaves less than
+  n * 10^-18 + s * 10^-27 of a side's part unallocated, with n settles and sales
+  and s sales since the side last emptied, and that remainder goes to the
+  treasury.
+- `FundBudget` is allowed only while the market trades, so the budget cannot
+  grow after trading stops, and settlement distributes it once.
+- Every division rounds down, and no remainder goes to the last provider.
+  `FinalizeMarket` sends the unowned remainders, shares and collateral, to the
+  treasury after the last deposit leaves and clears D and U of both sides, and pending collateral stays
+  claimable after that.
+- A deposit whose whole shares read zero can still be withdrawn: it pays no
+  shares and leaves the side, so it cannot block `FinalizeMarket` for long.
+- A deposit credited to another account (`DepositToVault` with a receiver,
+  `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy`, and
+  `Multicall`) is allowed only while the receiver has no deposit and no pending
+  collateral in the market's vault. Otherwise a third party could restart the
+  cooldown that the receiver's withdrawals and claims wait for.
+
+Multicall redeems only the user's transferred winning shares via `ClaimAmount`,
+leaving the router's own vault inventory available to its providers.
+
+**Deployment:** the vault position layout and the metric observation index
+differ from the previous storage layout. A new deployment starts empty. An
+existing populated realm needs a separate migration before upgrading. A prior
+32-sample buffer alone cannot reconstruct older observations.
 
 Three routing paths exist, in the same order as the source.
 
 1. The vault fills from its inventory of the bought side at the time weighted
-   price plus half the spread. LPs earn the collateral through the accumulator.
+   price plus half the spread. The fill is a sale on that side, so its providers
+   give up the shares and earn the collateral.
 2. The AMM fills the remainder through the market realm buy helper, which splits
    collateral and swaps the opposite leg.
 3. The mint path splits collateral, delivers the wanted side to the buyer, and
@@ -190,13 +292,17 @@ Three pieces are adapted to Gno.
    so the views never report an empty level.
 2. The source contract holds the collateral of a message with `msg.value` and
    accounts for it with transient storage. A Gno realm holds coins on its own
-   account, so the book verifies that a message delivered what it spends: a user
-   call must carry the collateral in the origin send, and a deployment realm must
-   have transferred it in before the call. The running obligation of each market
+   account, so the book verifies that a message delivered what it spends: a
+   direct user call (`IsUserCall` and `runtime.AssertOriginCall`) must carry
+   exactly the collateral it spends in the origin send, in ugnot only, and a
+   deployment realm must have transferred it in before the call. `SweepAsks`
+   takes a ceiling: a user sends exactly `collateralIn`, and the part the levels
+   do not consume is refunded to `refundTo`, the caller by default. A `MsgRun` script cannot pay the book, because its
+   coins stay with its caller even though `OriginSend` reports them. The running obligation of each market
    is kept beside the pools and must never exceed the balance of the realm.
 3. The router reaches the book through `SweepAsks` and `SweepBids`, which walk the
    levels in price order and report the shares, the collateral, and the number of
-   levels that were touched. A buy sends the envelope to the book and receives
+   levels that were touched. A buy sends its collateral to the book and receives
    the unspent part back, then routes the remainder through the vault, the AMM,
    and the mint path. A sell moves the position into the router, the book takes
    only the shares it consumes, and the remainder stays for the other venues.
@@ -246,10 +352,25 @@ The entry points follow the source:
   `FillOrdersThenSwap` fills the opposite book first and sends the remainder to
   the AMM, which is the `fillOrdersThenSwap` entry of the source.
 
-Pricing follows the source ratio. A buy order pays `mulDiv(shares, collateral,
-totalShares)` rounded down, a sell order charges `mulDivUp(shares, collateral,
-totalShares)` rounded up, and the last fill of an order takes the escrow that is
-left without rounding dust.
+The collateral of a buy order or of a taker's buy comes with the message, under
+the same rule as the orderbook: a direct user call carries exactly the amount
+spent, in ugnot only, or a listed deployment realm has transferred it in. The
+buy side of `FillOrdersThenSwap` takes `amount` as a ceiling: a user sends
+exactly that budget, and dust the AMM cannot use is refunded to the caller. A
+`MsgRun` script cannot pay. The AMM leg of a buy is internal; no entry point spends the layer's
+collateral without that check.
+
+A buy order pays `mulDiv(shares, collateral, totalShares)` rounded down, with
+the final fill paying the remaining escrow. For an ask, each fill pays the
+difference between the rounded-up cumulative price and what has already been
+paid. Partial fills cannot cost zero or leave an unpriced remainder.
+
+Combined routes match by exact price and then placement order, skipping orders
+that cannot be filled under the remaining budget. The limit bounds successful
+fills, not the scan or sort of the active book. Sales swap part of the remaining
+shares and merge pairs, so both venues contribute collateral to `minOut`.
+A buy produces shares. Unspendable buy dust after a book fill goes back to the
+payer, while unsellable share dust stays with the seller.
 
 The views are `GetOrder`, `IsOrderActive`, `GetMarketOrderCount`,
 `GetUserOrderCount`, `GetMarketOrderHashes`, `GetUserOrderHashes`,
@@ -275,9 +396,11 @@ message. The port keeps that shape:
 - `MintAndSellOther` splits, hands the kept side to the recipient, and sells the
   opposite side into the order book above a price floor, with the remainder sold
   through the AMM and the vault.
-- `RebalanceBootstrapVault` swaps half of the excess of the abundant side into
-  the scarce side, which moves the vault back toward balance without a
-  liquidation.
+- `RebalanceBootstrapVault` merges the pairs that both vault sides have for
+  sale into collateral, instead of swapping through the AMM as the source does.
+  The YES side earns the merged collateral times the clamped TWAP YES price and
+  the NO side the rest. It returns the pairs merged and the YES side's
+  collateral.
 - `WithdrawFromVaultWithDeadline` and `DepositToVaultWithDeadline` add the
   deadline the source checks, and the withdrawal cooldown is enforced: six hours
   after a normal deposit and twenty four hours when the deposit landed within
@@ -294,10 +417,11 @@ The quote layer answers what a trade would do without executing it:
 views that `PMHookQuoter.sol` serves. The last one reads the per user position
 index that the orderbook keeps.
 
-The multicast of `MasterRouter.sol` covers the market and the book as well: the
-operation list accepts `split`, `merge`, `claim`, `ask`, `bid`, `fillAsk`, and
-`sellBid` beside the router kinds, and every kind that spends collateral draws
-from the same envelope and refunds the remainder.
+The multicast of `MasterRouter.sol` covers the market and the book as well. The
+port keeps its unpaid kinds, `merge`, `claim`, `ask`, and `sellBid`, beside the
+router kinds. A bid or an ask fill is paid, so it is its own MsgCall
+(`orderbook.CreateBidPool`, `orderbook.FillAsk`) in the same transaction, and a
+paid mint goes through `router.MintAndVault` or `orderbook.MintAndPool`.
 
 ## Oracle
 
@@ -310,17 +434,24 @@ the comparison operators, and changes the input.
   signature when signatures are required.
 - A report enters a dispute window that the market chooses. `Finalize` refuses
   before the window closes.
-- Finalization closes a closable market and then resolves it through the market
-  realm.
+- Only a positive report on a market that explicitly allows early close may
+  settle before the deadline. A negative report waits until close. Both paths
+  must also satisfy the dispute period. `Preview` uses the same readiness check.
+- Boolean reports normalize zero to 0 and any nonzero observation to 1, then
+  compare that value with the configured Boolean threshold.
 - `IsResolved` and `OutcomeOf` let other realms and clients query the result
   without reading the market realm.
 
 The constructors of the source are present: `CreateNumericMarket`,
 `CreateRatioMarket`, `CreateNumericMarketAndSeed`, `CreateRatioMarketAndSeed`,
-`CreateNumericMarketSeedAndBuy`, and `CreateRatioMarketSeedAndBuy`. A condition
-can also be attached to a market that another realm created, through
+`CreateNumericMarketSeedAndBuy`, and `CreateRatioMarketSeedAndBuy`. The source
+pays the seed and the buy with `msg.value`. Here the constructors spend coins
+the resolver realm holds, so a constructor that spends anything accepts only a
+direct user call (`IsUserCall` and `runtime.AssertOriginCall`) whose send equals
+the seed plus the buy exactly, in `ugnot` only. No deployment realm calls them.
+A condition can also be attached to a market that another realm created, through
 `RegisterConditionForExistingMarket` and `RegisterRatioConditionForExistingMarket`,
-which is how the source resolver serves markets it did not deploy.
+provided that the open market already names this realm as its resolver.
 
 The port adds a second settlement path that the source does not have. A market can
 bind to one storage slot of a foreign contract, and any caller can settle it by
@@ -341,23 +472,37 @@ observable.
 ## Metric markets
 
 `GasPM.sol` builds markets on `block.basefee` and exposes averages, extremes, and
-spreads over a window. Gno does not expose a base fee, so the factory keeps a
-ring buffer of 32 reporter fed observations and computes the same statistics.
+spreads over a window. Gno does not expose a base fee, so reporters supply at
+most one observation per block. The rolling views expose up to 32 samples.
+A shared index stores each observation and aggregates of aligned intervals of
+2, 4, 8, ... samples. Storage grows with observation count (fewer than two index
+records per sample), independent of the number of markets. A range query reads
+logarithmically many aggregates.
 Market kinds are `GTE`, `LTE`, `RangeMarket`, `SpreadMarket`, `AverageMarket`,
 `Peak`, `Trough`, `VolatilityMarket`, `StabilityMarket`, `SpotMarket`,
 `BreakoutMarket`, and `ComparisonMarket`. A comparison market measures its move
 from the value that was recorded when it opened.
 
-Every kind has a window variant, `CreateWindowPeakMarket` and its siblings, that
-counts only the observations recorded after the market opened. That is the
-difference between `createMarket` and `createWindowMarket` in the source factory,
-and it matters because a window market that opened after a swing must not settle
-on that swing.
+Plain markets use the latest requested number of samples, including earlier
+history. A window variant such as `CreateWindowPeakMarket` counts every sample
+recorded after the creation transaction. The 32-sample rolling cap does not
+truncate that interval. Both paths exclude observations at or after the scheduled
+close, even when settlement is delayed. Early settlement freezes the observations
+used by that market.
+
+Threshold, peak, trough, spread, volatility and breakout markets may close
+early on a positive hit. A negative result waits until close. Spot, comparison,
+range, average and stability conditions always wait until close. A market with
+no qualifying samples settles false at its deadline.
 
 The create and buy helpers of the source are present as well:
 `CreateMarketAndBuy`, `CreateRangeMarketAndBuy`, `CreateWindowMarketAndBuy`, and
 `CreateWindowRangeMarketAndBuy` take a seed amount, seed the pool, and buy one
-side in the same message.
+side in the same message. The factory's balance also holds the owner's reward
+reserve, so a helper that spends anything accepts only a direct user call
+(`IsUserCall` and `runtime.AssertOriginCall`) whose send equals the seed plus the
+buy exactly, in `ugnot` only. No deployment realm calls them. Only the owner
+moves the reserve out, with `Withdraw`.
 
 The queries that the source exposes for the samples of a market are
 `AverageSince`, `MaxSince`, `MinSince`, `SpreadSince`, `InRangeSince`,
@@ -400,8 +545,9 @@ emitted attributes without a decoder:
 | `Split`, `Merged` | `pamm` | `to`, `marketId`, `amount` |
 | `Credited`, `Deposited` | `pamm` | `from`, `amount` |
 | `Bought`, `Sold` | `pamm`, `router` | `marketId`, `buyer`, `shares`, `collateral`, `source` |
-| `VaultDeposited`, `VaultWithdrawn` | `router` | `marketId`, `user`, `isYes`, `shares`, `units` |
-| `VaultRebalanced` | `router` | `marketId`, `soldYes`, `soldNo`, `boughtYes`, `boughtNo` |
+| `VaultDeposit` | `router` | `marketId`, `user`, `isYes`, `shares` |
+| `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `shares` |
+| `VaultRebalanced` | `router` | `marketId`, `merged`, `yesCollateral`, `noCollateral` |
 | `LiquidityProvided` | `router` | `marketId`, `user`, `yesVault`, `noVault`, `ammLiquidity` |
 | `OrderPlaced`, `OrderFilled`, `OrderCancelled`, `ProceedsClaimed` | `pmrouter` | `orderHash`, `marketId`, `owner`, `shares`, `collateral` |
 | `AskDeposited`, `AskFilled`, `BidDeposited`, `BidFilled` | `orderbook` | `marketId`, `isYes`, `priceBps`, `shares`, `collateral` |
@@ -446,7 +592,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 316 test functions
+1. `gno test ./...` compiles every package and realm and runs 424 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

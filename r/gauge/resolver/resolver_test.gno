@@ -64,6 +64,14 @@ func TestScalarLessThanFails(cur realm, t *testing.T) {
 		math.I64(100), uint256.Zero(), nowUnix()+3600, 0, true)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	SubmitReport(cross(cur), marketId, math.I64(99), uint256.Zero(), "")
+	if _, _, _, ready := Preview(marketId); ready {
+		t.Fatal("a provisional NO cannot settle early")
+	}
+	mustAbort(t, "premature NO", func() { Finalize(cross(cur), marketId) })
+	testing.SkipHeights(1201)
+	if _, _, _, ready := Preview(marketId); !ready {
+		t.Fatal("a NO report should settle at the deadline")
+	}
 	if Finalize(cross(cur), marketId) {
 		t.Fatal("expected NO outcome")
 	}
@@ -91,10 +99,20 @@ func TestBooleanCondition(cur realm, t *testing.T) {
 	marketId, _ := CreateMarket(cross(cur), "Boolean oracle market", Boolean, EQ,
 		uint256.One(), uint256.Zero(), nowUnix()+3600, 0, true)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	SubmitReport(cross(cur), marketId, uint256.One(), uint256.Zero(), "")
+	SubmitReport(cross(cur), marketId, math.I64(2), uint256.Zero(), "")
 	if !Finalize(cross(cur), marketId) {
-		t.Fatal("true should satisfy EQ 1")
+		t.Fatal("any nonzero value should satisfy EQ 1")
 	}
+	id, _ := CreateMarket(cross(cur), "Boolean false", Boolean, EQ,
+		uint256.Zero(), uint256.Zero(), nowUnix()+3600, 0, true)
+	SubmitReport(cross(cur), id, uint256.Zero(), uint256.Zero(), "")
+	if !Finalize(cross(cur), id) {
+		t.Fatal("zero should satisfy EQ 0")
+	}
+	mustAbort(t, "invalid Boolean threshold", func() {
+		CreateMarket(cross(cur), "Bad boolean", Boolean, EQ, math.I64(2),
+			uint256.Zero(), nowUnix()+3600, 0, true)
+	})
 }
 
 func TestRangeCondition(cur realm, t *testing.T) {

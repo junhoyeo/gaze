@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 )
 
@@ -16,12 +15,12 @@ func coinBalanceOf(who address) int64 {
 
 // bootstrapClosable creates a market whose resolver may close it early, which is
 // what the settlement paths need.
-func bootstrapClosable(cur realm, t *testing.T, desc string, seed int64) string {
+var bootstrapClosable = func(cur realm, t *testing.T, desc string, seed int64) string {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(seed)
 	marketId, _ := BootstrapMarket(cross(cur), desc, alice(), nowUnix()+86400, true, "30",
-		math.I64(seed), alice())
+		seed, alice())
 	if !IsBootstrapped(marketId) {
 		t.Fatal("market not bootstrapped")
 	}
@@ -40,7 +39,7 @@ func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 	// A buyer mints a position, which leaves the opposite side in the vault.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	if _, source := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob()); source != "mint" {
+	if _, source := Buy(cross(cur), marketId, true, 100_000, 0, bob()); source != "mint" {
 		t.Fatalf("source: %s", source)
 	}
 	_, noBefore, _ := VaultState(marketId)
@@ -60,7 +59,7 @@ func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 	// Post a budget, then close the market.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(50_000)
-	FundBudget(cross(cur), marketId, math.I64(50_000))
+	FundBudget(cross(cur), marketId, 50_000)
 	if BudgetOf(marketId).String() != "50000" {
 		t.Fatalf("budget: %s", BudgetOf(marketId).String())
 	}
@@ -80,9 +79,14 @@ func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 	// The providers collect the pot through the accumulator.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
+	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, math.I64(50_000), bob())
+	noOut, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
+	// Each side kept its floor share, so 49,999 pairs merged.
+	eqUint(t, "merged YES position", yesOut, 1)
+	eqUint(t, "remaining NO inventory", noOut, 50_001)
 	claimed := ClaimProceeds(cross(cur), marketId, bob())
-	if claimed.IsZero() {
-		t.Fatal("the provider earned nothing from the settlement")
+	if !claimed.Eq(distributed) || !invariantOk(marketId) {
+		t.Fatal("the provider did not receive the merged collateral and budget")
 	}
 }
 
@@ -104,7 +108,7 @@ func TestSettleWithoutProvidersKeepsTheBudget(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(40_000)
-	FundBudget(cross(cur), marketId, math.I64(40_000))
+	FundBudget(cross(cur), marketId, 40_000)
 	pamm.CloseMarket(cross(cur), marketId)
 
 	distributed, _ := SettleRebalanceBudget(cross(cur), marketId)
@@ -125,7 +129,7 @@ func TestFinalizeMarketSendsTheBudgetToTheTreasury(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	InitTreasury(cross(cur), alice())
 	fundRouter(30_000)
-	FundBudget(cross(cur), marketId, math.I64(30_000))
+	FundBudget(cross(cur), marketId, 30_000)
 
 	// Resolve the market through its resolver.
 	pamm.CloseMarket(cross(cur), marketId)
@@ -158,7 +162,7 @@ func TestRedeemRequiresResolutionAndNoProviders(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	Buy(cross(cur), marketId, true, 100_000, 0, bob())
 
 	// An open market cannot be redeemed.
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -203,7 +207,7 @@ func TestFinalizeReturnsZeroWithProviders(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	Buy(cross(cur), marketId, true, 100_000, 0, bob())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	pamm.CloseMarket(cross(cur), marketId)

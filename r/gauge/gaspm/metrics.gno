@@ -14,6 +14,7 @@ import (
 	"chain"
 	"chain/banker"
 	"chain/runtime"
+	"chain/runtime/unsafe"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -41,65 +42,14 @@ const (
 	ComparisonMarket
 )
 
-// statsSinceHeight computes count, sum, max, and min over the samples recorded
-// after the supplied height. It returns a zero count when no sample qualifies.
-func statsSinceHeight(height int64) (int, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
-	sum := zero()
-	max := zero()
-	min := zero()
-	count := 0
-	for i := 0; i < seriesCount; i++ {
-		idx := seriesIndex - 1 - i
-		for idx < 0 {
-			idx += WindowSize
-		}
-		o := series[idx]
-		if o.Height <= height {
-			continue
-		}
-		sum = math.Add(sum, o.Value)
-		if count == 0 {
-			max = o.Value.Clone()
-			min = o.Value.Clone()
-		} else {
-			if o.Value.Gt(max) {
-				max = o.Value.Clone()
-			}
-			if o.Value.Lt(min) {
-				min = o.Value.Clone()
-			}
-		}
-		count++
+// Only event conditions may settle on an early hit. End-of-period values
+// and conditions that must hold throughout the period wait for the deadline.
+func canCloseOnHit(kind Kind) bool {
+	switch kind {
+	case GTE, LTE, Peak, Trough, SpreadMarket, VolatilityMarket, BreakoutMarket:
+		return true
 	}
-	return count, sum, max, min
-}
-
-// metricsSince returns the count, average, max, and min of the samples recorded
-// after a market opened.
-func metricsSince(m *Market) (int, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
-	count, sum, max, min := statsSinceHeight(m.StartHeight)
-	avg := zero()
-	if count > 0 {
-		avg = math.Div(sum, math.I64(int64(count)))
-	}
-	return count, avg, max, min
-}
-
-// windowMetrics returns the statistics the evaluation of a market runs over. A
-// window market counts only the samples recorded after it opened, which is the
-// difference between createMarket and createWindowMarket in the source factory.
-func windowMetrics(m *Market) (int, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
-	if m.Windowed {
-		return metricsSince(m)
-	}
-	windowMax := Max(m.Window)
-	windowMin := Min(m.Window)
-	windowAvg := Average(m.Window)
-	count := m.Window
-	if count > seriesCount {
-		count = seriesCount
-	}
-	return count, windowAvg, windowMax, windowMin
+	return false
 }
 
 // createMetric opens a metric market through the shared path of every
@@ -117,7 +67,7 @@ func createMetric(
 	if window <= 0 || window > WindowSize {
 		errors.Fail(errors.Validation, "invalid window")
 	}
-	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, true)
+	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, canCloseOnHit(kind))
 	m := &Market{
 		MarketId:    marketId,
 		Kind:        kind,
@@ -125,7 +75,8 @@ func createMetric(
 		Upper:       upper.Clone(),
 		Window:      window,
 		CreatedAt:   nowUnix(),
-		StartIndex:  seriesIndex,
+		StartIndex:  sampleCount,
+		Deadline:    close,
 		Windowed:    windowed,
 		StartValue:  Current(),
 		StartHeight: runtime.ChainHeight(),
@@ -296,46 +247,109 @@ func seedAndBuy(cur realm, marketId string, seed *uint256.Uint, buyYes bool,
 	return sharesOut
 }
 
+// requirePayment checks that the caller paid the collateral a create-and-buy
+// constructor is about to spend from the factory, whose balance also holds the
+// owner's reward reserve. Only a direct user call can pay: in a MsgCall the
+// chain credits the sent coins to this realm before execution. A MsgRun script
+// also reports its coins in OriginSend, but they stay with the script's caller,
+// so IsUserCall is required rather than IsUser. The coins must be exactly the
+// amount, in the collateral denom only, so nothing is left here.
+//
+// It reports whether a payment was due. The entry point then calls
+// runtime.AssertOriginCall in its own body, because that assertion counts call
+// frames and fails from inside a helper. It runs at the end of the body: a
+// message is atomic, so its failure reverts everything the call did.
+func requirePayment(cur realm, amount *uint256.Uint) bool {
+	if amount.IsZero() {
+		return false
+	}
+	if !cur.Previous().IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call")
+	}
+	sent := zero()
+	for _, coin := range unsafe.OriginSend() {
+		if coin.Denom != Denom {
+			errors.Fail(errors.Transfer, "the call sent a coin other than the collateral")
+		}
+		sent = math.Add(sent, uint256.NewUint(uint64(coin.Amount)))
+	}
+	if !sent.Eq(amount) {
+		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
+	}
+	return true
+}
+
 // CreateMarketAndBuy opens a metric market, seeds its pool, and buys one side of
-// it in the same call.
-func CreateMarketAndBuy(cur realm, description string, kind Kind, threshold, upper *uint256.Uint,
-	window int, close int64, seed *uint256.Uint, buyYes bool, collateral *uint256.Uint,
+// it in the same call. The call sends the seed plus the collateral of the buy.
+func CreateMarketAndBuy(cur realm, description string, kind Kind, threshold, upper string,
+	window int, close int64, seed int64, buyYes bool, collateral int64,
 	feeId string) (string, *uint256.Uint) {
-	marketId, _ := createMetric(cur, description, kind, threshold, upper, window, close, false)
-	sharesOut := seedAndBuy(cur, marketId, seed, buyYes, collateral, feeId)
+	thresholdValue := math.ParseDecimal(threshold)
+	upperValue := math.ParseDecimal(upper)
+	seedAmount := math.Amount("seed", seed)
+	buyAmount := math.Amount("collateral", collateral)
+	paid := requirePayment(cur, math.Add(seedAmount, buyAmount))
+	marketId, _ := createMetric(cur, description, kind, thresholdValue, upperValue, window, close, false)
+	sharesOut := seedAndBuy(cur, marketId, seedAmount, buyYes, buyAmount, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
 	return marketId, sharesOut
 }
 
 // CreateRangeMarketAndBuy opens a range market, seeds its pool, and buys one
 // side of it.
-func CreateRangeMarketAndBuy(cur realm, description string, lower, upper *uint256.Uint, window int,
-	close int64, seed *uint256.Uint, buyYes bool, collateral *uint256.Uint,
+func CreateRangeMarketAndBuy(cur realm, description string, lower, upper string,
+	window int, close int64, seed int64, buyYes bool, collateral int64,
 	feeId string) (string, *uint256.Uint) {
-	marketId, _ := createMetric(cur, description, RangeMarket, lower, upper, window, close, false)
-	sharesOut := seedAndBuy(cur, marketId, seed, buyYes, collateral, feeId)
+	lowerValue := math.ParseDecimal(lower)
+	upperValue := math.ParseDecimal(upper)
+	seedAmount := math.Amount("seed", seed)
+	buyAmount := math.Amount("collateral", collateral)
+	paid := requirePayment(cur, math.Add(seedAmount, buyAmount))
+	marketId, _ := createMetric(cur, description, RangeMarket, lowerValue, upperValue, window, close, false)
+	sharesOut := seedAndBuy(cur, marketId, seedAmount, buyYes, buyAmount, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
 	return marketId, sharesOut
 }
 
 // CreateWindowMarketAndBuy opens a window market, seeds its pool, and buys one
 // side of it.
-func CreateWindowMarketAndBuy(cur realm, description string, op Kind, threshold *uint256.Uint,
-	window int, close int64, seed *uint256.Uint, buyYes bool, collateral *uint256.Uint,
+func CreateWindowMarketAndBuy(cur realm, description string, op Kind, threshold string,
+	window int, close int64, seed int64, buyYes bool, collateral int64,
 	feeId string) (string, *uint256.Uint) {
+	thresholdValue := math.ParseDecimal(threshold)
+	seedAmount := math.Amount("seed", seed)
+	buyAmount := math.Amount("collateral", collateral)
+	paid := requirePayment(cur, math.Add(seedAmount, buyAmount))
 	if op != GTE && op != LTE {
 		errors.Fail(errors.State, "a window market takes GTE or LTE")
 	}
-	marketId, _ := createMetric(cur, description, op, threshold, zero(), window, close, true)
-	sharesOut := seedAndBuy(cur, marketId, seed, buyYes, collateral, feeId)
+	marketId, _ := createMetric(cur, description, op, thresholdValue, zero(), window, close, true)
+	sharesOut := seedAndBuy(cur, marketId, seedAmount, buyYes, buyAmount, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
 	return marketId, sharesOut
 }
 
 // CreateWindowRangeMarketAndBuy opens a window range market, seeds its pool, and
 // buys one side of it.
-func CreateWindowRangeMarketAndBuy(cur realm, description string, lower, upper *uint256.Uint,
-	window int, close int64, seed *uint256.Uint, buyYes bool, collateral *uint256.Uint,
+func CreateWindowRangeMarketAndBuy(cur realm, description string, lower, upper string,
+	window int, close int64, seed int64, buyYes bool, collateral int64,
 	feeId string) (string, *uint256.Uint) {
-	marketId, _ := createMetric(cur, description, RangeMarket, lower, upper, window, close, true)
-	sharesOut := seedAndBuy(cur, marketId, seed, buyYes, collateral, feeId)
+	lowerValue := math.ParseDecimal(lower)
+	upperValue := math.ParseDecimal(upper)
+	seedAmount := math.Amount("seed", seed)
+	buyAmount := math.Amount("collateral", collateral)
+	paid := requirePayment(cur, math.Add(seedAmount, buyAmount))
+	marketId, _ := createMetric(cur, description, RangeMarket, lowerValue, upperValue, window, close, true)
+	sharesOut := seedAndBuy(cur, marketId, seedAmount, buyYes, buyAmount, feeId)
+	if paid {
+		runtime.AssertOriginCall()
+	}
 	return marketId, sharesOut
 }
 

@@ -361,3 +361,21 @@ func TestMergeSplitIsEconomicallySane(t *testing.T) {
 		t.Fatalf("sale proceeds too low: %s", total.String())
 	}
 }
+
+func TestMergeSolverDiscriminantOverflowReturnsZero(t *testing.T) {
+	// Both terms fit independently, while their sum exceeds uint256.
+	reserve := u("16000000000000000000000000000000000")
+	if got := CalcSwapAmountForMerge(reserve, reserve, reserve, 0); !got.IsZero() {
+		t.Fatalf("overflowing discriminant returned %s", got.String())
+	}
+}
+
+func TestMergeSolverCoefficientOverflowReturnsZero(t *testing.T) {
+	reserve := math.Div(maxUint(), math.I64(math.BPS))
+	if got := CalcSwapAmountForMerge(uint256.One(), reserve, reserve, 0); !got.IsZero() {
+		t.Fatalf("overflowing coefficient returned %s", got.String())
+	}
+	if got := CalcSwapAmountForMerge(u("1000"), u("1000"), u("1000"), -1); !got.IsZero() {
+		t.Fatal("negative fee should not produce a quote")
+	}
+}

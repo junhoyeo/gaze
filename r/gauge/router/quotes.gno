@@ -45,59 +45,19 @@ func QuoteBootstrapBuy(marketId string, buyYes bool, collateral *uint256.Uint) B
 		Source:      "",
 	}
 
-	// The vault quotes the bought side at the time weighted price plus spread.
-	v := getVault(marketId)
-	available := v.NoShares
-	if buyYes {
-		available = v.YesShares
-	}
-	remaining := collateral.Clone()
-	if !available.IsZero() {
-		priceBps := buyPrice(TwapPriceBps(marketId))
-		if !buyYes {
-			priceBps = math.BPS - priceBps
-		}
-		wanted := sharesForCollateral(collateral, priceBps)
-		filled := math.Min(wanted, available)
-		used := collateralForShares(filled, priceBps)
-		if used.Gt(collateral) {
-			used = collateral.Clone()
-		}
-		if !filled.IsZero() {
-			quote.VaultShares = filled
-			quote.VaultUsed = used
-			quote.Shares = math.Add(quote.Shares, filled)
-			quote.UsesVault = true
-			remaining = math.Sub(collateral, used)
-		}
-	}
-
-	// The AMM leg splits the remaining collateral and swaps the opposite side.
-	if !remaining.IsZero() {
-		poolId, yesIsId0 := poolFor(marketId)
-		r0, r1 := amm.Reserves(poolId)
-		if !r0.IsZero() && !r1.IsZero() {
-			zeroForOne := yesIsId0
-			if !buyYes {
-				zeroForOne = !yesIsId0
-			}
-			limit := amm.MaxPriceImpactBps(poolId)
-			impact := amm.PriceImpactOf(poolId, remaining, zeroForOne, nowUnix())
-			if limit == 0 || impact <= limit {
-				out := quoteAmmBuy(marketId, poolId, remaining, buyYes, zeroForOne)
-				if !out.IsZero() {
-					quote.AmmShares = out
-					quote.Shares = math.Add(quote.Shares, out)
-					quote.UsesAmm = true
-					remaining = zero()
-				}
-			}
-		}
+	quote.VaultShares, quote.VaultUsed = quoteVaultBuy(marketId, buyYes, collateral)
+	quote.UsesVault = !quote.VaultShares.IsZero()
+	remaining := math.Sub(collateral, quote.VaultUsed)
+	quote.AmmShares = quoteAmmBuy(marketId, buyYes, remaining)
+	quote.UsesAmm = !quote.AmmShares.IsZero()
+	quote.Shares = math.Add(quote.VaultShares, quote.AmmShares)
+	if quote.UsesAmm {
+		remaining = zero()
 	}
 
 	// The mint path serves what is left when its gate is open.
 	if !remaining.IsZero() {
-		if shouldUseVaultMint(marketId, buyYes) {
+		if canMintAfterFill(marketId, buyYes, quote.VaultShares) {
 			quote.MintShares = remaining.Clone()
 			quote.Shares = math.Add(quote.Shares, remaining)
 			quote.UsesMint = true
@@ -108,7 +68,7 @@ func QuoteBootstrapBuy(marketId string, buyYes bool, collateral *uint256.Uint) B
 	}
 
 	switch {
-	case quote.UsesVault && (quote.UsesAmm || quote.UsesMint):
+	case quote.UsesVault && (quote.UsesAmm || quote.UsesMint || !quote.Remaining.IsZero()):
 		quote.Source = "mult"
 	case quote.UsesVault:
 		quote.Source = "otc"
@@ -116,6 +76,8 @@ func QuoteBootstrapBuy(marketId string, buyYes bool, collateral *uint256.Uint) B
 		quote.Source = "amm"
 	case quote.UsesMint:
 		quote.Source = "mint"
+	case !quote.Remaining.IsZero():
+		quote.Source = "refund"
 	default:
 		quote.Source = "none"
 	}
@@ -224,8 +186,8 @@ type MarketSummary struct {
 	VaultYes      *uint256.Uint
 	VaultNo       *uint256.Uint
 	Budget        *uint256.Uint
-	TotalYesUnits *uint256.Uint
-	TotalNoUnits  *uint256.Uint
+	TotalYesUnits *uint256.Uint // units are shares: D of the YES side, rounding dust included
+	TotalNoUnits  *uint256.Uint // D of the NO side, rounding dust included
 	Close         int64
 	Resolved      bool
 	Open          bool
@@ -240,10 +202,10 @@ func GetMarketSummary(marketId string) MarketSummary {
 	requireBootstrapped(marketId)
 	m := pamm.GetMarket(marketId)
 	v := getVault(marketId)
-	poolId, _ := poolFor(marketId)
+	poolId, yesIsId0 := poolFor(marketId)
 	r0, r1 := amm.Reserves(poolId)
 	yesReserve, noReserve := r1, r0
-	if _, yesIsId0 := poolFor(marketId); yesIsId0 {
+	if yesIsId0 {
 		yesReserve, noReserve = r0, r1
 	}
 	resolved, _ := pamm.ResolvedOf(marketId)
@@ -258,14 +220,14 @@ func GetMarketSummary(marketId string) MarketSummary {
 		Description:   m.Description,
 		ReserveYes:    yesReserve.Clone(),
 		ReserveNo:     noReserve.Clone(),
-		PriceBps:      amm.SpotPriceBps(poolId),
+		PriceBps:      yesSpotPrice(poolId, yesIsId0),
 		FeeBps:        fee,
 		TwapBps:       TwapPriceBps(marketId),
-		VaultYes:      v.YesShares.Clone(),
-		VaultNo:       v.NoShares.Clone(),
+		VaultYes:      v.yes.total.Clone(),
+		VaultNo:       v.no.total.Clone(),
 		Budget:        v.Budget.Clone(),
-		TotalYesUnits: treeVal(totalYes, marketId).Clone(),
-		TotalNoUnits:  treeVal(totalNo, marketId).Clone(),
+		TotalYesUnits: v.yes.total.Clone(),
+		TotalNoUnits:  v.no.total.Clone(),
 		Close:         m.Close,
 		Resolved:      resolved,
 		Open:          pamm.TradingOpen(marketId),
@@ -303,11 +265,7 @@ type LevelView struct {
 // GetLiquidityBreakdown returns the depth a buy of one side would meet.
 func GetLiquidityBreakdown(marketId string, buyYes bool) LiquidityBreakdown {
 	requireBootstrapped(marketId)
-	v := getVault(marketId)
-	depth := v.NoShares
-	if buyYes {
-		depth = v.YesShares
-	}
+	depth := getVault(marketId).side(buyYes).forSale()
 	book := orderbook.GetOrderbook(marketId, buyYes)
 	asks := []LevelView{}
 	for i := 0; i < len(book.Asks) && i < 5; i++ {
@@ -330,7 +288,7 @@ func GetLiquidityBreakdown(marketId string, buyYes bool) LiquidityBreakdown {
 		AmmDepth:     ammDepth.Clone(),
 		BookAsk:      asks,
 		BookBid:      bids,
-		EffectiveBps: TwapPriceBps(marketId),
+		EffectiveBps: midPrice(marketId, buyYes),
 	}
 }
 
@@ -346,8 +304,8 @@ type UserPositionView struct {
 	Claimable     *uint256.Uint
 }
 
-// GetUserFullPosition returns the share balances, the vault units, and the
-// pending rewards of a user in one market.
+// GetUserFullPosition returns the share balances, the vault units (compounded
+// deposits, in shares), and the claimable collateral of a user in one market.
 func GetUserFullPosition(marketId string, user address) UserPositionView {
 	m := pamm.GetMarket(marketId)
 	p := getPositionIfAny(marketId, user)
@@ -362,17 +320,18 @@ func GetUserFullPosition(marketId string, user address) UserPositionView {
 		Claimable:     zero(),
 	}
 	if p != nil {
-		out.YesVaultUnits = p.YesVaultShares.Clone()
-		out.NoVaultUnits = p.NoVaultShares.Clone()
-		out.PendingYes = math.Add(p.PendingYes, claimable(marketId, p, true))
-		out.PendingNo = math.Add(p.PendingNo, claimable(marketId, p, false))
+		v := getVault(marketId)
+		out.YesVaultUnits = v.yes.compounded(p.yes)
+		out.NoVaultUnits = v.no.compounded(p.no)
+		out.PendingYes = v.yes.claimable(p.yes)
+		out.PendingNo = v.no.claimable(p.no)
 		out.Claimable = math.Add(out.PendingYes, out.PendingNo)
 	}
 	return out
 }
 
-// GetUserActivePositions returns the markets in which a user holds vault units,
-// pending rewards, or a share balance, up to the supplied limit.
+// GetUserActivePositions returns the markets in which a user holds a vault
+// deposit or claimable collateral, up to the supplied limit.
 func GetUserActivePositions(user address, limit int) []string {
 	out := []string{}
 	suffix := "/" + user.String()
@@ -381,8 +340,7 @@ func GetUserActivePositions(user address, limit int) []string {
 		if len(key) <= len(suffix) || key[len(key)-len(suffix):] != suffix {
 			return false
 		}
-		if p.YesVaultShares.IsZero() && p.NoVaultShares.IsZero() &&
-			p.PendingYes.IsZero() && p.PendingNo.IsZero() {
+		if !p.hasPosition() {
 			return false
 		}
 		out = append(out, key[:len(key)-len(suffix)])

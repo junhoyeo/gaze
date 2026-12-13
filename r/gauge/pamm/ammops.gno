@@ -14,10 +14,13 @@ import (
 // returns its pool id.
 func EnsurePool(cur realm, marketId, feeId string) string {
 	m := GetMarket(marketId)
-	id0, id1, fee, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
+	id0, _, _, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
 	amm.OpenMarket(cross(cur), m.Id, m.NoId, feeId, marketId, m.Close, m.Id == id0, feehookConfigOf(marketId), nowUnix())
-	_ = id1
-	_ = fee
+	// A new fee tier can be registered after resolution. Existing pools are
+	// already kept in sync when CloseMarket or Resolve runs.
+	if m.Resolved {
+		amm.SyncMarket(cross(cur), poolId, m.Close, true)
+	}
 	RegisterFeeId(cur, marketId, feeId)
 	return poolId
 }
@@ -48,13 +51,23 @@ func SplitAndAddLiquidity(
 		errors.Fail(errors.State, "market closed")
 	}
 	split := splitToSelf(cur, m, collateralIn)
-	poolId := EnsurePool(cur, marketId, feeId)
-	_, _, liquidity := amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
+	EnsurePool(cur, marketId, feeId)
+	id0, id1, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
+	used0, used1, liquidity := amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
 		split, split, amount0Min, amount1Min, to, nowUnix())
 	if liquidity.Lt(minLiquidity) {
 		errors.Fail(errors.Liquidity, "insufficient liquidity minted")
 	}
-	_ = poolId
+	// The AMM returns unused shares to its payer, which is this realm. Send
+	// those shares to the liquidity recipient together with the LP position.
+	left0 := math.Sub(split, used0)
+	left1 := math.Sub(split, used1)
+	if !left0.IsZero() {
+		shares.Move(cross(cur), thisAddr(), to, id0, left0)
+	}
+	if !left1.IsZero() {
+		shares.Move(cross(cur), thisAddr(), to, id1, left1)
+	}
 	return split, liquidity
 }
 
@@ -90,12 +103,9 @@ func RemoveLiquidityToCollateral(
 	a0, a1 := amm.RemoveLiquidity(cross(cur), callerAddr(), poolId, liquidity, amount0Min, amount1Min, thisAddr())
 	yesAmt := a0
 	noAmt := a1
-	if id0 >= m.Id {
-		// id0 is the NO id when the NO sort key comes first.
-		if id0 == m.NoId {
-			yesAmt = a1
-			noAmt = a0
-		}
+	if id0 == m.NoId {
+		yesAmt = a1
+		noAmt = a0
 	}
 
 	caller := callerAddr()
@@ -129,11 +139,11 @@ func RemoveLiquidityToCollateral(
 		if !loseAmt.IsZero() {
 			shares.Move(cross(cur), thisAddr(), caller, loseId, loseAmt)
 		}
-		leftoverYes := uint256.Zero()
-		leftoverNo := loseAmt
+		leftoverYes := loseAmt
+		leftoverNo := uint256.Zero()
 		if m.Outcome {
-			leftoverYes = loseAmt
-			leftoverNo = uint256.Zero()
+			leftoverYes = uint256.Zero()
+			leftoverNo = loseAmt
 		}
 		return collateralOut, leftoverYes, leftoverNo
 	}
@@ -406,30 +416,25 @@ func sellForExactCollateral(
 
 	// The quoted input is the exact bound of the swap, because the pool does not
 	// move between the quote and the execution of this message.
-	opposite := amm.SwapExactOut(cross(cur), thisAddr(), poolId, collateralOut, swapIn,
+	swapSpent := amm.SwapExactOut(cross(cur), thisAddr(), poolId, collateralOut, swapIn,
 		sellIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
 
-	// Merge the collateral worth of the sold side with the acquired opposite side.
+	// The swap transfers exactly collateralOut opposite shares and returns
+	// the input spent. Merge the requested output amount on both sides.
 	merged := collateralOut.Clone()
-	if opposite.Lt(merged) {
-		merged = opposite.Clone()
-	}
-	if merged.IsZero() {
-		errors.Fail(errors.Slippage, "insufficient output")
-	}
 	shares.Burn(cross(cur), thisAddr(), m.Id, merged)
 	shares.Burn(cross(cur), thisAddr(), m.NoId, merged)
 	m.CollateralLocked = math.Sub(m.CollateralLocked, merged)
 	sendCoins(cur, to, m.Collateral, merged)
 
 	// The sold side that the merge did not use returns to the seller.
-	leftover := math.Sub(math.Sub(totalIn, swapIn), merged)
+	leftover := math.Sub(math.Sub(totalIn, swapSpent), merged)
 	if !leftover.IsZero() {
 		shares.Move(cross(cur), thisAddr(), caller, inId, leftover)
 	}
 	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
 		"merged", merged.String(), "collateralOut", merged.String())
-	return math.Add(swapIn, merged), merged
+	return math.Add(swapSpent, merged), merged
 }
 
 // GetMarkets returns a page of markets with their full state.

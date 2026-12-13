@@ -1,0 +1,447 @@
+#!/usr/bin/env bash
+#
+# Node level check of the paid entry points.
+#
+# Every paid entry point takes only MsgCall arguments: amounts are int64 and
+# market bounds are decimal strings. A user pays with one MsgCall that sends
+# exactly the amount. The router's paid entry points run their effects first
+# and call runtime.AssertOriginCall at the end of their body, so they rely on
+# the chain to revert the whole message, including the coins it sent, when the
+# call aborts. Unit tests cannot show this, because revive keeps the effects of
+# the aborted call, so this script asks a real node.
+#
+# It starts its own gnodev, recovers the gnodev deployer key into a temporary key
+# home, and sends real transactions on chain id dev. Every failing transaction is
+# broadcast without simulation, so it is included in a block and pays its fee.
+#
+#   1. A MsgCall of router.BootstrapMarket seeds a market with the exact -send:
+#      the market count goes up and the market realm receives the seed.
+#   2. A MsgCall that sends coins to a router entry point and then aborts leaves
+#      the router balance, the caller balance apart from the fee, and the
+#      router Render unchanged.
+#   3. A MsgRun script that bootstraps a second market, sends coins on, and then
+#      panics leaves the same three values unchanged.
+#   4. A MsgRun script that calls router.Buy with -send is refused, with the same
+#      three values unchanged: a script's coins never leave its caller.
+#   5. Two MsgCalls of router.MintAndVault deposit into both vault sides.
+#   6. A paid MsgCall of router.Buy whose minSharesOut is one share more than
+#      the buy delivers fails, with the same three values unchanged.
+#   7. The same Buy with a minSharesOut equal to what it delivers succeeds.
+#   8. One paid entry point of every other realm is called by MsgCall with the
+#      exact -send, and the realm's balance or position changes by exactly the
+#      amount: orderbook.CreateBidPool, pmrouter.MakeOrder, pamm.Deposit,
+#      pm.BuyYes, resolver.CreateNumericMarketAndSeed and
+#      gaspm.CreateMarketAndBuy.
+#
+# The script exits non-zero on any mismatch.
+#
+# Requirements: gnodev and gnokey on PATH, python3, and GNOROOT pointing at a
+# gnolang/gno checkout.
+#
+#   export GNOROOT=/path/to/gnolang/gno
+#   tools/node_rollback_check.sh
+#
+# Environment overrides: NODE_PORT (default 26657).
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+: "${GNOROOT:?set GNOROOT to a gnolang/gno checkout}"
+for tool in gnodev gnokey python3; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		echo "$tool is not on PATH" >&2
+		exit 1
+	fi
+done
+
+NODE_PORT="${NODE_PORT:-26657}"
+NODE_ADDR="127.0.0.1:$NODE_PORT"
+CHAIN_ID="dev"
+DEPLOYER="g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+MNEMONIC="source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
+FEE=1000000
+SEND=250000
+SEED=1000000
+DEPOSIT=100000
+CLOSE=9999999999
+
+if python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)' "$NODE_PORT"; then
+	echo "port $NODE_PORT is already in use; set NODE_PORT to a free port" >&2
+	exit 1
+fi
+
+WORK="$(mktemp -d)"
+NODE_PID=""
+cleanup() {
+	if [ -n "$NODE_PID" ]; then
+		kill "$NODE_PID" 2>/dev/null || true
+		wait "$NODE_PID" 2>/dev/null || true
+	fi
+	rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+echo "== starting gnodev on $NODE_ADDR"
+gnodev local --no-web --no-watch -node-rpc-listener "$NODE_ADDR" . >"$WORK/gnodev.log" 2>&1 &
+NODE_PID=$!
+for _ in $(seq 1 60); do
+	curl -sf -m 2 "http://$NODE_ADDR/status" >/dev/null && break
+	if ! kill -0 "$NODE_PID" 2>/dev/null; then
+		echo "gnodev exited:" >&2
+		tail -20 "$WORK/gnodev.log" >&2
+		exit 1
+	fi
+	sleep 1
+done
+curl -sf -m 2 "http://$NODE_ADDR/status" >/dev/null || {
+	echo "gnodev did not answer on $NODE_ADDR" >&2
+	exit 1
+}
+
+KEYS="$WORK/keys"
+printf '%s\n\n\n' "$MNEMONIC" | gnokey add --recover --insecure-password-stdin -home "$KEYS" deployer >/dev/null 2>&1
+TX_FLAGS=(-home "$KEYS" -remote "$NODE_ADDR" -chainid "$CHAIN_ID" -gas-fee "${FEE}ugnot"
+	-gas-wanted 100000000 -broadcast -insecure-password-stdin)
+
+FAILURES=0
+
+# qeval EXPR prints the data line of a vm/qeval query.
+qeval() {
+	gnokey query vm/qeval -remote "$NODE_ADDR" -data "$1" | sed -n 's/^data: //p'
+}
+
+# balance ADDR prints the ugnot balance of an address.
+balance() {
+	gnokey query bank/balances/"$1" -remote "$NODE_ADDR" | sed -n 's/^data: //p' |
+		python3 -c 'import re, sys; m = re.search(r"(\d+)ugnot", sys.stdin.read()); print(m.group(1) if m else 0)'
+}
+
+render() {
+	qeval 'gno.land/r/gauge/router.Render("")'
+}
+
+# tx LABEL WANT ARGS... broadcasts a transaction without simulation and checks
+# that it succeeded (WANT=ok) or failed with an error containing WANT.
+tx() {
+	local label="$1" want="$2"
+	shift 2
+	local out
+	out="$(echo '' | gnokey maketx "$@" 2>&1 || true)"
+	printf '%s\n' "$out" >"$WORK/last.out"
+	local height
+	height="$(printf '%s\n' "$out" | sed -n 's/^HEIGHT: *//p' | head -1)"
+	if [ "$want" = "ok" ]; then
+		if printf '%s\n' "$out" | grep -q '^OK!'; then
+			echo "   $label: included at height $height, succeeded"
+			return
+		fi
+		echo "   MISMATCH $label: expected success" >&2
+	else
+		if ! printf '%s\n' "$out" | grep -q '^OK!' && printf '%s\n' "$out" | grep -qF "$want"; then
+			if [ -z "$height" ] || [ "$height" = "0" ]; then
+				echo "   MISMATCH $label: the failure was not included in a block" >&2
+			else
+				echo "   $label: included at height $height, failed with \"$want\""
+				return
+			fi
+		else
+			echo "   MISMATCH $label: expected a failure containing \"$want\"" >&2
+		fi
+	fi
+	printf '%s\n' "$out" | grep -v '^\s*/' | head -20 >&2
+	FAILURES=$((FAILURES + 1))
+}
+
+# compare LABEL WANT GOT
+compare() {
+	if [ "$2" = "$3" ]; then
+		echo "   $1: $3 (expected $2) ok"
+	else
+		echo "   MISMATCH $1: got $3, expected $2" >&2
+		FAILURES=$((FAILURES + 1))
+	fi
+}
+
+# snapshot records the router balance, the caller balance and the router view.
+snapshot() {
+	ROUTER_BAL="$(balance "$ROUTER")"
+	CALLER_BAL="$(balance "$DEPLOYER")"
+	VIEW="$(render)"
+}
+
+# unchanged LABEL checks the snapshot values after a failed transaction that
+# paid the flat fee.
+unchanged() {
+	local router_before="$ROUTER_BAL" caller_before="$CALLER_BAL" view_before="$VIEW"
+	snapshot
+	compare "$1: router ugnot" "$router_before" "$ROUTER_BAL"
+	compare "$1: caller ugnot" "$((caller_before - FEE))" "$CALLER_BAL"
+	if [ "$view_before" = "$VIEW" ]; then
+		echo "   $1: router Render unchanged ok"
+	else
+		echo "   MISMATCH $1: router Render changed" >&2
+		echo "     before: $view_before" >&2
+		echo "     after:  $VIEW" >&2
+		FAILURES=$((FAILURES + 1))
+	fi
+}
+
+# pkgaddr PATH prints the address the chain derives for a package path.
+pkgaddr() {
+	python3 - "$1" <<'PY'
+import hashlib, sys
+
+CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+def polymod(values):
+    gen = [0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3]
+    chk = 1
+    for v in values:
+        top = chk >> 25
+        chk = (chk & 0x1FFFFFF) << 5 ^ v
+        for i in range(5):
+            chk ^= gen[i] if (top >> i) & 1 else 0
+    return chk
+
+
+data, acc, bits = [], 0, 0
+for byte in hashlib.sha256(("pkgPath:" + sys.argv[1]).encode()).digest()[:20]:
+    acc, bits = acc << 8 | byte, bits + 8
+    while bits >= 5:
+        bits -= 5
+        data.append(acc >> bits & 31)
+if bits:
+    data.append(acc << (5 - bits) & 31)
+hrp = "g"
+mod = polymod([ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp] + data + [0] * 6) ^ 1
+print(hrp + "1" + "".join(CHARSET[d] for d in data + [mod >> 5 * (5 - i) & 31 for i in range(6)]))
+PY
+}
+
+ROUTER="$(pkgaddr gno.land/r/gauge/router)"
+PAMM="$(pkgaddr gno.land/r/gauge/pamm)"
+ORDERBOOK="$(pkgaddr gno.land/r/gauge/orderbook)"
+PMROUTER="$(pkgaddr gno.land/r/gauge/pmrouter)"
+PM="$(pkgaddr gno.land/r/gauge/pm)"
+RESOLVER="$(pkgaddr gno.land/r/gauge/resolver)"
+GASPM="$(pkgaddr gno.land/r/gauge/gaspm)"
+echo "   router address: $ROUTER"
+echo "   caller address: $DEPLOYER"
+
+# paidcall LABEL AMOUNT PKG FUNC ARGS... sends a MsgCall of gno.land/r/gauge/PKG
+# with -send AMOUNT that must succeed.
+paidcall() {
+	local label="$1" amount="$2" pkg="$3" fn="$4"
+	shift 4
+	local -a args=(call -pkgpath "gno.land/r/gauge/$pkg" -func "$fn")
+	for arg in "$@"; do
+		args+=(-args "$arg")
+	done
+	tx "$label" ok "${args[@]}" -send "${amount}ugnot" "${TX_FLAGS[@]}" deployer
+}
+
+# cost prints what the last successful transaction cost its caller apart from
+# the coins it sent: the flat fee plus the storage fee.
+cost() {
+	local storage
+	storage="$(sed -n 's/^STORAGE FEE: *\([0-9]*\)ugnot.*/\1/p' "$WORK/last.out")"
+	echo $((FEE + ${storage:-0}))
+}
+
+# result N prints the N-th return value of the last transaction: a string, an
+# integer, or a *uint256.Uint.
+result() {
+	python3 - "$1" "$WORK/last.out" <<'PY'
+import re, sys
+
+lines = [l for l in open(sys.argv[2]) if l.startswith("(")]
+line = lines[int(sys.argv[1])]
+limbs = re.findall(r"\((\d+) uint64\)", line)
+if "uint256" in line and len(limbs) == 4:
+    print(sum(int(v) << (64 * i) for i, v in enumerate(limbs)))
+else:
+    m = re.match(r'\("?(.*?)"? [\w.*/]+\)$', line.strip())
+    print(m.group(1))
+PY
+}
+
+uqeval() {
+	qeval "$1" | sed -n 's/^("\{0,1\}\([0-9]*\)"\{0,1\} [a-z0-9]*)$/\1/p'
+}
+
+shares_of() {
+	uqeval "gno.land/r/gauge/shares.BalanceOf(address(\"$DEPLOYER\"), \"$1\").String()"
+}
+
+echo
+echo "== 1. MsgCall of router.BootstrapMarket seeded with ${SEED}ugnot"
+snapshot
+markets_before="$(printf '%s' "$VIEW" | sed -n 's/.*bootstrapped markets: \([0-9]*\).*/\1/p')"
+pamm_before="$(balance "$PAMM")"
+caller_before="$CALLER_BAL"
+paidcall "seeded bootstrap" "$SEED" router BootstrapMarket "Rollback check" "$DEPLOYER" "$CLOSE" false 30 "$SEED" "$DEPLOYER"
+MARKET="$(result 0)"
+NO_ID="$(result 1)"
+echo "   market: $MARKET"
+paid_cost="$(cost)"
+snapshot
+compare "bootstrapped markets" "$((markets_before + 1))" \
+	"$(printf '%s' "$VIEW" | sed -n 's/.*bootstrapped markets: \([0-9]*\).*/\1/p')"
+compare "pamm ugnot" "$((pamm_before + SEED))" "$(balance "$PAMM")"
+compare "caller ugnot" "$((caller_before - SEED - paid_cost))" "$CALLER_BAL"
+
+echo
+echo "== 2. MsgCall that sends ${SEND}ugnot to the router and aborts"
+tx "UpdateTwap on an unknown market" "market is not bootstrapped" \
+	call -pkgpath gno.land/r/gauge/router -func UpdateTwap -args no-such-market \
+	-send "${SEND}ugnot" -simulate skip "${TX_FLAGS[@]}" deployer
+unchanged "aborted MsgCall"
+
+mkdir -p "$WORK/panic" "$WORK/buy"
+cat >"$WORK/panic/panic.gno" <<EOF
+package main
+
+import (
+	"chain"
+	"chain/banker"
+
+	"gno.land/r/gauge/router"
+)
+
+func main(cur realm) {
+	router.BootstrapMarket(cross(cur), "Rolled back", address("$DEPLOYER"), $CLOSE, false, "30", 0, address(""))
+	banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(cur.Address(),
+		address("$ROUTER"), chain.NewCoins(chain.NewCoin("ugnot", $SEND)))
+	panic("abort after the effects")
+}
+EOF
+
+echo
+echo "== 3. MsgRun that bootstraps a market, pays the router and panics"
+tx "bootstrap then panic" "abort after the effects" \
+	run -max-send "${SEND}ugnot" -simulate skip "${TX_FLAGS[@]}" deployer "$WORK/panic/panic.gno"
+unchanged "panicking MsgRun"
+
+cat >"$WORK/buy/buy.gno" <<EOF
+package main
+
+import "gno.land/r/gauge/router"
+
+func main(cur realm) {
+	out, source := router.Buy(cross(cur), "$MARKET", true, $SEND, 0, address(""))
+	println(out.String(), source)
+}
+EOF
+
+echo
+echo "== 4. MsgRun script that pays router.Buy with -send ${SEND}ugnot"
+tx "script payer" "collateral can only be paid by a direct user call" \
+	run -send "${SEND}ugnot" -simulate skip "${TX_FLAGS[@]}" deployer "$WORK/buy/buy.gno"
+unchanged "script payer"
+
+echo
+echo "== 5. MsgCalls of router.MintAndVault that deposit ${DEPOSIT} shares on each vault side"
+vault_side() {
+	qeval "gno.land/r/gauge/router.Render(\"$MARKET\")" | sed -n "s/.*- vault $1: \([0-9]*\).*/\1/p"
+}
+yes_before="$(vault_side yes)"
+no_before="$(vault_side no)"
+pamm_before="$(balance "$PAMM")"
+paidcall "MintAndVault keeping YES" "$DEPOSIT" router MintAndVault "$MARKET" "$DEPOSIT" true "$DEPLOYER"
+paidcall "MintAndVault keeping NO" "$DEPOSIT" router MintAndVault "$MARKET" "$DEPOSIT" false "$DEPLOYER"
+compare "vault yes" "$((yes_before + DEPOSIT))" "$(vault_side yes)"
+compare "vault no" "$((no_before + DEPOSIT))" "$(vault_side no)"
+compare "pamm ugnot" "$((pamm_before + 2 * DEPOSIT))" "$(balance "$PAMM")"
+
+echo
+echo "== 6. paid MsgCall of router.Buy with ${SEND}ugnot and an unreachable minSharesOut"
+# A simulation of the same Buy reports what it delivers without committing it.
+tx "simulated Buy" ok call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" \
+	-args true -args "$SEND" -args 0 -args "$DEPLOYER" -send "${SEND}ugnot" \
+	-simulate only "${TX_FLAGS[@]}" deployer
+QUOTE="$(result 0)"
+echo "   the Buy delivers $QUOTE YES shares"
+snapshot
+tx "Buy with minSharesOut $((QUOTE + 1))" "insufficient output" \
+	call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" -args true \
+	-args "$SEND" -args "$((QUOTE + 1))" -args "$DEPLOYER" \
+	-send "${SEND}ugnot" -simulate skip "${TX_FLAGS[@]}" deployer
+unchanged "unreachable Buy"
+
+echo
+echo "== 7. the same Buy with minSharesOut $QUOTE"
+yes_before="$(shares_of "$MARKET")"
+caller_before="$(balance "$DEPLOYER")"
+paidcall "Buy with minSharesOut $QUOTE" "$SEND" router Buy "$MARKET" true "$SEND" "$QUOTE" "$DEPLOYER"
+compare "Buy output" "$QUOTE" "$(result 0)"
+compare "caller YES shares" "$((yes_before + QUOTE))" "$(shares_of "$MARKET")"
+compare "caller ugnot" "$((caller_before - SEND - $(cost)))" "$(balance "$DEPLOYER")"
+
+echo
+echo "== 8. one paid MsgCall per realm with the exact -send"
+BID=50000
+before="$(balance "$ORDERBOOK")"
+paidcall "orderbook.CreateBidPool" "$BID" orderbook CreateBidPool "$MARKET" "$BID" true 3000 "$DEPLOYER"
+compare "orderbook ugnot" "$((before + BID))" "$(balance "$ORDERBOOK")"
+compare "bid depth at 3000 bps" "$BID" \
+	"$(uqeval "gno.land/r/gauge/orderbook.BidDepth(\"$MARKET\", true, 3000).String()")"
+
+ORDER=40000
+tx "pmrouter.Register" ok call -pkgpath gno.land/r/gauge/pmrouter -func Register \
+	-args "$MARKET" -args 30 "${TX_FLAGS[@]}" deployer
+before="$(balance "$PMROUTER")"
+orders_before="$(uqeval "gno.land/r/gauge/pmrouter.GetUserOrderCount(address(\"$DEPLOYER\"))")"
+paidcall "pmrouter.MakeOrder" "$ORDER" pmrouter MakeOrder "$MARKET" true true 100000 "$ORDER" \
+	$((CLOSE - 1)) true "$DEPLOYER"
+compare "pmrouter ugnot" "$((before + ORDER))" "$(balance "$PMROUTER")"
+compare "caller orders" "$((orders_before + 1))" \
+	"$(uqeval "gno.land/r/gauge/pmrouter.GetUserOrderCount(address(\"$DEPLOYER\"))")"
+
+CREDIT=70000
+before="$(balance "$PAMM")"
+reserve_before="$(uqeval 'gno.land/r/gauge/pamm.ReserveOf("ugnot")')"
+paidcall "pamm.Deposit" "$CREDIT" pamm Deposit "$CREDIT"
+compare "pamm ugnot" "$((before + CREDIT))" "$(balance "$PAMM")"
+compare "pamm reserve" "$((reserve_before + CREDIT))" "$(uqeval 'gno.land/r/gauge/pamm.ReserveOf("ugnot")')"
+
+PAR=30000
+tx "pm.CreateMarket" ok call -pkgpath gno.land/r/gauge/pm -func CreateMarket \
+	-args "Node check par market" -args "$DEPLOYER" -args "$CLOSE" -args true "${TX_FLAGS[@]}" deployer
+PM_MARKET="$(result 0)"
+before="$(balance "$PM")"
+paidcall "pm.BuyYes" "$PAR" pm BuyYes "$PM_MARKET" "$PAR" "$DEPLOYER"
+compare "pm ugnot" "$((before + PAR))" "$(balance "$PM")"
+compare "caller pm YES shares" "$PAR" "$(shares_of "$PM_MARKET")"
+
+RSEED=60000
+before="$(balance "$PAMM")"
+resolver_before="$(balance "$RESOLVER")"
+count_before="$(uqeval 'gno.land/r/gauge/resolver.MarketCount()')"
+# Op 3 is GTE.
+paidcall "resolver.CreateNumericMarketAndSeed" "$RSEED" resolver CreateNumericMarketAndSeed \
+	"Node check numeric" 3 100 "$CLOSE" 0 false "$RSEED" 30
+compare "pamm ugnot" "$((before + RSEED))" "$(balance "$PAMM")"
+compare "resolver ugnot" "$resolver_before" "$(balance "$RESOLVER")"
+compare "resolver markets" "$((count_before + 1))" "$(uqeval 'gno.land/r/gauge/resolver.MarketCount()')"
+
+GSEED=80000
+GBUY=20000
+before="$(balance "$PAMM")"
+gaspm_before="$(balance "$GASPM")"
+# Kind 0 is GTE.
+paidcall "gaspm.CreateMarketAndBuy" "$((GSEED + GBUY))" gaspm CreateMarketAndBuy \
+	"Node check gas" 0 10 0 1 "$CLOSE" "$GSEED" true "$GBUY" 30
+GAS_MARKET="$(result 0)"
+compare "pamm ugnot" "$((before + GSEED + GBUY))" "$(balance "$PAMM")"
+compare "gaspm ugnot" "$gaspm_before" "$(balance "$GASPM")"
+compare "caller gaspm YES shares" "$(result 1)" "$(shares_of "$GAS_MARKET")"
+
+echo
+if [ "$FAILURES" -ne 0 ]; then
+	echo "FAIL: $FAILURES mismatches" >&2
+	exit 1
+fi
+echo "PASS: every paid MsgCall moved exactly its send, and every failed transaction left the router and the caller unchanged apart from the fee"

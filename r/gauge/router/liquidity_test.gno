@@ -1,6 +1,7 @@
 package router
 
 import (
+	"strconv"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -27,8 +28,8 @@ func TestProvideLiquidity(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	yesVault, noVault, ammLp := ProvideLiquidity(cross(cur), marketId, math.I64(100_000),
-		math.I64(10_000), math.I64(20_000), uint256.Zero(), uint256.Zero(), uint256.Zero(),
+	yesVault, noVault, ammLp := ProvideLiquidity(cross(cur), marketId, 100_000,
+		10_000, 20_000, 0, 0, 0,
 		bob(), 0)
 	eqUint(t, "vault yes units", yesVault, 10_000)
 	eqUint(t, "vault no units", noVault, 20_000)
@@ -46,11 +47,80 @@ func TestProvideLiquidity(cur realm, t *testing.T) {
 	// come back to the recipient.
 	eqUint(t, "bob yes", shares.BalanceOf(bob(), marketId), 10_000)
 	eqUint(t, "bob no", shares.BalanceOf(bob(), noId), 0)
-	if !shares.BalanceOf(bob(), amm.LpId(poolOf(marketId))).IsZero() {
-		_ = noId
+	if !shares.BalanceOf(bob(), amm.LpId(poolOf(marketId))).Eq(ammLp) {
+		t.Fatal("recipient did not receive the minted LP tokens")
 	}
 	if !invariantOk(marketId) {
 		t.Fatal("vault invariant broken")
+	}
+}
+
+// Use the actual market id derivation to cover both canonical token orders.
+var bootstrapOrdered = func(cur realm, t *testing.T, yesFirst bool) string {
+	for i := 0; i < 32; i++ {
+		desc := "Skewed reserve market " + strconv.Itoa(i)
+		id := pamm.GetMarketId(desc, alice(), Denom)
+		if (id < pamm.GetNoId(id)) == yesFirst {
+			return bootstrap(cur, t, desc, 1_000_000)
+		}
+	}
+	t.Fatal("could not find requested token order")
+	return ""
+}
+
+func TestSkewedPoolPricesAndLiquidityRefunds(cur realm, t *testing.T) {
+	resetRealm()
+	for _, yesFirst := range []bool{true, false} {
+		market := bootstrapOrdered(cur, t, yesFirst)
+		noId := pamm.GetMarket(market).NoId
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		fundRouter(80_000)
+		Buy(cross(cur), market, true, 80_000, 0, alice())
+		for _, buyYes := range []bool{true, false} {
+			id := noId
+			if buyYes {
+				id = market
+			}
+			before := shares.BalanceOf(alice(), id)
+			order := math.I64(20_000)
+			quoted, _ := QuoteBuy(market, buyYes, order)
+			full := QuoteBootstrapBuy(market, buyYes, order)
+			fundRouter(20_000)
+			_, source := Buy(cross(cur), market, buyYes, math.ToInt64(order), 0, alice())
+			received := math.Sub(shares.BalanceOf(alice(), id), before)
+			if source != "amm" || !full.UsesAmm || !full.Shares.Eq(received) || !quoted.Eq(received) {
+				t.Fatalf("quotes disagree with delivery: YES first %v, buy YES %v", yesFirst, buyYes)
+			}
+		}
+		yesBefore, noBefore := ammReserve(market, true), ammReserve(market, false)
+		want := math.ToInt64(math.MulDiv(noBefore, math.I64(math.BPS), math.Add(yesBefore, noBefore)))
+		if want <= 5000 || GetMarketSummary(market).PriceBps != want || TwapPriceBps(market) != want {
+			t.Fatalf("incorrect YES spot for token order %v", yesFirst)
+		}
+		// Take both observations while the pool is idle.
+		testing.SkipHeights(100)
+		if UpdateTwap(cross(cur), market) != want {
+			t.Fatal("initial observation ignored current YES spot")
+		}
+		testing.SkipHeights(400)
+		if TwapPriceBps(market) != want || UpdateTwap(cross(cur), market) != want ||
+			TwapPriceBps(market) != want {
+			t.Fatalf("incorrect idle YES TWAP for token order %v", yesFirst)
+		}
+
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		fundRouter(100_000)
+		_, _, lp := ProvideLiquidity(cross(cur), market, 100_000,
+			10_000, 20_000, 60_000, 0, 0, carol(), 0)
+		usedYes := math.Sub(ammReserve(market, true), yesBefore)
+		usedNo := math.Sub(ammReserve(market, false), noBefore)
+		if usedYes.Eq(usedNo) || !shares.BalanceOf(carol(), amm.LpId(poolOf(market))).Eq(lp) {
+			t.Fatal("expected an asymmetric LP deposit credited to the recipient")
+		}
+		eqUint(t, "YES returned plus used", math.Add(shares.BalanceOf(carol(), market), usedYes), 90_000)
+		eqUint(t, "NO returned plus used", math.Add(shares.BalanceOf(carol(), noId), usedNo), 80_000)
+		eqUint(t, "router YES inventory", shares.BalanceOf(routerAddr(), market), 10_000)
+		eqUint(t, "router NO inventory", shares.BalanceOf(routerAddr(), noId), 20_000)
 	}
 }
 
@@ -62,8 +132,8 @@ func TestProvideLiquidityBounds(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	ProvideLiquidity(cross(cur), marketId, math.I64(100_000), math.I64(10_000),
-		math.I64(10_000), math.I64(30_000), uint256.Zero(), uint256.Zero(), bob(), 0)
+	ProvideLiquidity(cross(cur), marketId, 100_000, 10_000,
+		10_000, 30_000, 0, 0, bob(), 0)
 	eqUint(t, "amm reserve", ammReserve(marketId, true), 30_000)
 	// 100k split minus 10k vault minus 30k AMM leaves 60k of each side with the
 	// recipient.
@@ -78,7 +148,7 @@ func TestMintAndVault(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(50_000)
-	kept, vaultUnits := MintAndVault(cross(cur), marketId, math.I64(50_000), true, bob())
+	kept, vaultUnits := MintAndVault(cross(cur), marketId, 50_000, true, bob())
 	eqUint(t, "kept shares", kept, 50_000)
 	eqUint(t, "vault units", vaultUnits, 50_000)
 	eqUint(t, "bob yes", shares.BalanceOf(bob(), marketId), 50_000)
@@ -98,11 +168,11 @@ func TestMintAndSellOther(cur realm, t *testing.T) {
 	// A bid level buys the side the minter gives up.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(100)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(100), false, 3000, carol())
+	orderbook.CreateBidPool(cross(cur), marketId, 100, false, 3000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(50_000)
-	kept, recovered := MintAndSellOther(cross(cur), marketId, math.I64(50_000), true, 2500,
+	kept, recovered := MintAndSellOther(cross(cur), marketId, 50_000, true, 2500,
 		bob(), 0)
 	eqUint(t, "kept shares", kept, 50_000)
 	if recovered.IsZero() {
@@ -113,40 +183,48 @@ func TestMintAndSellOther(cur realm, t *testing.T) {
 	eqUint(t, "bid level left", orderbook.BidDepth(marketId, false, 3000), 0)
 }
 
-// TestRebalanceBootstrapVault covers the vault rebalance.
+// TestRebalanceBootstrapVault covers the merge-only rebalance: the pairs both
+// sides have for sale become collateral, split by the TWAP price.
 func TestRebalanceBootstrapVault(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Rebalance vault market", 1_000_000)
 
-	// A mint leaves the vault with one side only, so it rebalances by swapping.
+	// Bob deposits NO and Carol deposits YES.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	MintAndVault(cross(cur), marketId, math.I64(100_000), true, bob())
-	_, vNo, _ := VaultState(marketId)
-	if vNo.IsZero() {
-		t.Fatal("the vault has no inventory")
-	}
+	MintAndVault(cross(cur), marketId, 100_000, true, bob())
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	fundRouter(40_000)
+	MintAndVault(cross(cur), marketId, 40_000, false, carol())
 
-	swappedIn, swappedOut := RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
-	if swappedIn.IsZero() || swappedOut.IsZero() {
-		t.Fatalf("rebalance moved %s in and %s out", swappedIn.String(), swappedOut.String())
-	}
+	// Each side keeps one share, so 39,999 pairs merge. At even odds the YES side
+	// earns the floor of half the collateral and the NO side the rest.
+	merged, yesValue := RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
+	eqUint(t, "pairs merged", merged, 39_999)
+	eqUint(t, "YES side collateral", yesValue, 19_999)
 	vYes, vNo, _ := VaultState(marketId)
-	if vYes.IsZero() {
-		t.Fatal("the vault still holds no YES inventory")
-	}
-	if !vYes.Lt(vNo) {
-		t.Fatalf("the inventance did not move toward balance: %s %s", vYes.String(), vNo.String())
-	}
+	eqUint(t, "vault YES", vYes, 1)
+	eqUint(t, "vault NO", vNo, 60_001)
 	if !invariantOk(marketId) {
 		t.Fatal("vault invariant broken after the rebalance")
 	}
+	// Nothing is left to merge.
+	merged, _ = RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
+	eqUint(t, "second rebalance", merged, 0)
 
-	// A balanced vault has nothing to do.
-	swappedIn, swappedOut = RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
-	if swappedIn.IsZero() && swappedOut.IsZero() {
-		return
-	}
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	ageDeposit(marketId, bob())
+	noOut, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
+	eqUint(t, "NO returned", noOut, 60_001)
+	eqUint(t, "NO side proceeds", ClaimProceeds(cross(cur), marketId, bob()), 20_000)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	ageDeposit(marketId, carol())
+	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, math.I64(40_000), carol())
+	eqUint(t, "YES returned", yesOut, 1)
+	eqUint(t, "YES side proceeds", ClaimProceeds(cross(cur), marketId, carol()), 19_999)
+	noId := pamm.GetMarket(marketId).NoId
+	eqUint(t, "router YES", shares.BalanceOf(routerAddr(), marketId), 0)
+	eqUint(t, "router NO", shares.BalanceOf(routerAddr(), noId), 0)
 }
 
 // TestWithdrawalCooldown covers the cooldown that keeps a late deposit from
@@ -157,7 +235,7 @@ func TestWithdrawalCooldown(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	DepositToVault(cross(cur), marketId, true, bought, bob())
 
@@ -193,7 +271,7 @@ func TestQuoteBootstrapBuy(cur realm, t *testing.T) {
 	// The quote agrees with the execution.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(10_000)
-	sharesOut, source := Buy(cross(cur), marketId, true, math.I64(10_000), uint256.Zero(), bob())
+	sharesOut, source := Buy(cross(cur), marketId, true, 10_000, 0, bob())
 	if source != "mint" {
 		t.Fatalf("execution source: %s", source)
 	}
@@ -204,7 +282,7 @@ func TestQuoteBootstrapBuy(cur realm, t *testing.T) {
 	// A near close market reports that the mint path is closed.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	nearMarket, _ := BootstrapMarket(cross(cur), "Quote near close", alice(), nowUnix()+3600,
-		false, "30", uint256.Zero(), alice())
+		false, "30", 0, alice())
 	quote = QuoteBootstrapBuy(nearMarket, true, math.I64(1_000))
 	if quote.UsesMint || !quote.Remaining.Eq(math.I64(1_000)) {
 		t.Fatalf("a near close quote used the mint path: %s", quote.Source)
@@ -218,7 +296,7 @@ func TestQuoteSellWithBootstrap(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
-	Buy(cross(cur), marketId, true, math.I64(100_000), uint256.Zero(), bob())
+	Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	held := shares.BalanceOf(bob(), marketId)
 
@@ -242,11 +320,11 @@ func TestQuoteSweeps(cur realm, t *testing.T) {
 	// A sell level at 4000 and a bid level at 3000.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(20_000)
-	all, _ := Buy(cross(cur), marketId, true, math.I64(20_000), uint256.Zero(), bob())
+	all, _ := Buy(cross(cur), marketId, true, 20_000, 0, bob())
 	_ = all
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(50)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(50), true, 3000, alice())
+	orderbook.CreateBidPool(cross(cur), marketId, 50, true, 3000, alice())
 
 	quoteShares, remaining := QuoteSellWithSweep(marketId, true, math.I64(100), 2500)
 	if quoteShares.IsZero() {
@@ -269,7 +347,7 @@ func TestMarketSummary(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Summary market", 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(50_000)
-	Buy(cross(cur), marketId, true, math.I64(50_000), uint256.Zero(), bob())
+	Buy(cross(cur), marketId, true, 50_000, 0, bob())
 
 	summary := GetMarketSummary(marketId)
 	if summary.MarketId != marketId || summary.Description != "Summary market" {
@@ -298,7 +376,7 @@ func TestLiquidityBreakdown(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Breakdown market", 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(20)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(20), true, 3000, alice())
+	orderbook.CreateBidPool(cross(cur), marketId, 20, true, 3000, alice())
 
 	breakdown := GetLiquidityBreakdown(marketId, true)
 	if !breakdown.BuyYes {
@@ -322,10 +400,10 @@ func TestUserPositionViews(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(10)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(10), true, 4000, bob())
+	orderbook.CreateBidPool(cross(cur), marketId, 10, true, 4000, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(20_000)
-	MintAndVault(cross(cur), marketId, math.I64(20_000), true, bob())
+	MintAndVault(cross(cur), marketId, 20_000, true, bob())
 
 	position := GetUserFullPosition(marketId, bob())
 	eqUint(t, "yes balance", position.YesBalance, 20_000)

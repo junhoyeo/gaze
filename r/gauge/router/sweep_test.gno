@@ -32,19 +32,19 @@ func bookBalance() int64 {
 
 // placeAsk creates an ask level that sells YES shares at priceBps. The caller
 // keeps the NO side, so a buyer of YES fills this level.
-func placeAsk(cur realm, t *testing.T, marketId string, who address, amount int64, priceBps int64) {
+var placeAsk = func(cur realm, t *testing.T, marketId string, who address, amount int64, priceBps int64) {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundBook(amount)
-	orderbook.MintAndPool(cross(cur), marketId, math.I64(amount), false, priceBps, who)
+	orderbook.MintAndPool(cross(cur), marketId, amount, false, priceBps, who)
 }
 
 // placeBid creates a bid level for YES shares.
-func placeBid(cur realm, t *testing.T, marketId string, who address, amount int64, priceBps int64) {
+var placeBid = func(cur realm, t *testing.T, marketId string, who address, amount int64, priceBps int64) {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(who))
 	fundBook(amount)
-	orderbook.CreateBidPool(cross(cur), marketId, math.I64(amount), true, priceBps, who)
+	orderbook.CreateBidPool(cross(cur), marketId, amount, true, priceBps, who)
 }
 
 // TestBuyWithSweepTakesTheBookFirst covers the venue order of a buy: the book
@@ -56,8 +56,8 @@ func TestBuyWithSweepTakesTheBookFirst(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(10)
-	total, fromBook, levels, source := BuyWithSweep(cross(cur), marketId, true, math.I64(10),
-		uint256.Zero(), 5000, bob(), 0)
+	total, fromBook, levels, source := BuyWithSweep(cross(cur), marketId, true, 10,
+		0, 5000, bob(), 0)
 	if fromBook.String() != "10" {
 		t.Fatalf("shares from the book: %s", fromBook.String())
 	}
@@ -95,8 +95,8 @@ func TestBuyWithSweepRespectsCeiling(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundRouter(10)
-	_, fromBook, levels, _ := BuyWithSweep(cross(cur), marketId, true, math.I64(10),
-		uint256.Zero(), 4500, carol(), 0)
+	_, fromBook, levels, _ := BuyWithSweep(cross(cur), marketId, true, 10,
+		0, 4500, carol(), 0)
 	if fromBook.String() != "10" {
 		t.Fatalf("shares from the book: %s", fromBook.String())
 	}
@@ -118,8 +118,8 @@ func TestBuyWithSweepSkipsTheBook(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(10)
-	total, fromBook, levels, source := BuyWithSweep(cross(cur), marketId, true, math.I64(10),
-		uint256.Zero(), 0, bob(), 0)
+	total, fromBook, levels, source := BuyWithSweep(cross(cur), marketId, true, 10,
+		0, 0, bob(), 0)
 	if !fromBook.IsZero() || levels != 0 {
 		t.Fatalf("the book was used with a zero ceiling: %s, %d", fromBook.String(), levels)
 	}
@@ -143,7 +143,7 @@ func TestBuyWithSweepMinOut(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(10)
 	mustAbort(t, "minimum output above the fill", func() {
-		BuyWithSweep(cross(cur), marketId, true, math.I64(10), math.I64(1_000_000),
+		BuyWithSweep(cross(cur), marketId, true, 10, 1_000_000,
 			5000, bob(), 0)
 	})
 }
@@ -158,7 +158,7 @@ func TestSellWithSweepTakesTheBidsFirst(cur realm, t *testing.T) {
 	// Bob buys a position that he can sell.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(100), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 100, 0, bob())
 	if bought.IsZero() {
 		t.Fatal("no position bought")
 	}
@@ -191,7 +191,7 @@ func TestSellWithSweepFloorSkipsTheBid(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(100), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 100, 0, bob())
 	_ = bought
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -220,7 +220,7 @@ func TestSellWithSweepMixedSources(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(200)
-	bought, _ := Buy(cross(cur), marketId, true, math.I64(200), uint256.Zero(), bob())
+	bought, _ := Buy(cross(cur), marketId, true, 200, 0, bob())
 	if bought.Lt(math.I64(60)) {
 		t.Fatalf("position too small: %s", bought.String())
 	}
@@ -250,7 +250,7 @@ func TestSellWithSweepMinOut(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(200)
-	Buy(cross(cur), marketId, true, math.I64(200), uint256.Zero(), bob())
+	Buy(cross(cur), marketId, true, 200, 0, bob())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "minimum collateral above the fill", func() {
@@ -269,7 +269,7 @@ func TestSweepBookSettlesProviders(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(9)
-	_, fromBook, _, _ := BuyWithSweep(cross(cur), marketId, true, math.I64(9), uint256.Zero(),
+	_, fromBook, _, _ := BuyWithSweep(cross(cur), marketId, true, 9, 0,
 		4500, bob(), 0)
 	if !fromBook.Eq(math.I64(20)) {
 		t.Fatalf("shares from the book: %s", fromBook.String())
@@ -294,7 +294,7 @@ func TestBuyWithSweepDeadline(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(10)
 	mustAbort(t, "expired sweep", func() {
-		BuyWithSweep(cross(cur), marketId, true, math.I64(10), uint256.Zero(), 5000, bob(),
+		BuyWithSweep(cross(cur), marketId, true, 10, 0, 5000, bob(),
 			nowUnix()-1)
 	})
 }

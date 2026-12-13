@@ -14,6 +14,7 @@ import (
 	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
+	"chain/runtime"
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
 	"encoding/hex"
@@ -199,11 +200,48 @@ func sendCoins(cur realm, to address, amount *uint256.Uint) {
 		chain.NewCoins(chain.NewCoin(Denom, n)))
 }
 
-// requireBacked checks that the realm holds the pot plus the new amount.
+// owedTotal returns the pots of every market: the pots of unresolved markets
+// and what resolved markets still owe the holders who have not claimed.
+func owedTotal() *uint256.Uint {
+	total := uint256.Zero()
+	markets.Iterate("", "", func(key string, value any) bool {
+		total = math.Add(total, value.(*Market).Pot)
+		return false
+	})
+	return total
+}
+
+// requireBacked checks that the realm holds every pot plus the new amount.
 func requireBacked(cur realm, extra *uint256.Uint) {
-	required := math.Add(LockedTotal(), extra)
+	required := math.Add(owedTotal(), extra)
 	if uint256.NewUint(uint64(selfCoin(cur))).Lt(required) {
 		errors.Fail(errors.State, "collateral not sent with the call")
+	}
+}
+
+// requirePayment checks that the caller paid the amount a buy adds to a pot.
+// Only a direct user call can pay: in a MsgCall the chain credits the sent
+// coins to this realm before execution. A MsgRun script also reports its coins
+// in OriginSend, but they stay with the script's caller, so IsUserCall is
+// required rather than IsUser. The coins must be exactly the amount, in this
+// denom only, so nothing is left here outside a pot.
+//
+// The entry point also calls runtime.AssertOriginCall in its own body, because
+// that assertion counts call frames and fails from inside a helper. It runs at
+// the end of the body: a message is atomic, so its failure reverts the call.
+func requirePayment(cur realm, amount *uint256.Uint) {
+	if !cur.Previous().IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call")
+	}
+	sent := uint256.Zero()
+	for _, coin := range unsafe.OriginSend() {
+		if coin.Denom != Denom {
+			errors.Fail(errors.Transfer, "the call sent a coin other than the collateral")
+		}
+		sent = math.Add(sent, uint256.NewUint(uint64(coin.Amount)))
+	}
+	if !sent.Eq(amount) {
+		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
 	}
 }
 
@@ -217,32 +255,38 @@ func requireOpen(m *Market) {
 }
 
 // BuyYes buys YES shares at par with the collateral sent with the call.
-func BuyYes(cur realm, marketId string, amount *uint256.Uint, to address) *uint256.Uint {
+func BuyYes(cur realm, marketId string, collateral int64, to address) *uint256.Uint {
+	amount := math.Amount("amount", collateral)
 	m := GetMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
+	requirePayment(cur, amount)
 	requireBacked(cur, amount)
 	shares.Mint(cross(cur), to, m.Id, amount)
 	m.Pot = math.Add(m.Pot, amount)
 	recordUser(to, m.Id)
 	chain.Emit("Bought", "to", to.String(), "id", m.Id, "amount", amount.String())
+	runtime.AssertOriginCall()
 	return amount.Clone()
 }
 
 // BuyNo buys NO shares at par.
-func BuyNo(cur realm, marketId string, amount *uint256.Uint, to address) *uint256.Uint {
+func BuyNo(cur realm, marketId string, collateral int64, to address) *uint256.Uint {
+	amount := math.Amount("amount", collateral)
 	m := GetMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
+	requirePayment(cur, amount)
 	requireBacked(cur, amount)
 	shares.Mint(cross(cur), to, m.NoId, amount)
 	m.Pot = math.Add(m.Pot, amount)
 	recordUser(to, m.Id)
 	chain.Emit("Bought", "to", to.String(), "id", m.NoId, "amount", amount.String())
+	runtime.AssertOriginCall()
 	return amount.Clone()
 }
 

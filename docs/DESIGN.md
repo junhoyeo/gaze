@@ -50,7 +50,10 @@ where a single call can observe them.
 
 1. Collateral backing. For every unresolved market, the sum of locked collateral
    never exceeds the collateral the market realm accounts for. A mint is rejected
-   before any share is created if the reserve cannot cover it.
+   before any share is created if the reserve cannot cover it. The reserve grows
+   only with paid coins: `Deposit` takes a direct user call that sends exactly
+   the amount, and `Credit` takes a listed deployment realm that sent the coins
+   first.
 2. Share conservation. A transferred balance moves between two accounts without
    changing total supply. Only the market realms and the escrow realm may mint or
    burn.
@@ -58,16 +61,28 @@ where a single call can observe them.
    that amount of collateral, so a holder can always exit at par.
 4. Pot conservation. In a parimutuel market the pot equals the sum of open
    positions until resolution, and the resolver fee is taken from the pot before
-   the payout per share is computed.
+   the payout per share is computed. After resolution the pot is what the market
+   still owes. A buy must be paid by a direct user call that sends exactly the
+   amount, and the realm balance must cover every pot, resolved or not, plus the
+   buy.
 5. Pool constant product. A swap never decreases the product of the reserves,
    because the fee is retained in the pool.
-6. Vault inventory. The vault inventory of each side never exceeds the sum of
-   the position shares of that side, and a vault with no positions holds no
-   inventory. A fill reduces inventory while the claim stays with the liquidity
-   providers, and the accrued collateral compensates them. `invariantOk` checks
-   this after every deposit, withdrawal, fill, and mint.
-7. Envelope accounting. A multicast can never spend more collateral than the
-   message carried, and the unused remainder returns to the caller.
+6. Vault inventory. Each vault side holds only its own token, and its total D
+   equals the router's balance of that token for the market until the market's
+   vault is cleared. `FinalizeMarket` (and `RedeemVaultWinningShares`) claims the
+   winning shares to the treasury and sets D and U to zero on both sides, while the
+   losing shares, now worthless, stay in the router. The compounded
+   deposits of a side add up to at most D, and the collateral that providers can
+   claim (pending plus earned) never exceeds what the router holds for them.
+   Every division rounds down, so what is left over belongs to nobody: shares
+   stay in D and collateral stays in the side until `FinalizeMarket` sends both
+   to the treasury. The section on vault accounting below explains the rules.
+7. Unpaid multicast. `Multicall` takes no payment. Its `[]Op` argument cannot be
+   passed by a MsgCall, and a `MsgRun` script's coins never leave its caller, so
+   it accepts only operations that spend no collateral. The paid kinds of the
+   source (`buy`, `split`, `bid`, `fillAsk`) abort as unknown operations. Paid
+   operations compose as several MsgCalls in one transaction, which is atomic:
+   a failing message reverts every message and the coins they sent.
 8. Proof settlement. A storage market resolves on a value that the verifier
    derived from a header root. The realm stores the block and the value that the
    proof established, so a second settlement of the same market cannot use a
@@ -76,7 +91,127 @@ where a single call can observe them.
    unclaimed ask proceeds never exceeds the balance of the orderbook realm, and
    the shares it holds equal the ask inventory it offers plus the shares its bid
    pools acquired and did not hand out. A message must deliver the collateral it
-   spends: a user call carries it, and a deployment realm transfers it in first.
+   spends: a direct user call carries exactly that amount, and a deployment
+   realm transfers it in first. `SweepAsks` takes exactly its ceiling and refunds
+   the unused part. A `MsgRun` script cannot pay, and the router applies the
+   same rule.
+10. Payment. Every realm that spends collateral for its caller, or credits a
+    balance the caller can later withdraw, first checks that the coins reached it
+    in this call: a direct user call (`IsUserCall` and `runtime.AssertOriginCall`)
+    whose send carries exactly the amount spent, in ugnot only, or a listed
+    deployment realm that transferred them in. An entry point that takes a
+    spending ceiling requires exactly the ceiling and refunds the unused part
+    before it returns, so no excess stays in the realm. This covers the router, the orderbook, pmrouter, pamm `Deposit`, pm
+    buys, and the seeding constructors of the resolver and gaspm. README
+    section 2.5 lists each entry point, its payers, and the send it requires.
+11. MsgCall arguments. A paid entry point takes only arguments a MsgCall can
+    pass: amounts, minimum outputs, limits and ceilings are `int64`, and market
+    thresholds and bounds are decimal strings. It converts them to
+    `uint256.Uint` at its boundary and aborts with a `VALIDATION` error on a
+    negative amount or a malformed decimal, so the accounting stays in
+    `uint256.Uint`. A user pays with one MsgCall whose send equals the amount:
+
+    ```
+    gnokey maketx call -pkgpath gno.land/r/gauge/router -func Buy \
+      -args <marketId> -args true -args 250000 -args 440000 -args <address> \
+      -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
+      -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
+    ```
+
+    `tools/node_rollback_check.sh` calls one paid entry point of every realm
+    this way on a real node (docs/DEMO.md).
+
+## Vault accounting
+
+The vault of a market has a YES side and a NO side. A side is a pool of one
+token. Providers deposit shares of that token, and the vault sells them to
+buyers. The method is the product-sum method of "Scalable Reward Distribution
+with Compounding Stakes" (Liquity, 2020), also used by Liquity v1 (MIT), and
+`docs/VAULT-SPEC.md` gives the exact integer rules.
+
+How value moves on one side:
+
+1. A deposit adds q shares to the side total D and q * 10^36 to the provider's
+   deposit d, which is kept in fine units of 10^-36 share. It records two
+   snapshots: the running product P and the running sum S.
+2. A sale takes Q shares and brings E collateral. Three things sell vault
+   shares: a buyer filled from the vault, a seller whose order is merged against
+   the opposite side with budget collateral, and a rebalance that merges pairs
+   held by both sides. Every deposit on the side shrinks by the factor
+   (D - Q) / D and earns E * d / D. The router records this once per sale: S
+   grows by P * E / D and P is multiplied by (D - Q) / D.
+3. A gain without a sale (the settled budget) only grows S, by
+   P * E * 10^36 / owned, where owned = D * 10^36 - U is the inventory that
+   deposits own (see below). All of E goes to the deposits, up to rounding. A
+   side takes such a gain only when it has a deposit and owned is at least
+   10^18 fine units (10^-18 share).
+4. A provider's current deposit is d * P / P_t and its earned collateral is
+   d * (S - S_t) / (P_t * 10^36), where P_t and S_t are its snapshots. A
+   deposit or a withdrawal first settles: it moves the earned collateral not yet
+   claimed to the provider's pending collateral, sets d to the current deposit
+   in fine units, takes fresh snapshots and resets the claimed amount to zero.
+   Settling loses less than one fine unit, so it never cuts a deposit to whole
+   shares.
+5. A withdrawal pays whole shares. One that pays every whole share removes the
+   deposit, and its leftover fraction of a share becomes ownerless inventory.
+6. A claim does not settle. It pays the pending collateral plus the earned
+   collateral not yet claimed, and records the earned amount as claimed. The
+   deposit, its snapshots and the side stay as they are, and a claim never
+   removes a deposit.
+
+Each side keeps U, its ownerless inventory in fine units: the fractions that
+removed deposits left behind, rounded down at every sale with the side, and
+the whole of D when the side empties. U is a lower bound of the inventory that
+truly has no owner, so owned is at least the sum of the deposits and a budget
+gain never pays out more than it brought. owned can exceed the deposits'
+value: each settle and each sale rounds down by less than one fine unit, and
+each sale rounds P down by at most 10^-27 of every deposit. With n settles and
+sales and s sales since the side last reset, a budget gain therefore leaves
+less than n * 10^-18 + s * 10^-27 of it unallocated, for the treasury, because
+a side takes part only with owned of at least 10^-18 share. Because a claim changes nothing but
+the collateral already earned, claim timing does not matter: a claim at any
+moment leaves every provider's lifetime payout (shares plus collateral) and the
+treasury's sweep exactly as they would have been.
+
+Small numbers stay safe in three ways.
+
+- P starts at 10^36. When a sale would push it below 10^27, P is multiplied by
+  10^9 and a scale counter goes up. S keeps one entry per scale, so it gains one
+  entry per rescale until the side resets. A deposit reads its earnings from
+  its snapshot scale and the next eight scales, and a deposit more than eight
+  scales old reads zero shares, because by then it holds less than one.
+- While a side has a deposit, a sale never takes its last share, so D and P
+  stay above zero. A withdrawal is never limited by this floor.
+- When the last deposit of a side leaves, P, the scale, and S restart. Rounding
+  dust stays in D, owned by nobody, and U becomes all of it.
+
+At settlement the vault first merges the pairs both sides have for sale, then
+splits the budget between the sides that have a deposit and own at least
+10^-18 share. The part of a side that does not take part goes to the other
+side, or stays for the treasury when neither takes part. The
+split follows the value of each side's owned inventory, D * 10^36 - U times its
+price at the clamped TWAP, measured before the merge. Ownerless inventory counts
+in neither part. `FundBudget` is allowed only while the market trades, so the
+budget cannot grow after trading stops and settlement distributes it once.
+After resolution providers withdraw their
+shares and claim their collateral as before. `FinalizeMarket` runs only after
+the last deposit has left. A deposit whose whole shares read zero, or one more
+than eight scales old, still counts (`HasYesDeposit` and `HasNoDeposit` report
+it): `FinalizeMarket` waits until its owner withdraws it. That withdrawal delivers no shares, settles the deposit's
+collateral and removes the deposit from the side. `FinalizeMarket` then sends the winning shares the vault still holds,
+the budget, and the collateral that no provider earned to the treasury, and
+sets D and U of both sides to zero. Pending collateral stays claimable.
+
+`RebalanceBootstrapVault` is permissionless. It merges the pairs both sides have
+for sale and splits the merged collateral at the clamped TWAP YES price
+(VAULT-SPEC D2). The split is only as good as the TWAP: if the TWAP is off by
+dP, then dP times the merged collateral moves from one side's depositors to the
+other's. The settlement merge splits at the same price.
+
+A deposit credited to another account is allowed only while that account has no
+deposit and no pending collateral in the market's vault. Withdrawals and claims
+wait for a cooldown after the last deposit, so a deposit by a third party could
+otherwise delay them.
 
 ## Pricing
 
@@ -88,8 +223,9 @@ impact limit.
 
 The vault quotes the same probability with a spread of 100 to 500 basis points
 that widens as the pool moves away from even odds. Time weighted prices come from
-the cumulative price accumulator of the pool, sampled at two checkpoints that are
-at least thirty minutes apart.
+the pool accumulator for the YES token in the pool's actual token order. A
+read includes the elapsed time at the last recorded reserves, even when the
+pool has not traded since the previous checkpoint.
 
 ## Fee policy
 

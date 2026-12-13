@@ -209,11 +209,11 @@ func stepNode(it Item, ns []byte) (step, bool) {
 		}
 		nibble := int(ns[0])
 		child := it.Items[nibble]
-		if child.IsList || len(child.Bytes) == 0 {
-			// The branch has no child for this nibble, so the key is absent.
+		if !child.IsList && len(child.Bytes) == 0 {
+			// An empty byte string is the absent-child marker.
 			return step{resolved: true, present: false}, true
 		}
-		return step{ref: child.Bytes, nibbles: ns[1:]}, true
+		return childStep(child, ns[1:])
 	case 2:
 		head := it.Items[0]
 		if head.IsList {
@@ -238,13 +238,26 @@ func stepNode(it Item, ns []byte) (step, bool) {
 			}
 			return step{resolved: true, present: len(last.Bytes) > 0, value: last.Bytes}, true
 		}
-		child := it.Items[1]
-		if child.IsList || len(child.Bytes) == 0 {
-			return step{}, false
-		}
-		return step{ref: child.Bytes, nibbles: ns}, true
+		return childStep(it.Items[1], ns)
 	}
 	return step{}, false
+}
+
+// childStep preserves the two canonical child representations. An embedded
+// node is an RLP list whose complete encoding is shorter than 32 bytes. A
+// nonempty string reference is exactly one 32-byte hash.
+func childStep(child Item, ns []byte) (step, bool) {
+	if child.IsList {
+		encoded := Encode(child)
+		if len(encoded) >= 32 {
+			return step{}, false
+		}
+		return step{ref: encoded, nibbles: ns}, true
+	}
+	if len(child.Bytes) != 32 {
+		return step{}, false
+	}
+	return step{ref: child.Bytes, nibbles: ns}, true
 }
 
 func hasPrefix(ns, prefix []byte) bool {

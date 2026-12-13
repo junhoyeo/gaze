@@ -1,0 +1,50 @@
+package router
+
+import (
+	"testing"
+
+	"gno.land/r/gauge/pamm"
+	"gno.land/r/gauge/shares"
+)
+
+func TestMulticallClaimPreservesVaultInventory(cur realm, t *testing.T) {
+	resetRealm()
+	for _, yesWins := range []bool{true, false} {
+		market := bootstrapClosable(cur, t, "Separate claims "+boolString(yesWins), 0)
+		winId := market
+		if !yesWins {
+			winId = pamm.GetMarket(market).NoId
+		}
+
+		// Bob provides the winning side. Carol holds a separate pair.
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		fundRouter(30_000)
+		_, units := MintAndVault(cross(cur), market, 30_000, !yesWins, bob())
+		splitFor(cur, carol(), market, 10_000)
+
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		pamm.SetResolverFeeBps(cross(cur), 250)
+		pamm.CloseMarket(cross(cur), market)
+		pamm.Resolve(cross(cur), market, yesWins)
+		testing.SetRealm(testing.NewUserRealm(carol()))
+		before := coinBalanceOf(carol())
+		beforeFee := coinBalanceOf(alice())
+		Multicall(cross(cur), []Op{{Kind: "claim", MarketId: market}}, carol())
+		if coinBalanceOf(carol())-before != 9_750 || coinBalanceOf(alice())-beforeFee != 250 {
+			t.Fatal("the claim and resolver fee must use Carol's balance alone")
+		}
+		eqUint(t, "trader balance", shares.BalanceOf(carol(), winId), 0)
+		eqUint(t, "vault inventory", shares.BalanceOf(routerAddr(), winId), 30_000)
+		eqUint(t, "remaining backing", pamm.GetMarket(market).CollateralLocked, 30_000)
+
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		ageDeposit(market, bob())
+		WithdrawFromVault(cross(cur), market, yesWins, units, bob())
+		claimed, payout := pamm.Claim(cross(cur), market, bob())
+		eqUint(t, "provider shares", claimed, 30_000)
+		eqUint(t, "provider payout", payout, 29_250)
+		eqUint(t, "all claims paid", pamm.GetMarket(market).CollateralLocked, 0)
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		pamm.SetResolverFeeBps(cross(cur), 0)
+	}
+}

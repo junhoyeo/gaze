@@ -3,6 +3,7 @@ package orderbook
 import (
 	"gno.land/p/gauge/errors"
 	"chain"
+	"chain/runtime"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -10,15 +11,19 @@ import (
 )
 
 // SweepAsks fills a buy order by walking the ask levels from the cheapest price
-// upward, up to the price ceiling of the caller. The caller sends the collateral
-// before the call; whatever the levels do not consume is returned to refundTo.
+// upward, up to the price ceiling of the caller. collateralIn is the spending
+// ceiling: a user sends exactly that amount with the call, and a deployment
+// realm transfers it in first. Whatever the levels do not consume is returned
+// to refundTo, which defaults to the caller.
 //
 // It returns the shares bought, the collateral spent, and the number of levels
 // that were touched, which is the pool part of buyWithSweep in the source
 // contract. The caller routes the unspent collateral through its other venues.
-func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uint,
-	maxPriceBps int64, minSharesOut *uint256.Uint, to address, refundTo address,
+func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
+	maxPriceBps int64, minSharesOut int64, to address, refundTo address,
 	deadline int64) (*uint256.Uint, *uint256.Uint, int) {
+	collateral := math.Amount("collateralIn", collateralIn)
+	minShares := math.Amount("minSharesOut", minSharesOut)
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -27,12 +32,12 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uin
 	}
 	requireDeadline(deadline)
 	requireOpen(marketId)
-	if collateralIn.IsZero() {
+	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
-	requireCollateral(collateralIn)
+	userPaid := requireCollateral(collateral)
 
-	remaining := collateralIn.Clone()
+	remaining := collateral.Clone()
 	sharesOut := zero()
 	levelsFilled := 0
 	if maxPriceBps > 0 && maxPriceBps < Bps {
@@ -89,11 +94,14 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn *uint256.Uin
 	if !remaining.IsZero() {
 		sendCoins(cur, refundTo, remaining)
 	}
-	if !minSharesOut.IsZero() && sharesOut.Lt(minSharesOut) {
+	if !minShares.IsZero() && sharesOut.Lt(minShares) {
 		errors.Fail(errors.State, "insufficient shares from the book")
 	}
 	requireBacked(marketId)
-	return sharesOut, math.Sub(collateralIn, remaining), levelsFilled
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
+	return sharesOut, math.Sub(collateral, remaining), levelsFilled
 }
 
 // SweepBids fills a sell order by walking the bid levels from the highest price

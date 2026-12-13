@@ -13,10 +13,8 @@ func resetRealm() {
 	marketIndex = avl.NewTree()
 	marketCount = 0
 	reporters = avl.NewTree()
-	seriesIndex = 0
-	seriesCount = 0
-	lastReported = 0
-	lastReporter = address("")
+	history = avl.NewTree()
+	sampleCount = 0
 	rewardAmount = uint256.Zero()
 	rewardCooldown = 3600
 	lastRewardAt = 0
@@ -91,6 +89,11 @@ func TestOneUpdatePerBlock(cur realm, t *testing.T) {
 	mustAbort(t, "second update in block", func() {
 		Update(cross(cur), math.I64(2))
 	})
+	AddReporter(cross(cur), bob())
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbort(t, "another reporter in the same block", func() {
+		Update(cross(cur), math.I64(2))
+	})
 	testing.SkipHeights(1)
 	Update(cross(cur), math.I64(3))
 	if Current().String() != "3" {
@@ -120,6 +123,8 @@ func TestLteMarketResolvesNo(cur realm, t *testing.T) {
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{50, 60})
 	marketId, _ := CreateMarket(cross(cur), "Lte metric market", LTE, math.I64(10), uint256.Zero(), 2, nowUnix()+3600)
+	mustAbort(t, "provisional result", func() { Resolve(cross(cur), marketId) })
+	testing.SkipHeights(1201)
 	if Resolve(cross(cur), marketId) {
 		t.Fatal("expected NO when min is above the threshold")
 	}
@@ -144,6 +149,8 @@ func TestRangeMarket(cur realm, t *testing.T) {
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{12, 14, 16})
 	marketId, _ := CreateMarket(cross(cur), "Range metric market", RangeMarket, math.I64(10), math.I64(20), 3, nowUnix()+3600)
+	mustAbort(t, "provisional result", func() { Resolve(cross(cur), marketId) })
+	testing.SkipHeights(1201)
 	if !Resolve(cross(cur), marketId) {
 		t.Fatal("values inside the range should resolve YES")
 	}
@@ -156,6 +163,8 @@ func TestAverageMarket(cur realm, t *testing.T) {
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{30, 20, 10})
 	marketId, _ := CreateMarket(cross(cur), "Average metric market", AverageMarket, math.I64(25), uint256.Zero(), 3, nowUnix()+3600)
+	mustAbort(t, "provisional result", func() { Resolve(cross(cur), marketId) })
+	testing.SkipHeights(1201)
 	if Resolve(cross(cur), marketId) {
 		t.Fatal("average of 20 should fail a 25 threshold")
 	}

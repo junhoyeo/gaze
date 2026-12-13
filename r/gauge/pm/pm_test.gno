@@ -54,11 +54,11 @@ func TestParimutuelSplitPot(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 3600
 	marketId, noId := CreateMarket(cross(cur), "Split pot market", alice(), closeAt, true)
 
-	fund(300_000)
-	BuyYes(cross(cur), marketId, math.I64(200_000), alice())
-	testing.SetRealm(testing.NewUserRealm(bob()))
 	fund(200_000)
-	BuyNo(cross(cur), marketId, math.I64(100_000), bob())
+	BuyYes(cross(cur), marketId, 200_000, alice())
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fund(100_000)
+	BuyNo(cross(cur), marketId, 100_000, bob())
 
 	if GetMarket(marketId).Pot.String() != "300000" {
 		t.Fatalf("pot: %s", GetMarket(marketId).Pot.String())
@@ -98,11 +98,11 @@ func TestResolverFeeTakenFromPot(cur realm, t *testing.T) {
 	marketId, _ := CreateMarket(cross(cur), "Fee market", alice(), closeAt, false)
 	SetResolverFeeBps(cross(cur), 300)
 
-	fund(400_000)
-	BuyYes(cross(cur), marketId, math.I64(300_000), bob())
+	fund(300_000)
+	BuyYes(cross(cur), marketId, 300_000, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fund(100_000)
-	BuyNo(cross(cur), marketId, math.I64(100_000), alice())
+	BuyNo(cross(cur), marketId, 100_000, alice())
 
 	testing.SkipHeights(800)
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -128,7 +128,7 @@ func TestRefundModeWhenOneSideEmpty(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 3600
 	marketId, _ := CreateMarket(cross(cur), "Refund market", alice(), closeAt, false)
 	fund(100_000)
-	BuyYes(cross(cur), marketId, math.I64(100_000), alice())
+	BuyYes(cross(cur), marketId, 100_000, alice())
 
 	testing.SkipHeights(800)
 	Resolve(cross(cur), marketId, true)
@@ -151,7 +151,7 @@ func TestSellReturnsParCollateral(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 3600
 	marketId, _ := CreateMarket(cross(cur), "Sell market", alice(), closeAt, false)
 	fund(100_000)
-	BuyYes(cross(cur), marketId, math.I64(100_000), alice())
+	BuyYes(cross(cur), marketId, 100_000, alice())
 	before := realmBalance()
 	SellYes(cross(cur), marketId, math.I64(40_000), alice())
 	if before-realmBalance() != 40_000 {
@@ -218,12 +218,12 @@ func TestBuyAfterResolveRejected(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 3600
 	marketId, _ := CreateMarket(cross(cur), "Closed buy market", alice(), closeAt, false)
 	fund(10_000)
-	BuyYes(cross(cur), marketId, math.I64(10_000), alice())
+	BuyYes(cross(cur), marketId, 10_000, alice())
 	testing.SkipHeights(800)
 	Resolve(cross(cur), marketId, false)
 	mustAbort(t, "buy after resolve", func() {
 		fund(10_000)
-		BuyNo(cross(cur), marketId, math.I64(10_000), alice())
+		BuyNo(cross(cur), marketId, 10_000, alice())
 	})
 }
 
@@ -232,11 +232,11 @@ func TestLosingSideCannotClaim(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 3600
 	marketId, _ := CreateMarket(cross(cur), "Loser claim market", alice(), closeAt, false)
-	fund(100_000)
-	BuyYes(cross(cur), marketId, math.I64(50_000), alice())
+	fund(50_000)
+	BuyYes(cross(cur), marketId, 50_000, alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fund(100_000)
-	BuyNo(cross(cur), marketId, math.I64(50_000), bob())
+	fund(50_000)
+	BuyNo(cross(cur), marketId, 50_000, bob())
 
 	testing.SkipHeights(800)
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -254,10 +254,10 @@ func TestImpliedOdds(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 3600
 	marketId, _ := CreateMarket(cross(cur), "Odds market", alice(), closeAt, false)
-	fund(300_000)
-	BuyYes(cross(cur), marketId, math.I64(100_000), alice())
-	fund(300_000)
-	BuyNo(cross(cur), marketId, math.I64(200_000), alice())
+	fund(100_000)
+	BuyYes(cross(cur), marketId, 100_000, alice())
+	fund(200_000)
+	BuyNo(cross(cur), marketId, 200_000, alice())
 	// YES probability is the NO share of supply: 200000 / 300000.
 	if ImpliedYesOdds(marketId) != 6666 {
 		t.Fatalf("odds: %d", ImpliedYesOdds(marketId))

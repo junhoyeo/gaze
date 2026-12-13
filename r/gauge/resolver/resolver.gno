@@ -140,6 +140,7 @@ func CreateMarket(
 	if close <= nowUnix() {
 		errors.Fail(errors.Validation, "invalid close time")
 	}
+	validateThreshold(kind, threshold)
 	if dispute < 0 {
 		errors.Fail(errors.Timing, "invalid dispute window")
 	}
@@ -201,6 +202,19 @@ func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signa
 	m.Reported = true
 }
 
+func validateThreshold(kind Kind, threshold *uint256.Uint) {
+	if kind == Boolean && threshold.Gt(uint256.One()) {
+		errors.Fail(errors.Validation, "boolean threshold must be zero or one")
+	}
+}
+
+// Early close is an opt-in for a positive observation. A negative report
+// remains provisional until the deadline, even after its dispute period.
+func reportReady(m *Market, info pamm.MarketView, outcome bool, now int64) bool {
+	return !m.Finalized && !info.Resolved && m.Report != nil &&
+		now-m.Report.Timestamp >= m.Dispute && (now >= info.Close || (info.CanClose && outcome))
+}
+
 // Finalize settles the report after the dispute window and resolves the market.
 func Finalize(cur realm, marketId string) bool {
 	m := GetMarket(marketId)
@@ -210,22 +224,18 @@ func Finalize(cur realm, marketId string) bool {
 	if !m.Reported {
 		errors.Fail(errors.State, "no report to settle")
 	}
-	if nowUnix() < m.Report.Timestamp+m.Dispute {
-		errors.Fail(errors.Timing, "dispute window is still open")
-	}
-	outcome := evaluate(m)
-	m.Finalized = true
-	m.Outcome = outcome
-	// The collateral market must be closed before it can resolve. A closable
-	// market is closed here; a fixed term market waits for its close time.
 	info := pamm.MarketInfo(marketId)
-	if nowUnix() < info.Close {
-		if !info.CanClose {
-			errors.Fail(errors.Timing, "market is not closed yet")
-		}
+	now := nowUnix()
+	outcome := evaluate(m)
+	if !reportReady(m, info, outcome, now) {
+		errors.Fail(errors.Timing, "report is not ready to settle")
+	}
+	if now < info.Close {
 		pamm.CloseMarket(cross(cur), marketId)
 	}
 	pamm.Resolve(cross(cur), marketId, outcome)
+	m.Finalized = true
+	m.Outcome = outcome
 	return outcome
 }
 
@@ -233,7 +243,11 @@ func Finalize(cur realm, marketId string) bool {
 func evaluate(m *Market) bool {
 	switch m.Kind {
 	case Boolean:
-		return compare(m.Op, m.Report.Value, uint256.One())
+		value := uint256.Zero()
+		if !m.Report.Value.IsZero() {
+			value = uint256.One()
+		}
+		return compare(m.Op, value, m.Threshold)
 	case Ratio:
 		if m.Report.ValueB.IsZero() {
 			return compare(m.Op, maxUint(), m.Threshold)

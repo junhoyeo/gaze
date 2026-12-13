@@ -26,6 +26,7 @@ import (
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
 	"encoding/hex"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -206,8 +207,10 @@ func getOrder(orderHash string) *Order {
 // A buy order escrows collateral and asks for shares. A sell order escrows
 // shares and asks for collateral. The ratio between the two amounts is the
 // price the maker accepts.
-func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collateralIn *uint256.Uint,
+func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collateralIn int64,
 	deadline int64, partialFill bool, to address) string {
+	shareAmount := math.Amount("sharesIn", sharesIn)
+	collateral := math.Amount("collateralIn", collateralIn)
 	owner := callerAddr()
 	if to == (address("")) {
 		to = owner
@@ -216,7 +219,7 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		errors.Fail(errors.Unauthorized, "market is not registered for orders")
 	}
 	requireOpen(marketId)
-	if sharesIn.IsZero() || collateralIn.IsZero() {
+	if shareAmount.IsZero() || collateral.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 	m := pamm.GetMarket(marketId)
@@ -227,7 +230,7 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		deadline = m.Close
 	}
 
-	hash := orderHash(to, marketId, isYes, isBuy, sharesIn, collateralIn, deadline, partialFill,
+	hash := orderHash(to, marketId, isYes, isBuy, shareAmount, collateral, deadline, partialFill,
 		nextNonce(to))
 	if orders.Has(hash) {
 		errors.Fail(errors.State, "order exists")
@@ -239,8 +242,8 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		MarketId:         marketId,
 		IsYes:            isYes,
 		IsBuy:            isBuy,
-		Shares:           sharesIn.Clone(),
-		Collateral:       collateralIn.Clone(),
+		Shares:           shareAmount.Clone(),
+		Collateral:       collateral.Clone(),
 		SharesFilled:     zero(),
 		CollateralFilled: zero(),
 		Deadline:         deadline,
@@ -252,26 +255,28 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		ClaimableColl:    zero(),
 	}
 
+	userPaid := false
 	if isBuy {
 		// The message must carry the collateral of a buy order.
-		if selfCoin() < math.ToInt64(collateralIn) {
+		if selfCoin() < math.ToInt64(collateral) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
-		if !trustedCaller() && originSendOf(Denom).Lt(collateralIn) {
-			errors.Fail(errors.Transfer, "collateral was not sent with the call")
-		}
-		order.EscrowCollateral = collateralIn.Clone()
+		userPaid = requirePaid(collateral)
+		order.EscrowCollateral = collateral.Clone()
 	} else {
-		shares.Move(cross(cur), owner, thisAddr(), tokenId(marketId, isYes), sharesIn)
-		order.EscrowShares = sharesIn.Clone()
+		shares.Move(cross(cur), owner, thisAddr(), tokenId(marketId, isYes), shareAmount)
+		order.EscrowShares = shareAmount.Clone()
 	}
 
 	orders.Set(hash, order)
 	indexOrder(marketId, hash, to)
 	chain.Emit("OrderPlaced", "orderHash", hash, "marketId", marketId, "owner", to.String(),
-		"isYes", boolString(isYes), "isBuy", boolString(isBuy), "shares", sharesIn.String(),
-		"collateral", collateralIn.String(), "deadline", math.FormatI64(deadline),
+		"isYes", boolString(isYes), "isBuy", boolString(isBuy), "shares", shareAmount.String(),
+		"collateral", collateral.String(), "deadline", math.FormatI64(deadline),
 		"partialFill", boolString(partialFill))
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return hash
 }
 
@@ -295,8 +300,22 @@ func padIndex(i int) string {
 // FillOrder fills an order from the taker side. A buy order is filled by a taker
 // that sells shares to it, and a sell order is filled by a taker that buys
 // shares from it. A zero amount fills everything that is available.
-func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
+func FillOrder(cur realm, orderHash string, sharesToFill int64,
 	to address) (*uint256.Uint, *uint256.Uint) {
+	fillShares := math.Amount("sharesToFill", sharesToFill)
+	movedShares, movedCollateral, userPaid := fillOrder(cur, orderHash, fillShares, to, true)
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
+	return movedShares, movedCollateral
+}
+
+// fillOrder fills an order for the caller of the entry point. With
+// checkPayment it checks that the message paid exactly this fill and reports
+// whether a user paid. FillOrdersThenSwap checks its whole budget itself,
+// because one payment covers several fills there.
+func fillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
+	to address, checkPayment bool) (*uint256.Uint, *uint256.Uint, bool) {
 	taker := callerAddr()
 	if to == (address("")) {
 		to = taker
@@ -327,6 +346,7 @@ func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 
 	var movedShares *uint256.Uint
 	var movedCollateral *uint256.Uint
+	userPaid := false
 
 	if order.IsBuy {
 		// The taker sells shares and receives collateral from the escrow.
@@ -348,18 +368,21 @@ func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 	} else {
 		// The taker buys shares and pays collateral to the escrow.
 		movedShares = fill
-		movedCollateral = math.MulDivUp(fill, order.Collateral, order.Shares)
-		if fill.Eq(remainingShares) {
-			movedCollateral = order.Collateral.Clone()
-			if !order.PartialFill && movedCollateral.Lt(order.Collateral) {
-				movedCollateral = order.Collateral.Clone()
-			}
+		// Price the cumulative filled quantity and charge only its increment.
+		// This carries rounding across fills and makes the final total exact.
+		totalFilled := math.Add(order.SharesFilled, fill)
+		totalDue := math.MulDivUp(totalFilled, order.Collateral, order.Shares)
+		movedCollateral = math.Sub(totalDue, order.CollateralFilled)
+		// A partial fill must have a price and leave at least one unit of
+		// collateral for the remaining shares. Otherwise fill the rest together.
+		if !fill.Eq(remainingShares) && (movedCollateral.IsZero() || totalDue.Eq(order.Collateral)) {
+			errors.Fail(errors.Validation, "fill too small or leaves an unpriced remainder")
 		}
 		if selfCoin() < math.ToInt64(movedCollateral) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
-		if !trustedCaller() && originSendOf(Denom).Lt(movedCollateral) {
-			errors.Fail(errors.Transfer, "collateral was not sent with the call")
+		if checkPayment {
+			userPaid = requirePaid(movedCollateral)
 		}
 		if order.EscrowShares.Lt(movedShares) {
 			movedShares = order.EscrowShares.Clone()
@@ -378,7 +401,7 @@ func FillOrder(cur realm, orderHash string, sharesToFill *uint256.Uint,
 	chain.Emit("OrderFilled", "orderHash", orderHash, "taker", taker.String(),
 		"shares", movedShares.String(), "collateral", movedCollateral.String(),
 		"to", to.String())
-	return movedShares, movedCollateral
+	return movedShares, movedCollateral, userPaid
 }
 
 // CancelOrder returns the escrow that is left and pays any proceeds that have
@@ -457,6 +480,38 @@ func originSendOf(denom string) *uint256.Uint {
 func trustedCaller() bool {
 	prev := unsafe.PreviousRealm().PkgPath()
 	return prev == shares.RouterPath || prev == shares.PammPath || prev == shares.PmRouterPath
+}
+
+// requirePaid verifies that a message delivered the collateral it is about to
+// spend. A trusted deployment realm must have transferred the coins in before
+// the call. Otherwise the caller must be a direct user call that carries the
+// coins: in a MsgCall the chain credits them to this realm before execution. A
+// MsgRun script also reports its coins in OriginSend, but they stay with the
+// script's caller, so IsUserCall is required rather than IsUser. The user must
+// send exactly the amount, in this denom only, so nothing is left stranded
+// here. An entry point with a spending ceiling passes the ceiling and refunds
+// the part it does not spend.
+//
+// It reports whether a user paid. The entry point then calls
+// runtime.AssertOriginCall in its own body, because that assertion counts call
+// frames and fails from inside a helper. It runs at the end of the body: a
+// message is atomic, so its failure reverts everything the call did.
+func requirePaid(amount *uint256.Uint) bool {
+	if trustedCaller() {
+		return false
+	}
+	if !unsafe.PreviousRealm().IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call or a deployment realm")
+	}
+	for _, coin := range unsafe.OriginSend() {
+		if coin.Denom != Denom {
+			errors.Fail(errors.Transfer, "the call sent a coin other than the collateral")
+		}
+	}
+	if !originSendOf(Denom).Eq(amount) {
+		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
+	}
+	return true
 }
 
 func sendCoins(cur realm, to address, amount *uint256.Uint) {
@@ -743,6 +798,28 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint25
 		nowUnix(), runtime.ChainHeight())
 }
 
+// routedOrders keeps the individual order IDs that the aggregated book view
+// discards. Compare the actual ratios so sub-basis-point prices stay distinct.
+type routedOrders []Order
+
+func (r routedOrders) Len() int { return len(r) }
+
+func (r routedOrders) Swap(i, j int) { r[i], r[j] = r[j], r[i] }
+
+func (r routedOrders) Less(i, j int) bool {
+	a, b := r[i], r[j]
+	if a.IsBuy {
+		a, b = b, a // higher bids first
+	}
+	// Compare a.collateral/a.shares < b.collateral/b.shares. Scale down
+	// the larger order so the quotient always fits, rounding toward the
+	// integer on the other side of the strict comparison.
+	if a.Shares.Gte(b.Shares) {
+		return math.MulDiv(a.Collateral, b.Shares, a.Shares).Lt(b.Collateral)
+	}
+	return math.MulDivUp(b.Collateral, a.Shares, b.Shares).Gt(a.Collateral)
+}
+
 // FillOrdersThenSwap fills the orders of one side of a market first and swaps the
 // remainder through the AMM.
 //
@@ -750,8 +827,13 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint25
 // filled from the cheapest price and the rest is bought from the AMM with the
 // remaining collateral. When isBuy is false the caller sells shares: the buy
 // orders are filled from the highest price and the rest is sold to the AMM.
-func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, limit, minOut *uint256.Uint,
+func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, limit, minOut int64,
 	to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	budget := math.Amount("amount", amount)
+	minimum := math.Amount("minOut", minOut)
+	if limit < 0 {
+		errors.Fail(errors.Validation, "limit is negative")
+	}
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -759,83 +841,171 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 		errors.Fail(errors.Timing, "deadline passed")
 	}
 	requireOpen(marketId)
-	if amount.IsZero() {
+	if budget.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
+	}
+
+	// Check the entire budget before using any part for a fill or the AMM.
+	userPaid := false
+	if isBuy {
+		if selfCoin() < math.ToInt64(budget) {
+			errors.Fail(errors.Transfer, "collateral was not sent with the call")
+		}
+		userPaid = requirePaid(budget)
 	}
 
 	filledShares := zero()
 	filledCollateral := zero()
-	remaining := amount.Clone()
+	remaining := budget.Clone()
 	maxOrders := 50
-	if !limit.IsZero() {
-		maxOrders = int(math.ToInt64(limit))
+	if limit != 0 {
+		maxOrders = int(limit)
 	}
 
-	// The book view is aggregated by price, so the fills walk the live orders of
-	// the opposite side and let the book price each one.
-	for _, hash := range GetMarketOrderHashes(marketId, 0, GetMarketOrderCount(marketId)) {
+	// Apply the fill limit after sorting and skipping incompatible orders.
+	// Stable sorting preserves arrival order among equally priced orders.
+	book := routedOrders(GetActiveOrders(marketId, isYes, !isBuy, GetMarketOrderCount(marketId)))
+	sort.Stable(book)
+	for _, o := range book {
 		if maxOrders <= 0 || remaining.IsZero() {
 			break
 		}
-		o := getOrder(hash)
-		if !o.Active || o.IsYes != isYes || o.IsBuy == isBuy || nowUnix() > o.Deadline {
-			continue
-		}
+		q := math.Sub(o.Shares, o.SharesFilled)
 		if isBuy {
-			// Buying shares from a sell order costs collateral per share.
-			unitPrice := math.MulDivUp(uint256.One(), o.Collateral, o.Shares)
-			affordable := math.Div(remaining, unitPrice)
-			if affordable.IsZero() {
-				break
+			if remaining.Lt(math.Sub(o.Collateral, o.CollateralFilled)) {
+				if !o.PartialFill {
+					continue
+				}
+				// Invert FillOrder's cumulative ceiling to find the largest
+				// total quantity covered by the previous and current payments.
+				paidThrough := math.Add(o.CollateralFilled, remaining)
+				maxTotalShares := math.MulDiv(paidThrough, o.Shares, o.Collateral)
+				q = math.Sub(maxTotalShares, o.SharesFilled)
 			}
-			q := math.Min(math.Sub(o.Shares, o.SharesFilled), affordable)
-			if q.IsZero() {
+		} else if remaining.Lt(q) {
+			if !o.PartialFill || math.MulDiv(remaining, o.Collateral, o.Shares).IsZero() {
 				continue
 			}
-			movedShares, movedCollateral := FillOrder(cross(cur), hash, q, to)
-			filledShares = math.Add(filledShares, movedShares)
-			filledCollateral = math.Add(filledCollateral, movedCollateral)
-			remaining = math.Sub(remaining, movedCollateral)
-			maxOrders--
-			continue
+			q = remaining
 		}
-		// Selling shares into a buy order yields collateral per share.
-		q := math.Min(math.Sub(o.Shares, o.SharesFilled), remaining)
 		if q.IsZero() {
 			continue
 		}
-		movedShares, movedCollateral := FillOrder(cross(cur), hash, q, to)
+		movedShares, movedCollateral, _ := fillOrder(cur, o.Hash, q, to, false)
 		filledShares = math.Add(filledShares, movedShares)
 		filledCollateral = math.Add(filledCollateral, movedCollateral)
-		remaining = math.Sub(remaining, movedShares)
+		if isBuy {
+			remaining = math.Sub(remaining, movedCollateral)
+		} else {
+			remaining = math.Sub(remaining, movedShares)
+		}
 		maxOrders--
 	}
 
 	swapped := zero()
 	if isBuy {
-		// The remainder is collateral that the AMM turns into shares.
+		// A completed book fill can leave too little collateral for a swap.
+		// Return such dust to the payer even when the recipient differs.
 		if !remaining.IsZero() {
-			swapped = SwapWithCollateral(cur, marketId, isYes, remaining, to)
+			if !filledShares.IsZero() && buyRemainderIsDust(marketId, isYes, remaining) {
+				sendCoins(cur, callerAddr(), remaining)
+			} else {
+				swapped = swapWithCollateral(cur, marketId, isYes, remaining, to)
+			}
 		}
 	} else if !remaining.IsZero() {
 		// The remainder is a share position that the AMM sells.
-		swapped = SwapShares(cur, marketId, isYes, remaining, uint256.Zero(), to)
+		swapped = sellSharesForCollateral(cur, marketId, isYes, remaining, to)
 	}
 
 	if isBuy {
 		// A buy yields shares from the book and from the swap.
 		total := math.Add(filledShares, swapped)
-		if !minOut.IsZero() && total.Lt(minOut) {
+		if !minimum.IsZero() && total.Lt(minimum) {
 			errors.Fail(errors.Slippage, "insufficient output")
+		}
+		if userPaid {
+			runtime.AssertOriginCall()
 		}
 		return total, filledShares
 	}
 	// A sale yields collateral from the book and from the swap.
 	total := math.Add(filledCollateral, swapped)
-	if !minOut.IsZero() && total.Lt(minOut) {
+	if total.IsZero() {
+		errors.Fail(errors.Liquidity, "insufficient liquidity for a sale")
+	}
+	if !minimum.IsZero() && total.Lt(minimum) {
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	return total, filledShares
+}
+
+// buyRemainderIsDust checks the opposite leg of a collateral split. Missing
+// liquidity and halted markets still go through the usual AMM error path.
+func buyRemainderIsDust(marketId string, buyYes bool, amount *uint256.Uint) bool {
+	poolId := poolIdOf(marketId)
+	now := nowUnix()
+	if !amm.HasHook(poolId) || amm.CurrentFeeBps(poolId, now) >= math.BPS {
+		return false
+	}
+	r0, r1 := amm.Reserves(poolId)
+	if r0.IsZero() || r1.IsZero() {
+		return false
+	}
+	m := pamm.GetMarket(marketId)
+	zeroForOne := buyYes == (m.NoId < m.Id)
+	return amm.QuoteExactIn(poolId, amount, zeroForOne, now).IsZero()
+}
+
+// sellSharesForCollateral swaps just part of the offered shares and merges
+// the resulting pair. Use only this trade's amounts, never the order escrow.
+func sellSharesForCollateral(cur realm, marketId string, sellYes bool, amount *uint256.Uint,
+	to address) *uint256.Uint {
+	feeId := FeeIdOf(marketId)
+	poolId := pamm.EnsurePool(cross(cur), marketId, feeId)
+	inId := tokenId(marketId, sellYes)
+	outId := tokenId(marketId, !sellYes)
+	zeroForOne := inId < outId
+	r0, r1 := amm.Reserves(poolId)
+	now := nowUnix()
+	if r0.IsZero() || r1.IsZero() || amm.CurrentFeeBps(poolId, now) >= math.BPS {
+		errors.Fail(errors.Liquidity, "insufficient liquidity for a sale")
+	}
+
+	// The swap output never falls as the swap grows, and the unswapped rest
+	// falls by one per share. So the merged pairs, min(output, rest), never
+	// fall before the output covers the rest and always fall after it. The
+	// best swap is the first one whose output covers the rest, or the one
+	// just below it.
+	lo, hi := zero(), amount.Clone()
+	for math.Sub(hi, lo).Gt(uint256.One()) {
+		mid := math.Add(lo, new(uint256.Uint).Rsh(math.Sub(hi, lo), 1))
+		if amm.QuoteExactIn(poolId, mid, zeroForOne, now).Lt(math.Sub(amount, mid)) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	swapIn, pairs := hi, math.Sub(amount, hi)
+	if below := amm.QuoteExactIn(poolId, lo, zeroForOne, now); below.Gte(pairs) {
+		swapIn, pairs = lo, below
+	}
+	if pairs.IsZero() {
+		// Leave unswappable dust with the seller. The caller checks the
+		// combined book and AMM proceeds against the minimum output.
+		return zero()
+	}
+	seller := callerAddr()
+	swapOut := amm.SwapExactIn(cross(cur), seller, poolId, swapIn, pairs, zeroForOne,
+		thisAddr(), now, runtime.ChainHeight())
+	// Pull only as many additional shares as can be paired, leaving any
+	// excess on the seller's account. Return excess swap output as well.
+	shares.Move(cross(cur), seller, thisAddr(), inId, pairs)
+	_, collateral := pamm.Merge(cross(cur), marketId, pairs, to)
+	if swapOut.Gt(pairs) {
+		shares.Move(cross(cur), thisAddr(), seller, outId, math.Sub(swapOut, pairs))
+	}
+	return collateral
 }
 
 // pammAddr returns the address of the collateral market realm.
@@ -857,9 +1027,10 @@ func fundPamm(cur realm, amount *uint256.Uint) {
 	pamm.Credit(cross(cur), amount)
 }
 
-// SwapWithCollateral buys shares with collateral by splitting inside the market
-// realm and swapping the opposite leg, which is the AMM route of a buy.
-func SwapWithCollateral(cur realm, marketId string, buyYes bool, collateral *uint256.Uint,
+// swapWithCollateral buys shares with collateral by splitting inside the market
+// realm and swapping the opposite leg, which is the AMM route of a buy. It
+// spends collateral this realm holds, so only a paid entry point may call it.
+func swapWithCollateral(cur realm, marketId string, buyYes bool, collateral *uint256.Uint,
 	to address) *uint256.Uint {
 	before := zero()
 	id := pamm.GetMarket(marketId).NoId

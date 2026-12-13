@@ -10,13 +10,15 @@ import (
 
 // askLevels places n shares on sale at each price, funded by alice, and returns
 // the market. The caller keeps the YES side, so every level offers NO shares.
-func bookWithAsks(cur realm, t *testing.T, desc string, prices []int64, amounts []int64) string {
+// It is a function value: runtime.AssertOriginCall counts named call frames,
+// and a closure of this realm adds none.
+var bookWithAsks = func(cur realm, t *testing.T, desc string, prices []int64, amounts []int64) string {
 	t.Helper()
 	marketId := newMarket(cur, t, desc)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	for i, price := range prices {
 		fundBook(amounts[i])
-		MintAndPool(cross(cur), marketId, math.I64(amounts[i]), true, price, alice())
+		MintAndPool(cross(cur), marketId, amounts[i], true, price, alice())
 	}
 	return marketId
 }
@@ -29,8 +31,8 @@ func TestSweepAsksWalksLevels(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(10)
-	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, math.I64(10), 5000,
-		uint256.Zero(), bob(), bob(), 0)
+	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, 10, 5000,
+		0, bob(), bob(), 0)
 	eqUint(t, "shares bought", sharesOut, 20)
 	eqUint(t, "collateral used", used, 9)
 	if levels != 2 {
@@ -53,8 +55,8 @@ func TestSweepAsksRespectsCeiling(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(10)
-	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, math.I64(10), 4500,
-		uint256.Zero(), bob(), bob(), 0)
+	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, 10, 4500,
+		0, bob(), bob(), 0)
 	eqUint(t, "shares bought", sharesOut, 10)
 	eqUint(t, "collateral used", used, 4)
 	if levels != 1 {
@@ -73,8 +75,8 @@ func TestSweepAsksWithoutCeiling(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(10)
-	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, math.I64(10), 0,
-		uint256.Zero(), bob(), bob(), 0)
+	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, 10, 0,
+		0, bob(), bob(), 0)
 	eqUint(t, "shares bought", sharesOut, 0)
 	eqUint(t, "collateral used", used, 0)
 	if levels != 0 {
@@ -93,8 +95,8 @@ func TestSweepAsksPartialLastLevel(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(3)
-	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, math.I64(3), 5000,
-		uint256.Zero(), bob(), bob(), 0)
+	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, 3, 5000,
+		0, bob(), bob(), 0)
 	eqUint(t, "shares bought", sharesOut, 6)
 	eqUint(t, "collateral used", used, 3)
 	if levels != 1 {
@@ -113,8 +115,8 @@ func TestSweepAsksTakesTheCheapestLevelFirst(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(7)
-	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, math.I64(7), 5000,
-		uint256.Zero(), bob(), bob(), 0)
+	sharesOut, used, levels := SweepAsks(cross(cur), marketId, false, 7, 5000,
+		0, bob(), bob(), 0)
 	eqUint(t, "shares bought", sharesOut, 20)
 	eqUint(t, "collateral used", used, 7)
 	if levels != 2 {
@@ -134,8 +136,8 @@ func TestSweepAsksRefundsAnotherAddress(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(6)
-	_, used, _ := SweepAsks(cross(cur), marketId, false, math.I64(6), 4000,
-		uint256.Zero(), bob(), dave(), 0)
+	_, used, _ := SweepAsks(cross(cur), marketId, false, 6, 4000,
+		0, bob(), dave(), 0)
 	eqUint(t, "collateral used", used, 4)
 	if coinOf(dave()) != 2 {
 		t.Fatalf("third party refund: %d", coinOf(dave()))
@@ -154,11 +156,11 @@ func TestSweepBidsWalksLevels(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketId, math.I64(100), true, 5000, carol())
+	CreateBidPool(cross(cur), marketId, 100, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketId, math.I64(100), true, 4000, dave())
+	CreateBidPool(cross(cur), marketId, 100, true, 4000, dave())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, math.I64(300),
@@ -185,11 +187,11 @@ func TestSweepBidsRespectsFloor(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketId, math.I64(100), true, 5000, carol())
+	CreateBidPool(cross(cur), marketId, 100, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketId, math.I64(100), true, 3000, dave())
+	CreateBidPool(cross(cur), marketId, 100, true, 3000, dave())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, math.I64(300),
@@ -215,11 +217,11 @@ func TestSweepBidsTakesTheHighestPriceFirst(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketId, math.I64(100), true, 3000, dave())
+	CreateBidPool(cross(cur), marketId, 100, true, 3000, dave())
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketId, math.I64(100), true, 5000, carol())
+	CreateBidPool(cross(cur), marketId, 100, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	collateralOut, _, levels := SweepBids(cross(cur), marketId, true, math.I64(200), 3000,
@@ -244,7 +246,7 @@ func TestSweepBidsWithoutFloor(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketId, math.I64(100), true, 5000, carol())
+	CreateBidPool(cross(cur), marketId, 100, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, math.I64(100),
@@ -269,7 +271,7 @@ func TestSweepGuards(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(1)
 	mustAbort(t, "ask sweep below the minimum shares", func() {
-		SweepAsks(cross(cur), marketId, false, math.I64(1), 5000, math.I64(100),
+		SweepAsks(cross(cur), marketId, false, 1, 5000, 100,
 			bob(), bob(), 0)
 	})
 
@@ -278,7 +280,7 @@ func TestSweepGuards(cur realm, t *testing.T) {
 	splitTo(cross(cur), t, bidMarket, 10, bob())
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(10)
-	CreateBidPool(cross(cur), bidMarket, math.I64(10), true, 5000, carol())
+	CreateBidPool(cross(cur), bidMarket, 10, true, 5000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "bid sweep below the minimum collateral", func() {

@@ -44,12 +44,12 @@ func bob() address {
 
 // fund sends coins from the test origin into the realm and records them as the
 // message send, which is how a user funds a realm call.
-func fund(cur realm, t *testing.T, amount int64) {
+var fund = func(cur realm, t *testing.T, amount int64) {
 	t.Helper()
 	coins := chain.NewCoins(chain.NewCoin("ugnot", amount))
 	testing.IssueCoins(pammAddr(), coins)
 	testing.SetOriginSend(coins)
-	Deposit(cross(cur), math.I64(amount))
+	Deposit(cross(cur), amount)
 }
 
 func noFunds() {

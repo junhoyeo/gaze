@@ -47,6 +47,16 @@ func I64(v int64) *uint256.Uint {
 	return uint256.NewUint(uint64(v))
 }
 
+// Amount converts the int64 amount argument of an entry point into uint256. A
+// MsgCall can only pass primitive arguments, so paid entry points take int64
+// and convert at their boundary. name labels the argument in the error.
+func Amount(name string, v int64) *uint256.Uint {
+	if v < 0 {
+		errors.Fail(errors.Validation, name+" is negative")
+	}
+	return uint256.NewUint(uint64(v))
+}
+
 // Bps converts an int64 basis point value to uint256.
 func Bps(v int64) *uint256.Uint {
 	return I64(v)
@@ -133,36 +143,62 @@ func Mod(x, y *uint256.Uint) *uint256.Uint {
 	return new(uint256.Uint).Mod(x, y)
 }
 
-// MulDiv returns floor(a * b / denominator) with full precision. The product is
-// computed in 512 bits by MulMod free arithmetic through DivMod on a scaled
-// value, so intermediate overflow of a * b does not lose precision.
+// MulDiv returns floor(a * b / denominator) with full precision. A zero
+// denominator preserves this helper's zero-result contract. Only an overflowing
+// final quotient aborts.
 func MulDiv(a, b, denominator *uint256.Uint) *uint256.Uint {
 	if denominator.IsZero() {
 		return uint256.Zero()
 	}
-	if a.IsZero() || b.IsZero() {
-		return uint256.Zero()
-	}
-	// Reduce the common case where the product fits in 256 bits.
-	product, overflow := new(uint256.Uint).MulOverflow(a, b)
+	low, overflow := new(uint256.Uint).MulOverflow(a, b)
 	if !overflow {
-		return new(uint256.Uint).Div(product, denominator)
+		return new(uint256.Uint).Div(low, denominator)
 	}
-	// 512 bit fallback: compute (a / d) * b + ((a % d) * b) / d and guard each
-	// step, which stays exact whenever the final quotient fits in 256 bits.
-	q := new(uint256.Uint)
-	r := new(uint256.Uint)
-	q, r = q.DivMod(a, denominator, r)
-	hi, ovf1 := new(uint256.Uint).MulOverflow(q, b)
-	if ovf1 {
+	quotient, _ := mulDivWide(a, b, denominator, low)
+	return quotient
+}
+
+// mulDivWide returns quotient and remainder when a*b spans two limbs and low
+// is the lower limb. The division follows Remco Bloemen's mulDiv algorithm
+// (https://xn--2-umb.com/21/muldiv/) and Uniswap v3-core FullMath (MIT).
+func mulDivWide(a, b, denominator, low *uint256.Uint) (*uint256.Uint, *uint256.Uint) {
+	// Recover the high limb from the product modulo 2^256 - 1. The arithmetic
+	// in this algorithm deliberately wraps modulo 2^256 after each operation.
+	modulus := new(uint256.Uint).SetAllOne()
+	mm := new(uint256.Uint).MulMod(a, b, modulus)
+	high := new(uint256.Uint).Sub(mm, low)
+	if mm.Lt(low) {
+		high.Sub(high, uint256.One())
+	}
+	// The quotient fits exactly when the high limb is below the divisor.
+	if high.Gte(denominator) {
 		errors.Fail(errors.Overflow, "mulDiv overflow")
 	}
-	lo, ovf2 := new(uint256.Uint).MulOverflow(r, b)
-	if ovf2 {
-		errors.Fail(errors.Overflow, "mulDiv overflow")
+
+	// Subtract the remainder from the full product to make division exact.
+	remainder := new(uint256.Uint).MulMod(a, b, denominator)
+	if remainder.Gt(low) {
+		high.Sub(high, uint256.One())
 	}
-	loDiv := new(uint256.Uint).Div(lo, denominator)
-	return Add(hi, loDiv)
+	low.Sub(low, remainder)
+
+	// Divide out the divisor's power of two, moving the corresponding high
+	// product bits into the low limb. The remaining divisor is odd.
+	twos := new(uint256.Uint).And(denominator, new(uint256.Uint).Neg(denominator))
+	divisor := new(uint256.Uint).Div(denominator, twos)
+	low.Div(low, twos)
+	shift := new(uint256.Uint).Div(new(uint256.Uint).Neg(twos), twos)
+	shift.Add(shift, uint256.One())
+	low.Or(low, new(uint256.Uint).Mul(high, shift))
+
+	// Newton iteration doubles the number of correct inverse bits each time.
+	// The seed is valid modulo 16, so six iterations cover all 256 bits.
+	inverse := new(uint256.Uint).Xor(new(uint256.Uint).Mul(I64(3), divisor), I64(2))
+	for i := 0; i < 6; i++ {
+		correction := new(uint256.Uint).Sub(I64(2), new(uint256.Uint).Mul(divisor, inverse))
+		inverse.Mul(inverse, correction)
+	}
+	return new(uint256.Uint).Mul(low, inverse), remainder
 }
 
 // MulDivOrZero returns floor(a * b / denominator) and yields zero instead of
@@ -179,25 +215,23 @@ func MulDivOrZero(a, b, denominator *uint256.Uint) *uint256.Uint {
 	return new(uint256.Uint).Div(product, denominator)
 }
 
-// MulDivUp returns ceil(a * b / denominator). The source contracts use this for
-// every quantity that must not be rounded in the caller's favor, such as the
-// collateral a buyer owes or the liquidity units a withdrawal burns. Like the
-// Solidity helper, the call aborts when the intermediate product does not fit.
+// MulDivUp returns ceil(a * b / denominator) with full precision. It aborts
+// on a zero divisor or when the rounded quotient does not fit in 256 bits.
 func MulDivUp(a, b, denominator *uint256.Uint) *uint256.Uint {
 	if denominator.IsZero() {
 		errors.Fail(errors.Validation, "division by zero")
 	}
-	product, overflow := new(uint256.Uint).MulOverflow(a, b)
+	low, overflow := new(uint256.Uint).MulOverflow(a, b)
+	var quotient, remainder *uint256.Uint
 	if overflow {
-		errors.Fail(errors.Overflow, "mulDivUp overflow")
+		quotient, remainder = mulDivWide(a, b, denominator, low)
+	} else {
+		quotient, remainder = new(uint256.Uint).DivMod(low, denominator, new(uint256.Uint))
 	}
-	q := new(uint256.Uint)
-	r := new(uint256.Uint)
-	q, r = q.DivMod(product, denominator, r)
-	if r.IsZero() {
-		return q
+	if remainder.IsZero() {
+		return quotient
 	}
-	return Add(q, uint256.One())
+	return Add(quotient, uint256.One())
 }
 
 // MulBps returns amount * bps / 10_000 truncated toward zero.

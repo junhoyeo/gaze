@@ -3,6 +3,9 @@ package pmrouter
 import (
 	"chain"
 	"chain/banker"
+	"chain/runtime"
+	"fmt"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -55,7 +58,7 @@ func fundLayer(amount int64) {
 
 // newMarket creates a market, registers it for orders, and seeds the pool so
 // that the AMM legs have liquidity.
-func newMarket(cur realm, t *testing.T, desc string, seed int64) string {
+var newMarket = func(cur realm, t *testing.T, desc string, seed int64) string {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	marketId, _ := pamm.CreateMarket(cross(cur), desc, alice(), Denom, nowUnix()+86400, false)
@@ -64,7 +67,7 @@ func newMarket(cur realm, t *testing.T, desc string, seed int64) string {
 		coins := chain.NewCoins(chain.NewCoin(Denom, seed))
 		testing.IssueCoins(collateralAddr(), coins)
 		testing.SetOriginSend(coins)
-		pamm.Deposit(cross(cur), math.I64(seed))
+		pamm.Deposit(cross(cur), seed)
 		pamm.SplitAndAddLiquidity(cross(cur), marketId, math.I64(seed), "30",
 			uint256.Zero(), uint256.Zero(), uint256.Zero(), alice(), 0)
 	} else {
@@ -74,12 +77,12 @@ func newMarket(cur realm, t *testing.T, desc string, seed int64) string {
 }
 
 // mintShares gives a holder both sides of a market.
-func mintShares(cur realm, t *testing.T, marketId string, amount int64, to address) {
+var mintShares = func(cur realm, t *testing.T, marketId string, amount int64, to address) {
 	t.Helper()
 	coins := chain.NewCoins(chain.NewCoin(Denom, amount))
 	testing.IssueCoins(collateralAddr(), coins)
 	testing.SetOriginSend(coins)
-	pamm.Deposit(cross(cur), math.I64(amount))
+	pamm.Deposit(cross(cur), amount)
 	pamm.Split(cross(cur), marketId, math.I64(amount), to)
 }
 
@@ -87,6 +90,18 @@ func mustAbort(t *testing.T, label string, fn func()) {
 	t.Helper()
 	if exc := revive(fn); exc == nil {
 		t.Fatalf("%s: expected abort", label)
+	}
+}
+
+// mustAbortWith checks that fn aborts with a message that contains want.
+func mustAbortWith(t *testing.T, label, want string, fn func()) {
+	t.Helper()
+	exc := revive(fn)
+	if exc == nil {
+		t.Fatalf("%s: expected abort", label)
+	}
+	if msg := fmt.Sprintf("%v", exc); !strings.Contains(msg, want) {
+		t.Fatalf("%s: aborted with %q, want %q", label, msg, want)
 	}
 }
 
@@ -106,7 +121,7 @@ func TestBuyOrderIsFilledByASeller(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundLayer(40)
-	hash := MakeOrder(cross(cur), marketId, true, true, math.I64(100), math.I64(40), nowUnix()+3600,
+	hash := MakeOrder(cross(cur), marketId, true, true, 100, 40, nowUnix()+3600,
 		true, alice())
 	if !IsOrderActive(hash) {
 		t.Fatal("order is not active")
@@ -117,7 +132,7 @@ func TestBuyOrderIsFilledByASeller(cur realm, t *testing.T) {
 	// Bob sells forty shares into the order and takes the collateral.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	before := coinOf(bob())
-	filled, paid := FillOrder(cross(cur), hash, math.I64(40), bob())
+	filled, paid := FillOrder(cross(cur), hash, 40, bob())
 	eqUint(t, "shares filled", filled, 40)
 	eqUint(t, "collateral paid", paid, 16)
 	if coinOf(bob())-before != 16 {
@@ -146,7 +161,7 @@ func TestSellOrderIsFilledByABuyer(cur realm, t *testing.T) {
 	mintShares(cur, t, marketId, 100, alice())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	hash := MakeOrder(cross(cur), marketId, true, false, math.I64(100), math.I64(60), nowUnix()+3600,
+	hash := MakeOrder(cross(cur), marketId, true, false, 100, 60, nowUnix()+3600,
 		true, alice())
 	eqUint(t, "escrow shares", GetOrder(hash).EscrowShares, 100)
 	eqUint(t, "alice yes left", shares.BalanceOf(alice(), marketId), 0)
@@ -154,7 +169,7 @@ func TestSellOrderIsFilledByABuyer(cur realm, t *testing.T) {
 	// Bob buys half of the order.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundLayer(30)
-	filled, paid := FillOrder(cross(cur), hash, math.I64(50), bob())
+	filled, paid := FillOrder(cross(cur), hash, 50, bob())
 	eqUint(t, "shares filled", filled, 50)
 	eqUint(t, "collateral paid", paid, 30)
 	eqUint(t, "bob yes", shares.BalanceOf(bob(), marketId), 50)
@@ -178,15 +193,15 @@ func TestAllOrNothingOrder(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundLayer(40)
-	hash := MakeOrder(cross(cur), marketId, true, true, math.I64(100), math.I64(40), nowUnix()+3600,
+	hash := MakeOrder(cross(cur), marketId, true, true, 100, 40, nowUnix()+3600,
 		false, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "partial fill of an all or nothing order", func() {
-		FillOrder(cross(cur), hash, math.I64(30), bob())
+		FillOrder(cross(cur), hash, 30, bob())
 	})
 	// The same order accepts the full amount.
-	filled, _ := FillOrder(cross(cur), hash, math.I64(100), bob())
+	filled, _ := FillOrder(cross(cur), hash, 100, bob())
 	eqUint(t, "filled", filled, 100)
 	if IsOrderActive(hash) {
 		t.Fatal("a filled order is still active")
@@ -204,15 +219,15 @@ func TestFullFillConsumesTheEscrowExactly(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundLayer(100)
 	// A price that does not divide evenly: 100 collateral for 300 shares.
-	hash := MakeOrder(cross(cur), marketId, true, true, math.I64(300), math.I64(100),
+	hash := MakeOrder(cross(cur), marketId, true, true, 300, 100,
 		nowUnix()+3600, true, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	filled, paid := FillOrder(cross(cur), hash, math.I64(100), bob())
+	filled, paid := FillOrder(cross(cur), hash, 100, bob())
 	eqUint(t, "first fill shares", filled, 100)
 	eqUint(t, "first fill collateral", paid, 33)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	filled, paid = FillOrder(cross(cur), hash, math.I64(200), bob())
+	filled, paid = FillOrder(cross(cur), hash, 200, bob())
 	eqUint(t, "last fill shares", filled, 200)
 	eqUint(t, "last fill collateral", paid, 67)
 	eqUint(t, "escrow", GetOrder(hash).EscrowCollateral, 0)
@@ -227,11 +242,11 @@ func TestCancelReturnsTheEscrow(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundLayer(40)
-	hash := MakeOrder(cross(cur), marketId, true, true, math.I64(100), math.I64(40), nowUnix()+3600,
+	hash := MakeOrder(cross(cur), marketId, true, true, 100, 40, nowUnix()+3600,
 		true, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	FillOrder(cross(cur), hash, math.I64(40), bob())
+	FillOrder(cross(cur), hash, 40, bob())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	before := coinOf(alice())
@@ -251,7 +266,7 @@ func TestCancelReturnsTheEscrow(cur realm, t *testing.T) {
 	// A second cancel and claim return nothing.
 	mustAbort(t, "fill a cancelled order", func() {
 		testing.SetRealm(testing.NewUserRealm(bob()))
-		FillOrder(cross(cur), hash, math.I64(10), bob())
+		FillOrder(cross(cur), hash, 10, bob())
 	})
 	secondShares, secondColl := ClaimProceeds(cross(cur), hash, alice())
 	if !secondShares.IsZero() || !secondColl.IsZero() {
@@ -267,28 +282,52 @@ func TestGuards(cur realm, t *testing.T) {
 	mintShares(cur, t, marketId, 100, alice())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	hash := MakeOrder(cross(cur), marketId, true, false, math.I64(50), math.I64(25), nowUnix()+3600,
+	hash := MakeOrder(cross(cur), marketId, true, false, 50, 25, nowUnix()+3600,
 		true, alice())
 
 	// A buyer that sends no collateral cannot fill a sell order.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	testing.SetOriginSend(chain.NewCoins())
 	mustAbort(t, "fill without collateral", func() {
-		FillOrder(cross(cur), hash, math.I64(10), bob())
+		FillOrder(cross(cur), hash, 10, bob())
 	})
 
 	// A missing order and a missing market abort as well.
 	mustAbort(t, "missing order", func() {
-		FillOrder(cross(cur), "missing", math.I64(1), bob())
+		FillOrder(cross(cur), "missing", 1, bob())
 	})
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	unregistered, _ := pamm.CreateMarket(cross(cur), "Orders unregistered", alice(), Denom,
 		nowUnix()+86400, false)
 	fundLayer(10)
 	mustAbort(t, "unregistered market", func() {
-		MakeOrder(cross(cur), unregistered, true, true, math.I64(10), math.I64(5),
+		MakeOrder(cross(cur), unregistered, true, true, 10, 5,
 			nowUnix()+3600, true, alice())
 	})
+}
+
+// TestScriptCannotPayAnOrder proves that a MsgRun script cannot fund a buy
+// order. OriginSend reports the script's coins, but they stay with its caller,
+// so the order would escrow collateral that belongs to another maker.
+func TestScriptCannotPayAnOrder(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orders script market", 0)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundLayer(40)
+	MakeOrder(cross(cur), marketId, true, true, 100, 40, nowUnix()+3600,
+		true, alice())
+
+	dave := address("g1dave00000000000000000000000000000000000")
+	testing.SetRealm(runtime.NewRealm(dave, "gno.land/e/"+dave.String()+"/run"))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 40)))
+	mustAbortWith(t, "buy order from a script", "direct user call", func() {
+		MakeOrder(cross(cur), marketId, true, true, 100, 40, nowUnix()+3600,
+			true, dave)
+	})
+	testing.SetOriginSend(chain.NewCoins())
+	if got := GetUserOrderCount(dave); got != 0 {
+		t.Fatalf("the script placed %d orders", got)
+	}
 }
 
 // TestOrderViews covers the discovery views of the order layer.
@@ -299,12 +338,12 @@ func TestOrderViews(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	// Two sell orders at different prices and one buy order.
-	hashAsk1 := MakeOrder(cross(cur), marketId, true, false, math.I64(10), math.I64(4),
+	hashAsk1 := MakeOrder(cross(cur), marketId, true, false, 10, 4,
 		nowUnix()+3600, true, alice())
-	hashAsk2 := MakeOrder(cross(cur), marketId, true, false, math.I64(10), math.I64(6),
+	hashAsk2 := MakeOrder(cross(cur), marketId, true, false, 10, 6,
 		nowUnix()+3600, true, alice())
-	fundLayer(50)
-	hashBid := MakeOrder(cross(cur), marketId, true, true, math.I64(10), math.I64(3),
+	fundLayer(3)
+	hashBid := MakeOrder(cross(cur), marketId, true, true, 10, 3,
 		nowUnix()+3600, true, alice())
 
 	if GetMarketOrderCount(marketId) != 3 {
@@ -337,7 +376,7 @@ func TestOrderViews(cur realm, t *testing.T) {
 
 	// A second order at the same price joins the level.
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	MakeOrder(cross(cur), marketId, true, false, math.I64(20), math.I64(8), nowUnix()+3600,
+	MakeOrder(cross(cur), marketId, true, false, 20, 8, nowUnix()+3600,
 		true, alice())
 	_, asks = GetOrderbook(marketId, true, 10)
 	if len(asks) != 2 {
@@ -383,14 +422,14 @@ func TestFillOrdersThenSwap(cur realm, t *testing.T) {
 
 	// A sell order well below the pool price of the seeded pool.
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	hash := MakeOrder(cross(cur), marketId, true, false, math.I64(100), math.I64(20),
+	hash := MakeOrder(cross(cur), marketId, true, false, 100, 20,
 		nowUnix()+3600, true, alice())
 
 	// The buyer spends enough collateral for the book leg and the AMM leg.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundLayer(100)
-	total, fromBook := FillOrdersThenSwap(cross(cur), marketId, true, true, math.I64(100),
-		uint256.Zero(), uint256.Zero(), bob(), nowUnix()+60)
+	total, fromBook := FillOrdersThenSwap(cross(cur), marketId, true, true, 100,
+		0, 0, bob(), nowUnix()+60)
 	if fromBook.IsZero() {
 		t.Fatal("the book did not fill")
 	}

@@ -39,13 +39,13 @@ func TestOrderbookSortsLevels(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	for _, price := range []int64{5000, 3000, 4000} {
 		fundBook(10)
-		MintAndPool(cross(cur), marketId, math.I64(10), true, price, alice())
+		MintAndPool(cross(cur), marketId, 10, true, price, alice())
 	}
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	for _, price := range []int64{2000, 4500, 3000} {
 		fundBook(10)
-		CreateBidPool(cross(cur), marketId, math.I64(10), true, price, bob())
+		CreateBidPool(cross(cur), marketId, 10, true, price, bob())
 	}
 
 	no := GetOrderbook(marketId, false)
@@ -96,12 +96,12 @@ func TestZeroedLevelsLeaveTheBook(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	for _, price := range []int64{3000, 4000, 5000} {
 		fundBook(10)
-		MintAndPool(cross(cur), marketId, math.I64(10), true, price, alice())
+		MintAndPool(cross(cur), marketId, 10, true, price, alice())
 	}
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(4)
-	FillAsk(cross(cur), marketId, false, 4000, math.I64(10), uint256.Zero(), bob(), 0)
+	FillAsk(cross(cur), marketId, false, 4000, 10, 0, bob(), 0)
 
 	book := GetOrderbook(marketId, false)
 	if len(book.Asks) != 2 {
@@ -132,11 +132,11 @@ func TestDepthQueries(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 4000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 4000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(7)
-	CreateBidPool(cross(cur), marketId, math.I64(7), true, 6000, bob())
+	CreateBidPool(cross(cur), marketId, 7, true, 6000, bob())
 
 	prices := []int64{4000, 5000, 6000}
 	asks, _ := DepthsAt(marketId, false, prices)
@@ -167,11 +167,11 @@ func TestSpreadView(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(20)
-	MintAndPool(cross(cur), marketId, math.I64(20), false, 4200, alice())
+	MintAndPool(cross(cur), marketId, 20, false, 4200, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(30)
-	CreateBidPool(cross(cur), marketId, math.I64(30), true, 3800, bob())
+	CreateBidPool(cross(cur), marketId, 30, true, 3800, bob())
 
 	bidPrice, bidDepth, askPrice, askDepth = GetSpread(marketId, true)
 	if bidPrice != 3800 {
@@ -192,7 +192,7 @@ func TestUserPositionView(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 5000, alice())
 
 	scaled, withdrawable, pending, debt := AskPositionOf(marketId, false, 5000, alice())
 	eqUint(t, "ask scaled", scaled, 10)
@@ -209,7 +209,7 @@ func TestUserPositionView(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(20)
-	CreateBidPool(cross(cur), marketId, math.I64(20), true, 4000, carol())
+	CreateBidPool(cross(cur), marketId, 20, true, 4000, carol())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	SellToBid(cross(cur), marketId, true, 4000, math.I64(20), uint256.Zero(), bob(), 0)
@@ -229,11 +229,11 @@ func TestRenderShowsTheBook(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 4000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 4000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(5)
-	CreateBidPool(cross(cur), marketId, math.I64(5), true, 4500, bob())
+	CreateBidPool(cross(cur), marketId, 5, true, 4500, bob())
 
 	summary := Render("")
 	if !strings.Contains(summary, "# Gauge orderbook") {

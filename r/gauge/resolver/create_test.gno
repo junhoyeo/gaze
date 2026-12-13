@@ -56,10 +56,9 @@ func TestBuildDescription(cur realm, t *testing.T) {
 func TestCreateAndSeed(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	fundResolver(100_000)
-
+	fundResolver(50_000)
 	marketId, liquidity := CreateNumericMarketAndSeed(cross(cur), "Seeded numeric", GTE,
-		math.I64(10), nowUnix()+7200, 0, true, math.I64(50_000), "30")
+		"10", nowUnix()+7200, 0, true, 50_000, "30")
 	if liquidity.IsZero() {
 		t.Fatal("no liquidity minted")
 	}
@@ -70,8 +69,9 @@ func TestCreateAndSeed(cur realm, t *testing.T) {
 		t.Fatalf("spot: %d", bps)
 	}
 
-	ratioId, liquidity := CreateRatioMarketAndSeed(cross(cur), "Seeded ratio", GT, math.I64(2),
-		nowUnix()+7200, 0, true, math.I64(10_000), "30")
+	fundResolver(10_000)
+	ratioId, liquidity := CreateRatioMarketAndSeed(cross(cur), "Seeded ratio", GT, "2",
+		nowUnix()+7200, 0, true, 10_000, "30")
 	if liquidity.IsZero() || ratioId == "" {
 		t.Fatal("ratio seeding failed")
 	}
@@ -81,10 +81,9 @@ func TestCreateAndSeed(cur realm, t *testing.T) {
 func TestCreateSeedAndBuy(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	fundResolver(100_000)
-
+	fundResolver(51_000)
 	marketId, bought := CreateNumericMarketSeedAndBuy(cross(cur), "Seed and buy", GTE,
-		math.I64(10), nowUnix()+7200, 0, true, math.I64(50_000), true, math.I64(1_000), "30")
+		"10", nowUnix()+7200, 0, true, 50_000, true, 1_000, "30")
 	if bought.IsZero() {
 		t.Fatal("no shares bought")
 	}
@@ -92,8 +91,9 @@ func TestCreateSeedAndBuy(cur realm, t *testing.T) {
 		t.Fatal("the buyer did not receive the shares")
 	}
 
+	fundResolver(10_500)
 	ratioId, bought := CreateRatioMarketSeedAndBuy(cross(cur), "Seed and buy ratio", GT,
-		math.I64(2), nowUnix()+7200, 0, true, math.I64(10_000), false, math.I64(500), "30")
+		"2", nowUnix()+7200, 0, true, 10_000, false, 500, "30")
 	if bought.IsZero() || ratioId == "" {
 		t.Fatal("ratio seed and buy failed")
 	}
@@ -104,7 +104,13 @@ func TestCreateSeedAndBuy(cur realm, t *testing.T) {
 func TestRegisterConditionForExistingMarket(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	marketId, _ := pamm.CreateMarket(cross(cur), "Foreign market", alice(), Denom,
+	otherResolver, _ := pamm.CreateMarket(cross(cur), "Other resolver", alice(), Denom,
+		nowUnix()+7200, true)
+	mustAbort(t, "incompatible resolver", func() {
+		RegisterConditionForExistingMarket(cross(cur), otherResolver, Scalar, GTE, math.I64(42),
+			uint256.Zero(), 60)
+	})
+	marketId, _ := pamm.CreateMarket(cross(cur), "Foreign market", resolverAddr(), Denom,
 		nowUnix()+7200, true)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -119,8 +125,15 @@ func TestRegisterConditionForExistingMarket(cur realm, t *testing.T) {
 			uint256.Zero(), 60)
 	})
 
+	RegisterRelayer(cross(cur), bob(), pubKeyForTest())
+	SubmitReport(cross(cur), marketId, math.I64(42), uint256.Zero(), "")
+	testing.SkipHeights(21)
+	if !Finalize(cross(cur), marketId) || !pamm.MarketInfo(marketId).Resolved {
+		t.Fatal("a registered condition must actually be able to settle its market")
+	}
+
 	// The ratio variant is a thin wrapper over the same path.
-	otherId, _ := pamm.CreateMarket(cross(cur), "Foreign ratio market", alice(), Denom,
+	otherId, _ := pamm.CreateMarket(cross(cur), "Foreign ratio market", resolverAddr(), Denom,
 		nowUnix()+7200, true)
 	RegisterRatioConditionForExistingMarket(cross(cur), otherId, LTE, math.I64(3), 0)
 	if GetMarket(otherId).Kind != Ratio {
@@ -148,8 +161,12 @@ func TestPreview(cur realm, t *testing.T) {
 		t.Fatalf("preview: report %v win %v", hasReport, wouldWin)
 	}
 	eqUint(t, "preview value", value, 150)
+	if !ready || !Finalize(cross(cur), marketId) {
+		t.Fatal("an eligible early YES should preview and settle")
+	}
+	_, _, _, ready = Preview(marketId)
 	if ready {
-		t.Fatal("the market is not closed yet")
+		t.Fatal("a finalized report cannot settle again")
 	}
 }
 

@@ -242,3 +242,19 @@ func TestZeroReferenceSkewIsCapped(t *testing.T) {
 		t.Fatal("zero reference should return the maximum skew fee")
 	}
 }
+
+func TestSkewCurvesKeepWideIntermediates(t *testing.T) {
+	c := DefaultConfig()
+	c.MaxSkewFeeBps = 10_000
+	c.SkewRefBps = 5_000
+	// The exact reference values use a basis-point ratio of 9998. The quartic
+	// numerator is larger than int64, while every resulting fee fits in bps.
+	want := []int64{9998, 9996, 9994, 9992}
+	for exponent := int64(0); exponent < 4; exponent++ {
+		c.ExtraFlags = exponent
+		got := SkewFee(true, c, math.I64(1), math.I64(9_999))
+		if got != want[exponent] {
+			t.Fatalf("exponent %d fee %d, want %d", exponent, got, want[exponent])
+		}
+	}
+}

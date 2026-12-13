@@ -2,11 +2,13 @@ package orderbook
 
 import (
 	"chain"
+	"chain/runtime"
 	"testing"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
+	"gno.land/r/gauge/shares"
 )
 
 // TestDeadlineEnforced covers the deadline guard of the order entry points. The
@@ -17,22 +19,22 @@ func TestDeadlineEnforced(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 5000, alice())
 
 	expired := nowUnix() - 1
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundBook(5)
+	fundBook(1)
 	mustAbort(t, "expired ask fill", func() {
-		FillAsk(cross(cur), marketId, false, 5000, math.I64(2), uint256.Zero(), bob(), expired)
+		FillAsk(cross(cur), marketId, false, 5000, 2, 0, bob(), expired)
 	})
 	mustAbort(t, "expired ask sweep", func() {
-		SweepAsks(cross(cur), marketId, false, math.I64(5), 5000, uint256.Zero(), bob(),
+		SweepAsks(cross(cur), marketId, false, 5, 5000, 0, bob(),
 			bob(), expired)
 	})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	CreateBidPool(cross(cur), marketId, math.I64(10), true, 4000, alice())
+	CreateBidPool(cross(cur), marketId, 10, true, 4000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, marketId, 10, bob())
@@ -45,8 +47,8 @@ func TestDeadlineEnforced(cur realm, t *testing.T) {
 
 	// A zero deadline means no deadline, and a future one is accepted.
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundBook(5)
-	FillAsk(cross(cur), marketId, false, 5000, math.I64(2), uint256.Zero(), bob(), nowUnix()+60)
+	fundBook(1)
+	FillAsk(cross(cur), marketId, false, 5000, 2, 0, bob(), nowUnix()+60)
 	checkInvariants(t, marketId)
 }
 
@@ -67,10 +69,10 @@ func TestPriceBounds(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
 	mustAbort(t, "zero price bid", func() {
-		CreateBidPool(cross(cur), marketId, math.I64(10), true, 0, alice())
+		CreateBidPool(cross(cur), marketId, 10, true, 0, alice())
 	})
 	mustAbort(t, "full price bid", func() {
-		CreateBidPool(cross(cur), marketId, math.I64(10), true, 10000, alice())
+		CreateBidPool(cross(cur), marketId, 10, true, 10000, alice())
 	})
 	checkInvariants(t, marketId)
 }
@@ -86,7 +88,7 @@ func TestZeroAmounts(cur realm, t *testing.T) {
 		DepositShares(cross(cur), marketId, false, uint256.Zero(), 5000, bob())
 	})
 	mustAbort(t, "zero ask fill", func() {
-		FillAsk(cross(cur), marketId, false, 5000, uint256.Zero(), uint256.Zero(), bob(), 0)
+		FillAsk(cross(cur), marketId, false, 5000, 0, 0, bob(), 0)
 	})
 	mustAbort(t, "zero bid fill", func() {
 		SellToBid(cross(cur), marketId, true, 5000, uint256.Zero(), uint256.Zero(), bob(), 0)
@@ -97,13 +99,13 @@ func TestZeroAmounts(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "zero collateral bid", func() {
-		CreateBidPool(cross(cur), marketId, uint256.Zero(), true, 5000, alice())
+		CreateBidPool(cross(cur), marketId, 0, true, 5000, alice())
 	})
 	mustAbort(t, "zero collateral mint and pool", func() {
-		MintAndPool(cross(cur), marketId, uint256.Zero(), true, 5000, alice())
+		MintAndPool(cross(cur), marketId, 0, true, 5000, alice())
 	})
 	mustAbort(t, "zero collateral sweep", func() {
-		SweepAsks(cross(cur), marketId, false, uint256.Zero(), 5000, uint256.Zero(),
+		SweepAsks(cross(cur), marketId, false, 0, 5000, 0,
 			alice(), alice(), 0)
 	})
 	checkInvariants(t, marketId)
@@ -118,25 +120,25 @@ func TestCollateralMustBeSent(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "bid without collateral", func() {
-		CreateBidPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+		CreateBidPool(cross(cur), marketId, 10, true, 5000, alice())
 	})
 	mustAbort(t, "mint and pool without collateral", func() {
-		MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+		MintAndPool(cross(cur), marketId, 10, true, 5000, alice())
 	})
 
 	// A level exists because a provider placed it, but a buyer that sends
 	// nothing cannot fill it.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 5000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 5000, alice())
 	bookSpend := bookBalance()
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	testing.SetOriginSend(chain.NewCoins())
 	mustAbort(t, "fill without collateral", func() {
-		FillAsk(cross(cur), marketId, false, 5000, math.I64(10), uint256.Zero(), bob(), 0)
+		FillAsk(cross(cur), marketId, false, 5000, 10, 0, bob(), 0)
 	})
 	mustAbort(t, "sweep without collateral", func() {
-		SweepAsks(cross(cur), marketId, false, math.I64(1), 5000, uint256.Zero(), bob(),
+		SweepAsks(cross(cur), marketId, false, 1, 5000, 0, bob(),
 			bob(), 0)
 	})
 	if bookBalance() != bookSpend {
@@ -154,7 +156,7 @@ func TestCollateralMustComeFromTheCaller(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketA, math.I64(100), true, 5000, alice())
+	CreateBidPool(cross(cur), marketA, 100, true, 5000, alice())
 
 	// The book holds a hundred units, but a new order on another market must
 	// still deliver its own collateral.
@@ -162,13 +164,36 @@ func TestCollateralMustComeFromTheCaller(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	testing.SetOriginSend(chain.NewCoins())
 	mustAbort(t, "mint against the free float", func() {
-		MintAndPool(cross(cur), marketB, math.I64(10), true, 5000, bob())
+		MintAndPool(cross(cur), marketB, 10, true, 5000, bob())
 	})
 	mustAbort(t, "bid against the free float", func() {
-		CreateBidPool(cross(cur), marketB, math.I64(10), true, 5000, bob())
+		CreateBidPool(cross(cur), marketB, 10, true, 5000, bob())
 	})
 	if bookBalance() != 100 {
 		t.Fatalf("the free float moved: %d", bookBalance())
+	}
+	checkInvariants(t, marketA)
+}
+
+// TestCollateralFromAScriptIsRefused proves that a MsgRun script cannot pay the
+// book. OriginSend reports the script's coins, but they stay with its caller,
+// so a bid funded that way would draw on the collateral of other users.
+func TestCollateralFromAScriptIsRefused(cur realm, t *testing.T) {
+	resetRealm()
+	marketA := newMarket(cur, t, "Orderbook script source")
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundBook(100)
+	CreateBidPool(cross(cur), marketA, 100, true, 5000, alice())
+
+	marketB := newMarket(cur, t, "Orderbook script target")
+	testing.SetRealm(runtime.NewRealm(dave(), "gno.land/e/"+dave().String()+"/run"))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 100)))
+	mustAbortWith(t, "bid from a script", "direct user call", func() {
+		CreateBidPool(cross(cur), marketB, 100, true, 5000, dave())
+	})
+	testing.SetOriginSend(chain.NewCoins())
+	if bookBalance() != 100 {
+		t.Fatalf("the book's collateral moved: %d", bookBalance())
 	}
 	checkInvariants(t, marketA)
 }
@@ -192,7 +217,7 @@ func TestMissingLiquidity(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(10)
 	mustAbort(t, "fill a level that has no pool", func() {
-		FillAsk(cross(cur), marketId, false, 5000, math.I64(1), uint256.Zero(), bob(), 0)
+		FillAsk(cross(cur), marketId, false, 5000, 1, 0, bob(), 0)
 	})
 	mustAbort(t, "sell to a level that has no pool", func() {
 		SellToBid(cross(cur), marketId, true, 5000, math.I64(1), uint256.Zero(), bob(), 0)
@@ -212,15 +237,15 @@ func TestFillSlippageLimit(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(10)
-	MintAndPool(cross(cur), marketId, math.I64(10), true, 4000, alice())
+	MintAndPool(cross(cur), marketId, 10, true, 4000, alice())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(4)
 	mustAbort(t, "fill above the collateral ceiling", func() {
-		FillAsk(cross(cur), marketId, false, 4000, math.I64(10), math.I64(3), bob(), 0)
+		FillAsk(cross(cur), marketId, false, 4000, 10, 3, bob(), 0)
 	})
 	// The same fill passes with the ceiling at the exact cost.
-	bought, paid := FillAsk(cross(cur), marketId, false, 4000, math.I64(10), math.I64(4),
+	bought, paid := FillAsk(cross(cur), marketId, false, 4000, 10, 4,
 		bob(), 0)
 	eqUint(t, "shares bought", bought, 10)
 	eqUint(t, "collateral paid", paid, 4)
@@ -236,23 +261,23 @@ func TestInterleavedBookKeepsInvariants(cur realm, t *testing.T) {
 	// Two ask levels on the NO side.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundBook(100)
-	MintAndPool(cross(cur), marketId, math.I64(100), true, 4000, alice())
+	MintAndPool(cross(cur), marketId, 100, true, 4000, alice())
 	checkInvariants(t, marketId)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundBook(50)
-	MintAndPool(cross(cur), marketId, math.I64(50), true, 4500, bob())
+	MintAndPool(cross(cur), marketId, 50, true, 4500, bob())
 	checkInvariants(t, marketId)
 
 	// Two bid levels on the YES side.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketId, math.I64(100), true, 3500, carol())
+	CreateBidPool(cross(cur), marketId, 100, true, 3500, carol())
 	checkInvariants(t, marketId)
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	fundBook(100)
-	CreateBidPool(cross(cur), marketId, math.I64(100), true, 3000, dave())
+	CreateBidPool(cross(cur), marketId, 100, true, 3000, dave())
 	checkInvariants(t, marketId)
 
 	// Bob sells YES into both bid levels.
@@ -273,12 +298,13 @@ func TestInterleavedBookKeepsInvariants(cur realm, t *testing.T) {
 
 	// A buyer fills both ask levels.
 	testing.SetRealm(testing.NewUserRealm(dave()))
-	fundBook(33)
-	_, paid := FillAsk(cross(cur), marketId, false, 4000, math.I64(60), uint256.Zero(), dave(), 0)
+	fundBook(24)
+	_, paid := FillAsk(cross(cur), marketId, false, 4000, 60, 0, dave(), 0)
 	eqUint(t, "collateral at 4000", paid, 24)
 	checkInvariants(t, marketId)
 
-	_, paid = FillAsk(cross(cur), marketId, false, 4500, math.I64(20), uint256.Zero(), dave(), 0)
+	fundBook(9)
+	_, paid = FillAsk(cross(cur), marketId, false, 4500, 20, 0, dave(), 0)
 	eqUint(t, "collateral at 4500", paid, 9)
 	checkInvariants(t, marketId)
 
@@ -325,4 +351,48 @@ func TestInterleavedBookKeepsInvariants(cur realm, t *testing.T) {
 			RecomputeOwed(marketId).String())
 	}
 	eqUint(t, "remaining collateral", OwedOf(marketId), 141)
+}
+
+// TestRouterPaysAsADeploymentRealm covers the book's trusted path on its own:
+// the router realm moves the user's coins into the book, then calls it. The
+// book accepts that without an origin check, but still needs the coins, and a
+// realm that is not a deployment realm cannot pay at all.
+func TestRouterPaysAsADeploymentRealm(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook router payment")
+	router := testing.NewCodeRealm(shares.RouterPath)
+	testing.SetOriginSend(chain.NewCoins())
+
+	testing.SetRealm(router)
+	mustAbortWith(t, "router bid without the coins", "below the order size", func() {
+		CreateBidPool(cross(cur), marketId, 100, true, 3000, router.Address())
+	})
+
+	testing.IssueCoins(bookAddr(), chain.NewCoins(chain.NewCoin(Denom, 100)))
+	testing.SetRealm(router)
+	CreateBidPool(cross(cur), marketId, 100, true, 3000, router.Address())
+	eqUint(t, "bid depth", BidDepth(marketId, true, 3000), 100)
+
+	testing.IssueCoins(bookAddr(), chain.NewCoins(chain.NewCoin(Denom, 10)))
+	testing.SetRealm(router)
+	MintAndPool(cross(cur), marketId, 10, true, 4000, router.Address())
+	eqUint(t, "router YES", shares.BalanceOf(router.Address(), sideId(marketId, true)), 10)
+
+	testing.IssueCoins(bookAddr(), chain.NewCoins(chain.NewCoin(Denom, 4)))
+	testing.SetRealm(router)
+	bought, paid := FillAsk(cross(cur), marketId, false, 4000, 10, 0,
+		router.Address(), 0)
+	eqUint(t, "shares bought", bought, 10)
+	eqUint(t, "collateral paid", paid, 4)
+	if got := bookBalance(); got != 104 {
+		t.Fatalf("book balance: %d", got)
+	}
+	checkInvariants(t, marketId)
+
+	other := testing.NewCodeRealm("gno.land/r/other/payer")
+	testing.IssueCoins(bookAddr(), chain.NewCoins(chain.NewCoin(Denom, 100)))
+	testing.SetRealm(other)
+	mustAbortWith(t, "bid from another realm", "direct user call or a deployment realm", func() {
+		CreateBidPool(cross(cur), marketId, 100, true, 3000, other.Address())
+	})
 }

@@ -3,6 +3,8 @@ package orderbook
 import (
 	"chain"
 	"chain/banker"
+	"fmt"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -84,15 +86,14 @@ func newMarket(cur realm, t *testing.T, desc string) string {
 	return marketId
 }
 
-// splitTo mints a YES and a NO share per unit of collateral to a holder. The
-// collateral goes through the market realm reserve, which is the same path a
-// user takes with a split message.
+// splitTo mints a YES and a NO share per unit of collateral to a holder. Tests
+// call it with cross(cur), so it runs as this realm: it moves the coins into the
+// market realm and credits them as a deployment realm, as fundPamm does.
 func splitTo(cur realm, t *testing.T, marketId string, amount int64, to address) {
 	t.Helper()
 	coins := chain.NewCoins(chain.NewCoin(Denom, amount))
 	testing.IssueCoins(collateralAddr(), coins)
-	testing.SetOriginSend(coins)
-	pamm.Deposit(cross(cur), math.I64(amount))
+	pamm.Credit(cross(cur), math.I64(amount))
 	pamm.Split(cross(cur), marketId, math.I64(amount), to)
 }
 
@@ -100,6 +101,18 @@ func mustAbort(t *testing.T, label string, fn func()) {
 	t.Helper()
 	if exc := revive(fn); exc == nil {
 		t.Fatalf("%s: expected abort", label)
+	}
+}
+
+// mustAbortWith checks that fn aborts with a message that contains want.
+func mustAbortWith(t *testing.T, label, want string, fn func()) {
+	t.Helper()
+	exc := revive(fn)
+	if exc == nil {
+		t.Fatalf("%s: expected abort", label)
+	}
+	if msg := fmt.Sprintf("%v", exc); !strings.Contains(msg, want) {
+		t.Fatalf("%s: aborted with %q, want %q", label, msg, want)
 	}
 }
 
