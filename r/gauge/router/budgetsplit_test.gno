@@ -106,7 +106,7 @@ func TestSplitBudgetByHand(t *testing.T) {
 
 // A deposit that owns less than 10^-18 share keeps its side's average owned
 // inventory below the participation floor, so the side takes no pot
-// (VAULT-SPEC D6.4, section 7 item 18).
+// (VAULT-SPEC D6.4).
 func TestBudgetSkipsASideBelowTheParticipationFloor(t *testing.T) {
 	v := newVaultSide()
 	a, b, c := newSideStake(), newSideStake(), newSideStake()

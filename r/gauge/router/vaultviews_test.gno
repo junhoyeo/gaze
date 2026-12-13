@@ -11,7 +11,7 @@ import (
 // A deposit whose whole shares read zero is still recorded: the views report
 // it, FinalizeMarket finalizes without waiting for it, and its owner can still
 // withdraw it afterwards, which frees dust for a later finalize call
-// (VAULT-SPEC D4, 6.5, section 7 item 15).
+// (VAULT-SPEC D4, 6).
 func TestHasDepositReportsAFractionalDeposit(cur realm, t *testing.T) {
 	defer keepTreasury()()
 	resetRealm()

@@ -501,8 +501,8 @@ func TestVaultSideFloorAndReset(t *testing.T) {
 }
 
 // A deposit three scales old still holds shares when D is near 2^62. It must
-// earn its part of later share-time and of a later sale (VAULT-SPEC 3.4, D6.2,
-// section 7 item 10).
+// earn its part of later share-time and of a later sale (VAULT-SPEC 3.4,
+// D6.2).
 func TestVaultSideOldDepositEarnsLaterScaleGains(t *testing.T) {
 	v := newVaultSide()
 	a, b := newSideStake(), newSideStake()
@@ -603,7 +603,7 @@ func TestVaultSideSettlingKeepsFractions(t *testing.T) {
 }
 
 // U is rounded down at every sale and becomes D * F when the side resets
-// (VAULT-SPEC 3.7, 3.8, section 7 item 14).
+// (VAULT-SPEC 3.7, 3.8).
 func TestVaultSideOwnerlessInventory(t *testing.T) {
 	v := newVaultSide()
 	a, b := newSideStake(), newSideStake()
@@ -628,7 +628,7 @@ func TestVaultSideOwnerlessInventory(t *testing.T) {
 
 // After a full withdrawal leaves a fraction of a share behind, L counts only
 // the owned inventory, so the remaining deposit earns all of the side's later
-// share-time up to rounding (VAULT-SPEC D6.1, section 7 item 14).
+// share-time up to rounding (VAULT-SPEC D6.1).
 func TestVaultSideExposureSkipsOwnerlessInventory(t *testing.T) {
 	v := newVaultSide()
 	a, b := newSideStake(), newSideStake()
@@ -653,8 +653,7 @@ func TestVaultSideExposureSkipsOwnerlessInventory(t *testing.T) {
 // the side's later share-time except at most the gap of VAULT-SPEC 3.8,
 // owned - V <= n + s * 10^-27 * D_max * F fine units with n settles and sales,
 // s sales and D_max = 10^9 shares, times the seconds. Its part of a pot falls
-// short of the whole by at most that gap's share of L plus one unit (section
-// 7 item 18).
+// short of the whole by at most that gap's share of L plus one unit.
 func TestVaultSideExposureWithLittleOwnedInventory(t *testing.T) {
 	v := newVaultSide()
 	a, b, c := newSideStake(), newSideStake(), newSideStake()

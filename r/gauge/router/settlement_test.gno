@@ -29,9 +29,9 @@ var bootstrapClosable = func(cur realm, t *testing.T, desc string, seed int64) s
 	return marketId
 }
 
-// pricedClosable is pricedMarket for a market that its resolver may close. A
-// close in the block after the warm up lies MinTwapInterval after the bootstrap
-// checkpoint, so settlement prices the market at 5000.
+// pricedClosable is pricedMarket for a market that its resolver may close: it
+// is seeded with pricedSeed and warmed up, so its vault can sell once the
+// pool's window covers the side's shares for sale.
 var pricedClosable = func(cur realm, t *testing.T, desc string) string {
 	t.Helper()
 	market := bootstrapClosable(cur, t, desc, pricedSeed)
