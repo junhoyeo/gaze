@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 494 test functions across 17 packages, all passing |
+| Test suite | 504 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -152,7 +152,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 494 test functions
+1. `gno test ./...` compiles every package and realm and runs 504 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -1050,28 +1050,28 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 494 test functions is:
+The distribution of the 504 test functions is:
 
 | Package | Test functions |
 | --- | --- |
 | `p/gauge/math` | 13 |
 | `p/gauge/errors` | 3 |
 | `p/gauge/ledger` | 10 |
-| `p/gauge/amm` | 8 |
+| `p/gauge/amm` | 9 |
 | `p/gauge/feehook` | 13 |
 | `p/gauge/router` | 22 |
 | `p/gauge/mpt` | 19 |
 | `r/gauge/shares` | 7 |
-| `r/gauge/amm` | 20 |
+| `r/gauge/amm` | 21 |
 | `r/gauge/pamm` | 53 |
 | `r/gauge/pm` | 17 |
-| `r/gauge/router` | 124 |
+| `r/gauge/router` | 131 |
 | `r/gauge/orderbook` | 65 |
 | `r/gauge/pmrouter` | 29 |
-| `r/gauge/resolver` | 41 |
+| `r/gauge/resolver` | 42 |
 | `r/gauge/gaspm` | 32 |
 | `r/gauge/stateoracle` | 18 |
-| Total | 494 |
+| Total | 504 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
