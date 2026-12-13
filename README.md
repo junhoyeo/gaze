@@ -378,6 +378,13 @@ the former holder then loses it. `r/gauge/shares`, `r/gauge/amm`,
 | `r/gauge/router` | treasury | receives the value of a market that no liquidity provider owns | `SetTreasury` |
 | `r/gauge/pmrouter` | admin | `Register`, which enables orders on a market and sets its fee tier | `SetAdmin` |
 
+A MsgCall passes an `address` argument as a string that the VM does not check.
+`TransferOwnership`, `SetFeeAdmin`, `SetAdmin`, `RegisterRelayer`, and
+`AddReporter` therefore refuse an address that is not valid bech32
+(`address.IsValid`), so a role cannot go to a string that no account controls,
+and `pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver.
+`router.SetTreasury` does not check its argument yet.
+
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.
 

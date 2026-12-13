@@ -177,6 +177,12 @@ orders of a market trade against, so only the administrator calls it. The
 alternative, the creator of the market, would need `r/gauge/pamm` to record
 creators, which it does not.
 
+A MsgCall passes an address argument as a string that the VM does not check.
+`TransferOwnership`, `SetFeeAdmin`, `SetAdmin`, both `RegisterRelayer`
+functions, and `AddReporter` therefore refuse an address that is not valid
+bech32, and `pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver.
+`SetTreasury` does not check its argument yet.
+
 ## The hook
 
 `PMFeeHook.sol` is an `IZAMMHook` that ZAMM calls before and after every swap. It

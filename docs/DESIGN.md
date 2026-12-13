@@ -299,7 +299,10 @@ liquidity provider owns. The escrowed order layer has an administrator that
 registers a market and its fee tier. A role moves only when its holder hands it
 over, with `TransferOwnership` for the three owners, `SetFeeAdmin`,
 `SetTreasury`, or `SetAdmin`, and the former holder then loses it. README section
-2.5 lists the functions that each role controls.
+2.5 lists the functions that each role controls. A MsgCall passes an address
+argument as a string that nothing checks, so every handover but `SetTreasury`
+and every registration of a relayer or a reporter refuses an address that is not
+valid bech32, and the two market realms refuse such a resolver.
 
 An exported function must not hand another realm a pointer into the storage of
 its realm. A caller in another realm cannot assign to a field of a stored record,
