@@ -39,10 +39,10 @@ import (
 // rounds P and S up, and a position's inventory and gain round up to a fine
 // unit (10^-18 of a unit) each time they are read or recorded. Only the whole
 // units a provider withdraws or is paid round down, and a view shows what the
-// action does. Each rounding of a position adds less than one fine unit to
-// it, and a fold less than one part in 10^36; but inventory that a snapshot
-// adds this way also earns payout, up to the level's payout per unit of
-// inventory (below 2*10^4 for a bid at 1 bps), so the payout it adds can reach
+// action does. Each rounding of a position adds less than one fine unit.
+// The relative error in P from one fold is at most 10^-36. Extra inventory
+// recorded at a snapshot can earn payout at the level's rate (below 2*10^4
+// shares per coin for a bid at 1 bp), so the payout it adds can reach
 // that many fine units. Reads stop at maxScaleGap scales; for deposits below
 // 2^63 units and payouts below 2*10^4 per unit of inventory the part left out
 // is below one fine unit, and rounding the gain up absorbs it. So while no
@@ -64,9 +64,8 @@ import (
 // last dormant position has settled.
 //
 // Limits. A provider whose exact share lies within the upward margin below a
-// whole unit can read, withdraw or be paid that unit. A cap then binds for
-// whoever acts last, who receives less than its exact share, by at most what
-// the others took above theirs. A position more than six scales behind the
+// whole unit can read, withdraw or be paid that unit. If a cap binds, a
+// later provider may receive less. A position more than six scales behind the
 // level reads no inventory and earns nothing more; for a deposit below 2^63
 // units it holds less than 10^-17 fine units by then. A provider that
 // withdraws every whole unit gives up its fraction of a unit of inventory, and
@@ -78,7 +77,7 @@ import (
 
 // maxScaleGap is the largest number of scales a position reads past its own.
 // P stays within [10^36, 10^45], so a position 7 scales behind holds less than
-// d*10^-54 of its deposit d. For a deposit below 2^63 units that is below
+// 10^-54 times its deposit d. For a deposit below 2^63 units that is below
 // 10^-17 fine units, and the payout it can still earn, at less than 2*10^4 per
 // unit of inventory, stays below one fine unit, which the upward rounding of
 // a gain absorbs.
@@ -269,7 +268,8 @@ func (s *cycleSums) holding(u *position, depth *uint256.Uint) *uint256.Uint {
 // step. The first exactScales later scales are summed exactly in units of
 // 10^-9w, w being the number of them read; each further scale up to
 // maxScaleGap adds its sum divided by 10^9 per extra step, rounded up. The
-// gain is monotone and reads at most maxScaleGap+1 sums.
+// gain is monotone. At most maxScaleGap+1 sums contribute. The view also
+// loads the current scale when it is outside that range.
 func (s *cycleSums) gain(u *position, depth *uint256.Uint) *uint256.Uint {
 	if u.Amount.IsZero() {
 		return zero()

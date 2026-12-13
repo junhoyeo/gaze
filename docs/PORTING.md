@@ -477,10 +477,10 @@ accounting in `r/gauge/orderbook/cycle.gno`.
 - Every value that stands for a provider's share rounds up: a fold rounds P
   and S up, and a position's inventory and gain round up to a fine unit each
   time they are read or recorded. Only the whole units withdrawn or paid round
-  down, and a view shows what the action does. Each rounding of a position
-  adds less than one fine unit to it, and a fold less than one part in 10^36,
-  but inventory a snapshot adds this way also earns payout, up to the level's
-  payout per unit of inventory (below 2*10^4 for a bid at 1 bps). Reads stop
+  down, and a view shows what the action does. Each rounding adds less than
+  one fine unit to a position. The relative error in P from a single fold is
+  at most 10^-36. Extra inventory recorded at a snapshot can earn payout at
+  the level's rate (below 2*10^4 shares per coin for a bid at 1 bp). Reads stop
   six scales past a snapshot; for deposits below 2^63 units and payouts below
   2*10^4 per unit the part left out is below one fine unit, and rounding the
   gain up absorbs it. So while no cap binds, a provider never reads or
@@ -497,15 +497,15 @@ accounting in `r/gauge/orderbook/cycle.gno`.
   keeps them and counts them in its custody checks, no position can take them,
   and the level starts a new cycle. The uncredited payout of an ended cycle is
   reserved the same way once its last dormant position has settled.
-- Limits. A provider whose exact share lies within the upward margin below a
-  whole unit can take that unit. A cap then binds for whoever acts last, who
-  receives less than its exact share by at most what the others took above
-  theirs. A position more than six scales behind the level reads no inventory
-  and earns nothing more; for a deposit below 2^63 units it holds less than
-  10^-17 fine units by then. Withdrawing every whole unit gives up the
-  inventory fraction, and a payout fraction is paid only once later payouts
-  complete it. A read looks up at most seven sums, and a rescale stores
-  nothing.
+- Limits. When the exact result is just below a whole unit, rounding up can
+  credit that unit. This does not necessarily exhaust the level. If a cap
+  binds, however, a later provider can receive less. Beyond six scales the
+  position no longer earns or holds inventory: its remaining share would be
+  below 10^-17 fine units for a deposit below 2^63 units. A withdrawal of
+  every whole unit gives up the inventory fraction. A payout fraction pays
+  only once later payouts complete it. At most seven sums contribute to a
+  gain. Its preview also reads the current scale when that is outside the
+  range. A rescale does not scan earlier records or write empty sums.
 - The views keep their shapes. The second value of `AskInfo` and `BidInfo` and
   the first value of `AskPositionOf` and `BidPositionOf` are liquidity units:
   the inventory or deposit measured from the cycle start, or from the most
