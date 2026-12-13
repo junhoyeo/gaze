@@ -22,14 +22,13 @@ import (
 // an ended cycle is dormant: it holds no inventory, and its payout is fixed by
 // the record of its cycle.
 //
-// A segment is the time between two changes of membership of a cycle: a
-// deposit or a withdrawal. Fills change only the inventory D and the cycle's
-// payout E. A position whose snapshot starts the current segment, with deposit
+// A segment is the time between two deposits or withdrawals in a cycle.
+// Fills change only the inventory D and the cycle's payout E. A position whose snapshot starts the current segment, with deposit
 // d, holds d*D/D_s and has earned d*(E-E_s)/D_s, where D_s and E_s are the
 // values at the start of the segment. Each reads with one rounding, so fills
 // alone never cost a provider a unit.
 //
-// A change of membership folds the segment into the product P and the sum S:
+// A deposit or a withdrawal folds the segment into the product P and the sum S:
 // P becomes P*D/D_s, the part of a deposit the segment's fills left, and S
 // grows by P*(E-E_s)/D_s, the payout per unit of deposit weighted by P. A
 // position with snapshot P_d and S_d holds d*(P/P_d)*(D/D_s) and has earned
@@ -38,8 +37,8 @@ import (
 // precision under any number of partial fills and refills. S is kept per scale.
 //
 // Rounding. Reading a position rounds down. Folding rounds P and S up, by less
-// than one part in 10^36, so a change of membership never lowers what another
-// position reads. Two caps keep the level solvent despite that: a position
+// than one part in 10^36, so a deposit or a withdrawal never lowers what
+// another position reads. Two caps keep the level solvent despite that: a position
 // withdraws at most the inventory D, and a cycle never credits more payout than
 // its fills paid. Deposits and payouts are kept in fine units (10^18 per unit),
 // so settling a position loses at most one fine unit. Payouts are paid in whole
