@@ -3,6 +3,7 @@ package pamm
 import (
 	"chain"
 	"chain/banker"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/feehook"
@@ -217,12 +218,15 @@ func TestResolverFeeCeiling(cur realm, t *testing.T) {
 }
 
 // A MsgCall passes an address argument as a string that nothing checks, so a
-// market must refuse a resolver that is not a valid address.
+// market must refuse a resolver that is not a canonical address. The upper case
+// spelling of an address passes address.IsValid, but no call comes from it, so
+// nobody could close or resolve the market.
 func TestCreateMarketRefusesInvalidResolver(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 3600
-	for _, resolver := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+	for _, resolver := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000",
+		address(strings.ToUpper(alice().String()))} {
 		mustAbortWith(t, "resolver "+resolver.String(), "invalid resolver", func() {
 			CreateMarket(cross(cur), "Invalid resolver", resolver, CollateralUgnot, closeAt, false)
 		})

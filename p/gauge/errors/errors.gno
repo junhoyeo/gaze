@@ -9,7 +9,12 @@
 //
 // A client reads the code with CodeOf and branches on it, and the detail stays
 // readable for a person.
+//
+// The package also holds RequireAddress, the one check of an address argument
+// that a realm stores.
 package errors
+
+import "crypto/bech32"
 
 // Failure codes. The first group mirrors the selector families of the source
 // routers and the second group names the guards that only exist in this port.
@@ -49,6 +54,31 @@ const (
 // Fail aborts with a coded message.
 func Fail(code, detail string) {
 	panic("gauge: " + code + " " + detail)
+}
+
+// RequireAddress aborts with a Validation failure unless addr is a canonical
+// address: valid bech32 with the chain's prefix, in lower case, with the bech32
+// checksum, which is the one way the chain writes an address. A MsgCall passes
+// an address argument as a string that nothing checks, and address.IsValid also
+// accepts the upper case spelling and a bech32m checksum. Those name the same
+// account but never equal the address of its calls, so a role, a resolver, a
+// relayer or a reporter stored in either could never act. name labels the
+// argument in the error.
+func RequireAddress(name string, addr address) {
+	if !addr.IsValid() || !isCanonical(addr.String()) {
+		Fail(Validation, "invalid "+name+" address")
+	}
+}
+
+// isCanonical reports whether a bech32 string is the encoding of the data it
+// decodes to.
+func isCanonical(s string) bool {
+	hrp, data, err := bech32.Decode(s)
+	if err != nil {
+		return false
+	}
+	encoded, err := bech32.Encode(hrp, data)
+	return err == nil && encoded == s
 }
 
 // CodeOf returns the failure code of a message, or an empty string when the

@@ -1,6 +1,7 @@
 package pmrouter
 
 import (
+	"strings"
 	"testing"
 
 	"gno.land/r/gauge/pamm"
@@ -55,11 +56,14 @@ func TestDeployerRegistersMarkets(cur realm, t *testing.T) {
 
 // TestSetAdminRefusesInvalidAddress covers the handover of the role: a MsgCall
 // passes an address argument as a string that nothing checks, and a role handed
-// to a string that is not an address could never be used or handed back.
+// to a string that is not a canonical address could never be used or handed
+// back. That includes the upper case spelling of the administrator's own
+// address, which passes address.IsValid.
 func TestSetAdminRefusesInvalidAddress(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000",
+		address(strings.ToUpper(alice().String()))} {
 		mustAbort(t, "hand the role to "+next.String(), func() {
 			SetAdmin(cross(cur), next)
 		})

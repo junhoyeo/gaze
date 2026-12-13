@@ -1,6 +1,7 @@
 package gaspm
 
 import (
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -62,11 +63,13 @@ func TestDeployerOwnsTheFactory(cur realm, t *testing.T) {
 
 // TestOwnerRefusesInvalidAddresses covers the addresses the owner stores: a
 // MsgCall passes an address argument as a string that nothing checks, and an
-// owner or a reporter that is not an address could never act.
+// owner or a reporter that is not a canonical address could never act. That
+// includes the upper case spelling of an address, which passes address.IsValid.
 func TestOwnerRefusesInvalidAddresses(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000",
+		address(strings.ToUpper(alice().String()))} {
 		mustAbort(t, "add the reporter "+next.String(), func() {
 			AddReporter(cross(cur), next)
 		})

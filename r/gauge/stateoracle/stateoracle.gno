@@ -128,13 +128,11 @@ func Owner() address {
 	return owner
 }
 
-// TransferOwnership hands the registry to a new owner, which must be a valid
+// TransferOwnership hands the registry to a new owner, which must be a canonical
 // address.
 func TransferOwnership(cur realm, next address) {
 	requireOwner()
-	if !next.IsValid() {
-		errors.Fail(errors.Validation, "invalid owner address")
-	}
+	errors.RequireAddress("owner", next)
 	owner = next
 	chain.Emit("OwnershipTransferred", "owner", next.String())
 }
@@ -173,16 +171,15 @@ func Threshold() int {
 }
 
 // RegisterRelayer authorizes a relayer key. The owner registers relayers, the
-// relayer must be a valid address, and the key is the ed25519 public key in hex.
+// relayer must be a canonical address, and the key is the ed25519 public key in
+// hex.
 func RegisterRelayer(cur realm, relayer address, pubKey string) {
 	requireOwner()
 	key, ok := mpt.HexToBytes(pubKey)
 	if !ok || len(key) != 32 {
 		errors.Fail(errors.Validation, "public key must be 32 bytes of hex")
 	}
-	if !relayer.IsValid() {
-		errors.Fail(errors.Validation, "invalid relayer address")
-	}
+	errors.RequireAddress("relayer", relayer)
 	relayers.Set(relayer.String(), strings.ToLower(stripHexPrefix(pubKey)))
 	chain.Emit("RelayerRegistered", "relayer", relayer.String(), "publicKey", pubKey)
 }

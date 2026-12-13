@@ -1,6 +1,12 @@
 package errors
 
-import "testing"
+import (
+	"crypto/bech32"
+	"strings"
+	"testing"
+
+	"gno.land/p/nt/testutils/v0"
+)
 
 func TestFailAndCodeOf(cur realm, t *testing.T) {
 	msg := ""
@@ -51,6 +57,42 @@ func TestCodesAreDistinct(cur realm, t *testing.T) {
 		seen[code] = true
 		if CodeOf("gauge: "+code+" detail") != code {
 			t.Fatalf("round trip failed for %s", code)
+		}
+	}
+}
+
+// RequireAddress accepts an address only in the form the chain writes it.
+// address.IsValid also accepts the upper case spelling and the bech32m checksum
+// of an account, and no address of a call ever equals either.
+func TestRequireAddress(cur realm, t *testing.T) {
+	alice := testutils.TestAddress("alice")
+	RequireAddress("owner", alice)
+	hrp, data, err := bech32.Decode(alice.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bech32m, err := bech32.EncodeM(hrp, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spellings := []address{address(strings.ToUpper(alice.String())), address(bech32m)}
+	for _, spelling := range spellings {
+		if !spelling.IsValid() {
+			t.Fatalf("%s is not valid bech32, so it shows nothing", spelling.String())
+		}
+	}
+	for _, addr := range append(spellings, "", "ugnot", "g1alice0000000000000000000000000000000000") {
+		msg := ""
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					msg = panicMessage(r)
+				}
+			}()
+			RequireAddress("owner", addr)
+		}()
+		if msg != "gauge: VALIDATION invalid owner address" {
+			t.Fatalf("%q: %q", addr.String(), msg)
 		}
 	}
 }

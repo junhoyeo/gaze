@@ -3,6 +3,7 @@ package pm
 import (
 	"chain"
 	"chain/banker"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -269,13 +270,16 @@ func TestImpliedOdds(cur realm, t *testing.T) {
 }
 
 // A MsgCall passes an address argument as a string that nothing checks, so a
-// market must refuse a resolver that is not a valid address. The share id
-// collision with pamm needed the resolver "ugnot".
+// market must refuse a resolver that is not a canonical address. The share id
+// collision with pamm needed the resolver "ugnot". The upper case spelling of
+// an address passes address.IsValid, but no call comes from it, so nobody could
+// resolve the market.
 func TestCreateMarketRefusesInvalidResolver(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 3600
-	for _, resolver := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+	for _, resolver := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000",
+		address(strings.ToUpper(alice().String()))} {
 		mustAbortWith(t, "resolver "+resolver.String(), "invalid resolver", func() {
 			CreateMarket(cross(cur), "Invalid resolver", resolver, closeAt, false)
 		})
