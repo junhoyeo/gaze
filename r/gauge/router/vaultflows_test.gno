@@ -138,7 +138,7 @@ var randomStep = func(cur realm, market string, r *rng, actors []address) string
 		if QuoteSell(market, isYes, amount).IsZero() {
 			return "skip"
 		}
-		Sell(cross(cur), market, isYes, amount, zero(), who)
+		Sell(cross(cur), market, isYes, math.ToInt64(amount), 0, who)
 		return "Sell"
 	case 5:
 		// Time passes: share-time accrues for the budget, and old states of

@@ -3,6 +3,7 @@ package router
 import (
 	"testing"
 
+	"gno.land/p/gauge/math"
 	"gno.land/r/gauge/shares"
 )
 
@@ -69,4 +70,58 @@ func TestVaultEntriesTakeInt64Amounts(cur realm, t *testing.T) {
 		t.Fatal("the full withdrawal left a deposit")
 	}
 	eqUint(t, "Carol's YES at the end", shares.BalanceOf(carol(), market), 10_000)
+}
+
+// TestSellEntriesTakeInt64Amounts covers Sell and SellWithSweep. A minimum
+// equal to the output is met and one above it aborts, and SellWithSweep
+// refuses a passed deadline before it takes a share.
+func TestSellEntriesTakeInt64Amounts(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "Sell entry amounts", 1_000_000)
+	splitFor(cur, carol(), market, 10_000)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	mustAbortWith(t, "negative sale", "VALIDATION sharesIn is negative", func() {
+		Sell(cross(cur), market, true, -1, 0, carol())
+	})
+	mustAbortWith(t, "negative sale minimum", "VALIDATION minOut is negative", func() {
+		Sell(cross(cur), market, true, 1_000, -1, carol())
+	})
+	mustAbortWith(t, "zero sale", "VALIDATION zero shares", func() {
+		Sell(cross(cur), market, true, 0, 0, carol())
+	})
+	mustAbortWith(t, "negative sweep sale", "VALIDATION sharesIn is negative", func() {
+		SellWithSweep(cross(cur), market, true, -1, 0, 0, carol(), 0)
+	})
+	mustAbortWith(t, "negative sweep sale minimum", "VALIDATION minOut is negative", func() {
+		SellWithSweep(cross(cur), market, true, 1_000, -1, 0, carol(), 0)
+	})
+	mustAbortWith(t, "zero sweep sale", "VALIDATION zero shares", func() {
+		SellWithSweep(cross(cur), market, true, 0, 0, 0, carol(), 0)
+	})
+	mustAbortWith(t, "sweep sale after its deadline", "TIMING deadline passed", func() {
+		SellWithSweep(cross(cur), market, true, 1_000, 0, 0, carol(), nowUnix()-1)
+	})
+	eqUint(t, "Carol's YES after the refused sales", shares.BalanceOf(carol(), market), 10_000)
+	if coinBalanceOf(carol()) != 0 {
+		t.Fatalf("the refused sales paid Carol %d", coinBalanceOf(carol()))
+	}
+
+	// A minimum equal to the output is met, and an empty recipient is the
+	// seller.
+	quote := QuoteSell(market, true, math.I64(2_000))
+	out, _ := Sell(cross(cur), market, true, 2_000, math.ToInt64(quote), address(""))
+	if quote.IsZero() || !out.Eq(quote) || coinBalanceOf(carol()) != math.ToInt64(out) {
+		t.Fatalf("the sale paid %s of a %s quote; Carol holds %d", out.String(), quote.String(), coinBalanceOf(carol()))
+	}
+	coins := coinBalanceOf(carol())
+	total, _, _, _ := SellWithSweep(cross(cur), market, true, 2_000, 0, 0, address(""), nowUnix())
+	if total.IsZero() || coinBalanceOf(carol())-coins != math.ToInt64(total) {
+		t.Fatalf("the sweep sale paid %s; Carol received %d", total.String(), coinBalanceOf(carol())-coins)
+	}
+	// This abort comes after the route ran, and revive keeps what the route
+	// moved, so it is the last step.
+	quote = QuoteSell(market, true, math.I64(2_000))
+	mustAbortWith(t, "sale below its minimum", "SLIPPAGE insufficient output", func() {
+		Sell(cross(cur), market, true, 2_000, math.ToInt64(quote)+1, carol())
+	})
 }

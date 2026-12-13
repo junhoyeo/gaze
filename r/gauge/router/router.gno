@@ -692,8 +692,10 @@ func mintDirect(cur realm, marketId string, buyYes bool, collateral *uint256.Uin
 // position for the other side and merges the balanced pair into collateral, and
 // the unmerged shares return to the seller. A sale with no route aborts before
 // it takes a share (requireSellRoute).
-func Sell(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint256.Uint, to address) (*uint256.Uint, string) {
-	return sellFrom(cur, marketId, sellYes, sharesIn, minOut, callerAddr(), to)
+func Sell(cur realm, marketId string, sellYes bool, sharesIn, minOut int64, to address) (*uint256.Uint, string) {
+	shareAmount := math.Amount("sharesIn", sharesIn)
+	minimum := math.Amount("minOut", minOut)
+	return sellFrom(cur, marketId, sellYes, shareAmount, minimum, callerAddr(), to)
 }
 
 // sellFrom pulls a position from the seller and sells it.

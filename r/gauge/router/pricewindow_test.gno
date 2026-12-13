@@ -97,7 +97,7 @@ func TestTheVaultSellsNothingUntilThePoolHasAFullWindow(cur realm, t *testing.T)
 	}
 	// A sale goes through the pool, which needs no window.
 	testing.SetRealm(testing.NewUserRealm(dave()))
-	if _, source := Sell(cross(cur), market, true, math.I64(5_000), uint256.Zero(), dave()); source != "amm" {
+	if _, source := Sell(cross(cur), market, true, 5_000, 0, dave()); source != "amm" {
 		t.Fatalf("a sale at bootstrap went to %s", source)
 	}
 

@@ -240,7 +240,7 @@ var playClaimOp = func(cur realm, market string, op claimOp) {
 		fundRouter(op.amount)
 		Buy(cross(cur), market, op.isYes, op.amount, 0, op.who)
 	case 3:
-		Sell(cross(cur), market, op.isYes, math.I64(op.amount), zero(), op.who)
+		Sell(cross(cur), market, op.isYes, op.amount, 0, op.who)
 	case 4:
 		testing.SkipHeights(op.amount)
 	case 5:

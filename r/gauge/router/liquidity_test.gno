@@ -399,7 +399,7 @@ func TestQuoteSellWithBootstrap(cur realm, t *testing.T) {
 	}
 	coins, noHeld := coinBalanceOf(bob()), shares.BalanceOf(bob(), noId)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	out, source := Sell(cross(cur), marketId, true, held, uint256.Zero(), bob())
+	out, source := Sell(cross(cur), marketId, true, math.ToInt64(held), 0, bob())
 	if !out.Eq(quote.Collateral) || source != quote.Source || coinBalanceOf(bob())-coins != math.ToInt64(out) {
 		t.Fatalf("sell quote %s (%s), execution %s (%s)", quote.Collateral.String(), quote.Source, out.String(),
 			source)

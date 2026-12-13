@@ -8,7 +8,6 @@ import (
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/testutils/v0"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/amm"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
@@ -279,7 +278,7 @@ func TestSellUsesAmmAndMerge(cur realm, t *testing.T) {
 	checkFreeReserve(t, "buy through the AMM")
 
 	before := shares.BalanceOf(bob(), marketId)
-	out, source := Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
+	out, source := Sell(cross(cur), marketId, true, math.ToInt64(bought), 0, bob())
 	if out.IsZero() {
 		t.Fatal("no collateral from sale")
 	}
@@ -308,7 +307,7 @@ func TestQuoteSellMatchesExecution(cur realm, t *testing.T) {
 		t.Fatal("quote is zero")
 	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	out, _ := Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
+	out, _ := Sell(cross(cur), marketId, true, math.ToInt64(bought), 0, bob())
 	if !out.Eq(quote) {
 		t.Fatalf("quote %s, execution %s", quote.String(), out.String())
 	}
@@ -353,7 +352,7 @@ func TestMarketWithoutPoolLiquidityHasNoVaultOfferOrSaleRoute(cur realm, t *test
 	coins := routerBalance()
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbortWith(t, "sale without a route", "no route", func() {
-		Sell(cross(cur), marketId, true, math.I64(1_000), uint256.Zero(), bob())
+		Sell(cross(cur), marketId, true, 1_000, 0, bob())
 	})
 	if !shares.BalanceOf(bob(), m.Id).Eq(held) {
 		t.Fatal("the refused sale took the seller's shares")

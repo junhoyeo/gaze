@@ -7,7 +7,6 @@ import (
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/testutils/v0"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/orderbook"
 	"gno.land/r/gauge/shares"
 )
@@ -165,8 +164,8 @@ func TestSellWithSweepTakesTheBidsFirst(cur realm, t *testing.T) {
 	}
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true, math.I64(50),
-		uint256.Zero(), 2500, bob(), 0)
+	total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true, 50,
+		0, 2500, bob(), 0)
 	if fromBook.String() != "15" {
 		t.Fatalf("collateral from the book: %s", fromBook.String())
 	}
@@ -196,8 +195,8 @@ func TestSellWithSweepFloorSkipsTheBid(cur realm, t *testing.T) {
 	_ = bought
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true, math.I64(50),
-		uint256.Zero(), 3500, bob(), 0)
+	total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true, 50,
+		0, 3500, bob(), 0)
 	if !fromBook.IsZero() || levels != 0 {
 		t.Fatalf("the book was used below the floor: %s, %d", fromBook.String(), levels)
 	}
@@ -227,8 +226,8 @@ func TestSellWithSweepMixedSources(cur realm, t *testing.T) {
 	}
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true, math.I64(60),
-		uint256.Zero(), 2500, bob(), 0)
+	total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true, 60,
+		0, 2500, bob(), 0)
 	if fromBook.String() != "10" {
 		t.Fatalf("collateral from the book: %s", fromBook.String())
 	}
@@ -255,7 +254,7 @@ func TestSellWithSweepMinOut(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "minimum collateral above the fill", func() {
-		SellWithSweep(cross(cur), marketId, true, math.I64(20), math.I64(1_000_000),
+		SellWithSweep(cross(cur), marketId, true, 20, 1_000_000,
 			2500, bob(), 0)
 	})
 }

@@ -102,7 +102,7 @@ func TestInvariantBudgetNeverNegative(cur realm, t *testing.T) {
 	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	if exc := revive(func() {
-		Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
+		Sell(cross(cur), marketId, true, math.ToInt64(bought), 0, bob())
 	}); exc == nil {
 		t.Fatal("a sale without a route should abort")
 	}
