@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/feehook"
-	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
@@ -121,7 +120,7 @@ func TestMergeReturnsCollateral(cur realm, t *testing.T) {
 	Split(cross(cur), marketId, 400_000, alice())
 
 	before := realmBalance()
-	Merge(cross(cur), marketId, math.I64(400_000), alice())
+	Merge(cross(cur), marketId, 400_000, alice())
 	after := realmBalance()
 	if before-after != 400_000 {
 		t.Fatalf("collateral out: %d", before-after)
@@ -134,6 +133,30 @@ func TestMergeReturnsCollateral(cur realm, t *testing.T) {
 	}
 	if !GetMarket(marketId).CollateralLocked.IsZero() {
 		t.Fatal("locked not released")
+	}
+}
+
+// TestMergeTakesWalletAmounts covers the int64 amount of Merge: a negative
+// amount aborts before anything moves, and the largest amount merges the whole
+// pair.
+func TestMergeTakesWalletAmounts(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	marketId, noId := CreateMarket(cross(cur), "Wallet merge market", alice(), "ugnot", nowUnix()+3600, false)
+	fund(cur, t, 50_000)
+	Split(cross(cur), marketId, 50_000, alice())
+
+	before := realmBalance()
+	mustAbortWith(t, "negative amount", "VALIDATION sharesIn is negative", func() {
+		Merge(cross(cur), marketId, -1, alice())
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	merged, out := Merge(cross(cur), marketId, 1<<63-1, alice())
+	if merged.String() != "50000" || out.String() != "50000" || before-realmBalance() != 50_000 {
+		t.Fatalf("merged %s and paid %s", merged.String(), out.String())
+	}
+	if !shares.BalanceOf(alice(), marketId).IsZero() || !shares.BalanceOf(alice(), noId).IsZero() {
+		t.Fatal("the pair was not burned")
 	}
 }
 

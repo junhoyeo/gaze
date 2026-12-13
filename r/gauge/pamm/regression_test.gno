@@ -10,8 +10,6 @@ package pamm
 import (
 	"testing"
 
-	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -65,7 +63,7 @@ func TestRegressionMergeClampsToBalances(cur realm, t *testing.T) {
 	shares.Transfer(cross(cur), bob(), noId, 100_000)
 
 	before := realmBalance()
-	merged, out := Merge(cross(cur), marketId, math.I64(300_000), alice())
+	merged, out := Merge(cross(cur), marketId, 300_000, alice())
 	if merged.String() != "200000" {
 		t.Fatalf("merged: %s", merged.String())
 	}
@@ -120,7 +118,7 @@ func TestRegressionZeroAmountsRejected(cur realm, t *testing.T) {
 		Split(cross(cur), marketId, 0, alice())
 	})
 	mustFatal(t, "zero merge", func() {
-		Merge(cross(cur), marketId, uint256.Zero(), alice())
+		Merge(cross(cur), marketId, 0, alice())
 	})
 }
 
@@ -140,7 +138,7 @@ func TestRegressionResolvedMarketGuards(cur realm, t *testing.T) {
 		Split(cross(cur), marketId, 1_000, alice())
 	})
 	mustFatal(t, "merge after resolve", func() {
-		Merge(cross(cur), marketId, math.I64(1_000), alice())
+		Merge(cross(cur), marketId, 1_000, alice())
 	})
 	// The claim itself must succeed.
 	if _, payout := Claim(cross(cur), marketId, alice()); payout.String() != "100000" {

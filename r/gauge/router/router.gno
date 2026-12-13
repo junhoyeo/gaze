@@ -800,7 +800,7 @@ func mergePair(cur realm, marketId string, amount *uint256.Uint, to address) *ui
 	if amount.IsZero() {
 		return zero()
 	}
-	merged, out := pamm.Merge(cross(cur), marketId, amount, to)
+	merged, out := pamm.Merge(cross(cur), marketId, math.ToInt64(amount), to)
 	_ = out
 	return merged
 }

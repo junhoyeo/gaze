@@ -889,7 +889,7 @@ func sellSharesForCollateral(cur realm, marketId string, sellYes bool, amount *u
 	// Pull only as many additional shares as can be paired, leaving any
 	// excess on the seller's account. Return excess swap output as well.
 	shares.Move(cross(cur), seller, thisAddr(), inId, pairs)
-	_, collateral := pamm.Merge(cross(cur), marketId, pairs, to)
+	_, collateral := pamm.Merge(cross(cur), marketId, math.ToInt64(pairs), to)
 	if swapOut.Gt(pairs) {
 		shares.Move(cross(cur), thisAddr(), seller, outId, math.Sub(swapOut, pairs))
 	}

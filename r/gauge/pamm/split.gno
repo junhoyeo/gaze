@@ -52,8 +52,9 @@ func splitToSelf(cur realm, m *Market, collateral *uint256.Uint) *uint256.Uint {
 }
 
 // Merge burns a YES and a NO pair and returns the collateral.
-func Merge(cur realm, marketId string, sharesIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
-	if sharesIn.IsZero() {
+func Merge(cur realm, marketId string, sharesIn int64, to address) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("sharesIn", sharesIn)
+	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 	if to == (address("")) {
@@ -67,7 +68,7 @@ func Merge(cur realm, marketId string, sharesIn *uint256.Uint, to address) (*uin
 	yesBal := shares.BalanceOf(caller, m.Id)
 	noBal := shares.BalanceOf(caller, m.NoId)
 
-	merged := sharesIn.Clone()
+	merged := amount
 	if yesBal.Lt(merged) {
 		merged = yesBal
 	}
