@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"chain/runtime"
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
 
@@ -38,6 +39,20 @@ func init() {
 // thisAddr returns the address of this realm, which holds pool inventory.
 func thisAddr() address {
 	return unsafe.CurrentRealm().Address()
+}
+
+// nowUnix returns the block time. Every state change of a pool reads the time
+// and the height of the chain here and never takes them from its caller,
+// because the price accumulator, the volatility history, and the close halt
+// depend on them.
+func nowUnix() int64 {
+	return time.Now().Unix()
+}
+
+// currentHeight returns the block height, which limits the volatility history
+// to one snapshot per block.
+func currentHeight() int64 {
+	return runtime.ChainHeight()
 }
 
 func toHex(b [32]byte) string {
@@ -96,9 +111,10 @@ func getOrCreatePool(id0, id1, feeId string) *amm.Pool {
 
 // OpenMarket registers a prediction market pool with its fee policy. It is
 // called by the market realm when a market is created or when liquidity is
-// first added for a market. Only the lifecycle realms may call it.
+// first added for a market. Only the lifecycle realms may call it, and the
+// launch fee window starts at the block time.
 func OpenMarket(
-	cur realm, a, b, feeId string, marketId string, close int64, yesIsToken0 bool, cfg feehook.Config, now int64,
+	cur realm, a, b, feeId string, marketId string, close int64, yesIsToken0 bool, cfg feehook.Config,
 ) string {
 	requireRegistrar()
 	id0, id1, fee, poolId := PoolKey(a, b, feeId)
@@ -112,7 +128,7 @@ func OpenMarket(
 	p.Hook.Active = true
 	p.Hook.MarketId = marketId
 	p.Hook.YesIsToken0 = yesIsToken0
-	p.Hook.Start = now
+	p.Hook.Start = nowUnix()
 	p.Hook.Config = cfg
 	p.Hook.State = feehook.MarketState{Close: close, Resolved: false}
 	return poolId
@@ -238,7 +254,7 @@ func authorizePayer(payer address) {
 
 // AddLiquidity pulls the payer shares into the pool and mints LP tokens.
 func AddLiquidity(
-	cur realm, payer address, a, b, feeId string, amount0Desired, amount1Desired, amount0Min, amount1Min *uint256.Uint, to address, now int64,
+	cur realm, payer address, a, b, feeId string, amount0Desired, amount1Desired, amount0Min, amount1Min *uint256.Uint, to address,
 ) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	authorizePayer(payer)
 	id0, id1, fee, poolId := PoolKey(a, b, feeId)
@@ -250,7 +266,7 @@ func AddLiquidity(
 	shares.Move(cross(cur), caller, self, id0, amount0Desired)
 	shares.Move(cross(cur), caller, self, id1, amount1Desired)
 
-	used0, used1, liquidity := p.AddLiquidity(amount0Desired, amount1Desired, amount0Min, amount1Min, now)
+	used0, used1, liquidity := p.AddLiquidity(amount0Desired, amount1Desired, amount0Min, amount1Min, nowUnix())
 
 	// Return the difference between the offered and the used amounts.
 	excess0 := math.Sub(amount0Desired, used0)
@@ -280,7 +296,7 @@ func RemoveLiquidity(
 
 	// Rounding on withdrawal can move the price. Accrue the elapsed interval
 	// at the old reserve ratio before burning the position.
-	p.Update(p.Reserve0, p.Reserve1, time.Now().Unix())
+	p.Update(p.Reserve0, p.Reserve1, nowUnix())
 	a0, a1 := p.RemoveLiquidity(liquidity, amount0Min, amount1Min)
 	if !a0.IsZero() {
 		shares.Move(cross(cur), self, to, p.Id0, a0)
@@ -293,12 +309,13 @@ func RemoveLiquidity(
 
 // SwapExactIn executes a swap against the pool.
 func SwapExactIn(
-	cur realm, payer address, poolId string, amountIn, amountOutMin *uint256.Uint, zeroForOne bool, to address, now, block int64,
+	cur realm, payer address, poolId string, amountIn, amountOutMin *uint256.Uint, zeroForOne bool, to address,
 ) *uint256.Uint {
 	authorizePayer(payer)
 	p := GetPool(poolId)
 	caller := payer
 	self := thisAddr()
+	now := nowUnix()
 
 	fee := int64(0)
 	if p.Hook.Active {
@@ -325,19 +342,20 @@ func SwapExactIn(
 		shares.Move(cross(cur), self, to, outId, amountOut)
 	}
 	if p.Hook.Active {
-		p.RecordSnapshot(now, block)
+		p.RecordSnapshot(now, currentHeight())
 	}
 	return amountOut
 }
 
 // SwapExactOut executes a swap for an exact output.
 func SwapExactOut(
-	cur realm, payer address, poolId string, amountOut, amountInMax *uint256.Uint, zeroForOne bool, to address, now, block int64,
+	cur realm, payer address, poolId string, amountOut, amountInMax *uint256.Uint, zeroForOne bool, to address,
 ) *uint256.Uint {
 	authorizePayer(payer)
 	p := GetPool(poolId)
 	caller := payer
 	self := thisAddr()
+	now := nowUnix()
 
 	fee := int64(0)
 	if p.Hook.Active {
@@ -366,7 +384,7 @@ func SwapExactOut(
 	}
 	shares.Move(cross(cur), self, to, outId, amountOut)
 	if p.Hook.Active {
-		p.RecordSnapshot(now, block)
+		p.RecordSnapshot(now, currentHeight())
 	}
 	return amountIn
 }

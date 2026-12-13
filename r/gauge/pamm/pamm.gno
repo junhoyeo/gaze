@@ -15,7 +15,6 @@ import (
 	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
-	"chain/runtime"
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
 	"encoding/hex"
@@ -489,12 +488,6 @@ func ApplyFeeBps(gross *uint256.Uint, bps int64) (*uint256.Uint, *uint256.Uint) 
 // fee administrator set one, otherwise the default policy.
 func feehookConfigOf(marketId string) feehook.Config {
 	return GetMarketFeeConfig(marketId)
-}
-
-// currentHeight returns the block height, which the AMM stores as the snapshot
-// guard for the volatility buffer.
-func currentHeight() int64 {
-	return runtime.ChainHeight()
 }
 
 // LockedTotal returns the collateral the realm owes across unresolved markets.

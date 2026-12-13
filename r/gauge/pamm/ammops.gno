@@ -16,7 +16,7 @@ import (
 func EnsurePool(cur realm, marketId, feeId string) string {
 	m := getMarket(marketId)
 	id0, _, _, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
-	amm.OpenMarket(cross(cur), m.Id, m.NoId, feeId, marketId, m.Close, m.Id == id0, feehookConfigOf(marketId), nowUnix())
+	amm.OpenMarket(cross(cur), m.Id, m.NoId, feeId, marketId, m.Close, m.Id == id0, feehookConfigOf(marketId))
 	// A new fee tier can be registered after resolution. Existing pools are
 	// already kept in sync when CloseMarket or Resolve runs.
 	if m.Resolved {
@@ -77,7 +77,7 @@ func addSplitLiquidity(
 	EnsurePool(cur, m.Id, feeId)
 	id0, id1, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	used0, used1, liquidity := amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
-		split, split, amount0Min, amount1Min, to, nowUnix())
+		split, split, amount0Min, amount1Min, to)
 	if liquidity.Lt(minLiquidity) {
 		errors.Fail(errors.Liquidity, "insufficient liquidity minted")
 	}
@@ -237,7 +237,7 @@ func BuyYes(
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	noIsZeroForOne := id0 == m.NoId
 
-	yesFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwap, noIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
+	yesFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwap, noIsZeroForOne, thisAddr())
 	yesOut := math.Add(split, yesFromSwap)
 	if yesOut.Lt(minYes) {
 		errors.Fail(errors.Slippage, "insufficient output")
@@ -276,7 +276,7 @@ func BuyNo(
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	yesIsZeroForOne := id0 == m.Id
 
-	noFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwap, yesIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
+	noFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, split, minSwap, yesIsZeroForOne, thisAddr())
 	noOut := math.Add(split, noFromSwap)
 	if noOut.Lt(minNo) {
 		errors.Fail(errors.Slippage, "insufficient output")
@@ -321,7 +321,7 @@ func SellYes(
 	yesIsZeroForOne := id0 == m.Id
 
 	noFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, yesToSwap, minSwapOut,
-		yesIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
+		yesIsZeroForOne, thisAddr())
 
 	yesRemaining := math.Sub(yesAmount, yesToSwap)
 	merged := yesRemaining
@@ -381,7 +381,7 @@ func SellNo(
 	noIsZeroForOne := id0 == m.NoId
 
 	yesFromSwap := amm.SwapExactIn(cross(cur), thisAddr(), poolId, noToSwap, minSwapOut,
-		noIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
+		noIsZeroForOne, thisAddr())
 
 	noRemaining := math.Sub(noAmount, noToSwap)
 	merged := noRemaining
@@ -476,7 +476,7 @@ func sellForExactCollateral(
 	// The quoted input is the exact bound of the swap, because the pool does not
 	// move between the quote and the execution of this message.
 	swapSpent := amm.SwapExactOut(cross(cur), thisAddr(), poolId, collateralOut, swapIn,
-		sellIsZeroForOne, thisAddr(), nowUnix(), currentHeight())
+		sellIsZeroForOne, thisAddr())
 
 	// The swap transfers exactly collateralOut opposite shares and returns
 	// the input spent. Merge the requested output amount on both sides.

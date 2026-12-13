@@ -84,7 +84,7 @@ func ProvideLiquidity(cur realm, marketId string, collateral int64, vaultYesShar
 	pamm.EnsurePool(cross(cur), marketId, feeId)
 	if !lpAmount.IsZero() {
 		usedYes, usedNo, ammLiquidity = amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
-			lpAmount, lpAmount, min0, min1, to, nowUnix())
+			lpAmount, lpAmount, min0, min1, to)
 		// AddLiquidity returns amounts in canonical pool order.
 		if _, yesIs0 := poolFor(marketId); !yesIs0 {
 			usedYes, usedNo = usedNo, usedYes

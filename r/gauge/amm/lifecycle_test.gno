@@ -21,10 +21,10 @@ func TestUserCannotReopenAResolvedPool(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	closeAt := nowUnix() + 30
 	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
-	OpenMarket(cross(cur), id0, id1, "hook", "market-reopen", closeAt, true, feeDefault(), nowUnix())
+	OpenMarket(cross(cur), id0, id1, "hook", "market-reopen", closeAt, true, feeDefault())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "hook",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice(), nowUnix())
+		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
 	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	SyncMarket(cross(cur), poolId, closeAt, true)
 
@@ -45,7 +45,7 @@ func TestUserCannotReopenAResolvedPool(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "swap on the resolved pool", func() {
-		SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice(), nowUnix(), 1)
+		SwapExactIn(cross(cur), alice(), poolId, math.I64(100), uint256.Zero(), true, alice())
 	})
 }
 
@@ -61,11 +61,11 @@ func TestOnlyTheMarketRealmOpensAPoolMarket(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "user opens the market", func() {
-		OpenMarket(cross(cur), id0, id1, "hook", "market-open", nowUnix()+1_000_000, true, noFees, nowUnix())
+		OpenMarket(cross(cur), id0, id1, "hook", "market-open", nowUnix()+1_000_000, true, noFees)
 	})
 	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
 	mustAbort(t, "router opens the market", func() {
-		OpenMarket(cross(cur), id0, id1, "hook", "market-open", nowUnix()+1_000_000, true, noFees, nowUnix())
+		OpenMarket(cross(cur), id0, id1, "hook", "market-open", nowUnix()+1_000_000, true, noFees)
 	})
 	if HasHook(poolId) {
 		t.Fatal("a rejected caller registered the pool policy")
@@ -73,7 +73,7 @@ func TestOnlyTheMarketRealmOpensAPoolMarket(cur realm, t *testing.T) {
 
 	closeAt := nowUnix() + 3600
 	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
-	OpenMarket(cross(cur), id0, id1, "hook", "market-open", closeAt, true, feeDefault(), nowUnix())
+	OpenMarket(cross(cur), id0, id1, "hook", "market-open", closeAt, true, feeDefault())
 	if !HasHook(poolId) || MarketIdOf(poolId) != "market-open" {
 		t.Fatal("the market realm did not register the pool policy")
 	}

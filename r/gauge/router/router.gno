@@ -763,7 +763,7 @@ func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 		} else {
 			zeroForOne := sellIsToken0
 			amountOut := amm.SwapExactIn(cross(cur), thisAddr(), poolId, swapAmount, uint256.Zero(),
-				zeroForOne, thisAddr(), nowUnix(), runtime.ChainHeight())
+				zeroForOne, thisAddr())
 			remaining := math.Sub(sharesIn, swapAmount)
 			merged := math.Min(remaining, amountOut)
 			// Merge the balanced pair into collateral through the market realm.
