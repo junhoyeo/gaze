@@ -175,8 +175,10 @@ func StorageMarketAt(i int) (string, bool) {
 // slot at the block of the market. The caller supplies the proofs of the account
 // and of the slot, the oracle realm verifies them against the header of that
 // block and caches the value, and the market resolves on it. A proof taken at any
-// other block does not verify against that header.
-func ResolveFromStateOracle(cur realm, marketId string, accountProof, storageProof []string) bool {
+// other block does not verify against that header. Each proof is one string of
+// comma separated hex nodes, as stateoracle.VerifyAndStoreSlot takes it, so a
+// MsgCall can settle the market.
+func ResolveFromStateOracle(cur realm, marketId, accountProof, storageProof string) bool {
 	condition := openStorageCondition(marketId)
 	value := stateoracle.VerifyAndStoreSlot(cross(cur), condition.ChainId, condition.BlockNumber,
 		condition.Contract, condition.Slot, accountProof, storageProof)
@@ -303,10 +305,11 @@ func TwapMarketAt(i int) (string, bool) {
 // ResolveTwapFromStateOracle settles an average bound market. The caller supplies
 // the proof of the cumulative slot and of the timestamp slot at both blocks, the
 // oracle realm verifies them and computes the average, and the market resolves on
-// the price that the average decodes to.
+// the price that the average decodes to. Each proof is one string of comma
+// separated hex nodes, as stateoracle.VerifyAndStoreSlot takes it.
 func ResolveTwapFromStateOracle(cur realm, marketId string,
-	accountProofA []string, cumulativeProofA, timestampProofA []string,
-	accountProofB []string, cumulativeProofB, timestampProofB []string) bool {
+	accountProofA, cumulativeProofA, timestampProofA string,
+	accountProofB, cumulativeProofB, timestampProofB string) bool {
 	condition, ok := twapConditionPtr(marketId)
 	if !ok {
 		errors.Fail(errors.NotFound, "market has no average binding")

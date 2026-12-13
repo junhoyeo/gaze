@@ -674,6 +674,10 @@ market from a verified value.
 | `CreatePayoutMarket(cur, description, chainId, contractAddr, conditionId, blockNumberMin, threshold, close, dispute, canClose)` | Opens a market on the payout that a ConditionalTokens contract records for one condition, with the lowest accepted block |
 | `ResolvePayoutFromStateOracle(cur, marketId, blockNumber, accountProof, numeratorProof, denominatorProof)` | Verifies the YES numerator and the denominator at one registered block at or above the minimum and settles, refusing a condition with no reported payout |
 
+Each proof argument is one string, the hex nodes of the `eth_getProof` answer
+joined by commas, so a MsgCall settles a market directly.
+[docs/PROOF-MESSAGES.md](docs/PROOF-MESSAGES.md) gives the form and the sizes.
+
 The operator is the same set that the report path uses: `EQ`, `GT`, `LT`, `GTE`,
 `LTE`, and `NEQ`. A condition with a non zero upper bound also requires the value
 to stay at or below it, which expresses a range. A storage market and an average
@@ -702,9 +706,9 @@ captured Ethereum pair:
 
 | Settlement | Gas |
 | --- | ---: |
-| First market on a range, from six proofs | 415,087,819 |
-| Second market on the range, from six proofs again | 410,676,220 |
-| Third market on the range, from the recorded average | 9,241,565 |
+| First market on a range, from six proofs | 446,411,637 |
+| Second market on the range, from six proofs again | 442,036,161 |
+| Third market on the range, from the recorded average | 8,472,578 |
 
 ### 3.5 Mirroring a Polymarket market
 
