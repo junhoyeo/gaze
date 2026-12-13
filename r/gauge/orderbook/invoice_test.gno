@@ -99,9 +99,9 @@ func TestAskCreditDoesNotAdvertiseOrGiveAwayTheRemainder(cur realm, t *testing.T
 		t.Fatal("a level with no paid lot was advertised")
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	returned, _ := WithdrawFromPool(cross(cur), id, false, 4000, math.I64(1), alice())
+	returned, _ := WithdrawFromPool(cross(cur), id, false, 4000, 1, alice())
 	eqUint(t, "can cancel the remainder", returned, 1)
-	DepositShares(cross(cur), id, false, math.I64(1), 4000, alice())
+	DepositShares(cross(cur), id, false, 1, 4000, alice())
 	eqUint(t, "new cycle opens without credit", QuoteFillAsk(id, false, 4000, 1), 1)
 	eqUint(t, "level visible again", AskDepth(id, false, 4000), 1)
 	checkInvariants(t, id)

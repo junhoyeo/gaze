@@ -130,20 +130,20 @@ func TestAskListsTheCallersShares(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "ask without shares", func() {
-		orderbook.DepositShares(cross(cur), market, false, math.I64(100_000), 9000, dave())
+		orderbook.DepositShares(cross(cur), market, false, 100_000, 9000, dave())
 	})
 	eqUint(t, "ask depth", orderbook.AskDepth(market, false, 9000), 0)
 	checkProvider(t, market, false, 100_000)
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	orderbook.DepositShares(cross(cur), market, false, math.I64(10_000), 9000, carol())
+	orderbook.DepositShares(cross(cur), market, false, 10_000, 9000, carol())
 	eqUint(t, "ask depth", orderbook.AskDepth(market, false, 9000), 10_000)
 	eqUint(t, "seller shares", shares.BalanceOf(carol(), noId), 0)
 	checkProvider(t, market, false, 100_000)
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	orderbook.WithdrawFromPool(cross(cur), market, false, 9000, zero(), carol())
+	orderbook.WithdrawFromPool(cross(cur), market, false, 9000, 0, carol())
 	eqUint(t, "seller shares", shares.BalanceOf(carol(), noId), 10_000)
 	providerExits(cur, t, market, false, 100_000)
 }

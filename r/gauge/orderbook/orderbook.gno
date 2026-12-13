@@ -494,14 +494,15 @@ func MintAndPool(cur realm, marketId string, collateralIn int64, keepYes bool,
 
 // DepositShares places shares that the caller already owns on sale at a price
 // level.
-func DepositShares(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
+func DepositShares(cur realm, marketId string, isYes bool, sharesIn int64,
 	priceBps int64, to address) string {
+	amount := math.Amount("sharesIn", sharesIn)
 	caller := callerAddr()
 	if to == (address("")) {
 		to = caller
 	}
 	requireOpen(marketId)
-	if sharesIn.IsZero() {
+	if amount.IsZero() {
 		errors.Fail(errors.Validation, "shares are zero")
 	}
 	requirePrice(priceBps)
@@ -509,18 +510,18 @@ func DepositShares(cur realm, marketId string, isYes bool, sharesIn *uint256.Uin
 	// The orderbook is a deployment realm, so it moves the position of the
 	// calling account in the same message, as the source contract does with
 	// transferFrom.
-	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), sharesIn)
+	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), amount)
 
 	poolId := AskPoolId(marketId, isYes, priceBps)
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil {
 		p = newAskPool(marketId, isYes, priceBps)
 	}
-	p.Account.deposit(positionFor(askPositions, poolId, to), sharesIn)
+	p.Account.deposit(positionFor(askPositions, poolId, to), amount)
 	trackAsk(to, poolId)
 	p.index()
 	chain.Emit("SharesDeposited", "marketId", marketId, "user", caller.String(),
-		"poolId", poolId, "shares", sharesIn.String(), "priceBps", math.FormatI64(priceBps))
+		"poolId", poolId, "shares", amount.String(), "priceBps", math.FormatI64(priceBps))
 	return poolId
 }
 
@@ -591,7 +592,8 @@ func ClaimProceeds(cur realm, marketId string, isYes bool, priceBps int64, to ad
 // WithdrawFromPool cancels the unfilled part of an ask position and pays the
 // pending proceeds in the same call. A zero amount withdraws every whole share.
 func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
-	sharesToWithdraw *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	sharesToWithdraw int64, to address) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("sharesToWithdraw", sharesToWithdraw)
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -602,7 +604,7 @@ func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 	}
 	pos := positionFor(askPositions, AskPoolId(marketId, isYes, priceBps), caller)
 
-	withdrawn := p.Account.withdraw(pos, sharesToWithdraw, "shares")
+	withdrawn := p.Account.withdraw(pos, amount, "shares")
 	claimed := p.Account.claim(pos)
 	adjustOwed(marketId, claimed, true)
 	p.index()
@@ -652,7 +654,8 @@ func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 // MigrateAskPosition moves an ask position to another price level without
 // withdrawing the shares from the realm.
 func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, newPriceBps int64,
-	sharesToMigrate *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	sharesToMigrate int64, to address) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("sharesToMigrate", sharesToMigrate)
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -668,7 +671,7 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	oldId := AskPoolId(marketId, isYes, oldPriceBps)
 	oldPos := positionFor(askPositions, oldId, caller)
 
-	migrated := old.Account.withdraw(oldPos, sharesToMigrate, "shares")
+	migrated := old.Account.withdraw(oldPos, amount, "shares")
 	claimed := old.Account.claim(oldPos)
 	adjustOwed(marketId, claimed, true)
 	old.index()

@@ -117,7 +117,7 @@ func TestZeroedLevelsLeaveTheBook(cur realm, t *testing.T) {
 
 	// Cancelling the last provider of the top level removes it as well.
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
+	WithdrawFromPool(cross(cur), marketId, false, 5000, 0, alice())
 	book = GetOrderbook(marketId, false)
 	if len(book.Asks) != 1 || book.Asks[0].PriceBps != 3000 {
 		t.Fatalf("ask levels after the cancel: %d", len(book.Asks))

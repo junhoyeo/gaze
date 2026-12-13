@@ -183,7 +183,7 @@ func TestRepeatedCyclesWithdrawAndClaim(cur realm, t *testing.T) {
 		eqUint(t, "bob pending", askPending(marketId, bob(), 4000), 4+carry)
 
 		testing.SetRealm(testing.NewUserRealm(bob()))
-		withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 4000, math.I64(5), bob())
+		withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 4000, 5, bob())
 		eqUint(t, "bob withdrawn", withdrawn, 5)
 		eqUint(t, "bob claimed with the withdrawal", claimed, 4+carry)
 		bobPaid = math.Add(bobPaid, claimed)
@@ -243,7 +243,7 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 	eqUint(t, "carol pending", askPending(marketId, carol(), 5000), 250)
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), carol())
+	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, 0, carol())
 	eqUint(t, "carol withdrawn", withdrawn, 500)
 	eqUint(t, "carol claimed", claimed, 250)
 	live = existingAskPool(marketId, false, 5000).Account.Live
@@ -251,7 +251,7 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 		t.Fatalf("scale after the withdrawal folded the shared fill: %d", live.scale())
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	withdrawn, claimed = WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
+	withdrawn, claimed = WithdrawFromPool(cross(cur), marketId, false, 5000, 0, alice())
 	eqUint(t, "alice withdrawn", withdrawn, 500)
 	eqUint(t, "alice claimed", claimed, 6244)
 	eqUint(t, "depth at the end", AskDepth(marketId, false, 5000), 0)
@@ -305,7 +305,7 @@ func TestLastWithdrawalReservesTheLeftovers(cur realm, t *testing.T) {
 	for _, who := range providers {
 		eqUint(t, "withdrawable", askWithdrawable(marketId, who, 5000), 1)
 		testing.SetRealm(testing.NewUserRealm(who))
-		withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), who)
+		withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, 0, who)
 		eqUint(t, "withdrawn", withdrawn, 1)
 		eqUint(t, "claimed", claimed, 0)
 		checkInvariants(t, marketId)
@@ -364,7 +364,7 @@ func TestClaimsAfterLeavingNeedNoRecord(cur realm, t *testing.T) {
 	placeAsk(cur, t, marketId, alice(), 10, 5000)
 	eqUint(t, "ask fill", buyAsk(cur, t, marketId, 4, 5000), 2)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
+	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, 0, alice())
 	eqUint(t, "alice withdrawn", withdrawn, 6)
 	eqUint(t, "alice claimed", claimed, 2)
 	eqUint(t, "alice claim after leaving", claimAskAs(cur, marketId, alice(), 5000), 0)
@@ -374,7 +374,7 @@ func TestClaimsAfterLeavingNeedNoRecord(cur realm, t *testing.T) {
 	placeAsk(cur, t, marketId, bob(), 10, 4000)
 	eqUint(t, "fill before the migration", buyAsk(cur, t, marketId, 5, 4000), 2)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 4000, 6000, uint256.Zero(), bob())
+	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 4000, 6000, 0, bob())
 	eqUint(t, "bob migrated", migrated, 5)
 	eqUint(t, "bob claimed", claimed, 2)
 	eqUint(t, "bob claim at the old level", claimAskAs(cur, marketId, bob(), 4000), 0)
@@ -415,7 +415,7 @@ func TestViewsIgnoreOtherProviders(cur realm, t *testing.T) {
 	bobView("after the fill")
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	withdrawn, _ := WithdrawFromPool(cross(cur), marketId, false, 5000, math.I64(2), alice())
+	withdrawn, _ := WithdrawFromPool(cross(cur), marketId, false, 5000, 2, alice())
 	eqUint(t, "alice withdrawn", withdrawn, 2)
 	bobView("after alice's withdrawal")
 	placeAsk(cur, t, marketId, carol(), 1, 5000)
@@ -456,7 +456,7 @@ var claimTimingRun = func(cur realm, t *testing.T, marketId string, claimEach bo
 		claimAll()
 	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	_, claimed := WithdrawFromPool(cross(cur), marketId, false, 3333, math.I64(2), bob())
+	_, claimed := WithdrawFromPool(cross(cur), marketId, false, 3333, 2, bob())
 	paid[1] = math.Add(paid[1], claimed)
 	buyAsk(cur, t, marketId, 4, 3333)
 	if claimEach {
@@ -533,7 +533,7 @@ func TestMigrationAcrossCycles(cur realm, t *testing.T) {
 
 	// Bob moves ten of his shares to 6000 and takes his proceeds along.
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 4000, 6000, math.I64(10), bob())
+	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 4000, 6000, 10, bob())
 	eqUint(t, "bob migrated", migrated, 10)
 	eqUint(t, "bob proceeds", claimed, 4)
 	eqUint(t, "bob left at 4000", askWithdrawable(marketId, bob(), 4000), 0)
@@ -543,13 +543,13 @@ func TestMigrationAcrossCycles(cur realm, t *testing.T) {
 	// Alice's dormant position cannot migrate shares it no longer holds.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbortWith(t, "migrate a dormant position", "no shares to withdraw", func() {
-		MigrateAskPosition(cross(cur), marketId, false, 4000, 6000, uint256.Zero(), alice())
+		MigrateAskPosition(cross(cur), marketId, false, 4000, 6000, 0, alice())
 	})
 
 	eqUint(t, "fill at 6000", buyAsk(cur, t, marketId, 10, 6000), 6)
 	placeAsk(cur, t, marketId, erin(), 10, 6000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	migrated, claimed = MigrateAskPosition(cross(cur), marketId, false, 4000, 6000, uint256.Zero(), carol())
+	migrated, claimed = MigrateAskPosition(cross(cur), marketId, false, 4000, 6000, 0, carol())
 	eqUint(t, "carol migrated", migrated, 15)
 	eqUint(t, "carol proceeds", claimed, 6)
 	eqUint(t, "depth left at 4000", AskDepth(marketId, false, 4000), 0)
