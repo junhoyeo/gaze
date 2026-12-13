@@ -27,6 +27,7 @@ import (
 	"chain"
 	"chain/runtime/unsafe"
 	"crypto/ed25519"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"time"
@@ -82,7 +83,7 @@ var (
 	slotIndex      []string
 	twaps          *avl.Tree // "chain:contract:slot:timestampSlot:a:b" -> *Twap
 	twapIndex      []string
-	relayers        *avl.Tree // address -> ed25519 public key in hex
+	relayers        *avl.Tree // address -> ed25519 public key, 64 lower case hex digits
 	requireSig      bool
 	signatureQuorum int
 	headerCount     int
@@ -151,15 +152,17 @@ func RequireSignature() bool {
 	return requireSig
 }
 
-// SetThreshold sets how many distinct relayers must attest a header. A threshold
-// above one requires the bundle entry point.
+// SetThreshold sets how many distinct relayer keys must attest a header. A
+// threshold above one requires the bundle entry point. While signatures are
+// required the threshold cannot exceed the number of distinct keys, because a
+// key attests once however many addresses carry it.
 func SetThreshold(cur realm, threshold int) {
 	requireOwner()
 	if threshold < 1 {
 		errors.Fail(errors.Validation, "threshold must be at least one")
 	}
-	if threshold > relayers.Size() && requireSig {
-		errors.Fail(errors.State, "threshold exceeds the relayer set")
+	if threshold > relayerKeyCount() && requireSig {
+		errors.Fail(errors.State, "threshold exceeds the number of relayer keys")
 	}
 	signatureQuorum = threshold
 	chain.Emit("ThresholdChanged", "threshold", strconv.Itoa(threshold))
@@ -172,7 +175,9 @@ func Threshold() int {
 
 // RegisterRelayer authorizes a relayer key. The owner registers relayers, the
 // relayer must be a canonical address, and the key is the ed25519 public key in
-// hex.
+// hex. mpt.HexToBytes reads one key from many spellings (a 0x prefix, upper
+// case digits, a missing leading zero), so the registry stores the key as its
+// 32 bytes in 64 lower case hex digits.
 func RegisterRelayer(cur realm, relayer address, pubKey string) {
 	requireOwner()
 	key, ok := mpt.HexToBytes(pubKey)
@@ -180,8 +185,23 @@ func RegisterRelayer(cur realm, relayer address, pubKey string) {
 		errors.Fail(errors.Validation, "public key must be 32 bytes of hex")
 	}
 	errors.RequireAddress("relayer", relayer)
-	relayers.Set(relayer.String(), strings.ToLower(stripHexPrefix(pubKey)))
-	chain.Emit("RelayerRegistered", "relayer", relayer.String(), "publicKey", pubKey)
+	keyHex := hex.EncodeToString(key)
+	relayers.Set(relayer.String(), keyHex)
+	chain.Emit("RelayerRegistered", "relayer", relayer.String(), "publicKey", keyHex)
+}
+
+// relayerKeyCount returns the number of distinct relayer keys, compared as their
+// decoded bytes.
+func relayerKeyCount() int {
+	keys := make([]string, 0, relayers.Size())
+	relayers.Iterate("", "", func(_ string, value any) bool {
+		key := string(publicKeyBytes(value.(string)))
+		if !containsString(keys, key) {
+			keys = append(keys, key)
+		}
+		return false
+	})
+	return len(keys)
 }
 
 // RevokeRelayer removes a relayer key.
@@ -250,8 +270,8 @@ func SubmitHeader(cur realm, chainId, blockNumber uint64, timestamp int64, state
 // SubmitHeaderBundle records a header with several attestations. The bundle is a
 // comma separated list of "address:signature" pairs, and the registry accepts it
 // when at least Threshold distinct relayer keys signed the payload. A key counts
-// once: a second attestation by the same key is refused, even when the owner
-// registered that key under two addresses.
+// once, compared as its decoded bytes: a second attestation by the same key is
+// refused, even when the owner registered that key under two addresses.
 func SubmitHeaderBundle(cur realm, chainId, blockNumber uint64, timestamp int64, stateRoot, attestations string) {
 	root, ok := mpt.HexToBytes(stateRoot)
 	if !ok || len(root) != 32 {
@@ -278,14 +298,14 @@ func SubmitHeaderBundle(cur realm, chainId, blockNumber uint64, timestamp int64,
 		if pubKey == nil {
 			errors.Fail(errors.Unauthorized, "attestation from an unregistered relayer")
 		}
-		key := pubKey.(string)
-		if containsString(seen, key) {
+		key := publicKeyBytes(pubKey.(string))
+		if containsString(seen, string(key)) {
 			errors.Fail(errors.Validation, "duplicate attestation")
 		}
-		if !ed25519.Verify(publicKeyBytes(key), []byte(payload), signatureBytes(parts[1])) {
+		if !ed25519.Verify(key, []byte(payload), signatureBytes(parts[1])) {
 			errors.Fail(errors.Proof, "attestation signature does not verify")
 		}
-		seen = append(seen, key)
+		seen = append(seen, string(key))
 		count++
 	}
 	if count < signatureQuorum {
@@ -601,13 +621,6 @@ func normalizeAddress(s string) string {
 		return strings.ToLower(s)
 	}
 	return mpt.BytesToHex(b)
-}
-
-func stripHexPrefix(s string) string {
-	if len(s) >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
-		return s[2:]
-	}
-	return s
 }
 
 func publicKeyBytes(s string) []byte {
