@@ -28,37 +28,37 @@ func TestConstructorsOpenMarketsForTheCaller(cur realm, t *testing.T) {
 	a := proofs.EthereumPairA
 	b := proofs.EthereumPairB
 	ctf := proofs.PolygonCTF
-	markets := []opened{}
+	created := []opened{}
 	id, _ := CreateMarket(cross(cur), uniqueLabel("Creator of a market"), Scalar, GTE, "1",
 		"0", closeAt, 0, true)
-	markets = append(markets, opened{"CreateMarket", id})
+	created = append(created, opened{"CreateMarket", id})
 	id, _ = CreateNumericMarket(cross(cur), uniqueLabel("Creator of a numeric market"), GTE, "1",
 		closeAt, 0, true)
-	markets = append(markets, opened{"CreateNumericMarket", id})
+	created = append(created, opened{"CreateNumericMarket", id})
 	id, _ = CreateRatioMarket(cross(cur), uniqueLabel("Creator of a ratio market"), GT, "2",
 		closeAt, 0, true)
-	markets = append(markets, opened{"CreateRatioMarket", id})
+	created = append(created, opened{"CreateRatioMarket", id})
 	id, _ = CreateStorageMarket(cross(cur), uniqueLabel("Creator of a storage market"), 137,
 		snapshot.Account, snapshot.SlotKeys[0], snapshot.BlockNumber, GTE, "1", "2",
 		closeAt, 0, true)
-	markets = append(markets, opened{"CreateStorageMarket", id})
+	created = append(created, opened{"CreateStorageMarket", id})
 	id, _ = CreateTwapMarket(cross(cur), uniqueLabel("Creator of an average market"), 1, a.Account,
 		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE, "3", "4",
 		closeAt, 0, true)
-	markets = append(markets, opened{"CreateTwapMarket", id})
+	created = append(created, opened{"CreateTwapMarket", id})
 	id, _ = CreatePayoutMarket(cross(cur), uniqueLabel("Creator of a payout market"), ctf.ChainId,
 		ctf.Account, openCondition, ctf.BlockNumber, math.Q().String(), closeAt, 0, true)
-	markets = append(markets, opened{"CreatePayoutMarket", id})
+	created = append(created, opened{"CreatePayoutMarket", id})
 	fundResolver(10_000)
 	id, _ = CreateRatioMarketAndSeed(cross(cur), uniqueLabel("Creator of a seeded market"), GT, "2",
 		closeAt, 0, true, 10_000, "30")
-	markets = append(markets, opened{"CreateRatioMarketAndSeed", id})
+	created = append(created, opened{"CreateRatioMarketAndSeed", id})
 	fundResolver(10_500)
 	id, _ = CreateNumericMarketSeedAndBuy(cross(cur), uniqueLabel("Creator of a bought market"), GTE, "1",
 		closeAt, 0, true, 10_000, true, 500, "30")
-	markets = append(markets, opened{"CreateNumericMarketSeedAndBuy", id})
+	created = append(created, opened{"CreateNumericMarketSeedAndBuy", id})
 
-	for _, m := range markets {
+	for _, m := range created {
 		if pamm.CreatorOf(m.marketId) != bob() || pamm.ResolverOf(m.marketId) != resolverAddr() {
 			t.Fatalf("%s: creator %s, resolver %s", m.constructor, pamm.CreatorOf(m.marketId),
 				pamm.ResolverOf(m.marketId))
@@ -67,8 +67,8 @@ func TestConstructorsOpenMarketsForTheCaller(cur realm, t *testing.T) {
 	checkFreeReserve(t, "constructors")
 }
 
-// Two creators open oracle markets with the same description and condition and
-// get two markets, each with its own condition record and the ids that
+// Two creators open oracle created with the same description and condition and
+// get two created, each with its own condition record and the ids that
 // pamm.GetMarketId derives for its creator with this realm as the resolver. A
 // creator that opens the same description again aborts, through any
 // constructor.
@@ -84,10 +84,10 @@ func TestCreatorsOpenEquivalentOracleMarkets(cur realm, t *testing.T) {
 	second, _ := CreateNumericMarketAndSeed(cross(cur), desc, GTE, "1", closeAt, 0, true, 10_000, "30")
 	if first == second || first != pamm.GetMarketId(alice(), desc, resolverAddr(), Denom) ||
 		second != pamm.GetMarketId(bob(), desc, resolverAddr(), Denom) {
-		t.Fatalf("the markets of alice and bob have the ids %s and %s", first, second)
+		t.Fatalf("the created of alice and bob have the ids %s and %s", first, second)
 	}
 	if GetMarket(first).MarketId != first || GetMarket(second).MarketId != second || MarketCount() != 2 {
-		t.Fatal("the two markets do not have condition records of their own")
+		t.Fatal("the two created do not have condition records of their own")
 	}
 
 	testing.SetOriginSend(chain.NewCoins())
@@ -100,7 +100,7 @@ func TestCreatorsOpenEquivalentOracleMarkets(cur realm, t *testing.T) {
 			snapshot.BlockNumber, GTE, "1", "2", closeAt, 0, true)
 	})
 	if MarketCount() != 2 || StorageMarketCount() != 0 {
-		t.Fatalf("refused markets were recorded: %d markets, %d storage bindings", MarketCount(),
+		t.Fatalf("refused created were recorded: %d created, %d storage bindings", MarketCount(),
 			StorageMarketCount())
 	}
 }

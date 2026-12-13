@@ -104,7 +104,6 @@ func Render(path string) string {
 			}
 			b.WriteString("- " + m.Description + "\n")
 			b.WriteString("  id: " + id + "\n")
-			b.WriteString("  creator: " + m.Creator.String() + "\n")
 			b.WriteString("  status: " + status + "\n")
 			b.WriteString("  locked: " + m.CollateralLocked.String() + " " + m.Collateral + "\n")
 			b.WriteString("  yes supply: " + shares.TotalSupply(m.Id).String() + "\n")

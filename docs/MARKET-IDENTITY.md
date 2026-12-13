@@ -100,8 +100,9 @@ The creator has no right that another account lacks.
   keep their roles. `resolver.RegisterConditionForExistingMarket` is unchanged.
 - The creator is information. `pamm.CreatorOf`, `pamm.GetMarket`,
   `pamm.MarketInfo`, `pm.GetMarket`, `pm.Info`, `pm.GetMarkets`,
-  `pm.GetUserMarkets` and both `Render` pages report it, and the `Created` event
-  of each realm carries a `creator` attribute.
+  `pm.GetUserMarkets` and the market page of each realm's `Render` report it,
+  and the `Created` event of each realm carries a `creator` attribute. The
+  market lists of `Render` keep their layout.
 
 ## Deployment
 
