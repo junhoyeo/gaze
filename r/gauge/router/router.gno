@@ -350,13 +350,14 @@ func invoiceFor(sharesOut *uint256.Uint, priceBps int64) *uint256.Uint {
 // are compounded shares, so this equals shareAmount. A receiver other than the
 // caller must not hold a vault position yet (requireDepositReceiver), and the
 // deposit starts its withdrawal cooldown.
-func DepositToVault(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
+func DepositToVault(cur realm, marketId string, isYes bool, shareAmount int64, receiver address) *uint256.Uint {
 	return DepositToVaultWithDeadline(cur, marketId, isYes, shareAmount, receiver, 0)
 }
 
 // DepositToVaultWithDeadline is DepositToVault with a deadline.
-func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmount *uint256.Uint, receiver address, deadline int64) *uint256.Uint {
-	return depositFrom(cur, marketId, isYes, shareAmount, callerAddr(), receiver, deadline)
+func DepositToVaultWithDeadline(cur realm, marketId string, isYes bool, shareAmount int64, receiver address, deadline int64) *uint256.Uint {
+	amount := math.Amount("shareAmount", shareAmount)
+	return depositFrom(cur, marketId, isYes, amount, callerAddr(), receiver, deadline)
 }
 
 // depositFrom pulls shares from the owner and credits them to the receiver as a
@@ -431,14 +432,15 @@ func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, receive
 // on one side, in that side's token. It returns the shares delivered and the
 // collateral newly settled by the withdrawal, which stays available via
 // ClaimProceeds.
-func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares int64, to address) (*uint256.Uint, *uint256.Uint) {
 	return WithdrawFromVaultWithDeadline(cur, marketId, isYes, vaultShares, to, 0)
 }
 
 // WithdrawFromVaultWithDeadline is WithdrawFromVault with a deadline and the
 // withdrawal cooldown of the source router.
-func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
-	return withdrawFor(cur, marketId, isYes, vaultShares, callerAddr(), to, deadline)
+func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vaultShares int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("vaultShares", vaultShares)
+	return withdrawFor(cur, marketId, isYes, amount, callerAddr(), to, deadline)
 }
 
 // withdrawFor takes up to vaultShares of the owner's compounded deposit on one

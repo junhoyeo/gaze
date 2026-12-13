@@ -235,7 +235,7 @@ var playClaimOp = func(cur realm, market string, op claimOp) {
 		MintAndVault(cross(cur), market, op.amount, !op.isYes, op.who)
 	case 1:
 		ageDeposit(market, op.who)
-		WithdrawFromVault(cross(cur), market, op.isYes, math.I64(op.amount), op.who)
+		WithdrawFromVault(cross(cur), market, op.isYes, op.amount, op.who)
 	case 2:
 		fundRouter(op.amount)
 		Buy(cross(cur), market, op.isYes, op.amount, 0, op.who)

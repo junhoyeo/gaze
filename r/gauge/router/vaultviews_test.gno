@@ -86,7 +86,7 @@ func TestViewsShowRewardsFromTheClose(cur realm, t *testing.T) {
 	passTime(600)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	WithdrawFromVault(cross(cur), market, true, math.I64(1_000), bob())
+	WithdrawFromVault(cross(cur), market, true, 1_000, bob())
 	passTime(300)
 	_, _, claimable := PositionOf(market, bob())
 	yesReward, _ := RewardOf(market, bob())
@@ -154,7 +154,7 @@ func TestShareTimeCountsAsAPositionWhileABudgetIsPossible(cur realm, t *testing.
 	passTime(300)
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	ageDeposit(market, dave())
-	WithdrawFromVault(cross(cur), market, false, math.I64(500), dave())
+	WithdrawFromVault(cross(cur), market, false, 500, dave())
 	p := getPositionIfAny(market, dave())
 	if !p.hasPosition(market) {
 		t.Fatal("share-time before the close is not a position")

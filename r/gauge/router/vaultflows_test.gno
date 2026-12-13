@@ -104,7 +104,7 @@ var randomStep = func(cur realm, market string, r *rng, actors []address) string
 			return "skip"
 		}
 		amount := math.Add(math.I64(1), math.Mod(math.I64(r.next(1<<31)), held))
-		DepositToVault(cross(cur), market, isYes, amount, who)
+		DepositToVault(cross(cur), market, isYes, math.ToInt64(amount), who)
 		return "DepositToVault"
 	case 2:
 		if stakeOf(market, who, isYes).amount.IsZero() {
@@ -113,7 +113,7 @@ var randomStep = func(cur realm, market string, r *rng, actors []address) string
 		ageDeposit(market, who)
 		units := v.side(isYes).compounded(stakeOf(market, who, isYes))
 		want := math.Add(math.I64(1), math.MulDiv(units, math.I64(r.next(16)), math.I64(10)))
-		WithdrawFromVault(cross(cur), market, isYes, want, who)
+		WithdrawFromVault(cross(cur), market, isYes, math.ToInt64(want), who)
 		return "WithdrawFromVault"
 	case 3:
 		// A buy that pays the vault's invoice for part of its offer, so the
@@ -170,7 +170,7 @@ func exitEverything(cur realm, t *testing.T, market string, who address) {
 	ageDeposit(market, who)
 	for _, isYes := range []bool{true, false} {
 		if !stakeOf(market, who, isYes).amount.IsZero() {
-			WithdrawFromVault(cross(cur), market, isYes, math.I64(1<<62), who)
+			WithdrawFromVault(cross(cur), market, isYes, 1<<62, who)
 			checkVaultBooks(t, market, "exit withdrawal")
 		}
 	}

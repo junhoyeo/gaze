@@ -33,7 +33,7 @@ func TestInvariantNoOrphanedShares(cur realm, t *testing.T) {
 	}
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	DepositToVault(cross(cur), marketId, true, bought, bob())
+	DepositToVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 	if !invariantOk(marketId) {
 		t.Fatal("deposit broke the vault invariant")
 	}
@@ -42,7 +42,7 @@ func TestInvariantNoOrphanedShares(cur realm, t *testing.T) {
 	half := math.Div(bought, math.I64(2))
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
-	WithdrawFromVault(cross(cur), marketId, true, half, bob())
+	WithdrawFromVault(cross(cur), marketId, true, math.ToInt64(half), bob())
 	if !invariantOk(marketId) {
 		t.Fatal("withdrawal broke the vault invariant")
 	}
@@ -70,7 +70,7 @@ func TestInvariantActivityIsMonotonic(cur realm, t *testing.T) {
 	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SkipHeights(4)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	DepositToVault(cross(cur), marketId, true, bought, bob())
+	DepositToVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 	second := getVault(marketId).LastActivity
 	if second < first {
 		t.Fatalf("activity timestamp moved backwards: %d then %d", first, second)
@@ -79,7 +79,7 @@ func TestInvariantActivityIsMonotonic(cur realm, t *testing.T) {
 	testing.SkipHeights(3)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
-	WithdrawFromVault(cross(cur), marketId, true, bought, bob())
+	WithdrawFromVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 	third := getVault(marketId).LastActivity
 	if third < second {
 		t.Fatalf("activity timestamp moved backwards: %d then %d", second, third)
@@ -119,13 +119,13 @@ func TestInvariantWithdrawNeverExceedsPosition(cur realm, t *testing.T) {
 	fundRouter(100_000)
 	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	DepositToVault(cross(cur), marketId, true, bought, bob())
+	DepositToVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 
 	// A request one unit above the position pays exactly the position.
 	over := math.Add(bought, uint256.One())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
-	out, _ := WithdrawFromVault(cross(cur), marketId, true, over, bob())
+	out, _ := WithdrawFromVault(cross(cur), marketId, true, math.ToInt64(over), bob())
 	if !out.Eq(bought) {
 		t.Fatalf("withdrew %s of a %s position", out.String(), bought.String())
 	}
@@ -141,7 +141,7 @@ func TestInvariantProceedsOnlyAfterFill(cur realm, t *testing.T) {
 	fundRouter(100_000)
 	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	DepositToVault(cross(cur), marketId, true, bought, bob())
+	DepositToVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 
 	// No fill has happened, so there is nothing to claim.
 	testing.SetRealm(testing.NewUserRealm(bob()))

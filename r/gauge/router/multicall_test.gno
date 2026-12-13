@@ -60,7 +60,7 @@ func providerExits(cur realm, t *testing.T, market string, isYes bool, amount in
 	before := shares.BalanceOf(bob(), id)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	WithdrawFromVault(cross(cur), market, isYes, math.I64(amount), bob())
+	WithdrawFromVault(cross(cur), market, isYes, amount, bob())
 	eqUint(t, "provider withdrawal", math.Sub(shares.BalanceOf(bob(), id), before), amount)
 }
 

@@ -360,7 +360,7 @@ func TestRemovingPoolLiquidityStopsVaultSalesAtOnce(cur realm, t *testing.T) {
 	// covered by the low depth.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	out, _ := WithdrawFromVault(cross(cur), market, true, math.I64(200_000), bob())
+	out, _ := WithdrawFromVault(cross(cur), market, true, 200_000, bob())
 	eqUint(t, "Bob's withdrawal", out, 200_000)
 	if _, offered := vaultOffer(market, true); !offered.Eq(math.I64(299_999)) {
 		t.Fatalf("offer %s after the withdrawal", offered.String())

@@ -3,6 +3,7 @@ package router
 import (
 	"testing"
 
+	"gno.land/p/gauge/math"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
 )
@@ -39,7 +40,7 @@ func TestMulticallClaimPreservesVaultInventory(cur realm, t *testing.T) {
 
 		testing.SetRealm(testing.NewUserRealm(bob()))
 		ageDeposit(market, bob())
-		WithdrawFromVault(cross(cur), market, yesWins, units, bob())
+		WithdrawFromVault(cross(cur), market, yesWins, math.ToInt64(units), bob())
 		claimed, payout := pamm.Claim(cross(cur), market, bob())
 		eqUint(t, "provider shares", claimed, 30_000)
 		eqUint(t, "provider payout", payout, 29_250)

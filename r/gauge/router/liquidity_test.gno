@@ -221,12 +221,12 @@ func TestEachVaultSideSellsOnlyItsOwnInventory(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
-	noOut, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
+	noOut, _ := WithdrawFromVault(cross(cur), marketId, false, 100_000, bob())
 	eqUint(t, "NO returned", noOut, 60_000)
 	eqUint(t, "NO side proceeds", ClaimProceeds(cross(cur), marketId, bob()), 20_200)
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	ageDeposit(marketId, carol())
-	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, math.I64(40_000), carol())
+	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, 40_000, carol())
 	eqUint(t, "YES returned", yesOut, 1)
 	eqUint(t, "YES side proceeds", ClaimProceeds(cross(cur), marketId, carol()), 20_200)
 	noId := pamm.GetMarket(marketId).NoId
@@ -244,11 +244,11 @@ func TestWithdrawalCooldown(cur realm, t *testing.T) {
 	fundRouter(100_000)
 	bought, _ := Buy(cross(cur), marketId, true, 100_000, 0, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	DepositToVault(cross(cur), marketId, true, bought, bob())
+	DepositToVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 
 	// A fresh deposit cannot be withdrawn.
 	mustAbort(t, "withdraw before the cooldown", func() {
-		WithdrawFromVault(cross(cur), marketId, true, bought, bob())
+		WithdrawFromVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 	})
 	remaining := WithdrawCooldownRemaining(marketId, bob())
 	if remaining <= 0 {
@@ -257,7 +257,7 @@ func TestWithdrawalCooldown(cur realm, t *testing.T) {
 
 	// After the cooldown it can.
 	ageDeposit(marketId, bob())
-	withdrawn, _ := WithdrawFromVault(cross(cur), marketId, true, bought, bob())
+	withdrawn, _ := WithdrawFromVault(cross(cur), marketId, true, math.ToInt64(bought), bob())
 	if !withdrawn.Eq(bought) {
 		t.Fatalf("withdrawn %s of %s", withdrawn.String(), bought.String())
 	}
@@ -276,7 +276,7 @@ var checkCooldown = func(cur realm, t *testing.T, market string, who address, le
 	}
 	testing.SetRealm(testing.NewUserRealm(who))
 	mustAbortWith(t, "withdrawal in the cooldown", "WITHDRAWAL_TOO_SOON", func() {
-		WithdrawFromVault(cross(cur), market, true, math.I64(1), who)
+		WithdrawFromVault(cross(cur), market, true, 1, who)
 	})
 	mustAbortWith(t, "claim in the cooldown", "WITHDRAWAL_TOO_SOON", func() {
 		ClaimProceeds(cross(cur), market, who)
@@ -316,7 +316,7 @@ func TestTheCooldownIsFixedWhenTheDepositLands(cur realm, t *testing.T) {
 	testing.SkipHeights(1)
 	checkCooldown(cur, t, market, bob(), 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	out, _ := WithdrawFromVault(cross(cur), market, true, math.I64(10_000), bob())
+	out, _ := WithdrawFromVault(cross(cur), market, true, 10_000, bob())
 	eqUint(t, "Bob's withdrawal", out, 10_000)
 	checkCooldown(cur, t, market, carol(), LateWithdrawCooldown-3600-(WithdrawCooldown-3*3600))
 }
