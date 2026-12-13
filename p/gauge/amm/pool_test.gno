@@ -20,7 +20,7 @@ func TestInitialLiquidity(t *testing.T) {
 	p := NewPool("id0", "id1", "30")
 	a0 := math.I64(1_000_000)
 	a1 := math.I64(1_000_000)
-	used0, used1, liquidity := p.AddLiquidity(a0, a1, uint256.Zero(), uint256.Zero(), 1000)
+	used0, used1, liquidity := p.AddLiquidity(a0, a1, uint256.Zero(), uint256.Zero(), 1000, 1)
 	mustEq(t, "used0", used0, "1000000")
 	mustEq(t, "used1", used1, "1000000")
 	mustEq(t, "liquidity", liquidity, "999000")
@@ -32,8 +32,8 @@ func TestInitialLiquidity(t *testing.T) {
 
 func TestSwapExactInPreservesK(t *testing.T) {
 	p := NewPool("id0", "id1", "30")
-	p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 1000)
-	out := p.SwapExactIn(math.I64(10_000), uint256.Zero(), true, 30, 1010)
+	p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 1000, 1)
+	out := p.SwapExactIn(math.I64(10_000), uint256.Zero(), true, 30, 1010, 3)
 	if out.IsZero() {
 		t.Fatal("swap produced zero output")
 	}
@@ -50,15 +50,15 @@ func TestSwapExactInPreservesK(t *testing.T) {
 
 func TestSwapExactOutInverse(t *testing.T) {
 	p := NewPool("id0", "id1", "30")
-	p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 1000)
+	p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 1000, 1)
 	wantOut := math.I64(9_000)
 	amountIn := p.AmountIn(wantOut, true, 30)
 	if amountIn.IsZero() {
 		t.Fatal("amountIn is zero")
 	}
 	q := NewPool("id0", "id1", "30")
-	q.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 1000)
-	gotOut := q.SwapExactIn(amountIn, uint256.Zero(), true, 30, 1010)
+	q.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 1000, 1)
+	gotOut := q.SwapExactIn(amountIn, uint256.Zero(), true, 30, 1010, 3)
 	if gotOut.Lt(wantOut) {
 		t.Fatalf("exact out rounding: got %s, want at least %s", gotOut.String(), wantOut.String())
 	}
@@ -66,7 +66,7 @@ func TestSwapExactOutInverse(t *testing.T) {
 
 func TestRemoveLiquidity(t *testing.T) {
 	p := NewPool("id0", "id1", "30")
-	_, _, liquidity := p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 1000)
+	_, _, liquidity := p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 1000, 1)
 	a0, a1 := p.RemoveLiquidity(liquidity, uint256.Zero(), uint256.Zero())
 	if a0.Lt(math.I64(999_000)) || a1.Lt(math.I64(999_000)) {
 		t.Fatalf("unexpected removal amounts %s %s", a0.String(), a1.String())
@@ -78,29 +78,30 @@ func TestRemoveLiquidity(t *testing.T) {
 
 func TestTwapAccumulator(t *testing.T) {
 	p := NewPool("id0", "id1", "30")
-	p.AddLiquidity(math.I64(1_000_000), math.I64(2_000_000), uint256.Zero(), uint256.Zero(), 1000)
+	p.AddLiquidity(math.I64(1_000_000), math.I64(2_000_000), uint256.Zero(), uint256.Zero(), 1000, 1)
 	checkpoint := p.YesCumulative.Clone()
 	stamp := int64(1000)
-	p.Update(p.Reserve0, p.Reserve1, stamp+3600)
+	p.Update(p.Reserve0, p.Reserve1, stamp+3600, 721)
 	// A pool without a market treats token0 as YES. Its probability is the
 	// token1 reserve share, 2/3 with 10^18 precision, for 3600 seconds.
 	mustEq(t, "accumulator", p.YesCumulative, "2399999999999999997600")
-	if twap := p.TwapBps(checkpoint, stamp, stamp+3600); twap != 6666 {
+	if twap := TwapBetween(checkpoint, p.CumulativeAt(stamp+3600), stamp, stamp+3600); twap != 6666 {
 		t.Fatalf("twap: got %d, want 6666", twap)
 	}
 }
 
 // The accumulator adds the YES probability, so the average over a period is the
 // average probability: equal time at 2/3 and 1/2 gives 7/12. The YES token of a
-// market pool may be token1, and the accumulator follows it. Timestamps wrap at
-// 32 bits, and observing an idle pool writes nothing.
-func TestIdleTwapAcrossTimestampWrap(t *testing.T) {
+// market pool may be token1, and the accumulator follows it. Times are full
+// seconds, so they pass 2^32 without wrapping, and observing an idle pool writes
+// nothing.
+func TestIdleTwapPast2To32Seconds(t *testing.T) {
 	for _, yesIs0 := range []bool{true, false} {
 		p := NewPool("id0", "id1", "30")
 		p.Hook.Active = true
 		p.Hook.YesIsToken0 = yesIs0
 		start := int64(4294967296 - 120)
-		p.Update(math.I64(10_000), math.I64(20_000), start)
+		p.Update(math.I64(10_000), math.I64(20_000), start, 1)
 		c := p.CumulativeAt(start + 60)
 		if !p.YesCumulative.IsZero() || p.BlockTimestampLast != start {
 			t.Fatal("observing an idle pool changed the stored accumulator")
@@ -109,16 +110,42 @@ func TestIdleTwapAcrossTimestampWrap(t *testing.T) {
 		if !yesIs0 {
 			want1, want2 = 3333, 4166
 		}
-		if got := p.TwapBps(c, start+60, start+120); got != want1 {
+		if got := TwapBetween(c, p.CumulativeAt(start+120), start+60, start+120); got != want1 {
 			t.Fatalf("YES is token0 %v: idle TWAP %d, want %d", yesIs0, got, want1)
 		}
-		p.Update(math.I64(10_000), math.I64(10_000), start+120)
-		if p.BlockTimestampLast != 0 {
-			t.Fatalf("the clock did not wrap: %d", p.BlockTimestampLast)
+		p.Update(math.I64(10_000), math.I64(10_000), start+120, 25)
+		if p.BlockTimestampLast != start+120 {
+			t.Fatalf("last update %d, want %d", p.BlockTimestampLast, start+120)
 		}
-		if got := p.TwapBps(c, start+60, start+180); got != want2 {
+		if got := TwapBetween(c, p.CumulativeAt(start+180), start+60, start+180); got != want2 {
 			t.Fatalf("YES is token0 %v: TWAP %d, want %d", yesIs0, got, want2)
 		}
+	}
+}
+
+// The review's zz_h_wrapclose_test, converted to assert the fix. The pool kept
+// its last update time modulo 2^32 and compared it with the close, which it did
+// not reduce, so past 2^32 seconds every update after the close recomputed the
+// value at the close from a wrapped elapsed time. With a close at 2^32 + 100 the
+// first update after it kept 2,147,483,723 x 10^18 where 75 x 10^18 is right,
+// and the next update changed it again. The pool now keeps full seconds, so
+// both updates keep the right value: even odds for the 150 seconds from the
+// first update to the close.
+func TestValueAtTheClosePast2To32Seconds(t *testing.T) {
+	p := NewPool("id0", "id1", "30")
+	p.Hook.Active = true
+	p.Hook.YesIsToken0 = true
+	wrap := int64(4294967296)
+	p.Hook.State.Close = wrap + 100
+	p.Update(math.I64(10_000), math.I64(10_000), wrap-50, 1)
+	p.Update(math.I64(10_000), math.I64(10_000), wrap+200, 51)
+	first := p.CumulativeAtClose()
+	p.Update(math.I64(10_000), math.I64(30_000), wrap+300, 71)
+	second := p.CumulativeAtClose()
+	want := math.Mul(math.I64(ProbabilityScale/2), math.I64(150))
+	if !first.Eq(want) || !second.Eq(want) {
+		t.Fatalf("value at the close %s after the first update past it and %s after the second, want %s",
+			first.String(), second.String(), want.String())
 	}
 }
 
@@ -129,7 +156,7 @@ func TestHookFeeBootstrapDecays(t *testing.T) {
 	p.Hook.Start = 0
 	cfg := feehookDefaultForTest()
 	p.Hook.Config = cfg
-	p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 0)
+	p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 0, 1)
 
 	atStart := p.CurrentFeeBps(0)
 	mid := p.CurrentFeeBps(cfg.BootstrapWindow / 2)
@@ -147,7 +174,7 @@ func TestHookHaltsAfterClose(t *testing.T) {
 	p.Hook.Active = true
 	p.Hook.Config = feehookDefaultForTest()
 	p.Hook.State = feehookMarketStateForTest(5000, false)
-	p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 0)
+	p.AddLiquidity(math.I64(1_000_000), math.I64(1_000_000), uint256.Zero(), uint256.Zero(), 0, 1)
 	if fee := p.CurrentFeeBps(5000); fee != 10001 {
 		t.Fatalf("expected halt, got %d", fee)
 	}

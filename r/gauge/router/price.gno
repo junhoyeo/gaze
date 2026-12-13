@@ -19,8 +19,16 @@
 // least MinTwapInterval seconds.
 //
 // The window lags a real move of the pool, so vault fills and mergeByMint sell
-// a side at the higher of its p and its spot price, plus the spread. The
-// rebalance, the settlement merge and the budget split use p alone.
+// a side at the higher of its p and its block-open probability, plus the
+// spread. The block-open probability is the pool's probability before the
+// first update of the current block (amm.BlockOpenYesBps), the price at the end
+// of the previous block, and no trade in the block changes it. The quote views
+// floor at the pool's probability now instead: a query runs at the height of
+// the last committed block, and the buy it describes runs in a later block,
+// which opens at that probability when no other trade lands first. The
+// rebalance merges at p, and only while p is within RebalanceToleranceBps of
+// the block-open probability. The settlement merge and the budget split use p
+// alone.
 package router
 
 import (
@@ -94,7 +102,7 @@ func recordCheckpoint(marketId string) {
 			kept = append(kept, c)
 		}
 	}
-	log.list = append(kept, checkpoint{Time: now, Cumulative: amm.CumulativeAt(poolId, now)})
+	log.list = append(kept, checkpoint{Time: now, Cumulative: amm.CumulativeAt(poolId)})
 }
 
 // windowPrice returns p over the newest qualifying window that ends at end,
@@ -120,8 +128,7 @@ func windowPrice(marketId string, end int64, cumulative *uint256.Uint) (int64, b
 // the block time.
 func openPrice(marketId string) (int64, bool) {
 	poolId, _ := poolFor(marketId)
-	now := nowUnix()
-	return windowPrice(marketId, now, amm.CumulativeAt(poolId, now))
+	return windowPrice(marketId, nowUnix(), amm.CumulativeAt(poolId))
 }
 
 // closePrice returns p for settlement, over a window that ends at the market's
@@ -144,21 +151,66 @@ func requireOpenPrice(marketId string) int64 {
 	return p
 }
 
-// salePrice returns the price, before the spread, at which the vault sells one
-// side given the YES price p: the higher of the side's p and the side's spot
-// price at the moment of the call. A caller who lowers the spot cannot buy below
-// p, and a window that lags a real move cannot make the vault sell below the
-// pool. The NO side's prices are 10000 minus the YES prices.
-func salePrice(marketId string, isYes bool, p int64) int64 {
-	poolId, yesIs0 := poolFor(marketId)
-	spot := yesSpotPrice(poolId, yesIs0)
-	if !isYes {
-		p, spot = math.BPS-p, math.BPS-spot
-	}
-	if spot > p {
-		return spot
+// RebalanceToleranceBps is how far the window price p may be from the pool's
+// block-open YES probability for RebalanceBootstrapVault to merge.
+const RebalanceToleranceBps int64 = 200
+
+// requireRebalancePrice returns p for RebalanceBootstrapVault. It aborts when no
+// window qualifies, and when p and the block-open YES probability differ by more
+// than RebalanceToleranceBps: after a real move p lags for up to
+// 2 * MinTwapInterval, and a merge at the lagging p would move collateral
+// between the two sides for free, so from the block after the move the
+// rebalance waits until p catches up. No caller can change either price within
+// its transaction. A move earlier in the same block does not change the
+// block-open probability, so the guard does not see it (docs/DESIGN.md, Known
+// limits).
+func requireRebalancePrice(marketId string) int64 {
+	p := requireOpenPrice(marketId)
+	open := blockOpenYesBps(marketId)
+	if p-open > RebalanceToleranceBps || open-p > RebalanceToleranceBps {
+		errors.Fail(errors.State, "price window lags the pool: p "+strconv.FormatInt(p, 10)+
+			" is more than "+strconv.FormatInt(RebalanceToleranceBps, 10)+
+			" basis points from the block-open price "+strconv.FormatInt(open, 10))
 	}
 	return p
+}
+
+// salePrice returns the price, before the spread, at which the vault sells one
+// side given the YES price p and the YES probability open that floors it: the
+// higher of the side's p and the side's open. Fills and mergeByMint floor at the
+// block-open probability (blockOpenYesBps), so a window that lags a real move in
+// an earlier block cannot make the vault sell below the pool's price at the
+// start of the block. No caller can change that price within its transaction:
+// one who pushes the spot back to p before a fill still pays it, and a depositor
+// who raises the spot does not raise the price for the buyers after it in the
+// block. A floor at the spot of the moment allowed both. The quote views floor
+// at nextBlockOpenYesBps. The NO side's prices are 10000 minus the YES prices.
+func salePrice(isYes bool, p, open int64) int64 {
+	if !isYes {
+		p, open = math.BPS-p, math.BPS-open
+	}
+	if open > p {
+		return open
+	}
+	return p
+}
+
+// blockOpenYesBps returns the YES probability of a market's pool before the
+// first update of the current block (amm.BlockOpenYesBps), the price at the end
+// of the previous block.
+func blockOpenYesBps(marketId string) int64 {
+	poolId, _ := poolFor(marketId)
+	return amm.BlockOpenYesBps(poolId)
+}
+
+// nextBlockOpenYesBps returns the YES probability that the next block opens at
+// when no other trade lands before it: the pool's probability at its current
+// reserves, which the pool records at the first update of the next block. A
+// query runs at the height of the last committed block and the buy it describes
+// runs in a later block, so the quote views floor the vault's price at it.
+func nextBlockOpenYesBps(marketId string) int64 {
+	poolId, yesIs0 := poolFor(marketId)
+	return yesSpotPrice(poolId, yesIs0)
 }
 
 // TwapPriceBps returns the YES price p of a market in basis points, in

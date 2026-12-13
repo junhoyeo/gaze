@@ -2,6 +2,8 @@ package router
 
 import (
 	"chain"
+	"crypto/bech32"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -129,5 +131,69 @@ func TestReceiverMayAddToItsOwnPosition(cur realm, t *testing.T) {
 	eqUint(t, "own deposits", yesUnits, 5_000)
 	if !after.Eq(pending) {
 		t.Fatal("an own deposit changed the pending collateral")
+	}
+}
+
+// TestDepositForAnInvalidReceiverAborts covers the receiver of every entry that
+// credits a vault deposit: DepositToVault, DepositToVaultWithDeadline, a
+// Multicall deposit, MintAndVault, ProvideLiquidity and the mint fallbacks of
+// Buy and BuyWithSweep. A MsgCall passes the receiver as a string that nothing
+// checks, and only the owner of a deposit can withdraw it, so a deposit
+// credited to an address that can never act would keep FinalizeMarket waiting
+// forever. Each entry aborts for a typo and for the upper case and the bech32m
+// spellings of Dave's address, which address.IsValid accepts, and no deposit is
+// recorded. Before the change every one of these deposits went through. Every
+// entry is tried, because a check skipped on one path alone, such as the mint
+// fallback of BuyWithSweep, is caught only there.
+func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "Invalid receivers", 0)
+	_, data, err := bech32.Decode(dave().String())
+	if err != nil {
+		t.Fatalf("decode dave: %v", err)
+	}
+	bech32m, _ := bech32.EncodeM("g", data)
+	splitFor(cur, carol(), market, 10_000)
+	for _, bad := range []address{"g1typo", address(strings.ToUpper(dave().String())), address(bech32m)} {
+		label := " for " + bad.String()
+		testing.SetRealm(testing.NewUserRealm(carol()))
+		mustAbortWith(t, "DepositToVault"+label, "invalid receiver address", func() {
+			DepositToVault(cross(cur), market, true, math.I64(1_000), bad)
+		})
+		mustAbortWith(t, "DepositToVaultWithDeadline"+label, "invalid receiver address", func() {
+			DepositToVaultWithDeadline(cross(cur), market, true, math.I64(1_000), bad, nowUnix()+60)
+		})
+		mustAbortWith(t, "Multicall deposit"+label, "invalid receiver address", func() {
+			Multicall(cross(cur), []Op{{Kind: "deposit", MarketId: market, BuyYes: false,
+				Amount: math.I64(1_000)}}, bad)
+		})
+		// A paid entry that aborts inside revive keeps the coins it moved, so
+		// each one is funded again.
+		fundRouter(1_000)
+		mustAbortWith(t, "MintAndVault"+label, "invalid receiver address", func() {
+			MintAndVault(cross(cur), market, 1_000, true, bad)
+		})
+		fundRouter(1_000)
+		mustAbortWith(t, "ProvideLiquidity"+label, "invalid receiver address", func() {
+			ProvideLiquidity(cross(cur), market, 1_000, 1_000, 1_000, 0, 0, 0, bad, 0)
+		})
+		if source := QuoteBootstrapBuy(market, true, math.I64(1_000)).Source; source != "mint" {
+			t.Fatalf("a buy would go to %s", source)
+		}
+		fundRouter(1_000)
+		mustAbortWith(t, "Buy through the mint fallback"+label, "invalid receiver address", func() {
+			Buy(cross(cur), market, true, 1_000, 0, bad)
+		})
+		fundRouter(1_000)
+		mustAbortWith(t, "BuyWithSweep through the mint fallback"+label, "invalid receiver address", func() {
+			BuyWithSweep(cross(cur), market, true, 1_000, 0, 0, bad, 0)
+		})
+		testing.SetOriginSend(chain.NewCoins())
+		if HasYesDeposit(market, bad) || HasNoDeposit(market, bad) {
+			t.Fatalf("a deposit was recorded%s", label)
+		}
+	}
+	if getVault(market).hasDeposits() {
+		t.Fatal("the vault holds a deposit")
 	}
 }

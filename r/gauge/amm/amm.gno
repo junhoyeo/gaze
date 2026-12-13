@@ -42,14 +42,15 @@ func thisAddr() address {
 
 // nowUnix returns the block time. Every state change of a pool reads the time
 // and the height of the chain here and never takes them from its caller,
-// because the price accumulator, the volatility history, and the close halt
-// depend on them.
+// because the price accumulator, the block-open probability, the volatility
+// history, and the close halt depend on them.
 func nowUnix() int64 {
 	return time.Now().Unix()
 }
 
 // currentHeight returns the block height, which limits the volatility history
-// to one snapshot per block.
+// to one snapshot per block and marks the first update of a block, where the
+// pool records its block-open probability.
 func currentHeight() int64 {
 	return runtime.ChainHeight()
 }
@@ -271,7 +272,8 @@ func AddLiquidity(
 	shares.Move(cross(cur), caller, self, id0, amount0Desired)
 	shares.Move(cross(cur), caller, self, id1, amount1Desired)
 
-	used0, used1, liquidity := p.AddLiquidity(amount0Desired, amount1Desired, amount0Min, amount1Min, nowUnix())
+	used0, used1, liquidity := p.AddLiquidity(amount0Desired, amount1Desired, amount0Min, amount1Min,
+		nowUnix(), currentHeight())
 
 	// Return the difference between the offered and the used amounts.
 	excess0 := math.Sub(amount0Desired, used0)
@@ -301,7 +303,7 @@ func RemoveLiquidity(
 
 	// Rounding on withdrawal can move the price. Accrue the elapsed interval
 	// at the old reserve ratio before burning the position.
-	p.Update(p.Reserve0, p.Reserve1, nowUnix())
+	p.Update(p.Reserve0, p.Reserve1, nowUnix(), currentHeight())
 	a0, a1 := p.RemoveLiquidity(liquidity, amount0Min, amount1Min)
 	if !a0.IsZero() {
 		shares.Move(cross(cur), self, to, p.Id0, a0)
@@ -321,6 +323,7 @@ func SwapExactIn(
 	caller := payer
 	self := thisAddr()
 	now := nowUnix()
+	height := currentHeight()
 
 	fee := int64(0)
 	if p.Hook.Active {
@@ -339,7 +342,7 @@ func SwapExactIn(
 	// which is where the source hook reverts an oversized swap.
 	p.EnforcePriceImpact(amountIn, zeroForOne, fee)
 	shares.Move(cross(cur), caller, self, inId, amountIn)
-	amountOut := p.SwapExactIn(amountIn, amountOutMin, zeroForOne, fee, now)
+	amountOut := p.SwapExactIn(amountIn, amountOutMin, zeroForOne, fee, now, height)
 	if !amountOut.IsZero() {
 		if shares.BalanceOf(self, outId).Lt(amountOut) {
 			errors.Fail(errors.Liquidity, "pool inventory below output")
@@ -347,7 +350,7 @@ func SwapExactIn(
 		shares.Move(cross(cur), self, to, outId, amountOut)
 	}
 	if p.Hook.Active {
-		p.RecordSnapshot(now, currentHeight())
+		p.RecordSnapshot(now, height)
 	}
 	return amountOut
 }
@@ -361,6 +364,7 @@ func SwapExactOut(
 	caller := payer
 	self := thisAddr()
 	now := nowUnix()
+	height := currentHeight()
 
 	fee := int64(0)
 	if p.Hook.Active {
@@ -382,30 +386,26 @@ func SwapExactOut(
 	if !requiredIn.IsZero() {
 		p.EnforcePriceImpact(requiredIn, zeroForOne, fee)
 	}
-	amountIn := p.SwapExactOut(amountOut, amountInMax, zeroForOne, fee, now)
+	amountIn := p.SwapExactOut(amountOut, amountInMax, zeroForOne, fee, now, height)
 	shares.Move(cross(cur), caller, self, inId, amountIn)
 	if shares.BalanceOf(self, outId).Lt(amountOut) {
 		errors.Fail(errors.Liquidity, "pool inventory below output")
 	}
 	shares.Move(cross(cur), self, to, outId, amountOut)
 	if p.Hook.Active {
-		p.RecordSnapshot(now, currentHeight())
+		p.RecordSnapshot(now, height)
 	}
 	return amountIn
 }
 
-// TwapBps returns the time weighted YES probability of a pool in basis points
-// since an observation of its YES accumulator.
-func TwapBps(poolId string, fromCumulative *uint256.Uint, fromTimestamp, now int64) int64 {
-	return getPool(poolId).TwapBps(fromCumulative, fromTimestamp, now)
-}
-
-// CumulativeAt returns the YES accumulator of a pool at now: the YES
+// CumulativeAt returns the YES accumulator of a pool at the block time: the YES
 // probability with 10^18 precision times the seconds it held, added up. It
 // includes the elapsed time since the last pool update without changing the
-// stored reserves or accumulator.
-func CumulativeAt(poolId string, now int64) *uint256.Uint {
-	return getPool(poolId).CumulativeAt(now)
+// stored reserves or accumulator. It takes no time from its caller: a time
+// before the last update has no value, and the router reads the accumulator only
+// at the block time and at the close (CumulativeAtClose).
+func CumulativeAt(poolId string) *uint256.Uint {
+	return getPool(poolId).CumulativeAt(nowUnix())
 }
 
 // CumulativeAtClose returns a pool's YES accumulator at its market close, for a
@@ -413,6 +413,14 @@ func CumulativeAt(poolId string, now int64) *uint256.Uint {
 // the first update after the close keeps the value.
 func CumulativeAtClose(poolId string) *uint256.Uint {
 	return getPool(poolId).CumulativeAtClose()
+}
+
+// BlockOpenYesBps returns a pool's YES probability before the first update of
+// the current block, in basis points: the price at the end of the previous
+// block. No trade in the block changes it, so a caller cannot move it within its
+// own transaction.
+func BlockOpenYesBps(poolId string) int64 {
+	return getPool(poolId).BlockOpenYesBps(currentHeight())
 }
 
 // TimestampLast exposes the last pool update time.

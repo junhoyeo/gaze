@@ -24,7 +24,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
 	start := nowUnix()
 
-	first := CumulativeAt(poolId, start)
+	first := CumulativeAt(poolId)
 	if !first.IsZero() {
 		t.Fatalf("fresh accumulator: %s", first.String())
 	}
@@ -32,7 +32,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	testing.SkipHeights(200)
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
 	firstSwap := nowUnix()
-	afterFirst := CumulativeAt(poolId, firstSwap)
+	afterFirst := CumulativeAt(poolId)
 	if afterFirst.IsZero() {
 		t.Fatal("the first swap did not advance the accumulator")
 	}
@@ -40,7 +40,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	// A second swap an hour later must add to the same accumulator.
 	testing.SkipHeights(720)
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
-	afterSecond := CumulativeAt(poolId, nowUnix())
+	afterSecond := CumulativeAt(poolId)
 	if !afterSecond.Gt(afterFirst) {
 		t.Fatalf("the accumulator was replaced instead of advanced: %s then %s",
 			afterFirst.String(), afterSecond.String())
@@ -49,11 +49,11 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	// The window of the second leg alone is priced from the later checkpoint,
 	// and the price of the first leg from the start, so both are valid
 	// probabilities rather than underflows.
-	whole := TwapBps(poolId, first, start, nowUnix())
+	whole := twapSince(poolId, first, start)
 	if whole < 1 || whole > 9999 {
 		t.Fatalf("twap over both legs: %d", whole)
 	}
-	secondLeg := TwapBps(poolId, afterFirst, firstSwap, nowUnix())
+	secondLeg := twapSince(poolId, afterFirst, firstSwap)
 	if secondLeg < 1 || secondLeg > 9999 {
 		t.Fatalf("twap over the second leg: %d", secondLeg)
 	}

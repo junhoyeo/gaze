@@ -192,10 +192,28 @@ chose. A window of at least W seconds forces a distortion to last that long agai
   only with chain time. Because the probability is bounded, a distortion that lasts d seconds moves p by at most
   d / (t_b - t_a). An accumulator of the reserve ratio is not bounded, so one large swap held for a single block
   could dominate its average.
-- Vault fills sell a side at the higher of that side's p and that side's spot probability at the moment of the fill,
-  plus the spread. A caller who lowers the spot cannot buy below p, and a window that lags a real move cannot make the
-  vault sell below the market. mergeByMint, which buys from the vault's providers with budget collateral, uses the
-  same higher price. The D2 rebalance, the settlement merge and the D6 split use p alone.
+- Vault fills sell a side at the higher of that side's p and that side's block-open probability, plus the spread. The
+  block-open probability is the pool's probability before the first update of the current block, so it is the
+  price at the end of the previous block. A caller cannot change it within its own transaction: moving it means
+  holding a distortion across a block boundary. A floor at the spot of the moment would let a
+  caller push the spot back to p before buying, and would let a depositor raise the price for the buyers who follow
+  it. mergeByMint, which buys from the vault's providers with budget collateral, uses the same higher price.
+- Before the close, RebalanceBootstrapVault aborts unless p and the block-open YES probability differ by at most
+  200 basis points. After a real move, p lags for up to 2W, and a rebalance at the lagging p would move collateral
+  between the two sides for free, so the rebalance waits until p catches up. The settlement merge and the D6 split use
+  p alone, from the window that ends at the close.
+- The pool keeps its times as full 64-bit seconds, so the accumulator and its value at the close stay correct
+  without a 32-bit wrap.
+- Limits of D7, measured by the independent review in a 1M pool with 300k in the vault; docs/DESIGN.md lists them
+  under "Known limits":
+  - in the block of a real move, the block-open price and p are both still the old price, so a fill or a rebalance
+    right after the move can use them at no cost;
+  - a distortion held across one block costs little in a quiet market, but much more against an active arbitrageur;
+  - the settlement merge uses the window price, which lags a move just before the close;
+  - the 200 basis point tolerance lets a rebalance move up to 2% of value;
+  - a thin pool can be held at a distorted price for a whole window if nobody arbitrages it.
+  A trailing high and low over the window would narrow the first three, at the cost of fewer and dearer vault sales.
+  That choice is left to the owner.
 - Checkpoints. The router records (time, accumulator) for a market at bootstrap and on later router calls that touch
   the market, at most once per block. It keeps enough recent checkpoints that a qualifying window exists whenever the
   market had a checkpoint at least every W seconds. UpdateTwap is permissionless and adds a checkpoint. A checkpoint
@@ -289,6 +307,12 @@ report a depositor's unclaimed collateral as pending + (gain - claimed).
 25. Fill price (D7): after a real price move, a vault fill sells at the spot probability, not at the lagging window
     price. A caller who lowers the spot just before a fill pays at least p. mergeByMint pays the providers the same
     higher price.
+26. Block-open floor (D7): after a real move in an earlier block, a caller who pushes the spot back to p within its
+    transaction still buys at the block-open price. A depositor who raises the spot within a block does not raise the
+    fill price for the buyers after it in that block.
+27. Rebalance guard (D7): after a real move, RebalanceBootstrapVault aborts until p is within 200 basis points of the
+    block-open probability, for a move of either side. It succeeds once the window catches up.
+28. Wide times (D7): the accumulator and the close value stay correct for times beyond 2^32 seconds.
 Keep or adapt all existing tests. Delete only tests whose premise no longer exists (closed baskets, units minted at
 a price), and list them in the commit message.
 

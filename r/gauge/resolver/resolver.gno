@@ -16,11 +16,13 @@ import (
 	"chain"
 	"chain/runtime/unsafe"
 	"crypto/ed25519"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"time"
 
 	"gno.land/p/gauge/math"
+	"gno.land/p/gauge/mpt"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
@@ -146,14 +148,19 @@ func SetRequireSignature(cur realm, required bool) {
 
 // RegisterRelayer authorizes a relayer key, or replaces the key of a registered
 // relayer. Only the owner registers relayers, and a relayer must be a canonical
-// address.
+// address. The key is the ed25519 public key in hex. mpt.HexToBytes reads one
+// key from many spellings (a 0x prefix, upper case digits, a missing leading
+// zero), so the resolver stores the key as its 32 bytes in 64 lower case hex
+// digits, as the state oracle does, and refuses a string that is not 32 bytes
+// of hex.
 func RegisterRelayer(cur realm, relayer address, pubKey string) {
 	requireOwner()
 	errors.RequireAddress("relayer", relayer)
-	if len(pubKey) != 64 {
+	key, ok := mpt.HexToBytes(pubKey)
+	if !ok || len(key) != 32 {
 		errors.Fail(errors.Validation, "public key must be 32 bytes of hex")
 	}
-	relayers.Set(relayer.String(), pubKey)
+	relayers.Set(relayer.String(), hex.EncodeToString(key))
 }
 
 // RevokeRelayer removes a relayer, which can then no longer report. Only the

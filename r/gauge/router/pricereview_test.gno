@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
@@ -17,7 +18,7 @@ import (
 // the pool, called the vault and swapped back in one transaction.
 
 func victim() address {
-	return address("g1victim000000000000000000000000000000000")
+	return testutils.TestAddress("victim")
 }
 
 // reviewPair bootstraps a seeded market where the victim deposits 400,000 NO

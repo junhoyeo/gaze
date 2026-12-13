@@ -191,7 +191,14 @@ and `pamm.CreateMarket` therefore call `errors.RequireAddress`, which requires
 `IsValid` and that the string equal the bech32 encoding of the bytes it decodes
 to. The check decodes and encodes in Gno and costs about 5.6 million gas per
 call. `SetTreasury` first refused only the empty address, so a typo or the upper
-case spelling of the treasury locked the role.
+case spelling of the treasury locked the role. The router applies the same
+check to every account it credits with a vault deposit, in `depositHeld`, where
+`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity` and
+the mint fallback of `Buy` all end. Only the owner of a deposit can withdraw it,
+and `FinalizeMarket` waits for every deposit, so a deposit for a spelling that
+no account acts from kept the market from finalizing. The check cannot tell
+whether anyone controls a canonical address: a deposit for one that nobody
+controls still holds `FinalizeMarket` (docs/DESIGN.md, Known limits).
 
 ## The hook
 
@@ -236,9 +243,16 @@ An EVM contract reads `block.timestamp` and `block.number` itself, so no caller
 can supply them. The port keeps that property: every state changing entry point
 of `r/gauge/amm` reads the block time and height inside the realm and takes
 neither from its caller, so only chain time feeds the YES accumulator, the
-volatility history, and the close halt. The views, such as `QuoteExactIn`,
-`CurrentFeeBps`, and `CumulativeAt`, keep a `now` argument because they change
-nothing.
+probability recorded at the first update of each block, the volatility history,
+and the close halt. `CumulativeAt` reads the block time as well: under a 32-bit
+clock a time before the last update wrapped to a value the pool never recorded.
+The `TwapBps` view, which took both ends of its period from the caller, is
+removed, since nothing used it; the router averages two accumulator readings
+itself. The fee and quote views, such as `QuoteExactIn` and `CurrentFeeBps`,
+keep a `now` argument because they change nothing and price a moment the caller
+chooses. ZAMM keeps its times modulo 2^32, as Uniswap V2 does. The port keeps
+full int64 seconds, because a wrapped last update compared with the unwrapped
+market close broke the accumulator at the close after 2106.
 
 ## Routers
 
@@ -350,10 +364,19 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   because liquidity can still move after it. `TwapPriceBps` reads 0 while no
   window qualifies.
 - The window lags a real move of the pool, so a vault fill sells a side at the
-  higher of its p and its spot price, plus the spread, and the merge against
-  the opposite side pays the providers the same price. A caller who lowers the
-  spot cannot buy below p. The rebalance, the settlement merge and the budget
-  split use p alone.
+  higher of its p and its block-open probability, plus the spread, and the
+  merge against the opposite side pays the providers the same price. The
+  block-open probability is the pool's probability before the first update of
+  the block, recorded by the pool, which no trade within the block changes. A
+  floor at the spot of the moment let a caller push the spot back to p, buy at
+  p and swap back in one transaction, and let a depositor raise the price for
+  the buyers after it.
+- `RebalanceBootstrapVault` merges at p and aborts before the close unless p is
+  within 200 basis points (`RebalanceToleranceBps`) of the block-open YES
+  probability, so from the block after a real move it waits until p catches up
+  rather than moving collateral between the sides at the lagging p. The
+  settlement merge and the budget split use p alone. docs/DESIGN.md lists what
+  the floor and the guard leave open under Known limits.
 - Every division rounds down, and no remainder goes to the last provider.
   `FinalizeMarket` sends the unowned remainders, shares and collateral, to the
   treasury after the last deposit leaves and clears D and U of both sides, and pending collateral stays
@@ -364,21 +387,23 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy`, and
   `Multicall`) is allowed only while the receiver has no deposit and no pending
   collateral in the market's vault. Otherwise a third party could restart the
-  cooldown that the receiver's withdrawals and claims wait for.
+  cooldown that the receiver's withdrawals and claims wait for. Every receiver
+  of a deposit must be a canonical address.
 
 Multicall redeems only the user's transferred winning shares via `ClaimAmount`,
 leaving the router's own vault inventory available to its providers.
 
-**Deployment:** the vault position layout, the pool's accumulator and the metric
-observation index differ from the previous storage layout. A new deployment
-starts empty. An existing populated realm needs a separate migration before
-upgrading. A prior 32-sample buffer alone cannot reconstruct older observations.
+**Deployment:** the vault position layout, the pool's accumulator, its times and
+its block-open record, and the metric observation index differ from the
+previous storage layout. A new deployment starts empty. An existing populated
+realm needs a separate migration before upgrading. A prior 32-sample buffer
+alone cannot reconstruct older observations.
 
 Three routing paths exist, in the same order as the source.
 
 1. The vault fills from its inventory of the bought side at the higher of the
-   time weighted price and the spot price, plus half the spread. The fill is a
-   sale on that side, so its providers give up the shares and earn the
+   time weighted price and the block-open price, plus half the spread. The fill
+   is a sale on that side, so its providers give up the shares and earn the
    collateral. Without a price window the vault does not fill and the next
    venues take the order.
 2. The AMM fills the remainder through the market realm buy helper, which splits
@@ -555,7 +580,10 @@ The quote layer answers what a trade would do without executing it:
 `QuoteBootstrapBuy` walks the vault, the AMM, and the mint gate in the order that
 `Buy` uses and reports the shares of each venue and the source label,
 `QuoteSellWithBootstrap` prices a sale, and `QuoteBuyWithSweep` and
-`QuoteSellWithSweep` walk the aggregated book. `GetMarketSummary`,
+`QuoteSellWithSweep` walk the aggregated book. A query runs at the height of the
+last committed block, so `QuoteBuy` and `QuoteBootstrapBuy` price the vault for
+a buy in the next block: at the higher of p and the pool's probability now,
+which that block opens at when no other trade lands first. `GetMarketSummary`,
 `GetLiquidityBreakdown`, `GetUserFullPosition`, `GetUserActivePositions`,
 `GetUserPositionsBatch`, and `GetUserAllLimitOrders` are the portfolio and market
 views that `PMHookQuoter.sol` serves. The last one reads the per user position
@@ -574,7 +602,10 @@ ratio, boolean, and balance conditions. The port keeps the condition types and
 the comparison operators, and changes the input.
 
 - The owner of the resolver registers the ed25519 key of each relayer and can
-  revoke it.
+  revoke it. The key may carry a 0x prefix, upper case digits or no leading
+  zero; the resolver stores its 32 bytes as 64 lower case hex digits, as the
+  state oracle does, and refuses a string that is not 32 bytes of hex. It first
+  stored the key as written and checked only its length.
 - A report carries the value, the optional second value for a ratio, and a
   signature when signatures are required.
 - A report enters a dispute window that the market chooses. `Finalize` refuses
@@ -745,7 +776,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 494 test functions
+1. `gno test ./...` compiles every package and realm and runs 506 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
@@ -778,11 +809,12 @@ use the test builtin `revive`, because a panic that crosses a realm boundary is
 transaction fatal and cannot be caught by `defer` and `recover`.
 
 Every test function starts at the same block time and height, and
-`testing.SkipHeights` advances five seconds per block. The vault has no price
-until a checkpoint is `MinTwapInterval` old, so router tests that sell from the
-vault, rebalance or settle with a merge first call `warmUp`, which skips 360
-blocks. Tests that used to run the vault on a market without a pool, at the
-empty pool's even odds, now seed the smallest pool the AMM accepts
+`testing.SkipHeights` advances five seconds per block. A test that needs times
+past 2^32 seconds sets the block time with `testing.SetContext`. The vault has
+no price until a checkpoint is `MinTwapInterval` old, so router tests that sell
+from the vault, rebalance or settle with a merge first call `warmUp`, which
+skips 360 blocks. Tests that used to run the vault on a market without a pool,
+at the empty pool's even odds, now seed the smallest pool the AMM accepts
 (`pricedSeed`, 1,001) through `pricedMarket` or `pricedClosable`: the pool stays
 at even odds, and its price impact ceiling keeps it from taking any but tiny
 buys, so vault fills and the mint path still serve the orders.

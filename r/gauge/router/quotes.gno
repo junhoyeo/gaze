@@ -32,7 +32,8 @@ type BuyQuote struct {
 }
 
 // QuoteBootstrapBuy quotes a buy across the vault, the AMM, and the mint path,
-// mirroring the order in which Buy executes them.
+// mirroring the order in which Buy executes them. Like QuoteBuy, it prices the
+// vault for a buy in the next block.
 func QuoteBootstrapBuy(marketId string, buyYes bool, collateral *uint256.Uint) BuyQuote {
 	requireBootstrapped(marketId)
 	quote := BuyQuote{
@@ -45,7 +46,7 @@ func QuoteBootstrapBuy(marketId string, buyYes bool, collateral *uint256.Uint) B
 		Source:      "",
 	}
 
-	quote.VaultShares, quote.VaultUsed = quoteVaultBuy(marketId, buyYes, collateral)
+	quote.VaultShares, quote.VaultUsed = quoteVaultBuy(marketId, buyYes, collateral, nextBlockOpenYesBps(marketId))
 	quote.UsesVault = !quote.VaultShares.IsZero()
 	remaining := math.Sub(collateral, quote.VaultUsed)
 	quote.AmmShares = quoteAmmBuy(marketId, buyYes, remaining)
@@ -250,7 +251,7 @@ func GetCloseWindowSeconds(marketId string) int64 {
 // vault, the AMM, and the leading order book levels. EffectiveBps is the price
 // of the side from TwapPriceBps, or 0 while no window qualifies; the vault does
 // not sell without it, and it sells at the higher of this price and the side's
-// spot price, plus the spread.
+// block-open price, plus the spread.
 type LiquidityBreakdown struct {
 	MarketId    string
 	BuyYes      bool

@@ -198,8 +198,10 @@ func MintAndSellOther(cur realm, marketId string, collateralIn int64, keepYes bo
 // side earns the merged collateral times the YES price p of the accumulator
 // window that ends now (price.gno) and the NO side earns the rest. It returns
 // the pairs merged and the collateral the YES side earned; the NO side earned
-// the pairs merged minus that amount. It aborts when no window qualifies and
-// when fewer than minOut pairs can be merged.
+// the pairs merged minus that amount. It aborts when no window qualifies, when
+// p is more than RebalanceToleranceBps from the pool's block-open YES
+// probability, which happens while p lags a real move, and when fewer than
+// minOut pairs can be merged.
 func RebalanceBootstrapVault(cur realm, marketId string, minOut *uint256.Uint,
 	deadline int64) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
@@ -208,7 +210,7 @@ func RebalanceBootstrapVault(cur realm, marketId string, minOut *uint256.Uint,
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
-	merged, yesValue := mergeVaultPairs(cur, marketId, requireOpenPrice(marketId))
+	merged, yesValue := mergeVaultPairs(cur, marketId, requireRebalancePrice(marketId))
 	if merged.Lt(minOut) {
 		errors.Fail(errors.Slippage, "rebalance merged fewer pairs than the minimum")
 	}

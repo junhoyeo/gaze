@@ -161,10 +161,10 @@ func TestRenderAndTwapViews(cur realm, t *testing.T) {
 	if TimestampLast(poolId) != start {
 		t.Fatalf("timestamp: %d", TimestampLast(poolId))
 	}
-	checkpoint := CumulativeAt(poolId, start)
+	checkpoint := CumulativeAt(poolId)
 	testing.SkipHeights(720)
 	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
-	twap := TwapBps(poolId, checkpoint, start, nowUnix())
+	twap := twapSince(poolId, checkpoint, start)
 	if twap < 1 || twap > 9999 {
 		t.Fatalf("twap: %d", twap)
 	}

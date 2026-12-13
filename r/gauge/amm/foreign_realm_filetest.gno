@@ -43,7 +43,7 @@ func main(cur realm) {
 	for _, v := range []*uint256.Uint{
 		used0, used1, liquidity, out, in, a0, a1,
 		r0, r1, s0, s1, supply, amm.LpSupply(poolId),
-		amm.CumulativeAt(poolId, now), amm.CumulativeAtClose(poolId),
+		amm.CumulativeAt(poolId), amm.CumulativeAtClose(poolId),
 		amm.QuoteExactIn(poolId, math.I64(1_000), true, now),
 		amm.QuoteExactOut(poolId, math.I64(1_000), true, now),
 		held.Reserve0, held.Reserve1, held.YesCumulative, held.YesCumulativeAtClose, held.KLast, held.Supply,
@@ -53,13 +53,13 @@ func main(cur realm) {
 
 	far := int64(2_000_000_000)
 	p := amm.GetPool(poolId)
-	p.AddLiquidity(math.I64(1_000), math.I64(1_000), uint256.Zero(), uint256.Zero(), far)
-	p.SwapExactIn(math.I64(1_000), uint256.Zero(), true, 0, far)
-	p.SwapExactOut(math.I64(10), math.I64(1_000_000), false, 0, far)
+	p.AddLiquidity(math.I64(1_000), math.I64(1_000), uint256.Zero(), uint256.Zero(), far, 1_000)
+	p.SwapExactIn(math.I64(1_000), uint256.Zero(), true, 0, far, 1_000)
+	p.SwapExactOut(math.I64(10), math.I64(1_000_000), false, 0, far, 1_000)
 	p.RemoveLiquidity(math.I64(500), uint256.Zero(), uint256.Zero())
 	p.RecordSnapshot(far, 1_000)
 	p.Hook.History.Record(far, 1_001, 1)
-	p.Update(math.I64(1), math.I64(999_999), far)
+	p.Update(math.I64(1), math.I64(999_999), far, 1_001)
 
 	println(before)
 	println(state(poolId))
@@ -70,10 +70,11 @@ func state(poolId string) string {
 	p := amm.GetPool(poolId)
 	return p.Reserve0.String() + " " + p.Reserve1.String() + " " + p.Supply.String() + " " +
 		p.KLast.String() + " " + p.YesCumulative.String() + " " + p.YesCumulativeAtClose.String() + " " +
-		strconv.FormatInt(p.BlockTimestampLast, 10) + " " + strconv.Itoa(p.Hook.History.Index) + " " +
+		strconv.FormatInt(p.BlockTimestampLast, 10) + " " + strconv.FormatInt(p.OpenHeight, 10) + " " +
+		strconv.FormatInt(p.OpenYesBps, 10) + " " + strconv.Itoa(p.Hook.History.Index) + " " +
 		strconv.FormatInt(p.Hook.History.LastBlock, 10)
 }
 
 // Output:
-// 499000 499016 499000 250000000000 2500000000000000000 0 1234567895 1 124
-// 499000 499016 499000 250000000000 2500000000000000000 0 1234567895 1 124
+// 499000 499016 499000 250000000000 2500000000000000000 0 1234567895 124 5000 1 124
+// 499000 499016 499000 250000000000 2500000000000000000 0 1234567895 124 5000 1 124

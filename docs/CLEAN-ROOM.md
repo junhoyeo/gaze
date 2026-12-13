@@ -22,7 +22,7 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
 
 - **Specification author** (the orchestrating agent). It read Liquity v2's `StabilityPool.sol` at
   d262669 on 2026-12-11 to study and test the design. On 2026-12-12 it wrote
-  `docs/VAULT-SPEC.md` in its own words (d406c5f). It amended the spec nine times:
+  `docs/VAULT-SPEC.md` in its own words (d406c5f). It amended the spec ten times:
   - 113b516: the step 2 implementer reported that `ClaimProceeds` shares the withdrawal cooldown,
     and the author found that `FinalizeMarket` left collateral dust without an owner.
   - 77ca6a2: after the independent review of the core, and after comparing the budget split
@@ -40,6 +40,9 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
   - b194f0e: the review of that change showed that an accumulator of the reserve ratio lets one block dominate the
     average and that the window lags real moves. The accumulator now adds the bounded YES probability, and vault fills
     sell at the higher of the window price and the spot.
+  - 9032b2e: the next review showed that a caller could push the spot back to the window price before buying, and
+    that the rebalance ran at a lagging price after a real move. Fills now floor at the block-open price, and the
+    rebalance waits until the window price is near it.
 
   The spec has no Liquity v2 code, identifiers or line references. The author wrote no vault code
   and resolved no conflicts inside vault code. It ran the gates and checked every commit.
@@ -78,6 +81,8 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
     their uncommitted edits and kept them.
   - The price source of D7, in a later PR: f476f0f to 6380853.
   - The bounded probability accumulator and the fill price: 0a666be to 82f86b2.
+  - The block-open floor, the rebalance guard and 64-bit pool times: 28b0553 to 17de1d7, then the
+    review's quote, test and documentation fixes: 032ad02 to 78f9493.
 - **Reviewers.** Each was a new agent session with the same inputs and restrictions. Helper
   sessions they started had the same restrictions.
   - The first wrote two models from the spec alone, an integer model and an exact-fraction model

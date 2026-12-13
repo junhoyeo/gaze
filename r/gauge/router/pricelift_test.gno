@@ -42,33 +42,57 @@ var swapUnder = func(cur realm, who address, market string, sellYes bool, total 
 // qualifies, unwound in the next block where the attacker also rebalances,
 // moved p to 5650, 8429 and 9709, and the NO provider received 174,000, 62,840
 // and 11,640 of the 200,000 it receives without the lift. The lift now moves p
-// by at most one block's share of the window, and the NO provider loses at
-// most that share of the merged pairs.
+// by at most one block's share of the window, and the rebalance in the block of
+// the unwind aborts, because that block opened at the lifted price. The next
+// block opens at the pool's price after the unwind. After the lifts to 9908 and
+// 9993 that price is within 200 basis points of p, the rebalance merges, and the
+// NO provider loses at most one block's share of the merged pairs. The lift to
+// 9999 left the pool at 5251, so the rebalance waits for p.
 func TestReviewOneBlockLiftDoesNotMoveTheRebalance(cur realm, t *testing.T) {
 	bound := oneBlockShare(MinTwapInterval)
-	for _, target := range []int64{9900, 9990, 9999} {
+	for _, c := range []struct {
+		target int64
+		merges bool // whether the block after the unwind opens within 200 of p
+	}{{9900, true}, {9990, true}, {9999, false}} {
 		resetRealm()
-		suffix := strconv.FormatInt(target, 10)
+		suffix := strconv.FormatInt(c.target, 10)
 		honest := reviewPair(cur, t, "Lift honest rebalance "+suffix)
 		attacked := reviewPair(cur, t, "Lift attacked rebalance "+suffix)
 		testing.SkipHeights(MinTwapInterval/5 - 1)
 		splitFor(cur, mallory(), attacked, 400_000_000)
-		_, yesOut := liftYes(cur, mallory(), attacked, target)
+		_, yesOut := liftYes(cur, mallory(), attacked, c.target)
 		lifted := yesSpot(attacked)
 		testing.SkipHeights(1)
 		swapUnder(cur, mallory(), attacked, true, yesOut)
 		pA, pH := TwapPriceBps(attacked), TwapPriceBps(honest)
 		testing.SetRealm(testing.NewUserRealm(mallory()))
-		mergedA, _ := RebalanceBootstrapVault(cross(cur), attacked, uint256.Zero(), 0)
+		mustAbortWith(t, "rebalance in the block of the unwind", "lags the pool", func() {
+			RebalanceBootstrapVault(cross(cur), attacked, uint256.Zero(), 0)
+		})
 		mergedH, _ := RebalanceBootstrapVault(cross(cur), honest, uint256.Zero(), 0)
-		_, _, victimA := PositionOf(attacked, victim())
 		_, _, victimH := PositionOf(honest, victim())
-		t.Logf("YES %d for one block: p %d, %d without; the NO provider received %s, %s without",
-			lifted, pA, pH, victimA.String(), victimH.String())
-		if pH != 5000 || pA-pH > bound || !mergedA.Eq(mergedH) {
+		if pH != 5000 || pA-pH > bound {
 			t.Fatalf("p %d after the lift, %d without; the bound is %d", pA, pH, bound)
 		}
 		eqUint(t, "NO provider's collateral without the lift", victimH, 200_000)
+
+		testing.SkipHeights(1)
+		unwound, pA := yesSpot(attacked), TwapPriceBps(attacked)
+		testing.SetRealm(testing.NewUserRealm(mallory()))
+		if !c.merges {
+			mustAbortWith(t, "rebalance a block after the unwind", "lags the pool", func() {
+				RebalanceBootstrapVault(cross(cur), attacked, uint256.Zero(), 0)
+			})
+			t.Logf("YES %d for one block, unwound to %d: p %d; the rebalance waits", lifted, unwound, pA)
+			continue
+		}
+		mergedA, _ := RebalanceBootstrapVault(cross(cur), attacked, uint256.Zero(), 0)
+		_, _, victimA := PositionOf(attacked, victim())
+		t.Logf("YES %d for one block, unwound to %d: p %d, %d without; the NO provider received %s, %s without",
+			lifted, unwound, pA, pH, victimA.String(), victimH.String())
+		if pA-pH > bound || !mergedA.Eq(mergedH) {
+			t.Fatalf("p %d after the lift, %d without; the bound is %d", pA, pH, bound)
+		}
 		if victimH.Gt(math.Add(victimA, math.MulDiv(mergedA, math.I64(bound), math.I64(math.BPS)))) {
 			t.Fatalf("the lift cost the NO provider %s", math.Sub(victimH, victimA).String())
 		}

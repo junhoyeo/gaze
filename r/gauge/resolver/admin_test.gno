@@ -3,6 +3,8 @@ package resolver
 import (
 	"strings"
 	"testing"
+
+	"gno.land/p/nt/testutils/v0"
 )
 
 // gno test runs the init of a package without a signer, so unsafe.OriginCaller()
@@ -85,5 +87,40 @@ func TestOwnerRefusesInvalidAddresses(cur realm, t *testing.T) {
 	}
 	if Owner() != alice() {
 		t.Fatalf("owner: %s", Owner().String())
+	}
+}
+
+// TestRelayerKeySpellings covers the spellings of one ed25519 key, each
+// registered for its own relayer. mpt.HexToBytes reads a 0x or 0X prefix, upper
+// case digits and a missing leading zero, so every spelling is stored as the
+// same 64 lower case digits, the form a report is verified against. A string
+// that is not 32 bytes of hex is refused: 66 digits, 62 digits with and without
+// a prefix, a space, a double prefix, a bare prefix and letters that are not hex.
+// Before the change the resolver stored the key as written and checked only
+// that it had 64 characters, so it refused the 63 digit and prefixed spellings
+// and stored "0x" with 62 digits and the non hex string.
+func TestRelayerKeySpellings(cur realm, t *testing.T) {
+	resetRealm()
+	key := "0deaee39816bf1b2666252ea7854442282106393130ff3dc5b2df181baf91a67"
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	good := []string{key, key[1:], "0x" + key, "0X" + strings.ToUpper(key), "0x" + key[1:],
+		strings.ToUpper(key[1:])}
+	for i, k := range good {
+		who := testutils.TestAddress("relayer" + strings.Repeat("x", i))
+		RegisterRelayer(cross(cur), who, k)
+		if stored := relayers.Get(who.String()); stored != key {
+			t.Fatalf("spelling %q stored as %v", k, stored)
+		}
+	}
+	bad := []string{"00" + key, key[2:], "0x" + key[2:], " " + key, key + " ", "0x0x" + key, "0x",
+		"zz" + key[2:]}
+	for _, k := range bad {
+		who := testutils.TestAddress("bad")
+		mustAbort(t, "register the key "+k, func() {
+			RegisterRelayer(cross(cur), who, k)
+		})
+		if IsRelayer(who) {
+			t.Fatalf("spelling %q was registered", k)
+		}
 	}
 }
