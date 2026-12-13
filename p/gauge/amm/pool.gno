@@ -54,6 +54,12 @@ type Pool struct {
 	KLast              *uint256.Uint
 	Supply             *uint256.Uint
 
+	// Price0CumulativeAtClose and Price1CumulativeAtClose are the accumulators at
+	// the market close. The first update after the close sets them, because it
+	// moves the stored accumulators past the close.
+	Price0CumulativeAtClose *uint256.Uint
+	Price1CumulativeAtClose *uint256.Uint
+
 	Hook Hook
 }
 
@@ -69,6 +75,9 @@ func NewPool(id0, id1, feeId string) *Pool {
 		Price1Cumulative: uint256.Zero(),
 		KLast:            uint256.Zero(),
 		Supply:           uint256.Zero(),
+
+		Price0CumulativeAtClose: uint256.Zero(),
+		Price1CumulativeAtClose: uint256.Zero(),
 	}
 }
 
@@ -80,6 +89,8 @@ func (p *Pool) Clone() *Pool {
 	c.Reserve1 = p.Reserve1.Clone()
 	c.Price0Cumulative = p.Price0Cumulative.Clone()
 	c.Price1Cumulative = p.Price1Cumulative.Clone()
+	c.Price0CumulativeAtClose = p.Price0CumulativeAtClose.Clone()
+	c.Price1CumulativeAtClose = p.Price1CumulativeAtClose.Clone()
 	c.KLast = p.KLast.Clone()
 	c.Supply = p.Supply.Clone()
 	return &c
@@ -143,11 +154,33 @@ func (p *Pool) Update(balance0, balance1 *uint256.Uint, now int64) {
 		balance1.Gt(uint256.NewUint(uint64(math.MaxUint112))) {
 		errors.Fail(errors.State, "reserve exceeds uint112")
 	}
+	closeAt := p.Hook.State.Close
+	if closeAt != 0 && p.BlockTimestampLast <= closeAt && closeAt < now {
+		p.Price0CumulativeAtClose = p.CurrentCumulative(closeAt, true)
+		p.Price1CumulativeAtClose = p.CurrentCumulative(closeAt, false)
+	}
 	p.Price0Cumulative = p.CurrentCumulative(now, true)
 	p.Price1Cumulative = p.CurrentCumulative(now, false)
 	p.BlockTimestampLast = now & 0xffffffff
 	p.Reserve0 = balance0.Clone()
 	p.Reserve1 = balance1.Clone()
+}
+
+// CumulativeAtClose returns the selected token's accumulator at the market
+// close, for a pool whose market has closed. Swaps stop at the close, but
+// liquidity can still be added and removed, and each of those updates moves the
+// stored accumulator past the close and changes the reserves by rounding. Until
+// the first such update the value extends the stored accumulator at the current
+// reserves; after it, it is the value that update kept.
+func (p *Pool) CumulativeAtClose(token0 bool) *uint256.Uint {
+	closeAt := p.Hook.State.Close
+	if p.BlockTimestampLast <= closeAt {
+		return p.CurrentCumulative(closeAt, token0)
+	}
+	if token0 {
+		return p.Price0CumulativeAtClose.Clone()
+	}
+	return p.Price1CumulativeAtClose.Clone()
 }
 
 // TwapBps returns the time weighted probability of id0 over the elapsed period
