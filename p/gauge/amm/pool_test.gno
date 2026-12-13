@@ -85,7 +85,7 @@ func TestTwapAccumulator(t *testing.T) {
 	// A pool without a market treats token0 as YES. Its probability is the
 	// token1 reserve share, 2/3 with 10^18 precision, for 3600 seconds.
 	mustEq(t, "accumulator", p.YesCumulative, "2399999999999999997600")
-	if twap := p.TwapBps(checkpoint, stamp, stamp+3600); twap != 6666 {
+	if twap := TwapBetween(checkpoint, p.CumulativeAt(stamp+3600), stamp, stamp+3600); twap != 6666 {
 		t.Fatalf("twap: got %d, want 6666", twap)
 	}
 }
@@ -110,14 +110,14 @@ func TestIdleTwapPast2To32Seconds(t *testing.T) {
 		if !yesIs0 {
 			want1, want2 = 3333, 4166
 		}
-		if got := p.TwapBps(c, start+60, start+120); got != want1 {
+		if got := TwapBetween(c, p.CumulativeAt(start+120), start+60, start+120); got != want1 {
 			t.Fatalf("YES is token0 %v: idle TWAP %d, want %d", yesIs0, got, want1)
 		}
 		p.Update(math.I64(10_000), math.I64(10_000), start+120)
 		if p.BlockTimestampLast != start+120 {
 			t.Fatalf("last update %d, want %d", p.BlockTimestampLast, start+120)
 		}
-		if got := p.TwapBps(c, start+60, start+180); got != want2 {
+		if got := TwapBetween(c, p.CumulativeAt(start+180), start+60, start+180); got != want2 {
 			t.Fatalf("YES is token0 %v: TWAP %d, want %d", yesIs0, got, want2)
 		}
 	}

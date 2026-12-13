@@ -17,6 +17,12 @@ func yesRateOf(poolId string) *uint256.Uint {
 	return math.MulDiv(r1, math.I64(amm.ProbabilityScale), math.Add(r0, r1))
 }
 
+// twapSince returns the average YES probability of a pool, in basis points, from
+// an observation of its accumulator to the block time.
+func twapSince(poolId string, from *uint256.Uint, fromTime int64) int64 {
+	return amm.TwapBetween(from, CumulativeAt(poolId), fromTime, nowUnix())
+}
+
 // storedCumulative returns the YES accumulator that a pool stored at its last
 // update.
 func storedCumulative(poolId string) *uint256.Uint {
@@ -64,7 +70,7 @@ func TestCallerCannotForgeTheAccumulator(cur realm, t *testing.T) {
 	}
 
 	testing.SkipHeights(1)
-	twap := TwapBps(poolId, before, start, nowUnix())
+	twap := twapSince(poolId, before, start)
 	if spot := SpotPriceBps(poolId); twap != spot {
 		t.Fatalf("average over the real window %d bps, price %d bps", twap, spot)
 	}

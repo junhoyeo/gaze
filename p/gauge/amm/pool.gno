@@ -190,12 +190,6 @@ func (p *Pool) CumulativeAtClose() *uint256.Uint {
 	return p.YesCumulativeAtClose.Clone()
 }
 
-// TwapBps returns the time weighted YES probability over the elapsed period
-// since the supplied observation of the accumulator.
-func (p *Pool) TwapBps(cumulative *uint256.Uint, lastTimestamp int64, now int64) int64 {
-	return TwapBetween(cumulative, p.CumulativeAt(now), lastTimestamp, now)
-}
-
 // TwapBetween converts two observations of the YES accumulator to the average
 // YES probability between them, in basis points rounded down. The probability
 // lies in [0, 1], so a second at any price moves the average by at most one

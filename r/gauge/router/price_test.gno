@@ -100,7 +100,7 @@ func yesSpot(market string) int64 {
 // time, as the AMM computes it.
 func yesCumulative(market string) *uint256.Uint {
 	poolId, _ := poolFor(market)
-	return amm.CumulativeAt(poolId, nowUnix())
+	return amm.CumulativeAt(poolId)
 }
 
 // yesRate returns what the YES accumulator of a market's pool adds per second

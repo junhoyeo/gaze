@@ -394,18 +394,14 @@ func SwapExactOut(
 	return amountIn
 }
 
-// TwapBps returns the time weighted YES probability of a pool in basis points
-// since an observation of its YES accumulator.
-func TwapBps(poolId string, fromCumulative *uint256.Uint, fromTimestamp, now int64) int64 {
-	return getPool(poolId).TwapBps(fromCumulative, fromTimestamp, now)
-}
-
-// CumulativeAt returns the YES accumulator of a pool at now: the YES
+// CumulativeAt returns the YES accumulator of a pool at the block time: the YES
 // probability with 10^18 precision times the seconds it held, added up. It
 // includes the elapsed time since the last pool update without changing the
-// stored reserves or accumulator.
-func CumulativeAt(poolId string, now int64) *uint256.Uint {
-	return getPool(poolId).CumulativeAt(now)
+// stored reserves or accumulator. It takes no time from its caller: a time
+// before the last update has no value, and the router reads the accumulator only
+// at the block time and at the close (CumulativeAtClose).
+func CumulativeAt(poolId string) *uint256.Uint {
+	return getPool(poolId).CumulativeAt(nowUnix())
 }
 
 // CumulativeAtClose returns a pool's YES accumulator at its market close, for a

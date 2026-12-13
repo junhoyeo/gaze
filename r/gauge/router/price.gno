@@ -94,7 +94,7 @@ func recordCheckpoint(marketId string) {
 			kept = append(kept, c)
 		}
 	}
-	log.list = append(kept, checkpoint{Time: now, Cumulative: amm.CumulativeAt(poolId, now)})
+	log.list = append(kept, checkpoint{Time: now, Cumulative: amm.CumulativeAt(poolId)})
 }
 
 // windowPrice returns p over the newest qualifying window that ends at end,
@@ -120,8 +120,7 @@ func windowPrice(marketId string, end int64, cumulative *uint256.Uint) (int64, b
 // the block time.
 func openPrice(marketId string) (int64, bool) {
 	poolId, _ := poolFor(marketId)
-	now := nowUnix()
-	return windowPrice(marketId, now, amm.CumulativeAt(poolId, now))
+	return windowPrice(marketId, nowUnix(), amm.CumulativeAt(poolId))
 }
 
 // closePrice returns p for settlement, over a window that ends at the market's

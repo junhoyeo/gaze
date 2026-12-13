@@ -43,7 +43,7 @@ func main(cur realm) {
 	for _, v := range []*uint256.Uint{
 		used0, used1, liquidity, out, in, a0, a1,
 		r0, r1, s0, s1, supply, amm.LpSupply(poolId),
-		amm.CumulativeAt(poolId, now), amm.CumulativeAtClose(poolId),
+		amm.CumulativeAt(poolId), amm.CumulativeAtClose(poolId),
 		amm.QuoteExactIn(poolId, math.I64(1_000), true, now),
 		amm.QuoteExactOut(poolId, math.I64(1_000), true, now),
 		held.Reserve0, held.Reserve1, held.YesCumulative, held.YesCumulativeAtClose, held.KLast, held.Supply,
