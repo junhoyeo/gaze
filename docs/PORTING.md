@@ -235,8 +235,13 @@ seeds of 1,001 ugnot, after which the creator's tier and pmrouter's
 `EnsurePool` were refused.
 
 The reentrancy guard disappears because a Gno realm call cannot reenter the same
-message. The price impact limit is enforced by the router before it executes an
-AMM leg, which matches the effect of the post hook reverting the trade.
+message. The pool enforces the active price impact limit on the swap. Both
+routers plan sales with `amm.PriceImpactCeilingBps` and the same integer
+`MergeSwap` calculation. For a given sale size, it maximizes the number of
+pairs the seller can merge within the limit, choosing the smallest swap on a
+tie. Shares it does not use stay with the seller. The router also checks the
+active limit when it quotes the AMM part of a buy: a configured value is not
+a ceiling when the policy has its impact flag off.
 
 An EVM contract reads `block.timestamp` and `block.number` itself, so no caller
 can supply them. The port keeps that property: every state changing entry point
