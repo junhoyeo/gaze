@@ -104,7 +104,8 @@ func mappingKey(key []byte, slot byte) []byte {
 // 1e18. blockNumberMin is the lowest block whose proof the market accepts; a
 // proof at any later block with a reported payout settles the market.
 func CreatePayoutMarket(cur realm, description string, chainId uint64, contractAddr, conditionId string,
-	blockNumberMin uint64, threshold *uint256.Uint, close int64, dispute int64, canClose bool) (string, string) {
+	blockNumberMin uint64, thresholdText string, close int64, dispute int64, canClose bool) (string, string) {
+	threshold := math.ParseDecimal(thresholdText)
 	requireBinding(chainId, contractAddr)
 	if blockNumberMin == 0 {
 		errors.Fail(errors.Validation, "block number is zero")
@@ -113,7 +114,7 @@ func CreatePayoutMarket(cur realm, description string, chainId uint64, contractA
 		errors.Fail(errors.Validation, "threshold must be above zero and at most 1e18")
 	}
 	numeratorSlot, denominatorSlot := PayoutSlots(conditionId)
-	marketId, noId := CreateMarket(cur, description, Scalar, GTE, threshold, uint256.Zero(), close, dispute, canClose)
+	marketId, noId := createMarket(cur, description, Scalar, GTE, threshold, uint256.Zero(), close, dispute, canClose)
 	condition := &PayoutCondition{
 		MarketId:        marketId,
 		ChainId:         chainId,

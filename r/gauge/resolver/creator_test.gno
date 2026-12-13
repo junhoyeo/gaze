@@ -6,7 +6,6 @@ import (
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/gauge/mpt/proofs"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 )
 
@@ -30,25 +29,25 @@ func TestConstructorsOpenMarketsForTheCaller(cur realm, t *testing.T) {
 	b := proofs.EthereumPairB
 	ctf := proofs.PolygonCTF
 	markets := []opened{}
-	id, _ := CreateMarket(cross(cur), uniqueLabel("Creator of a market"), Scalar, GTE, math.I64(1),
-		uint256.Zero(), closeAt, 0, true)
+	id, _ := CreateMarket(cross(cur), uniqueLabel("Creator of a market"), Scalar, GTE, "1",
+		"0", closeAt, 0, true)
 	markets = append(markets, opened{"CreateMarket", id})
-	id, _ = CreateNumericMarket(cross(cur), uniqueLabel("Creator of a numeric market"), GTE, math.I64(1),
+	id, _ = CreateNumericMarket(cross(cur), uniqueLabel("Creator of a numeric market"), GTE, "1",
 		closeAt, 0, true)
 	markets = append(markets, opened{"CreateNumericMarket", id})
-	id, _ = CreateRatioMarket(cross(cur), uniqueLabel("Creator of a ratio market"), GT, math.I64(2),
+	id, _ = CreateRatioMarket(cross(cur), uniqueLabel("Creator of a ratio market"), GT, "2",
 		closeAt, 0, true)
 	markets = append(markets, opened{"CreateRatioMarket", id})
 	id, _ = CreateStorageMarket(cross(cur), uniqueLabel("Creator of a storage market"), 137,
-		snapshot.Account, snapshot.SlotKeys[0], snapshot.BlockNumber, GTE, math.I64(1), math.I64(2),
+		snapshot.Account, snapshot.SlotKeys[0], snapshot.BlockNumber, GTE, "1", "2",
 		closeAt, 0, true)
 	markets = append(markets, opened{"CreateStorageMarket", id})
 	id, _ = CreateTwapMarket(cross(cur), uniqueLabel("Creator of an average market"), 1, a.Account,
-		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE, math.I64(3), math.I64(4),
+		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE, "3", "4",
 		closeAt, 0, true)
 	markets = append(markets, opened{"CreateTwapMarket", id})
 	id, _ = CreatePayoutMarket(cross(cur), uniqueLabel("Creator of a payout market"), ctf.ChainId,
-		ctf.Account, openCondition, ctf.BlockNumber, math.Q(), closeAt, 0, true)
+		ctf.Account, openCondition, ctf.BlockNumber, math.Q().String(), closeAt, 0, true)
 	markets = append(markets, opened{"CreatePayoutMarket", id})
 	fundResolver(10_000)
 	id, _ = CreateRatioMarketAndSeed(cross(cur), uniqueLabel("Creator of a seeded market"), GT, "2",
@@ -79,7 +78,7 @@ func TestCreatorsOpenEquivalentOracleMarkets(cur realm, t *testing.T) {
 	closeAt := nowUnix() + 7200
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	testing.SetOriginSend(chain.NewCoins())
-	first, _ := CreateNumericMarket(cross(cur), desc, GTE, math.I64(1), closeAt, 0, true)
+	first, _ := CreateNumericMarket(cross(cur), desc, GTE, "1", closeAt, 0, true)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundResolver(10_000)
 	second, _ := CreateNumericMarketAndSeed(cross(cur), desc, GTE, "1", closeAt, 0, true, 10_000, "30")
@@ -93,12 +92,12 @@ func TestCreatorsOpenEquivalentOracleMarkets(cur realm, t *testing.T) {
 
 	testing.SetOriginSend(chain.NewCoins())
 	mustAbortWith(t, "bob opens his description again", "market exists", func() {
-		CreateMarket(cross(cur), desc, Scalar, LT, math.I64(5), uint256.Zero(), closeAt, 0, false)
+		CreateMarket(cross(cur), desc, Scalar, LT, "5", "0", closeAt, 0, false)
 	})
 	snapshot := proofsPolygon()
 	mustAbortWith(t, "bob binds his description to a slot", "market exists", func() {
 		CreateStorageMarket(cross(cur), desc, 137, snapshot.Account, snapshot.SlotKeys[0],
-			snapshot.BlockNumber, GTE, math.I64(1), math.I64(2), closeAt, 0, true)
+			snapshot.BlockNumber, GTE, "1", "2", closeAt, 0, true)
 	})
 	if MarketCount() != 2 || StorageMarketCount() != 0 {
 		t.Fatalf("refused markets were recorded: %d markets, %d storage bindings", MarketCount(),

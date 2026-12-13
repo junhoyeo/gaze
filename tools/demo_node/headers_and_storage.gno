@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/resolver"
 	"gno.land/r/gauge/stateoracle"
 )
@@ -28,7 +27,7 @@ func main(cur realm) {
 	slot := poly.SlotKeys[0]
 	marketId, _ := resolver.CreateStorageMarket(cross(cur),
 		"Polygon pool liquidity above one at block "+strconv.FormatUint(poly.BlockNumber, 10),
-		poly.ChainId, poly.Account, slot, poly.BlockNumber, resolver.GTE, math.I64(1), uint256.Zero(),
+		poly.ChainId, poly.Account, slot, poly.BlockNumber, resolver.GTE, "1", "0",
 		time.Now().Unix()+7200, 0, true)
 	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.AccountProof, poly.SlotProof(slot))
 	condition, _ := resolver.StorageConditionOf(marketId)

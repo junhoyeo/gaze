@@ -3,8 +3,6 @@ package resolver
 import (
 	"testing"
 
-	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 )
 
@@ -16,8 +14,8 @@ func TestStrangerCannotAddFeeTiers(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	RegisterRelayer(cross(cur), alice(), "0000000000000000000000000000000000000000000000000000000000000000")
 	m, _ := CreateMarket(cross(cur), uniqueLabel("Fee tiers of a resolver market"), Scalar, GTE,
-		math.I64(1), uint256.Zero(), nowUnix()+3600, 0, false)
-	SubmitReport(cross(cur), m, math.I64(2), uint256.Zero(), "")
+		"1", "0", nowUnix()+3600, 0, false)
+	SubmitReport(cross(cur), m, "2", "0", "")
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "a stranger registers a fee tier", func() {

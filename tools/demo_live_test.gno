@@ -21,7 +21,6 @@ import (
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/testutils/v0"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/resolver"
 	"gno.land/r/gauge/stateoracle"
@@ -85,7 +84,7 @@ func TestLiveStateOracle(cur realm, t *testing.T) {
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100_000)))
 	marketId, _ := resolver.CreateStorageMarket(cross(cur),
 		"Live demo: Polygon pool liquidity above one", poly.ChainId, poly.Account, liquiditySlot,
-		poly.BlockNumber, resolver.GTE, math.I64(1), uint256.Zero(), nowPlus(7200), 0, true)
+		poly.BlockNumber, resolver.GTE, "1", "0", nowPlus(7200), 0, true)
 	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.AccountProof, poly.SlotProof(liquiditySlot))
 	resolved, yes := pamm.ResolvedOf(marketId)
 	t.Logf("storage market %s resolved=%v outcome=%v", marketId, resolved, yes)
@@ -100,7 +99,7 @@ func TestLiveStateOracle(cur realm, t *testing.T) {
 	twapMarketId, _ := resolver.CreateTwapMarket(cross(cur),
 		"Live demo: USDC/WETH average above 1400 USDC", pairA.ChainId, pairA.Account,
 		cumulativeSlot, timestampSlot, pairA.BlockNumber, pairB.BlockNumber, 12, resolver.GTE,
-		threshold, uint256.Zero(), nowPlus(7200), 0, true)
+		threshold.String(), "0", nowPlus(7200), 0, true)
 	twapOutcome := resolver.ResolveTwapFromStateOracle(cross(cur), twapMarketId,
 		pairA.AccountProof, pairA.SlotProof(cumulativeSlot), pairA.SlotProof(timestampSlot),
 		pairB.AccountProof, pairB.SlotProof(cumulativeSlot), pairB.SlotProof(timestampSlot))

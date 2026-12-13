@@ -32,7 +32,7 @@ func submitCTFHeader(cur realm) {
 func openPayoutMarket(cur realm, label, conditionId string) string {
 	ctf := proofs.PolygonCTF
 	marketId, _ := CreatePayoutMarket(cross(cur), uniqueLabel(label), ctf.ChainId, ctf.Account, conditionId,
-		ctf.BlockNumber, math.Q(), nowUnix()+7200, 0, true)
+		ctf.BlockNumber, math.Q().String(), nowUnix()+7200, 0, true)
 	return marketId
 }
 
@@ -140,7 +140,7 @@ func TestPayoutMarketSettlesAtALaterBlock(cur realm, t *testing.T) {
 	ctf := proofs.PolygonCTF
 	minimum := ctf.BlockNumber - 1000
 	marketId, _ := CreatePayoutMarket(cross(cur), uniqueLabel("Mirror opened before the report"), ctf.ChainId,
-		ctf.Account, resolvedYesCondition, minimum, math.Q(), nowUnix()+7200, 0, true)
+		ctf.Account, resolvedYesCondition, minimum, math.Q().String(), nowUnix()+7200, 0, true)
 	if !resolvePayout(cur, marketId) {
 		t.Fatal("a [1, 0] payout at a later block should resolve the mirror to YES")
 	}
@@ -193,19 +193,19 @@ func TestPayoutMarketGuardsAndRender(cur realm, t *testing.T) {
 	ctf := proofs.PolygonCTF
 	mustAbort(t, "zero threshold", func() {
 		CreatePayoutMarket(cross(cur), uniqueLabel("zero threshold"), ctf.ChainId, ctf.Account, openCondition,
-			ctf.BlockNumber, math.I64(0), nowUnix()+7200, 0, true)
+			ctf.BlockNumber, "0", nowUnix()+7200, 0, true)
 	})
 	mustAbort(t, "threshold above one", func() {
 		CreatePayoutMarket(cross(cur), uniqueLabel("threshold above one"), ctf.ChainId, ctf.Account, openCondition,
-			ctf.BlockNumber, math.Add(math.Q(), math.I64(1)), nowUnix()+7200, 0, true)
+			ctf.BlockNumber, math.Add(math.Q(), math.I64(1)).String(), nowUnix()+7200, 0, true)
 	})
 	mustAbort(t, "short condition id", func() {
 		CreatePayoutMarket(cross(cur), uniqueLabel("short condition id"), ctf.ChainId, ctf.Account, "0x1234",
-			ctf.BlockNumber, math.Q(), nowUnix()+7200, 0, true)
+			ctf.BlockNumber, math.Q().String(), nowUnix()+7200, 0, true)
 	})
 	mustAbort(t, "bad contract", func() {
 		CreatePayoutMarket(cross(cur), uniqueLabel("bad contract"), ctf.ChainId, "0x1234", openCondition,
-			ctf.BlockNumber, math.Q(), nowUnix()+7200, 0, true)
+			ctf.BlockNumber, math.Q().String(), nowUnix()+7200, 0, true)
 	})
 	openPayoutMarket(cur, "Mirror: rendered", openCondition)
 	out := Render("")
@@ -233,14 +233,14 @@ func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
 	ctf := proofs.PolygonCTF
 	closeAt := nowUnix() + 60
 	storageId, _ := CreateStorageMarket(cross(cur), uniqueLabel("fixed term liquidity"), 137, poly.Account,
-		poly.SlotKeys[0], poly.BlockNumber, GTE, math.I64(1), uint256.Zero(), closeAt, 0, false)
+		poly.SlotKeys[0], poly.BlockNumber, GTE, "1", "0", closeAt, 0, false)
 	cachedId, _ := CreateStorageMarket(cross(cur), uniqueLabel("fixed term liquidity, cached"), 137, poly.Account,
-		poly.SlotKeys[0], poly.BlockNumber, GTE, math.I64(1), uint256.Zero(), closeAt, 0, false)
+		poly.SlotKeys[0], poly.BlockNumber, GTE, "1", "0", closeAt, 0, false)
 	twapId, _ := CreateTwapMarket(cross(cur), uniqueLabel("fixed term average"), 1, a.Account,
 		a.SlotKeys[2], a.SlotKeys[0], a.BlockNumber, b.BlockNumber, 12, GTE,
-		math.ParseDecimal("1400000000000000000000"), uint256.Zero(), closeAt, 0, false)
+		"1400000000000000000000", "0", closeAt, 0, false)
 	payoutId, _ := CreatePayoutMarket(cross(cur), uniqueLabel("fixed term mirror"), ctf.ChainId, ctf.Account,
-		resolvedYesCondition, ctf.BlockNumber, math.Q(), closeAt, 0, false)
+		resolvedYesCondition, ctf.BlockNumber, math.Q().String(), closeAt, 0, false)
 	ids := []string{storageId, cachedId, twapId, payoutId}
 
 	// Before the close a fixed term market cannot settle, even from a valid proof.

@@ -191,13 +191,21 @@ func IsRelayer(relayer address) bool {
 // other constructors of this realm call it in their own frame, so their caller
 // is the creator.
 func CreateMarket(
+	cur realm, description string, kind Kind, op Op, threshold, upper string,
+	close int64, dispute int64, canClose bool,
+) (string, string) {
+	return createMarket(cur, description, kind, op, math.ParseDecimal(threshold), math.ParseDecimal(upper),
+		close, dispute, canClose)
+}
+
+func createMarket(
 	cur realm, description string, kind Kind, op Op, threshold, upper *uint256.Uint,
 	close int64, dispute int64, canClose bool,
 ) (string, string) {
 	if close <= nowUnix() {
 		errors.Fail(errors.Validation, "invalid close time")
 	}
-	validateThreshold(kind, threshold)
+	validateCondition(kind, op, threshold, upper)
 	if dispute < 0 {
 		errors.Fail(errors.Timing, "invalid dispute window")
 	}
@@ -249,7 +257,7 @@ func getMarket(marketId string) *Market {
 // its close plus its expiry grace, which is when ResolveExpiredFalse may settle
 // it instead. A report that replaces an earlier one is accepted until the
 // market settles, and its dispute window starts again.
-func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signature string) {
+func SubmitReport(cur realm, marketId, first, second, signature string) {
 	m := getMarket(marketId)
 	if m.Finalized {
 		errors.Fail(errors.State, "market already settled")
@@ -260,6 +268,7 @@ func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signa
 	if !m.Reported && reportWindowEnded(m, pamm.CloseOf(marketId), nowUnix()) {
 		errors.Fail(errors.Timing, "the reporting window has ended")
 	}
+	value, valueB := math.ParseDecimal(first), math.ParseDecimal(second)
 	relayer := callerAddr()
 	if requireSig {
 		if signature == "" {
@@ -285,7 +294,16 @@ func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signa
 	m.Reported = true
 }
 
-func validateThreshold(kind Kind, threshold *uint256.Uint) {
+func validateCondition(kind Kind, op Op, threshold, upper *uint256.Uint) {
+	if kind < Scalar || kind > Range {
+		errors.Fail(errors.Validation, "unknown condition kind")
+	}
+	if op < EQ || op > NEQ {
+		errors.Fail(errors.Validation, "unknown comparison operator")
+	}
+	if kind == Range && threshold.Gt(upper) {
+		errors.Fail(errors.Validation, "range lower bound exceeds upper bound")
+	}
 	if kind == Boolean && threshold.Gt(uint256.One()) {
 		errors.Fail(errors.Validation, "boolean threshold must be zero or one")
 	}

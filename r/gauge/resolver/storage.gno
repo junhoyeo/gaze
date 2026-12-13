@@ -1,14 +1,14 @@
 // Storage proof markets and cross chain price average markets.
 //
 // The oracle realm of the port settles a market from a signed report. This file
-// adds the trustless path. A market binds to one storage slot of one contract on
+// adds the state proof path. A market binds to one storage slot of one contract on
 // one chain at one block, and any caller can settle it by presenting a Merkle
 // Patricia Trie proof of the slot at that block. The proof is checked in
 // r/gauge/stateoracle against the state root of that block, so the settlement
-// depends on the foreign chain and not on a relayer report or a dispute window.
+// depends on the attested root, not on a relayer report about this market.
 //
 // The second path binds a market to the average of a cumulative price counter over
-// two blocks, which is the manipulation resistant form of a price market. See
+// two blocks. Its time window depends on when the pair updated. See
 // docs/STATE-ORACLE-SPEC.md for the derivation.
 package resolver
 
@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gno.land/p/gauge/math"
 	"gno.land/p/gauge/mpt"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
@@ -79,14 +80,15 @@ func init() {
 // exact height whose header settles the market, so it must be nonzero: the header
 // registry refuses block zero.
 func CreateStorageMarket(cur realm, description string, chainId uint64, contractAddr, storageSlot string,
-	blockNumber uint64, op Op, threshold, upper *uint256.Uint,
+	blockNumber uint64, op Op, thresholdText, upperText string,
 	close int64, dispute int64, canClose bool) (string, string) {
+	threshold, upper := math.ParseDecimal(thresholdText), math.ParseDecimal(upperText)
 	requireBinding(chainId, contractAddr)
 	requireSlot(storageSlot)
 	if blockNumber == 0 {
 		errors.Fail(errors.Validation, "block number is zero")
 	}
-	marketId, noId := CreateMarket(cur, description, Scalar, op, threshold, upper, close, dispute, canClose)
+	marketId, noId := createMarket(cur, description, Scalar, op, threshold, upper, close, dispute, canClose)
 	storageConditions.Set(marketId, &StorageCondition{
 		MarketId:    marketId,
 		ChainId:     chainId,
@@ -221,8 +223,9 @@ func settleStorage(cur realm, condition *StorageCondition, value *uint256.Uint) 
 // CreateTwapMarket opens a market that settles from a verified cumulative price
 // average between two blocks.
 func CreateTwapMarket(cur realm, description string, chainId uint64, contractAddr, cumulativeSlot, timestampSlot string,
-	blockA, blockB uint64, decimals int64, op Op, threshold, upper *uint256.Uint,
+	blockA, blockB uint64, decimals int64, op Op, thresholdText, upperText string,
 	close int64, dispute int64, canClose bool) (string, string) {
+	threshold, upper := math.ParseDecimal(thresholdText), math.ParseDecimal(upperText)
 	if blockA == 0 {
 		errors.Fail(errors.Validation, "block A is zero")
 	}
@@ -237,7 +240,7 @@ func CreateTwapMarket(cur realm, description string, chainId uint64, contractAdd
 	if decimals < 0 || decimals > 36 {
 		errors.Fail(errors.Validation, "decimals outside the supported range")
 	}
-	marketId, noId := CreateMarket(cur, description, Scalar, op, threshold, upper, close, dispute, canClose)
+	marketId, noId := createMarket(cur, description, Scalar, op, threshold, upper, close, dispute, canClose)
 	condition := &TwapCondition{
 		MarketId:       marketId,
 		ChainId:        chainId,

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/resolver"
 	"gno.land/r/gauge/stateoracle"
 )
@@ -29,7 +28,7 @@ func main(cur realm) {
 		"USDC/WETH average at or above 1400 USDC between the pair updates recorded at blocks "+
 			strconv.FormatUint(a.BlockNumber, 10)+" and "+strconv.FormatUint(b.BlockNumber, 10),
 		a.ChainId, a.Account, cumulativeSlot, timestampSlot, a.BlockNumber, b.BlockNumber, 12, resolver.GTE,
-		threshold, uint256.Zero(), time.Now().Unix()+7200, 0, true)
+		threshold.String(), "0", time.Now().Unix()+7200, 0, true)
 	outcome := resolver.ResolveTwapFromStateOracle(cross(cur), marketId,
 		a.AccountProof, a.SlotProof(cumulativeSlot), a.SlotProof(timestampSlot),
 		b.AccountProof, b.SlotProof(cumulativeSlot), b.SlotProof(timestampSlot))

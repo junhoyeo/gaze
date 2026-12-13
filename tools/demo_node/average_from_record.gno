@@ -8,7 +8,6 @@ package main
 import (
 	"time"
 
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/resolver"
 )
 
@@ -17,7 +16,7 @@ func main(cur realm) {
 	first, _ := resolver.TwapConditionOf(firstId)
 	marketId, _ := resolver.CreateTwapMarket(cross(cur), "USDC/WETH average below 1400 USDC, same range as "+firstId,
 		first.ChainId, first.Contract, first.CumulativeSlot, first.TimestampSlot, first.BlockA, first.BlockB,
-		first.Decimals, resolver.LT, first.Threshold, uint256.Zero(), time.Now().Unix()+7200, 0, true)
+		first.Decimals, resolver.LT, first.Threshold.String(), "0", time.Now().Unix()+7200, 0, true)
 	outcome := resolver.ResolveTwapFromVerifiedAverage(cross(cur), marketId)
 	if outcome == resolver.OutcomeOf(firstId) {
 		panic("the opposite markets settled on the same side")
