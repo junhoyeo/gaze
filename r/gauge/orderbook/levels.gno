@@ -13,6 +13,23 @@ import (
 // sweep starts from the levels that are the best at that time.
 const MaxSweepLevels = 16
 
+// MaxQueryLevels is the most price levels that one read of the book returns per
+// side: a page of AskPage or BidPage, and each side of GetOrderbook and Render.
+const MaxQueryLevels = 32
+
+// LevelPage is one page of the active price levels of one side of a market, in
+// book order: asks from the cheapest price up, bids from the highest price down.
+//
+// More reports that the side has active levels beyond the last one in Levels.
+// Next is then the price of that last level, the cursor that continues the read,
+// and it is 0 when More is false. Pages are read one call at a time, so a level
+// that changes between two calls appears as it was when its page was read.
+type LevelPage struct {
+	Levels []Level
+	More   bool
+	Next   int64
+}
+
 // eachLevel calls visit with the active levels of one market side in book
 // order, starting after the price cursor, where a cursor of 0 starts at the best
 // price. It reads at most maxEntries entries of the level index and stops as
@@ -57,6 +74,42 @@ func eachLevel(marketId string, isYes bool, isAsk bool, cursor int64, maxEntries
 		end = prefix + priceKey(cursor-1)
 	}
 	bidLevels.ReverseIterate(prefix, end, step)
+}
+
+// levelPage reads one page of a side for AskPage and BidPage.
+func levelPage(marketId string, isYes bool, isAsk bool, cursor int64, limit int) LevelPage {
+	if limit < 1 || limit > MaxQueryLevels {
+		limit = MaxQueryLevels
+	}
+	page := LevelPage{Levels: []Level{}, More: false, Next: 0}
+	// The entry after the last one returned only tells whether the side goes
+	// deeper.
+	eachLevel(marketId, isYes, isAsk, cursor, limit+1, func(level Level) bool {
+		if len(page.Levels) == limit {
+			page.More = true
+			page.Next = page.Levels[limit-1].PriceBps
+			return true
+		}
+		page.Levels = append(page.Levels, level)
+		return false
+	})
+	return page
+}
+
+// AskPage returns the active ask levels of one market side priced above
+// afterBps, cheapest first, at most limit of them. A cursor of 0 starts at the
+// best ask, and the Next of a page continues the read. A limit outside 1 to
+// MaxQueryLevels reads MaxQueryLevels levels.
+func AskPage(marketId string, isYes bool, afterBps int64, limit int) LevelPage {
+	return levelPage(marketId, isYes, true, afterBps, limit)
+}
+
+// BidPage returns the active bid levels of one market side priced below
+// beforeBps, highest price first, at most limit of them. A cursor of 0 starts at
+// the best bid, and the Next of a page continues the read. A limit outside 1 to
+// MaxQueryLevels reads MaxQueryLevels levels.
+func BidPage(marketId string, isYes bool, beforeBps int64, limit int) LevelPage {
+	return levelPage(marketId, isYes, false, beforeBps, limit)
 }
 
 // SweepAskLevels returns the ask levels that SweepAsks walks with the same
