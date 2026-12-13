@@ -735,14 +735,16 @@ func CreateBidPool(cur realm, marketId string, collateralIn int64, buyYes bool,
 
 // SellToBid sells shares into one bid level at the price the bidders offered.
 func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWanted,
-	minCollateral *uint256.Uint, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	minCollateral int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	wanted := math.Amount("sharesWanted", sharesWanted)
+	minimum := math.Amount("minCollateral", minCollateral)
 	caller := callerAddr()
 	if to == (address("")) {
 		to = caller
 	}
 	requireDeadline(deadline)
 	requireOpen(marketId)
-	if sharesWanted.IsZero() {
+	if wanted.IsZero() {
 		errors.Fail(errors.Validation, "shares are zero")
 	}
 	requirePrice(priceBps)
@@ -751,25 +753,25 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
-	q, collateralReceived, unpaid := bidLot(p.Account.Inventory, sharesWanted, priceBps, p.Account.Remainder)
-	if !q.Eq(sharesWanted) {
+	q, collateralReceived, unpaid := bidLot(p.Account.Inventory, wanted, priceBps, p.Account.Remainder)
+	if !q.Eq(wanted) {
 		if q.IsZero() && !p.Account.Inventory.IsZero() {
 			errors.Fail(errors.Validation, "collateral is zero")
 		}
 		errors.Fail(errors.State, "bid level has insufficient collateral")
 	}
-	if !minCollateral.IsZero() && collateralReceived.Lt(minCollateral) {
+	if !minimum.IsZero() && collateralReceived.Lt(minimum) {
 		errors.Fail(errors.Slippage, "collateral below the slippage limit")
 	}
 
-	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), sharesWanted)
-	fillBid(p, sharesWanted, collateralReceived, unpaid)
+	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), wanted)
+	fillBid(p, wanted, collateralReceived, unpaid)
 	sendCoins(cur, to, collateralReceived)
 	requireBacked(marketId)
 	chain.Emit("BidFilled", "marketId", marketId, "user", caller.String(),
-		"priceBps", math.FormatI64(priceBps), "shares", sharesWanted.String(),
+		"priceBps", math.FormatI64(priceBps), "shares", wanted.String(),
 		"collateral", collateralReceived.String())
-	return sharesWanted, collateralReceived
+	return wanted, collateralReceived
 }
 
 // ClaimBidShares pays the shares a bid position acquired from fills.
@@ -798,7 +800,8 @@ func ClaimBidShares(cur realm, marketId string, isYes bool, priceBps int64,
 // over the acquired shares in the same call. A zero amount withdraws all of
 // the whole collateral units.
 func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
-	collateralToWithdraw *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	collateralToWithdraw int64, to address) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("collateralToWithdraw", collateralToWithdraw)
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -809,7 +812,7 @@ func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	}
 	pos := positionFor(bidPositions, BidPoolId(marketId, isYes, priceBps), caller)
 
-	withdrawn := p.Account.withdraw(pos, collateralToWithdraw, "collateral")
+	withdrawn := p.Account.withdraw(pos, amount, "collateral")
 	claimed := p.Account.claim(pos)
 	adjustOwed(marketId, withdrawn, true)
 	if p.Account.Inventory.IsZero() {
@@ -861,7 +864,8 @@ func ExitDepletedBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 
 // MigrateBidPosition moves a bid position to another price level.
 func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, newPriceBps int64,
-	collateralToMigrate *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	collateralToMigrate int64, to address) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("collateralToMigrate", collateralToMigrate)
 	if to == (address("")) {
 		to = callerAddr()
 	}
@@ -877,7 +881,7 @@ func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	oldId := BidPoolId(marketId, isYes, oldPriceBps)
 	oldPos := positionFor(bidPositions, oldId, caller)
 
-	migrated := old.Account.withdraw(oldPos, collateralToMigrate, "collateral")
+	migrated := old.Account.withdraw(oldPos, amount, "collateral")
 	claimed := old.Account.claim(oldPos)
 	adjustOwed(marketId, migrated, true)
 	if old.Account.Inventory.IsZero() {

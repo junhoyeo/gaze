@@ -186,7 +186,7 @@ func TestSaleToABidTakesTheCallersShares(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "sell to a bid without shares", func() {
-		orderbook.SellToBid(cross(cur), market, true, 5000, math.I64(50_000), zero(), dave(), 0)
+		orderbook.SellToBid(cross(cur), market, true, 5000, 50_000, 0, dave(), 0)
 	})
 	if coinBalanceOf(dave()) != 0 {
 		t.Fatalf("attacker collateral: %d", coinBalanceOf(dave()))
@@ -196,7 +196,7 @@ func TestSaleToABidTakesTheCallersShares(cur realm, t *testing.T) {
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	orderbook.SellToBid(cross(cur), market, true, 5000, math.I64(10_000), zero(), carol(), 0)
+	orderbook.SellToBid(cross(cur), market, true, 5000, 10_000, 0, carol(), 0)
 	if coinBalanceOf(carol()) != 5_000 {
 		t.Fatalf("seller collateral: %d", coinBalanceOf(carol()))
 	}

@@ -109,8 +109,7 @@ func sellBid(cur realm, t *testing.T, marketId string, shareCount, priceBps int6
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	splitTo(cross(cur), t, marketId, shareCount, dave())
 	testing.SetRealm(testing.NewUserRealm(dave()))
-	_, got := SellToBid(cross(cur), marketId, true, priceBps, math.I64(shareCount),
-		uint256.Zero(), dave(), 0)
+	_, got := SellToBid(cross(cur), marketId, true, priceBps, shareCount, 0, dave(), 0)
 	return got
 }
 

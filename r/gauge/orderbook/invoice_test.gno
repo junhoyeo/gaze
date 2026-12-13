@@ -116,10 +116,10 @@ func TestBidRemainderAcrossDirectSaleAndSweep(cur realm, t *testing.T) {
 	CreateBidPool(cross(cur), id, 3, true, 4000, alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbortWith(t, "zero price", "collateral is zero", func() {
-		SellToBid(cross(cur), id, true, 4000, math.I64(1), math.I64(0), bob(), 0)
+		SellToBid(cross(cur), id, true, 4000, 1, 0, bob(), 0)
 	})
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	_, first := SellToBid(cross(cur), id, true, 4000, math.I64(4), math.I64(1), bob(), 0)
+	_, first := SellToBid(cross(cur), id, true, 4000, 4, 1, bob(), 0)
 	eqUint(t, "floor 1.6", first, 1)
 	q, preview := QuoteBidLevel(id, true, 4000, math.I64(1))
 	eqUint(t, "one more share reaches a whole coin", q, 1)

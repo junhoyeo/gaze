@@ -39,7 +39,7 @@ func TestDeadlineEnforced(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, marketId, 10, bob())
 	mustAbort(t, "expired bid fill", func() {
-		SellToBid(cross(cur), marketId, true, 4000, math.I64(2), uint256.Zero(), bob(), expired)
+		SellToBid(cross(cur), marketId, true, 4000, 2, 0, bob(), expired)
 	})
 	mustAbort(t, "expired bid sweep", func() {
 		SweepBids(cross(cur), marketId, true, math.I64(2), 4000, uint256.Zero(), bob(), expired)
@@ -91,7 +91,7 @@ func TestZeroAmounts(cur realm, t *testing.T) {
 		FillAsk(cross(cur), marketId, false, 5000, 0, 0, bob(), 0)
 	})
 	mustAbort(t, "zero bid fill", func() {
-		SellToBid(cross(cur), marketId, true, 5000, uint256.Zero(), uint256.Zero(), bob(), 0)
+		SellToBid(cross(cur), marketId, true, 5000, 0, 0, bob(), 0)
 	})
 	mustAbort(t, "zero bid sweep", func() {
 		SweepBids(cross(cur), marketId, true, uint256.Zero(), 5000, uint256.Zero(), bob(), 0)
@@ -220,7 +220,7 @@ func TestMissingLiquidity(cur realm, t *testing.T) {
 		FillAsk(cross(cur), marketId, false, 5000, 1, 0, bob(), 0)
 	})
 	mustAbort(t, "sell to a level that has no pool", func() {
-		SellToBid(cross(cur), marketId, true, 5000, math.I64(1), uint256.Zero(), bob(), 0)
+		SellToBid(cross(cur), marketId, true, 5000, 1, 0, bob(), 0)
 	})
 	mustAbort(t, "withdraw from a level that has no pool", func() {
 		WithdrawFromPool(cross(cur), marketId, false, 5000, 0, bob())
@@ -285,14 +285,12 @@ func TestInterleavedBookKeepsInvariants(cur realm, t *testing.T) {
 	splitTo(cross(cur), t, marketId, 180, bob())
 	checkInvariants(t, marketId)
 
-	sold, received := SellToBid(cross(cur), marketId, true, 3500, math.I64(100),
-		uint256.Zero(), bob(), 0)
+	sold, received := SellToBid(cross(cur), marketId, true, 3500, 100, 0, bob(), 0)
 	eqUint(t, "shares sold at 3500", sold, 100)
 	eqUint(t, "collateral at 3500", received, 35)
 	checkInvariants(t, marketId)
 
-	_, received = SellToBid(cross(cur), marketId, true, 3000, math.I64(80), uint256.Zero(),
-		bob(), 0)
+	_, received = SellToBid(cross(cur), marketId, true, 3000, 80, 0, bob(), 0)
 	eqUint(t, "collateral at 3000", received, 24)
 	checkInvariants(t, marketId)
 
