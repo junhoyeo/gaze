@@ -252,11 +252,13 @@ func selfCoin() int64 {
 	return banker.NewReadonlyBanker().GetCoin(thisAddr(), Denom)
 }
 
-// BootstrapMarket creates a market through the market realm, seeds the pool, and
-// registers the vault of the market, its first price checkpoint and the start
-// of its budget clock. A market seeded with no collateral has an empty pool and
-// gets its first checkpoint once the pool has liquidity. The vault sells
-// nothing until the pool has held liquidity for a full price window (price.gno).
+// BootstrapMarket creates a market for its caller through the market realm,
+// seeds the pool, and registers the vault of the market, its first price
+// checkpoint and the start of its budget clock. The caller is the creator of
+// the market (pamm.CreateMarketFor). A market seeded with no collateral has an
+// empty pool and gets its first checkpoint once the pool has liquidity. The
+// vault sells nothing until the pool has held liquidity for a full price window
+// (price.gno).
 func BootstrapMarket(
 	cur realm, description string, resolver address, close int64, canClose bool,
 	feeId string, collateralForLP int64, to address,
@@ -265,7 +267,8 @@ func BootstrapMarket(
 	if !seed.IsZero() {
 		requirePayment(cur, seed)
 	}
-	marketId, noId := pamm.CreateMarket(cross(cur), description, resolver, Denom, close, canClose)
+	marketId, noId := pamm.CreateMarketFor(cross(cur), cur.Previous().Address(), description, resolver, Denom,
+		close, canClose)
 	if !seed.IsZero() {
 		fundPamm(cur, seed)
 		pamm.SplitAndAddLiquidity(cross(cur), marketId, math.ToInt64(seed), feeId, 0, 0, 0, to, 0)
