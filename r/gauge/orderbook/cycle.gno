@@ -494,10 +494,10 @@ func (a *levelAccount) levelUnits() *uint256.Uint {
 // positionUnits returns the liquidity units of a position of the current
 // cycle: its deposit measured like levelUnits.
 func (a *levelAccount) positionUnits(u *position) *uint256.Uint {
-	w, gap, ok := a.Live.weighted(u)
-	if !a.current(u) || !ok {
+	gap := a.Live.scale() - u.Scale
+	if !a.current(u) || gap > maxScaleGap {
 		return zero()
 	}
-	units := math.MulDiv(w, startProduct(), math.Mul(a.Live.Product, fineUnit()))
+	units := math.MulDiv(u.Amount, startProduct(), math.Mul(u.Product, fineUnit()))
 	return math.Div(units, scalePower(gap))
 }
