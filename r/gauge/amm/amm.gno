@@ -14,16 +14,15 @@ package amm
 import (
 	"gno.land/p/gauge/errors"
 	"chain"
-	"encoding/hex"
 	"strings"
 	"time"
 
 	"chain/runtime"
 	"chain/runtime/unsafe"
-	"crypto/keccak256"
 
 	"gno.land/p/gauge/amm"
 	"gno.land/p/gauge/feehook"
+	"gno.land/p/gauge/ledger"
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
@@ -55,10 +54,6 @@ func currentHeight() int64 {
 	return runtime.ChainHeight()
 }
 
-func toHex(b [32]byte) string {
-	return hex.EncodeToString(b[:])
-}
-
 // Canonical orders the pair so that id0 sorts before id1.
 func Canonical(a, b, feeId string) (string, string, string) {
 	if a < b {
@@ -67,10 +62,12 @@ func Canonical(a, b, feeId string) (string, string, string) {
 	return b, a, feeId
 }
 
-// PoolIdOf returns the keccak256 based identity of a pool, encoded as hex.
+// PoolIdOf returns the identity of a pool, which also names its LP token
+// (LpId). It is the hash of the package path of this realm and the two ids and
+// the fee tier, each with its length, so no other pool and no id that another
+// realm mints into the share ledger has the same identity.
 func PoolIdOf(id0, id1, feeId string) string {
-	h := keccak256.Sum256([]byte(id0 + "|" + id1 + "|" + feeId))
-	return toHex(h)
+	return ledger.DeriveId(shares.AmmPath, "POOL", id0, id1, feeId)
 }
 
 // PoolKey returns the canonical ids and the pool id for an unordered pair.
