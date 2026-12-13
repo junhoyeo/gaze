@@ -271,6 +271,14 @@ services, and the pool realm checks which case applies before it moves shares.
 The resolver accepts reports only from registered keys, and a report cannot settle
 a market until its dispute window has passed.
 
+An exported function must not hand another realm a pointer into the storage of
+its realm. A caller in another realm cannot assign to a field of a stored record,
+but it can run a method of a `p/` package type on a pointer it receives, such as
+`SetUint64` of `uint256.Uint`, and the write persists in the storage of the realm
+that returned the pointer. A view therefore returns a copy: it copies the record,
+clones every `uint256.Uint`, and copies slices. The entry points of a realm change
+their records through unexported accessors such as `getMarket`.
+
 The cross chain state oracle has a different boundary and it is worth stating in
 one place. A header enters the registry with the attestation of the relayer set,
 which the owner of the registry controls and which can require a quorum. Below the

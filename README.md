@@ -263,6 +263,14 @@ The pool realm has three more rules.
   storage of the realm that owns its receiver, so a caller that held the stored
   pool could change it through the pool methods.
 
+A view must not return a pointer into the storage of its realm. A caller in
+another realm cannot assign to a field of the record, but it can run a method of
+a `p/` package type on the pointer, such as `SetUint64` of `uint256.Uint`, and
+the write persists. `pm.GetMarket`, `resolver.GetMarket`, the binding views of
+the resolver (`StorageConditionOf`, `TwapConditionOf`, `PayoutConditionOf`), and
+`gaspm.Info` therefore return copies with every `uint256.Uint` cloned, and
+`pmrouter.GetMarketOrPanic` returns the copy that `pamm.MarketInfo` makes.
+
 A realm that spends collateral for its caller, or credits a balance that can
 later be withdrawn, first checks that the coins reached it in this call. It
 accepts two ways:

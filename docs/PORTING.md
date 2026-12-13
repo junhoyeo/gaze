@@ -114,6 +114,17 @@ realm rather than the user. `r/gauge/amm` therefore takes a payer address and
 checks that a user realm may only act for itself while a deployment realm may
 act for a position it services.
 
+A Solidity view returns a struct to its caller as a copy, so the caller cannot
+write the contract's storage through it. A Gno function that returns a pointer to
+a stored record hands out the record itself, and a caller in another realm can
+change it with a method of a `p/` package type such as `SetUint64` of
+`uint256.Uint`. So `pm.GetMarket`, `resolver.GetMarket`,
+`resolver.StorageConditionOf`, `resolver.TwapConditionOf`,
+`resolver.PayoutConditionOf`, and `gaspm.Info` return a copy of the record with
+every `uint256.Uint` cloned, and `pmrouter.GetMarketOrPanic` returns
+`pamm.MarketInfo`, the copy that the market realm makes. The entry points change
+their records through unexported accessors.
+
 ## The hook
 
 `PMFeeHook.sol` is an `IZAMMHook` that ZAMM calls before and after every swap. It
