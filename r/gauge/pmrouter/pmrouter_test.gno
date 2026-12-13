@@ -25,6 +25,7 @@ func resetRealm() {
 	feeIds = avl.NewTree()
 	nonces = avl.NewTree()
 	tradeTotal = avl.NewTree()
+	books = avl.NewTree()
 }
 
 func orderLayerAddr() address {
