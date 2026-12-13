@@ -80,10 +80,11 @@ func TestSellRouteMatchesThePoolViews(cur realm, t *testing.T) {
 	}
 }
 
-// TestSellPaysItsQuote covers direct sales on lopsided pools in both token
-// orders: QuoteSell, QuoteSellWithBootstrap and Sell agree to the unit, the
-// seller gets back exactly the shares the route does not merge, and a minimum
-// equal to the quote passes. A minimum one unit above it aborts.
+// TestSellPaysItsQuote covers direct sales of 19, 1,000 and 25,000 shares on
+// lopsided pools in both token orders: QuoteSell, QuoteSellWithBootstrap and
+// Sell agree to the unit, the seller gets back exactly the shares the route
+// does not merge, and a minimum equal to the quote passes. A minimum one unit
+// above it aborts.
 func TestSellPaysItsQuote(cur realm, t *testing.T) {
 	resetRealm()
 	for _, yesFirst := range []bool{true, false} {
@@ -91,7 +92,7 @@ func TestSellPaysItsQuote(cur realm, t *testing.T) {
 		noId := pamm.GetMarket(market).NoId
 		splitFor(cur, bob(), market, 60_000)
 		for _, sellYes := range []bool{true, false} {
-			for _, s := range []int64{1_000, 25_000} {
+			for _, s := range []int64{19, 1_000, 25_000} {
 				sold, other := market, noId
 				if !sellYes {
 					sold, other = noId, market
