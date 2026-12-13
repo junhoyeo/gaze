@@ -252,7 +252,9 @@ func SubmitHeader(cur realm, chainId, blockNumber uint64, timestamp int64, state
 
 // SubmitHeaderBundle records a header with several attestations. The bundle is a
 // comma separated list of "address:signature" pairs, and the registry accepts it
-// when at least Threshold distinct registered relayers signed the payload.
+// when at least Threshold distinct relayer keys signed the payload. A key counts
+// once: a second attestation by the same key is refused, even when the owner
+// registered that key under two addresses.
 func SubmitHeaderBundle(cur realm, chainId, blockNumber uint64, timestamp int64, stateRoot, attestations string) {
 	root, ok := mpt.HexToBytes(stateRoot)
 	if !ok || len(root) != 32 {
@@ -279,13 +281,14 @@ func SubmitHeaderBundle(cur realm, chainId, blockNumber uint64, timestamp int64,
 		if pubKey == nil {
 			errors.Fail(errors.Unauthorized, "attestation from an unregistered relayer")
 		}
-		if containsString(seen, signer.String()) {
+		key := pubKey.(string)
+		if containsString(seen, key) {
 			errors.Fail(errors.Validation, "duplicate attestation")
 		}
-		if !ed25519.Verify(publicKeyBytes(pubKey.(string)), []byte(payload), signatureBytes(parts[1])) {
+		if !ed25519.Verify(publicKeyBytes(key), []byte(payload), signatureBytes(parts[1])) {
 			errors.Fail(errors.Proof, "attestation signature does not verify")
 		}
-		seen = append(seen, signer.String())
+		seen = append(seen, key)
 		count++
 	}
 	if count < signatureQuorum {
