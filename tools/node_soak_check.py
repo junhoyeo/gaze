@@ -219,6 +219,8 @@ def addr_of(pkg_path):
 
 ROUTER = addr_of("gno.land/r/gauge/router")
 PAMM = addr_of("gno.land/r/gauge/pamm")
+# The code this process runs, read once: the file may change while a run waits.
+RUNNER_SHA256 = sha256_file(__file__)
 
 
 class Stop(Exception):
@@ -996,9 +998,9 @@ def run_phase(s, name, fn, expected):
     s.phase = name
     s.checks = s.failures = 0
     s.state.setdefault("phases", {})[name] = {
-        "status": "waiting", "started": now_iso(), "runner_sha256": sha256_file(__file__)}
+        "status": "waiting", "started": now_iso(), "runner_sha256": RUNNER_SHA256}
     s.save()
-    s.record("phase", event="started", runner_sha256=sha256_file(__file__))
+    s.record("phase", event="started", runner_sha256=RUNNER_SHA256)
     stopped = False
     try:
         fn(s)
@@ -1101,6 +1103,7 @@ def cmd_resume(args):
         if status not in ("passed", "failed"):
             pending.append((name, fn, expected))
     s.require_node()
+    s.record("resume", runner_sha256=RUNNER_SHA256, pid=os.getpid(), pending=[name for name, _, _ in pending])
     s.recover_key()
     try:
         try:
