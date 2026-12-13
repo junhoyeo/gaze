@@ -56,6 +56,17 @@ import (
 // the realm keeps them, no position takes them, and the level starts a new
 // cycle. The same happens to the uncredited payout of an ended cycle once its
 // last dormant position has settled.
+//
+// Limits. A provider whose exact share lies within the rounding margin below a
+// whole unit reads, withdraws or is paid that unit; the caps keep the level
+// solvent, and the shortfall, at most that unit, falls on whoever acts last. A
+// position more than three scales behind the level reads no inventory and
+// earns nothing more; for a deposit below 2^63 units it holds less than 10^-8
+// of a unit by then. A provider that withdraws every whole unit gives up its
+// fraction of a unit of inventory, and a fraction of a payout unit is paid only
+// once later payouts complete it. A bid level at 1 bps pays at most 10^4
+// shares per unit of collateral, so the sum of one scale stays below 2*10^49
+// and the exact growth of a gain below 2*10^76, within 256 bits.
 
 // maxScaleGap is the largest number of scales a position reads past its own.
 // P stays within [10^36, 10^45], so past that gap a position holds less than
