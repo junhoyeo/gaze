@@ -93,13 +93,15 @@ func nowUnix() int64 {
 	return time.Now().Unix()
 }
 
-// GetMarketId derives the YES share id of a market from its description,
-// resolver, and collateral. The Solidity helper hashes the three fields packed
-// back to back. Here the hash also covers the package path of this realm, and
-// each field carries its length, so no other pamm market, and no market of
-// another realm that mints into the share ledger, has the same id.
-func GetMarketId(description string, resolver address, collateral string) string {
-	return ledger.DeriveId(shares.PammPath, "YES", description, resolver.String(), collateral)
+// GetMarketId derives the YES share id of the market that creator opens with a
+// description, resolver, and collateral. The Solidity helper hashes the last
+// three fields packed back to back. Here the hash also covers the package path
+// of this realm and the creator, and each field carries its length, so no other
+// pamm market, and no market of another realm that mints into the share ledger,
+// has the same id. Two creators that open markets with the same fields get two
+// markets, and one creator gets one.
+func GetMarketId(creator address, description string, resolver address, collateral string) string {
+	return ledger.DeriveId(shares.PammPath, "YES", creator.String(), description, resolver.String(), collateral)
 }
 
 // GetNoId derives the NO share id from the YES id.
@@ -195,7 +197,7 @@ func createMarket(
 	if collateral == "" {
 		errors.Fail(errors.Validation, "invalid collateral")
 	}
-	marketId := GetMarketId(description, resolver, collateral)
+	marketId := GetMarketId(creator, description, resolver, collateral)
 	if markets.Has(marketId) {
 		errors.Fail(errors.State, "market exists")
 	}

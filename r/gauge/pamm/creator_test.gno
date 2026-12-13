@@ -5,8 +5,13 @@ import (
 	"strings"
 	"testing"
 
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/r/gauge/shares"
 )
+
+func carol() address {
+	return testutils.TestAddress("carol")
+}
 
 // The caller of CreateMarket is the creator of the market, and so is the caller
 // of CreateMarketAndSeed, which opens the market in the same frame. A realm
@@ -97,5 +102,61 @@ func TestOnlyFactoriesOpenMarketsForACreator(cur realm, t *testing.T) {
 		if CreatorOf(marketId) != alice() || ResolverOf(marketId) != bob() {
 			t.Fatalf("%s opened a market for %s with resolver %s", factory, CreatorOf(marketId), ResolverOf(marketId))
 		}
+	}
+}
+
+// Three creators open markets with the same fields: one directly, one with the
+// seeded constructor and one through a factory. Each gets its own market, whose
+// ids GetMarketId and GetNoId derive from its creator. A creator that opens the
+// same market again gets the same id, through any entry point, and aborts.
+func TestCreatorsOpenEquivalentMarkets(cur realm, t *testing.T) {
+	resetRealm()
+	desc := "Equivalent market"
+	closeAt := nowUnix() + 3600
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	aliceYes, aliceNo := CreateMarket(cross(cur), desc, alice(), CollateralUgnot, closeAt, false)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fund(cur, t, 100_000)
+	bobYes, bobNo, _ := CreateMarketAndSeed(cross(cur), desc, alice(), CollateralUgnot, closeAt, false,
+		100_000, "30", 0, bob(), 0)
+	noFunds()
+	testing.SetRealm(testing.NewCodeRealm(shares.GaspPath))
+	carolYes, carolNo := CreateMarketFor(cross(cur), carol(), desc, alice(), CollateralUgnot, closeAt, false)
+
+	ids := map[string]bool{}
+	for _, m := range []struct {
+		creator address
+		yes, no string
+	}{{alice(), aliceYes, aliceNo}, {bob(), bobYes, bobNo}, {carol(), carolYes, carolNo}} {
+		if m.yes != GetMarketId(m.creator, desc, alice(), CollateralUgnot) || m.no != GetNoId(m.yes) {
+			t.Fatalf("the market of %s does not have the ids derived from its creator", m.creator)
+		}
+		if CreatorOf(m.yes) != m.creator {
+			t.Fatalf("the market of %s names %s as its creator", m.creator, CreatorOf(m.yes))
+		}
+		ids[m.yes] = true
+		ids[m.no] = true
+	}
+	if len(ids) != 6 || MarketCount() != 3 {
+		t.Fatalf("%d distinct ids in %d markets", len(ids), MarketCount())
+	}
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "alice opens her market again", "market exists", func() {
+		CreateMarket(cross(cur), desc, alice(), CollateralUgnot, closeAt+60, true)
+	})
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "bob opens his seeded market directly", "market exists", func() {
+		CreateMarket(cross(cur), desc, alice(), CollateralUgnot, closeAt, false)
+	})
+	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
+	mustAbortWith(t, "a factory opens the market of alice again", "market exists", func() {
+		CreateMarketFor(cross(cur), alice(), desc, alice(), CollateralUgnot, closeAt, false)
+	})
+
+	// The creator is a field of its own: moving its boundary with the
+	// description gives another id.
+	if GetMarketId(address(alice().String()+desc[:1]), desc[1:], alice(), CollateralUgnot) == aliceYes {
+		t.Fatal("the creator and the description share a field")
 	}
 }

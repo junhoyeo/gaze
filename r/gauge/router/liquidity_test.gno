@@ -60,7 +60,7 @@ func TestProvideLiquidity(cur realm, t *testing.T) {
 var bootstrapOrdered = func(cur realm, t *testing.T, yesFirst bool) string {
 	for i := 0; i < 32; i++ {
 		desc := "Skewed reserve market " + strconv.Itoa(i)
-		id := pamm.GetMarketId(desc, alice(), Denom)
+		id := pamm.GetMarketId(alice(), desc, alice(), Denom)
 		if (id < pamm.GetNoId(id)) == yesFirst {
 			return bootstrap(cur, t, desc, 1_000_000)
 		}
