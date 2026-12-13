@@ -54,28 +54,11 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
 			if p == nil || p.Account.Inventory.IsZero() {
 				continue
 			}
-			depth := p.Account.Inventory
-			costToFill := math.MulDivUp(depth, math.I64(level.PriceBps), math.I64(Bps))
-			toBuy := zero()
-			cost := zero()
-			if remaining.Gte(costToFill) {
-				toBuy = depth.Clone()
-				cost = costToFill
-			} else {
-				toBuy = math.MulDiv(remaining, math.I64(Bps), math.I64(level.PriceBps))
-				if toBuy.IsZero() {
-					continue
-				}
-				cost = math.MulDivUp(toBuy, math.I64(level.PriceBps), math.I64(Bps))
-				if cost.Gt(remaining) {
-					toBuy = math.Sub(toBuy, uint256.One())
-					cost = math.MulDivUp(toBuy, math.I64(level.PriceBps), math.I64(Bps))
-				}
-			}
-			if toBuy.IsZero() || cost.IsZero() {
+			toBuy, cost, credit := askLot(p.Account.Inventory, remaining, level.PriceBps, p.Account.Remainder)
+			if toBuy.IsZero() {
 				continue
 			}
-			fillAsk(p, toBuy, cost)
+			fillAsk(p, toBuy, cost, credit)
 			sharesOut = math.Add(sharesOut, toBuy)
 			remaining = math.Sub(remaining, cost)
 			levelsFilled++
@@ -133,24 +116,11 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
 			if p == nil || p.Account.Inventory.IsZero() {
 				continue
 			}
-			depth := p.Account.Inventory
-			maxShares := math.MulDiv(depth, math.I64(Bps), math.I64(level.PriceBps))
-			if maxShares.IsZero() {
+			toSell, toReceive, unpaid := bidLot(p.Account.Inventory, remaining, level.PriceBps, p.Account.Remainder)
+			if toSell.IsZero() {
 				continue
 			}
-			toSell := zero()
-			toReceive := zero()
-			if remaining.Gte(maxShares) {
-				toSell = maxShares.Clone()
-				toReceive = depth.Clone()
-			} else {
-				toSell = remaining.Clone()
-				toReceive = math.MulDivUp(toSell, math.I64(level.PriceBps), math.I64(Bps))
-			}
-			if toSell.IsZero() || toReceive.IsZero() {
-				continue
-			}
-			fillBid(p, toSell, toReceive)
+			fillBid(p, toSell, toReceive, unpaid)
 			collateralOut = math.Add(collateralOut, toReceive)
 			remaining = math.Sub(remaining, toSell)
 			levelsFilled++

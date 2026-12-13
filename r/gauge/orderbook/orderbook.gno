@@ -430,17 +430,19 @@ func requireBacked(marketId string) {
 
 // fillAsk takes sharesOut from an ask level and pays the collateral the buyer
 // gave to its providers. A direct fill and a sweep both fill through here.
-func fillAsk(p *AskPool, sharesOut, collateralIn *uint256.Uint) {
+func fillAsk(p *AskPool, sharesOut, collateralIn *uint256.Uint, credit int64) {
+	p.Account.Remainder = credit
 	p.Account.fill(sharesOut, collateralIn)
 	adjustOwed(p.MarketId, collateralIn, false)
-	if p.Account.Inventory.IsZero() {
+	if !p.executable() {
 		markLevel(p.MarketId, p.IsYes, true, p.PriceBps, false)
 	}
 }
 
 // fillBid spends collateralOut of a bid level and hands the shares the seller
 // gave to its providers. A direct sale and a sweep both fill through here.
-func fillBid(p *BidPool, sharesIn, collateralOut *uint256.Uint) {
+func fillBid(p *BidPool, sharesIn, collateralOut *uint256.Uint, unpaid int64) {
+	p.Account.Remainder = unpaid
 	p.Account.fill(collateralOut, sharesIn)
 	adjustOwed(p.MarketId, collateralOut, true)
 	if p.Account.Inventory.IsZero() {
@@ -480,9 +482,7 @@ func MintAndPool(cur realm, marketId string, collateralIn int64, keepYes bool,
 	}
 	p.Account.deposit(positionFor(askPositions, poolId, to), collateral)
 	trackAsk(to, poolId)
-	// The level is active as soon as it carries inventory, whether it is new or
-	// was emptied and refilled.
-	markLevel(marketId, poolIsYes, true, priceBps, true)
+	p.index()
 	chain.Emit("MintAndPool", "marketId", marketId, "user", to.String(),
 		"poolId", poolId, "collateral", collateral.String(),
 		"keepYes", boolString(keepYes), "priceBps", math.FormatI64(priceBps))
@@ -518,7 +518,7 @@ func DepositShares(cur realm, marketId string, isYes bool, sharesIn *uint256.Uin
 	}
 	p.Account.deposit(positionFor(askPositions, poolId, to), sharesIn)
 	trackAsk(to, poolId)
-	markLevel(marketId, isYes, true, priceBps, true)
+	p.index()
 	chain.Emit("SharesDeposited", "marketId", marketId, "user", caller.String(),
 		"poolId", poolId, "shares", sharesIn.String(), "priceBps", math.FormatI64(priceBps))
 	return poolId
@@ -544,7 +544,7 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	if p == nil || wanted.Gt(p.Account.Inventory) {
 		errors.Fail(errors.Liquidity, "ask level has insufficient depth")
 	}
-	collateralPaid := math.MulDivUp(wanted, math.I64(priceBps), math.I64(Bps))
+	collateralPaid, credit := askInvoice(wanted, priceBps, p.Account.Remainder)
 	if collateralPaid.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
@@ -553,7 +553,7 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	}
 	userPaid := requireCollateral(collateralPaid)
 
-	fillAsk(p, wanted, collateralPaid)
+	fillAsk(p, wanted, collateralPaid, credit)
 	shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), wanted)
 	requireBacked(marketId)
 	chain.Emit("AskFilled", "marketId", marketId, "user", callerAddr().String(),
@@ -605,9 +605,7 @@ func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 	withdrawn := p.Account.withdraw(pos, sharesToWithdraw, "shares")
 	claimed := p.Account.claim(pos)
 	adjustOwed(marketId, claimed, true)
-	if p.Account.Inventory.IsZero() {
-		markLevel(marketId, isYes, true, priceBps, false)
-	}
+	p.index()
 	if !claimed.IsZero() {
 		sendCoins(cur, to, claimed)
 		chain.Emit("ProceedsClaimed", "user", caller.String(), "marketId", marketId,
@@ -638,9 +636,7 @@ func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 		errors.Fail(errors.State, "caller has no position")
 	}
 	claimed := p.Account.exit(pos, "shares")
-	if p.Account.Inventory.IsZero() {
-		markLevel(marketId, isYes, true, priceBps, false)
-	}
+	p.index()
 	if !claimed.IsZero() {
 		adjustOwed(marketId, claimed, true)
 		sendCoins(cur, to, claimed)
@@ -675,9 +671,7 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	migrated := old.Account.withdraw(oldPos, sharesToMigrate, "shares")
 	claimed := old.Account.claim(oldPos)
 	adjustOwed(marketId, claimed, true)
-	if old.Account.Inventory.IsZero() {
-		markLevel(marketId, isYes, true, oldPriceBps, false)
-	}
+	old.index()
 
 	newId := AskPoolId(marketId, isYes, newPriceBps)
 	p := existingAskPool(marketId, isYes, newPriceBps)
@@ -686,7 +680,7 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	}
 	p.Account.deposit(positionFor(askPositions, newId, to), migrated)
 	trackAsk(to, newId)
-	markLevel(marketId, isYes, true, newPriceBps, true)
+	p.index()
 	if !claimed.IsZero() {
 		sendCoins(cur, to, claimed)
 		requireBacked(marketId)
@@ -754,20 +748,19 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
-	maxShares := math.MulDiv(p.Account.Inventory, math.I64(Bps), math.I64(priceBps))
-	if sharesWanted.Gt(maxShares) {
+	q, collateralReceived, unpaid := bidLot(p.Account.Inventory, sharesWanted, priceBps, p.Account.Remainder)
+	if !q.Eq(sharesWanted) {
+		if q.IsZero() && !p.Account.Inventory.IsZero() {
+			errors.Fail(errors.Validation, "collateral is zero")
+		}
 		errors.Fail(errors.State, "bid level has insufficient collateral")
-	}
-	collateralReceived := math.MulDivUp(sharesWanted, math.I64(priceBps), math.I64(Bps))
-	if collateralReceived.IsZero() {
-		errors.Fail(errors.Validation, "collateral is zero")
 	}
 	if !minCollateral.IsZero() && collateralReceived.Lt(minCollateral) {
 		errors.Fail(errors.Slippage, "collateral below the slippage limit")
 	}
 
 	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), sharesWanted)
-	fillBid(p, sharesWanted, collateralReceived)
+	fillBid(p, sharesWanted, collateralReceived, unpaid)
 	sendCoins(cur, to, collateralReceived)
 	requireBacked(marketId)
 	chain.Emit("BidFilled", "marketId", marketId, "user", caller.String(),
@@ -916,7 +909,7 @@ func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 // AskDepth returns the shares for sale at one price level.
 func AskDepth(marketId string, isYes bool, priceBps int64) *uint256.Uint {
 	p := existingAskPool(marketId, isYes, priceBps)
-	if p == nil {
+	if p == nil || !p.executable() {
 		return zero()
 	}
 	return p.Account.Inventory.Clone()

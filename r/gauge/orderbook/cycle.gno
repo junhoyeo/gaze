@@ -30,7 +30,7 @@ import (
 // below 10^27 it is multiplied by 10^9 and the scale of the cycle grows, which
 // keeps its precision under any number of partial fills. S is kept per scale.
 //
-// Rounding. Takers pay as before. Every amount a provider receives rounds
+// Rounding. Invoices round once per cycle (invoice.gno). Every amount a provider receives rounds
 // down: P and S round down, and a position reads its inventory and its payout
 // rounded down. Deposits and payouts are kept in fine units (10^18 per unit),
 // so settling a position loses at most one fine unit. Payouts are paid in whole
@@ -86,6 +86,7 @@ type levelAccount struct {
 	Earned        *uint256.Uint   // payout of every fill so far
 	Claimed       *uint256.Uint   // payout paid to providers so far
 	Cycle         int             // number of the current cycle
+	Remainder     int64           // ask credit or bid remainder in 1/Bps of a coin
 	Providers     int             // positions of the current cycle with a deposit
 	Product       *uint256.Uint   // P
 	Scale         int             // rescalings in the current cycle
@@ -135,6 +136,7 @@ func newLevelAccount(poolId string) *levelAccount {
 // startCycle moves the level to a new cycle with no positions.
 func (a *levelAccount) startCycle() {
 	a.Cycle++
+	a.Remainder = 0
 	a.Providers = 0
 	a.Product = startProduct()
 	a.Scale = 0
