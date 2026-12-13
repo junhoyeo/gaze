@@ -332,13 +332,15 @@ METRICS = (
 
 
 def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, markout_s, log=None):
-    """One deterministic run. Returns the metric sums of METRICS. With a list as
-    log, appends one record per order for the validation suite."""
+    """One deterministic run. Returns the metric sums of METRICS and the lowest
+    premium of a single fill over its mark. With a list as log, appends one
+    record per order for the validation suite."""
     if behavior not in ("router", "compare"):
         raise ValueError(f"unknown buyer behavior {behavior}")
     pool = Pool(pool_cfg["liquidity"] ** 2, series.mid[0], series.t[0], design["window_s"])
     sides = {True: Side(pool_cfg["inventory"], t0), False: Side(pool_cfg["inventory"], t0)}
     m = dict.fromkeys(METRICS, 0)
+    m["lowest_premium_bps"] = None
     m["initial_inventory"] = 2 * pool_cfg["inventory"]
     m["seconds"] = t1 - t0
     events = [(t, 0, mid) for t, mid in zip(series.t[1:], series.mid[1:]) if t < t1]
@@ -389,6 +391,9 @@ def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, mar
             m["vault_shares"] += fill
             m["vault_orders"] += 1
             m["mark_value_bps"] += fill * mark
+            premium = (cost * BPS - fill * mark) / fill
+            if m["lowest_premium_bps"] is None or premium < m["lowest_premium_bps"]:
+                m["lowest_premium_bps"] = premium
             twap = series.twap(t, REFERENCE_TWAP_S)
             m["twap_value_bps"] += fill * (twap if yes else BPS - twap)
             m["markout_value_bps"] += fill * (later if yes else BPS - later)
@@ -434,6 +439,7 @@ def summarize(per_seed):
     fill = [pct(p["vault_collateral"], p["collateral"]) for p in per_seed]
     prem = [premium(p["vault_collateral"], p["vault_shares"], p["mark_value_bps"])
             for p in per_seed if p["vault_shares"]]
+    lowest = [p["lowest_premium_bps"] for p in per_seed if p["lowest_premium_bps"] is not None]
     no_shares = s["vault_shares"] - s["yes_shares"]
     seconds = s["seconds"] / len(per_seed)
     return {
@@ -449,6 +455,7 @@ def summarize(per_seed):
         "declined_pct": pct(s["declined_orders"], s["orders"]),
         "premium_vs_mid_bps": premium(s["vault_collateral"], s["vault_shares"], s["mark_value_bps"]),
         "premium_vs_mid_bps_range": [min(prem), max(prem)] if prem else None,
+        "lowest_premium_bps": round(min(lowest), 1) if lowest else None,
         "premium_yes_bps": premium(s["yes_collateral"], s["yes_shares"], s["yes_mark_value_bps"]),
         "premium_no_bps": premium(s["vault_collateral"] - s["yes_collateral"], no_shares,
                                   s["mark_value_bps"] - s["yes_mark_value_bps"]),
@@ -502,25 +509,26 @@ COLUMNS = {
     "declined": ("declined %", "declined_pct"),
     "premium": ("premium bps", "premium_vs_mid_bps"),
     "premium_range": ("premium bps by seed", "premium_vs_mid_bps_range"),
+    "lowest": ("lowest single-fill premium bps", "lowest_premium_bps"),
     "premium_yes": ("YES premium bps", "premium_yes_bps"),
     "premium_no": ("NO premium bps", "premium_no_bps"),
     "receipts_mid": ("receipts vs mid %", "receipts_vs_mid_pct"),
     "receipts_twap": ("receipts vs TWAP30 %", "receipts_vs_twap30_pct"),
     "markout": ("1h markout bps", "markout_1h_bps"),
     "buyer": ("buyer shares vs AMM %", "buyer_shares_vs_amm_pct"),
-    "sold": ("sold / inventory", "sold_vs_initial"),
-    "refill": ("refills / inventory", "refill_vs_initial"),
-    "turnover": ("turnover", "turnover"),
+    "sold": ("sold / starting inventory", "sold_vs_initial"),
+    "refill": ("refilled / starting inventory", "refill_vs_initial"),
+    "turnover": ("sold / mean inventory", "turnover"),
 }
 
 # The tables of docs/VAULT-ECONOMICS.md: title, designs, refill intervals, columns.
 VIEWS = (
     ("D7 rule of #14", ["d7"], [0],
-     ["fill", "fill_range", "orders", "amm", "offered", "declined", "premium", "premium_range",
+     ["fill", "fill_range", "orders", "amm", "offered", "declined", "premium", "premium_range", "lowest",
       "receipts_mid", "receipts_twap", "markout", "buyer", "sold"]),
     ("Price rule", ["d7", "twap30", "spot"], [0],
-     ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "receipts_mid", "receipts_twap",
-      "markout", "buyer"]),
+     ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "lowest", "receipts_mid",
+      "receipts_twap", "markout", "buyer"]),
     ("Window length of the recent high and the depth window", ["high5", "high15", "d7", "high60", "high120"],
      [0], ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "buyer"]),
     ("Depth rule", ["depth_none", "depth_half", "d7", "depth_double", "depth_spot"], [0],
