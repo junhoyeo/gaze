@@ -1,6 +1,9 @@
 package orderbook
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -713,5 +716,200 @@ func TestFoldNeverLowersAGain(cur realm, t *testing.T) {
 	}
 	if a.Live.scale() != 6 {
 		t.Fatalf("the replay reached scale %d, want 6", a.Live.scale())
+	}
+}
+
+// netZeroRun plays one review case on a new market. Alice and carol place one
+// and two shares at 9500, where n shares cost n units, and a fill takes one
+// share. With bobAction 1 bob then places a share and takes it back, with 2 he
+// places a share and keeps it. A last fill empties the level, and the run
+// returns what alice, carol and bob can claim.
+var netZeroRun = func(cur realm, t *testing.T, desc string, bobAction int) [3]*uint256.Uint {
+	marketId := newMarket(cur, t, desc)
+	placeAsk(cur, t, marketId, alice(), 1, 9500)
+	placeAsk(cur, t, marketId, carol(), 2, 9500)
+	eqUint(t, "first fill", buyAsk(cur, t, marketId, 1, 9500), 1)
+	if bobAction > 0 {
+		placeAsk(cur, t, marketId, bob(), 1, 9500)
+	}
+	if bobAction == 1 {
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		withdrawn, _ := WithdrawFromPool(cross(cur), marketId, false, 9500, uint256.Zero(), bob())
+		eqUint(t, "bob takes his share back", withdrawn, 1)
+	}
+	rest := math.ToInt64(AskDepth(marketId, false, 9500))
+	eqUint(t, "last fill", buyAsk(cur, t, marketId, rest, 9500), rest)
+	checkInvariants(t, marketId)
+	return [3]*uint256.Uint{askPending(marketId, alice(), 9500), askPending(marketId, carol(), 9500),
+		askPending(marketId, bob(), 9500)}
+}
+
+// TestNetZeroChangesKeepPassiveShares checks that alice and carol, who hold a
+// third and two thirds of a level throughout, read exactly one and two units,
+// whether bob does nothing, places and withdraws a share between the fills,
+// or places a share and keeps it until the last fill.
+func TestNetZeroChangesKeepPassiveShares(cur realm, t *testing.T) {
+	resetRealm()
+	for action, want := range [][3]int64{{1, 2, 0}, {1, 2, 0}, {1, 2, 1}} {
+		got := netZeroRun(cur, t, "Orderbook net zero "+strconv.Itoa(action), action)
+		eqUint(t, "alice pending", got[0], want[0])
+		eqUint(t, "carol pending", got[1], want[1])
+		eqUint(t, "bob pending", got[2], want[2])
+	}
+}
+
+// TestTopUpKeepsWholeShares adds to a position between two fills. Alice holds
+// two thirds of a share and tops up two, carol holds one and a third, and a
+// fill of one share out of four leaves alice exactly two and carol one.
+func TestTopUpKeepsWholeShares(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook top up")
+	placeAsk(cur, t, marketId, alice(), 1, 9500)
+	placeAsk(cur, t, marketId, carol(), 2, 9500)
+	eqUint(t, "first fill", buyAsk(cur, t, marketId, 1, 9500), 1)
+	placeAsk(cur, t, marketId, alice(), 2, 9500)
+	eqUint(t, "second fill", buyAsk(cur, t, marketId, 1, 9500), 1)
+	eqUint(t, "alice withdrawable", askWithdrawable(marketId, alice(), 9500), 2)
+	eqUint(t, "carol withdrawable", askWithdrawable(marketId, carol(), 9500), 1)
+	eqUint(t, "alice pending", askPending(marketId, alice(), 9500), 1)
+	eqUint(t, "carol pending", askPending(marketId, carol(), 9500), 1)
+	for _, who := range []address{alice(), carol()} {
+		testing.SetRealm(testing.NewUserRealm(who))
+		WithdrawFromPool(cross(cur), marketId, false, 9500, uint256.Zero(), who)
+	}
+	eqUint(t, "depth after both withdrawals", AskDepth(marketId, false, 9500), 0)
+	a := existingAskPool(marketId, false, 9500).Account
+	eqUint(t, "no shares reserved", a.ReservedInventory, 0)
+	checkInvariants(t, marketId)
+}
+
+// TestBidNetZeroChangeKeepsShares is the bid side of the net-zero case: alice
+// and carol bid one and two units at 9500, a sale takes one unit, bob bids one
+// unit and takes it back, and a sale takes the rest. Alice and carol acquire
+// exactly one and two shares.
+func TestBidNetZeroChangeKeepsShares(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orderbook bid net zero")
+	placeBid(cur, t, marketId, alice(), 1, 9500)
+	placeBid(cur, t, marketId, carol(), 2, 9500)
+	eqUint(t, "first sale", sellBid(cur, t, marketId, 1, 9500), 1)
+	placeBid(cur, t, marketId, bob(), 1, 9500)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	withdrawn, _ := WithdrawFromBidPool(cross(cur), marketId, true, 9500, uint256.Zero(), bob())
+	eqUint(t, "bob takes his unit back", withdrawn, 1)
+	eqUint(t, "second sale", sellBid(cur, t, marketId, 2, 9500), 2)
+	eqUint(t, "alice shares", bidPending(marketId, alice(), 9500), 1)
+	eqUint(t, "carol shares", bidPending(marketId, carol(), 9500), 2)
+	eqUint(t, "bob shares", bidPending(marketId, bob(), 9500), 0)
+	checkInvariants(t, marketId)
+}
+
+// panicsWith checks that fn panics with a message that contains want. It is
+// for calls inside this realm, where recover sees the panic; a call across a
+// realm boundary needs mustAbortWith.
+func panicsWith(t *testing.T, label, want string, fn func()) {
+	t.Helper()
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatalf("%s: expected a panic", label)
+		}
+		if msg := fmt.Sprintf("%v", r); !strings.Contains(msg, want) {
+			t.Fatalf("%s: panicked with %q, want %q", label, msg, want)
+		}
+	}()
+	fn()
+}
+
+// TestViewsMatchActionsOnTheAccount runs a review case on the level accounting
+// alone: bob deposits four and alice two, a fill takes two for one unit, alice
+// withdraws everything and deposits five, and a fill takes five for four
+// units. Bob's view shows one whole unit to withdraw and two to claim, an exit
+// is refused while he can withdraw, and the withdrawal and the claim pay
+// exactly what the view showed.
+func TestViewsMatchActionsOnTheAccount(cur realm, t *testing.T) {
+	resetRealm()
+	a := newLevelAccount("views")
+	bobPos, alicePos := newPosition(), newPosition()
+	a.deposit(bobPos, math.I64(4))
+	a.deposit(alicePos, math.I64(2))
+	a.fill(math.I64(2), math.I64(1))
+	eqUint(t, "alice withdraws all", a.withdraw(alicePos, uint256.Zero(), "shares"), 1)
+	a.deposit(alicePos, math.I64(5))
+	a.fill(math.I64(5), math.I64(4))
+
+	eqUint(t, "bob withdrawable", a.withdrawable(bobPos), 1)
+	eqUint(t, "bob pending", a.pending(bobPos), 2)
+	panicsWith(t, "exit with a whole unit to withdraw", "still holds shares", func() {
+		a.exit(bobPos, "shares")
+	})
+	eqUint(t, "bob withdraws all", a.withdraw(bobPos, uint256.Zero(), "shares"), 1)
+	eqUint(t, "bob claims", a.claim(bobPos), 2)
+}
+
+// TestAccountMatchesExactReference replays, on the level accounting alone, a
+// sequence of deposits, fills, withdrawals, exits and claims generated with an
+// exact rational model of the pro-rata rules. After every step each of three
+// positions must read the whole units it can withdraw and claim under exact
+// arithmetic, and every withdrawal, exit and claim must pay exactly that.
+// The sequence fills the level empty once and refills it.
+func TestAccountMatchesExactReference(cur realm, t *testing.T) {
+	resetRealm()
+	a := newLevelAccount("reference")
+	positions := []*position{newPosition(), newPosition(), newPosition()}
+	steps := []struct {
+		op     string
+		who    int
+		amount int64
+		extra  int64 // the payout of a fill, or what a withdrawal, exit or claim pays
+		want   [6]int64
+	}{
+		{"deposit", 0, 6, 0, [6]int64{6, 0, 0, 0, 0, 0}},
+		{"withdraw", 0, 3, 3, [6]int64{3, 0, 0, 0, 0, 0}},
+		{"fill", 0, 3, 6, [6]int64{0, 6, 0, 0, 0, 0}},
+		{"claim", 0, 0, 6, [6]int64{0, 0, 0, 0, 0, 0}},
+		{"claim", 2, 0, 0, [6]int64{0, 0, 0, 0, 0, 0}},
+		{"claim", 2, 0, 0, [6]int64{0, 0, 0, 0, 0, 0}},
+		{"claim", 2, 0, 0, [6]int64{0, 0, 0, 0, 0, 0}},
+		{"claim", 2, 0, 0, [6]int64{0, 0, 0, 0, 0, 0}},
+		{"deposit", 2, 1, 0, [6]int64{0, 0, 0, 0, 1, 0}},
+		{"fill", 0, 1, 2, [6]int64{0, 0, 0, 0, 0, 2}},
+		{"claim", 1, 0, 0, [6]int64{0, 0, 0, 0, 0, 2}},
+		{"deposit", 2, 3, 0, [6]int64{0, 0, 0, 0, 3, 2}},
+		{"deposit", 0, 3, 0, [6]int64{3, 0, 0, 0, 3, 2}},
+		{"deposit", 1, 9, 0, [6]int64{3, 0, 9, 0, 3, 2}},
+		{"fill", 0, 9, 6, [6]int64{1, 1, 3, 3, 1, 3}},
+		{"claim", 1, 0, 3, [6]int64{1, 1, 3, 0, 1, 3}},
+		{"fill", 0, 6, 6, [6]int64{0, 2, 0, 4, 0, 4}},
+		{"exit", 2, 0, 4, [6]int64{0, 2, 0, 4, 0, 0}},
+		{"deposit", 1, 7, 0, [6]int64{0, 2, 7, 4, 0, 0}},
+		{"claim", 2, 0, 0, [6]int64{0, 2, 7, 4, 0, 0}},
+		{"fill", 0, 4, 6, [6]int64{0, 2, 3, 10, 0, 0}},
+		{"claim", 2, 0, 0, [6]int64{0, 2, 3, 10, 0, 0}},
+		{"fill", 0, 3, 6, [6]int64{0, 2, 0, 16, 0, 0}},
+		{"exit", 1, 0, 16, [6]int64{0, 2, 0, 0, 0, 0}},
+	}
+	for n, s := range steps {
+		u := positions[s.who]
+		switch s.op {
+		case "deposit":
+			a.deposit(u, math.I64(s.amount))
+		case "fill":
+			a.fill(math.I64(s.amount), math.I64(s.extra))
+		case "withdraw":
+			eqUint(t, "withdrawal at step "+strconv.Itoa(n), a.withdraw(u, math.I64(s.amount), "shares"), s.extra)
+		case "exit":
+			eqUint(t, "exit at step "+strconv.Itoa(n), a.exit(u, "shares"), s.extra)
+		case "claim":
+			eqUint(t, "claim at step "+strconv.Itoa(n), a.claim(u), s.extra)
+		}
+		for i, p := range positions {
+			label := "step " + strconv.Itoa(n) + " position " + strconv.Itoa(i)
+			eqUint(t, label+" withdrawable", a.withdrawable(p), s.want[2*i])
+			eqUint(t, label+" pending", a.pending(p), s.want[2*i+1])
+		}
+	}
+	if a.Cycle < 2 {
+		t.Fatalf("the sequence stayed in cycle %d", a.Cycle)
 	}
 }
