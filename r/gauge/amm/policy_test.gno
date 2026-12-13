@@ -4,8 +4,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/feehook"
-	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -21,7 +19,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "cum",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 	start := nowUnix()
 
 	first := CumulativeAt(poolId)
@@ -30,7 +28,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	}
 
 	testing.SkipHeights(200)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 4_000, 0, true, alice())
 	firstSwap := nowUnix()
 	afterFirst := CumulativeAt(poolId)
 	if afterFirst.IsZero() {
@@ -39,7 +37,7 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 
 	// A second swap an hour later must add to the same accumulator.
 	testing.SkipHeights(720)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 4_000, 0, true, alice())
 	afterSecond := CumulativeAt(poolId)
 	if !afterSecond.Gt(afterFirst) {
 		t.Fatalf("the accumulator was replaced instead of advanced: %s then %s",
@@ -77,18 +75,18 @@ func TestPriceImpactCeilingIsEnforcedInsideTheAmm(cur realm, t *testing.T) {
 		feehook.DefaultConfig())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "impact",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 
 	// A small order stays inside the twelve point ceiling of the default policy.
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 4_000, 0, true, alice())
 
 	// An order that would move the probability by more than twelve points is
 	// rejected by the pool itself.
 	mustAbort(t, "exact in above the ceiling", func() {
-		SwapExactIn(cross(cur), alice(), poolId, math.I64(300_000), uint256.Zero(), true, alice())
+		SwapExactIn(cross(cur), alice(), poolId, 300_000, 0, true, alice())
 	})
 	mustAbort(t, "exact out above the ceiling", func() {
-		SwapExactOut(cross(cur), alice(), poolId, math.I64(200_000), math.I64(400_000), true, alice())
+		SwapExactOut(cross(cur), alice(), poolId, 200_000, 400_000, true, alice())
 	})
 
 	// The reserves did not move from the rejected swaps.
@@ -114,9 +112,9 @@ func TestPriceImpactCanBeDisabled(cur realm, t *testing.T) {
 	OpenMarket(cross(cur), id0, id1, "nolimit", "nolimit-market", nowUnix()+7200, true, cfg)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "nolimit",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 
-	out := SwapExactIn(cross(cur), alice(), poolId, math.I64(300_000), uint256.Zero(), true, alice())
+	out := SwapExactIn(cross(cur), alice(), poolId, 300_000, 0, true, alice())
 	if out.IsZero() {
 		t.Fatal("a pool without the ceiling rejected the swap")
 	}
@@ -135,7 +133,7 @@ func TestPolicyViews(cur realm, t *testing.T) {
 		feehook.DefaultConfig())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "view2",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+		500_000, 500_000, 0, 0, alice())
 
 	if MarketIdOf(poolId) != "view2-market" {
 		t.Fatalf("market id: %s", MarketIdOf(poolId))
@@ -165,9 +163,9 @@ func TestPolicyViews(cur realm, t *testing.T) {
 
 	// Two swaps in different blocks record two snapshots.
 	testing.SkipHeights(1)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 4_000, 0, true, alice())
 	testing.SkipHeights(1)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), false, alice())
+	SwapExactIn(cross(cur), alice(), poolId, 4_000, 0, false, alice())
 	history := PriceHistory(poolId)
 	if len(history) != 2 {
 		t.Fatalf("price history: %d", len(history))
@@ -194,7 +192,7 @@ func TestPolicyChangesAreRestricted(cur realm, t *testing.T) {
 		feehook.DefaultConfig())
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "perm",
-		math.I64(100_000), math.I64(100_000), uint256.Zero(), uint256.Zero(), alice())
+		100_000, 100_000, 0, 0, alice())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "user policy change", func() {

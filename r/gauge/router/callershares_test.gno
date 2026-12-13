@@ -214,7 +214,7 @@ func TestMergeTakesTheCallersPair(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "merge without a pair", func() {
-		pamm.Merge(cross(cur), market, math.I64(10_000), dave())
+		pamm.Merge(cross(cur), market, 10_000, dave())
 	})
 	if coinBalanceOf(dave()) != 0 {
 		t.Fatalf("attacker collateral: %d", coinBalanceOf(dave()))
@@ -223,7 +223,7 @@ func TestMergeTakesTheCallersPair(cur realm, t *testing.T) {
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	merged, _ := pamm.Merge(cross(cur), market, math.I64(4_000), carol())
+	merged, _ := pamm.Merge(cross(cur), market, 4_000, carol())
 	eqUint(t, "pairs merged", merged, 4_000)
 	if coinBalanceOf(carol()) != 4_000 {
 		t.Fatalf("merger collateral: %d", coinBalanceOf(carol()))

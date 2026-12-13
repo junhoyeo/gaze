@@ -211,7 +211,7 @@ func TestLifetimePriceAveragesFromTheBootstrap(cur realm, t *testing.T) {
 		t.Fatal("the resolver holds no pool liquidity")
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.Div(lp, math.I64(2)), zero(), zero(), alice())
+	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.ToInt64(math.Div(lp, math.I64(2))), 0, 0, alice())
 	passTime(600)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	SettleRebalanceBudget(cross(cur), market)

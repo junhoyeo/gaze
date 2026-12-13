@@ -704,12 +704,14 @@ func Render(path string) string {
 }
 
 // SwapShares swaps one side of a market for the other through the AMM.
-func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint256.Uint,
+func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut int64,
 	to address) *uint256.Uint {
+	shareAmount := math.Amount("amount", amount)
+	minimum := math.Amount("minOut", minOut)
 	if to == (address("")) {
 		to = callerAddr()
 	}
-	if amount.IsZero() {
+	if shareAmount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 	requireOpen(marketId)
@@ -721,7 +723,8 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint25
 		inId = m.NoId
 	}
 	zeroForOne := id1 != inId
-	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, amount, minOut, zeroForOne, to)
+	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, math.ToInt64(shareAmount), math.ToInt64(minimum),
+		zeroForOne, to)
 }
 
 // FillOrdersThenSwap fills the orders of one side of a market first and swaps the
@@ -883,11 +886,12 @@ func sellSharesForCollateral(cur realm, marketId string, sellYes bool, amount *u
 		return zero()
 	}
 	seller := callerAddr()
-	swapOut := amm.SwapExactIn(cross(cur), seller, poolId, swapIn, pairs, zeroForOne, thisAddr())
+	swapOut := amm.SwapExactIn(cross(cur), seller, poolId, math.ToInt64(swapIn), math.ToInt64(pairs),
+		zeroForOne, thisAddr())
 	// Pull only as many additional shares as can be paired, leaving any
 	// excess on the seller's account. Return excess swap output as well.
 	shares.Move(cross(cur), seller, thisAddr(), inId, pairs)
-	_, collateral := pamm.Merge(cross(cur), marketId, pairs, to)
+	_, collateral := pamm.Merge(cross(cur), marketId, math.ToInt64(pairs), to)
 	if swapOut.Gt(pairs) {
 		shares.Move(cross(cur), thisAddr(), seller, outId, math.Sub(swapOut, pairs))
 	}

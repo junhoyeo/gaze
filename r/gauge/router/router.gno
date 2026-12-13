@@ -771,7 +771,7 @@ func sellHeld(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 	seller, to address) (*uint256.Uint, string) {
 	swapAmount, _, zeroForOne := requireSellRoute(marketId, sellYes, sharesIn)
 	poolId, _ := poolFor(marketId)
-	amountOut := amm.SwapExactIn(cross(cur), thisAddr(), poolId, swapAmount, uint256.Zero(),
+	amountOut := amm.SwapExactIn(cross(cur), thisAddr(), poolId, math.ToInt64(swapAmount), 0,
 		zeroForOne, thisAddr())
 	remaining := math.Sub(sharesIn, swapAmount)
 	merged := math.Min(remaining, amountOut)
@@ -800,7 +800,7 @@ func mergePair(cur realm, marketId string, amount *uint256.Uint, to address) *ui
 	if amount.IsZero() {
 		return zero()
 	}
-	merged, out := pamm.Merge(cross(cur), marketId, amount, to)
+	merged, out := pamm.Merge(cross(cur), marketId, math.ToInt64(amount), to)
 	_ = out
 	return merged
 }
