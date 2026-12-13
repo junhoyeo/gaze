@@ -104,16 +104,29 @@ A sale also sets U = floor(U * (D - Q) / D) with the D before the sale. U is rou
 grows only by the exact fractions that removed deposits leave behind, while settling rounds deposits
 down. So U never exceeds the inventory that truly has no owner, and owned is at least the sum of the
 deposits' compounded values. A gain-only event therefore never pays out more than E.
-owned can exceed the deposits' value for three reasons, none of which ever makes a gain-only event pay out
-more than E:
+Let V be the deposits' total value: the sum of their compounded values in fine units, computed exactly from
+d, P and P_t before the floor of 3.4. owned >= V always, and owned - V has these sources:
 - each settle (deposits and withdrawals only, never claims) rounds the deposit down by less than one fine
   unit, and that loss is not added to U, because U must stay a lower bound;
 - each sale rounds U down by less than one fine unit;
-- each sale rounds P down, which lowers every deposit's value by at most 10^-27 of it (P >= 10^27).
-With n settles and sales and s sales since the side last reset, owned exceeds the deposits' value by less
-than n fine units plus s * 10^-27 of that value. A gain-only event leaves that part of E unallocated, for the
-treasury at finalization. Because a side takes part only with owned >= 10^18 fine units (3.3), the
-unallocated part is below n * 10^-18 + s * 10^-27 of E.
+- each sale rounds P down by less than one unit, which lowers the value of the deposits present at that sale
+  by less than 10^-27 of it (P >= 10^27). That loss stays in owned after those deposits leave;
+- a deposit more than 8 scales old reads 0 while it still holds less than one fine unit.
+Later sales scale every earlier difference by (D - Q) / D; deposits and withdrawals leave it unchanged. With n
+settles and sales and s sales since the side last reset, n_old deposits more than 8 scales old, and D_max the
+most shares the side has held since the reset:
+  owned - V < n + n_old + s * 10^-27 * D_max * F fine units.
+Shares are minted one to one against ugnot, so D_max is at most the ugnot supply, about 10^15, and each sale
+adds less than 10^-12 share to the difference.
+A gain-only event of E pays the deposits less than E, by three separate amounts. The rest stays in the side
+for the treasury at finalization:
+1. dilution: E * (owned - V) / owned. For a side whose deposits own at least one share, this is below
+   (n + n_old) * 10^-36 + s * 10^-27 * D_max of E, so below s * 10^-12 of E when D_max <= 10^15;
+2. the floor of the S increment: less than V / (P * F) <= D / P < 10^-8 collateral units in total;
+3. whole-unit payouts: a deposit's gain is rounded down to whole collateral units when it is read, and the
+   floor applies to the gain accumulated since the deposit's snapshot (3.4, 3.6). So a deposit loses less than
+   one collateral unit per snapshot over its whole life, not per event and not per claim. The floors of S on
+   later scales in 3.4 add less than 10^-7 collateral units per deposit and snapshot.
 
 ## 4. Bounds (why these numbers are safe here)
 
@@ -157,7 +170,8 @@ waits for the same cooldown: otherwise a third party could delay a claim by depo
 deposit by the receiver itself keeps today's cooldown behavior.
 
 D6. Budget distribution at settlement is a gain-only event (3.3). A side takes part if it has at least one
-deposit and owned >= 10^18 fine units. When both sides take part, the budget is split by the value of each side's owned
+deposit and owned >= 10^18 fine units after the settlement merge of 6.3, because the gain-only event runs on
+those values. When both sides take part, the budget is split by the value of each side's owned
 inventory, as the source router splits by inventory value: with p the clamped TWAP YES price in basis
 points and owned_yes, owned_no measured before the settlement merge of 6.3 (the current values when no
 merge happens), the YES side gets floor(amount * owned_yes * p / (owned_yes * p + owned_no * (10000 - p)))
@@ -224,7 +238,8 @@ report a depositor's unclaimed collateral as pending + (gain - claimed).
 17. After FinalizeMarket or RedeemVaultWinningShares clears a side, U is 0, and a later budget settlement on that
     market does not abort.
 18. Little owned inventory: with ownerless inventory outweighing the deposits by about 10^9 to 1, and thousands of
-    sales and settles since the reset, a gain-only event pays the deposits all of E except at most the 3.8 bound.
+    sales and settles since the reset, a gain-only event pays the deposits all of E except the three 3.8 amounts,
+    each within its bound.
     A side that owns less than 10^-18 share takes no part, and its part of the budget goes to the other side, or
     stays for the treasury.
 19. FundBudget after trading stops aborts, and a second SettleRebalanceBudget distributes nothing.
