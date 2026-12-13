@@ -11,10 +11,10 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-// Integration tests of VAULT-SPEC section 7 that run through the public router
-// functions. Items 2 and 3 are TestPayoutsDoNotDependOnExitOrder and
-// TestDustRefillsDoNotOverflowTheVault in vault_test.gno, item 6 is in
-// vaultreceiver_test.gno and item 9 in vaultfinalize_test.gno.
+// Integration tests of the vault through the public router functions
+// (VAULT-SPEC section 7). The exit order and dust refill tests are in
+// vault_test.gno, the receiver tests in vaultreceiver_test.gno and the
+// finalization sweep tests in vaultfinalize_test.gno.
 
 func erin() address {
 	return testutils.TestAddress("erin")
@@ -181,8 +181,8 @@ func exitEverything(cur realm, t *testing.T, market string, who address) {
 	}
 }
 
-// The randomized sequence of VAULT-SPEC section 7 item 1, through the public
-// router functions: deposits, withdrawals, vault fills, sales through the pool,
+// A randomized sequence through the public router functions (VAULT-SPEC
+// section 7): deposits, withdrawals, vault fills, sales through the pool,
 // time, budget top-ups and claims, with the books checked after each. The pool
 // is deep enough for the vault to offer every side the sequence builds. At the
 // close the budget is allocated without moving a share; then every provider
@@ -318,10 +318,11 @@ func TestLargePoolSellsAllButOneShare(cur realm, t *testing.T) {
 // a budget is funded, and the market is resolved for outcome. With
 // finalizeFirst, FinalizeMarket runs right after the resolution, while every
 // deposit remains, which also freezes the budget, and again after each exit;
-// otherwise the settlement freezes the budget and FinalizeMarket runs once,
-// after the last exit. Each provider must receive exactly the shares and the
-// collateral the views reported just before its exit. It returns what each
-// provider received over the run and what the treasury received.
+// otherwise nothing freezes the budget before the first exit, and
+// FinalizeMarket runs once, after the last exit. Each provider must receive
+// exactly the shares and the collateral the views reported just before its
+// exit, reward included, frozen or not (VAULT-SPEC section 6). It returns what
+// each provider received over the run and what the treasury received.
 var resolutionExits = func(cur realm, t *testing.T, outcome, finalizeFirst bool) ([]payout, int64) {
 	resetRealm()
 	market := pricedClosable(cur, t, "Resolution exits "+boolString(outcome)+" "+boolString(finalizeFirst))
@@ -352,16 +353,12 @@ var resolutionExits = func(cur realm, t *testing.T, outcome, finalizeFirst bool)
 	pamm.Resolve(cross(cur), market, outcome)
 	checkVaultBooks(t, market, "resolution")
 	treasuryBefore := coinBalanceOf(treasuryAddr())
-	// The views include a provider's reward once the budget is frozen. In the
-	// first run FinalizeMarket freezes it, in the second the settlement.
 	if finalizeFirst {
 		FinalizeMarket(cross(cur), market)
 		if !IsFinalized(market) {
 			t.Fatal("the market is not finalized while its deposits remain")
 		}
 		checkVaultBooks(t, market, "finalization before the exits")
-	} else {
-		SettleRebalanceBudget(cross(cur), market)
 	}
 	for _, who := range providers {
 		yesUnits, noUnits, claimable := PositionOf(market, who)

@@ -243,7 +243,7 @@ func TestBuyFillsFromVaultFirst(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	DepositToVault(cross(cur), marketId, true, bought, bob())
 
-	// The vault sells once the market has a price.
+	// The vault sells once the pool has a full window.
 	warmUp()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
@@ -295,7 +295,9 @@ func TestSellUsesAmmAndMerge(cur realm, t *testing.T) {
 	}
 }
 
-func TestQuoteSellMatchesExecutionInterval(cur realm, t *testing.T) {
+// QuoteSell and Sell agree on unchanged inputs: a sale in the block of its
+// quote, on the same pool state, pays exactly the quoted collateral.
+func TestQuoteSellMatchesExecution(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Quote sell", 2_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -305,14 +307,10 @@ func TestQuoteSellMatchesExecutionInterval(cur realm, t *testing.T) {
 	if quote.IsZero() {
 		t.Fatal("quote is zero")
 	}
-	t.Log("bought:", bought.String(), "balance:", shares.BalanceOf(bob(), marketId).String(), "quote:", quote.String())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	out, _ := Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
-	// The quote is computed before the sale moves the pool, so it must be close.
-	diff := math.AbsDiff(out, quote)
-	tolerance := math.Div(quote, math.I64(10))
-	if diff.Gt(tolerance) {
-		t.Fatalf("quote %s drifted from execution %s", quote.String(), out.String())
+	if !out.Eq(quote) {
+		t.Fatalf("quote %s, execution %s", quote.String(), out.String())
 	}
 }
 

@@ -98,7 +98,7 @@ func TestSkewedPoolPricesAndLiquidityRefunds(cur realm, t *testing.T) {
 		if want <= 5000 || GetMarketSummary(market).PriceBps != want {
 			t.Fatalf("incorrect YES spot for token order %v", yesFirst)
 		}
-		// No price before the bootstrap checkpoint is MinTwapInterval old. Then
+		// No TWAP before the bootstrap checkpoint is MinTwapInterval old. Then
 		// the window of the idle pool gives the YES price for either token order.
 		if TwapPriceBps(market) != 0 {
 			t.Fatal("a price before the first window")
@@ -234,8 +234,8 @@ func TestEachVaultSideSellsOnlyItsOwnInventory(cur realm, t *testing.T) {
 	eqUint(t, "router NO", shares.BalanceOf(routerAddr(), noId), 0)
 }
 
-// TestWithdrawalCooldown covers the cooldown that keeps a late deposit from
-// harvesting the fees of a position it did not hold.
+// TestWithdrawalCooldown covers the cooldown that keeps a fresh deposit from
+// being withdrawn at once.
 func TestWithdrawalCooldown(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Cooldown market", 1_000_000)
@@ -376,10 +376,14 @@ func TestQuoteBootstrapBuy(cur realm, t *testing.T) {
 	}
 }
 
-// TestQuoteSellWithBootstrap covers the quote of a sell.
+// TestQuoteSellWithBootstrap covers the quote of a sell: on unchanged inputs,
+// the same block and pool state, the sale pays exactly the quoted collateral
+// and swaps the quoted shares, and the seller keeps the shares the quote did
+// not merge (VAULT-SPEC section 6).
 func TestQuoteSellWithBootstrap(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Quote sell market", 1_000_000)
+	noId := pamm.GetMarket(marketId).NoId
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
@@ -388,14 +392,25 @@ func TestQuoteSellWithBootstrap(cur realm, t *testing.T) {
 	held := shares.BalanceOf(bob(), marketId)
 
 	quote := QuoteSellWithBootstrap(marketId, true, held)
-	if !quote.UsesAmm || quote.Source != "amm" {
-		t.Fatalf("sell quote source: %s", quote.Source)
+	if !quote.UsesAmm || quote.Source != "amm" || quote.SharesSwapped.IsZero() ||
+		!quote.Collateral.Eq(QuoteSell(marketId, true, held)) {
+		t.Fatalf("sell quote: %s collateral, %s swapped (%s)", quote.Collateral.String(),
+			quote.SharesSwapped.String(), quote.Source)
 	}
+	coins, noHeld := coinBalanceOf(bob()), shares.BalanceOf(bob(), noId)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	out, _ := Sell(cross(cur), marketId, true, held, uint256.Zero(), bob())
-	diff := math.AbsDiff(out, quote.Collateral)
-	if diff.Gt(math.Div(quote.Collateral, math.I64(10))) {
-		t.Fatalf("sell quote %s drifted from execution %s", quote.Collateral.String(), out.String())
+	out, source := Sell(cross(cur), marketId, true, held, uint256.Zero(), bob())
+	if !out.Eq(quote.Collateral) || source != quote.Source || coinBalanceOf(bob())-coins != math.ToInt64(out) {
+		t.Fatalf("sell quote %s (%s), execution %s (%s)", quote.Collateral.String(), quote.Source, out.String(),
+			source)
+	}
+	// The unswapped YES and the swap's NO merge pair by pair; what is left of
+	// either returns to the seller.
+	leftYes := math.Sub(math.Sub(held, quote.SharesSwapped), out)
+	leftNo := math.Sub(shares.BalanceOf(bob(), noId), noHeld)
+	eqUint(t, "YES returned", shares.BalanceOf(bob(), marketId), math.ToInt64(leftYes))
+	if !leftYes.IsZero() && !leftNo.IsZero() {
+		t.Fatalf("the seller got back %s YES and %s NO, which would merge", leftYes.String(), leftNo.String())
 	}
 }
 
@@ -443,7 +458,7 @@ func TestMarketSummary(cur realm, t *testing.T) {
 	if summary.PriceBps < 1 || summary.PriceBps > 9999 {
 		t.Fatalf("summary price: %d", summary.PriceBps)
 	}
-	// The vault has no price until the bootstrap checkpoint is MinTwapInterval
+	// The TWAP has no window until the bootstrap checkpoint is MinTwapInterval
 	// old, and the summary reports that as 0.
 	if summary.TwapBps != 0 {
 		t.Fatalf("summary twap before the first window: %d", summary.TwapBps)

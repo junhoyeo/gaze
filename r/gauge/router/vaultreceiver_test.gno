@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
+	"gno.land/r/gauge/pamm"
 )
 
 // leavePendingOnly gives the provider a deposit on one side, lets a buyer take
@@ -95,6 +96,46 @@ func TestThirdPartyCannotDepositForAReceiverWithAPosition(cur realm, t *testing.
 	}
 }
 
+// A receiver that withdrew its whole deposit still holds the share-time the
+// deposit supplied, which the budget rewards at the close (VAULT-SPEC D5, D6).
+// A third party cannot deposit for it then either, and the views list the
+// market among the receiver's positions. After the close the views report the
+// reward before anything has frozen the budget (VAULT-SPEC section 6), the
+// claim pays exactly that, and the receiver holds nothing more.
+func TestThirdPartyCannotDepositForAReceiverWithShareTime(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Receiver with share-time", pricedSeed)
+	warmUp()
+	depositSide(cur, bob(), market, true, 10_000)
+	pay(cur, alice(), 30_000)
+	FundBudget(cross(cur), market, 30_000)
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SkipHeights(100)
+	exitSide(cur, market, bob(), true)
+	if yes, no, claimable := PositionOf(market, bob()); !yes.IsZero() || !no.IsZero() || !claimable.IsZero() {
+		t.Fatalf("Bob's position after the exit: %s YES, %s NO, %s", yes.String(), no.String(), claimable.String())
+	}
+	if active := GetUserActivePositions(bob(), 10); len(active) != 1 || active[0] != market {
+		t.Fatalf("Bob's active positions: %d", len(active))
+	}
+	splitFor(cur, carol(), market, 10_000)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	mustAbortWith(t, "DepositToVault for Bob", "receiver already has a vault position", func() {
+		DepositToVault(cross(cur), market, true, math.I64(1_000), bob())
+	})
+
+	// Bob alone supplied YES, so his share-time earns the whole budget.
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	pamm.CloseMarket(cross(cur), market)
+	_, _, reward := PositionOf(market, bob())
+	eqUint(t, "Bob's reward before the freeze", reward, 30_000)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	eqUint(t, "Bob's claim", ClaimProceeds(cross(cur), market, bob()), 30_000)
+	if active := GetUserActivePositions(bob(), 10); len(active) != 0 {
+		t.Fatal("the market stays among Bob's positions after his claim")
+	}
+}
+
 func TestDepositForAFreshReceiverStartsItsCooldown(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrap(cur, t, "Fresh receiver", 0)
@@ -142,13 +183,13 @@ func TestReceiverMayAddToItsOwnPosition(cur realm, t *testing.T) {
 // credits a vault deposit: DepositToVault, DepositToVaultWithDeadline, a
 // Multicall deposit, MintAndVault, ProvideLiquidity and the mint fallbacks of
 // Buy and BuyWithSweep. A MsgCall passes the receiver as a string that nothing
-// checks, and only the owner of a deposit can withdraw it, so a deposit
-// credited to an address that can never act would keep FinalizeMarket waiting
-// forever. Each entry aborts for a typo and for the upper case and the bech32m
-// spellings of Dave's address, which address.IsValid accepts, and no deposit is
-// recorded. Before the change every one of these deposits went through. Every
-// entry is tried, because a check skipped on one path alone, such as the mint
-// fallback of BuyWithSweep, is caught only there.
+// checks, and only the owner of a deposit can withdraw it or claim what it
+// earns, so a deposit credited to an address that can never act would strand
+// its shares and its earnings. Each entry aborts for a typo and for the upper
+// case and the bech32m spellings of Dave's address, which address.IsValid
+// accepts, and no deposit is recorded. Every entry is tried, because a check
+// skipped on one path alone, such as the mint fallback of BuyWithSweep, is
+// caught only there.
 func TestDepositForAnInvalidReceiverAborts(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrap(cur, t, "Invalid receivers", 0)
