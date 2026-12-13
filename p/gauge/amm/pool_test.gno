@@ -92,9 +92,10 @@ func TestTwapAccumulator(t *testing.T) {
 
 // The accumulator adds the YES probability, so the average over a period is the
 // average probability: equal time at 2/3 and 1/2 gives 7/12. The YES token of a
-// market pool may be token1, and the accumulator follows it. Timestamps wrap at
-// 32 bits, and observing an idle pool writes nothing.
-func TestIdleTwapAcrossTimestampWrap(t *testing.T) {
+// market pool may be token1, and the accumulator follows it. Times are full
+// seconds, so they pass 2^32 without wrapping, and observing an idle pool writes
+// nothing.
+func TestIdleTwapPast2To32Seconds(t *testing.T) {
 	for _, yesIs0 := range []bool{true, false} {
 		p := NewPool("id0", "id1", "30")
 		p.Hook.Active = true
@@ -113,8 +114,8 @@ func TestIdleTwapAcrossTimestampWrap(t *testing.T) {
 			t.Fatalf("YES is token0 %v: idle TWAP %d, want %d", yesIs0, got, want1)
 		}
 		p.Update(math.I64(10_000), math.I64(10_000), start+120)
-		if p.BlockTimestampLast != 0 {
-			t.Fatalf("the clock did not wrap: %d", p.BlockTimestampLast)
+		if p.BlockTimestampLast != start+120 {
+			t.Fatalf("last update %d, want %d", p.BlockTimestampLast, start+120)
 		}
 		if got := p.TwapBps(c, start+60, start+180); got != want2 {
 			t.Fatalf("YES is token0 %v: TWAP %d, want %d", yesIs0, got, want2)

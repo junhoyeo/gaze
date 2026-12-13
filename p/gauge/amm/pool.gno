@@ -48,8 +48,9 @@ type Pool struct {
 	Id1   string
 	FeeId string
 
-	Reserve0           *uint256.Uint
-	Reserve1           *uint256.Uint
+	Reserve0 *uint256.Uint
+	Reserve1 *uint256.Uint
+	// BlockTimestampLast is the block time of the last update, in full seconds.
 	BlockTimestampLast int64
 	// YesCumulative adds up the YES probability, with ProbabilityScale
 	// precision, times the seconds it held. It advances only while both
@@ -147,9 +148,11 @@ func (p *Pool) YesProbability() *uint256.Uint {
 }
 
 // CumulativeAt extends the YES accumulator through idle time at the current
-// probability without writing it. Timestamps wrap at 32 bits as in ZAMM.
+// probability without writing it. Times are full seconds: ZAMM keeps them modulo
+// 2^32, which wraps in 2106, and a wrapped time compared with the unwrapped close
+// broke the value at the close. now must not precede the last update.
 func (p *Pool) CumulativeAt(now int64) *uint256.Uint {
-	elapsed := (now - p.BlockTimestampLast) & 0xffffffff
+	elapsed := now - p.BlockTimestampLast
 	if elapsed == 0 || p.Reserve0.IsZero() || p.Reserve1.IsZero() {
 		return p.YesCumulative.Clone()
 	}
@@ -168,7 +171,7 @@ func (p *Pool) Update(balance0, balance1 *uint256.Uint, now int64) {
 		p.YesCumulativeAtClose = p.CumulativeAt(closeAt)
 	}
 	p.YesCumulative = p.CumulativeAt(now)
-	p.BlockTimestampLast = now & 0xffffffff
+	p.BlockTimestampLast = now
 	p.Reserve0 = balance0.Clone()
 	p.Reserve1 = balance1.Clone()
 }
