@@ -96,8 +96,9 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 	return total, poolShares, levels, source
 }
 
-// SellWithSweep sells into the orderbook bid levels first and routes the
-// remainder through the AMM, the merge solver, and the vault inventory.
+// SellWithSweep sells into the orderbook bid levels first and sells the
+// remainder through the AMM and the merge solver (sellHeld), which aborts the
+// call when the remainder has no route.
 //
 // It returns the total collateral received, the collateral that came from the
 // book, the number of price levels touched, and the venues that filled the order.

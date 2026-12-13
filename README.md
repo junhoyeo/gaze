@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 506 test functions across 17 packages, all passing |
+| Test suite | 530 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -61,91 +61,43 @@ Gauge keeps two economic primitives and one market making layer.
    `r/gauge/orderbook` runs ask and bid pools at fixed price levels, and
    `r/gauge/pmrouter` runs peer to peer orders with escrow.
 
-The vault of `r/gauge/router` has a YES side and a NO side, and each side holds
-only its own token. A provider deposits shares of one side. When the vault sells
-shares of a side, to a buyer or in a merge, every deposit on that side shrinks by
-the same fraction and earns the same fraction of the collateral paid for the
-shares. The router does not update every deposit. It keeps a running product of
-those fractions and a running sum of collateral per share, and it reads a deposit
-from the two values it recorded when the deposit last changed. This is the
-product-sum method of "Scalable Reward Distribution with Compounding Stakes"
-(Liquity, 2020), which Liquity v1 also uses. Deposits are recorded in fine units
-of 10^-36 share, so settling a deposit never cuts it to whole shares, and only
-withdrawals move whole shares. Each side also tracks its ownerless inventory U:
-fractions left behind by deposits that withdrew every whole share, and the dust
-left when a side empties. A budget gain is divided by the owned inventory,
-D * 10^36 - U, so all of it reaches the deposits except a rounding shortfall of
-less than n * 10^-18 + s * 10^-27 of the budget, with n settles and sales and s
-sales since the side last emptied. A side takes part in the budget only when it
-has a deposit and owns at least 10^-18 share; otherwise its part goes to the
-other side, or stays for the treasury. `FundBudget` is allowed only while the
-market trades, so settlement distributes the budget once. A claim pays the collateral a
-deposit has earned and records it as claimed, without settling the deposit, so
-when a provider claims does not change what anyone earns: every lifetime payout
-is exactly the same with or without the claim. Every division rounds down, so providers are never owed
-more than the vault holds. The remainders belong to nobody, and `FinalizeMarket`
-sends them to the treasury after the last provider leaves. [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) states the rules, and
-[docs/DESIGN.md](docs/DESIGN.md#vault-accounting) explains how value moves.
+The router keeps separate YES and NO inventories. A vault sale reduces each
+provider's balance on that side by the same fraction. The product-sum method
+from “Scalable Reward Distribution with Compounding Stakes” (Liquity, 2020)
+lets the router calculate each claim from snapshots rather than visiting every
+provider. An earnings claim does not change the deposit.
 
-The vault takes its YES price from the pool's accumulator of the YES
-probability, never from the pool's reserves at the moment of a call, which a
-caller can move and restore inside one transaction (VAULT-SPEC D7). Each pool
-update adds the YES probability since the previous update, with 10^18 precision,
-times the seconds in between. The router records checkpoints, a block time with
-the accumulator at that time, at bootstrap and on each call that acts on a
-market, at most one per block and at most four per market. The price p is the
-average over a window of 30 to 60 minutes that starts at a checkpoint. The
-probability lies between 0 and 1, so a swap moves p by at most the share of the
-window it lasts, however far it moves the pool: one block moves p by at most 28
-basis points. The reserve ratio that the pool used to accumulate has no bound,
-and one block at an extreme ratio moved p from 5000 to 9709. The window lags a
-real move of the pool, so a vault fill sells a side at the higher of its p and
-its block-open probability, plus the spread, and a sale merged against the
-vault pays the providers the same price. The block-open probability is the
-pool's probability before the first update of the current block, the price at
-the end of the previous block, and no trade in the block changes it. A floor at
-the spot of the moment did not hold: after a real move to 8037 in a 1,000,000
-pool, a caller pushed the spot back to p, bought the vault's 300,000 YES at p
-and swapped back in one block, which took 94,320 from the providers.
-`RebalanceBootstrapVault` merges at p, and only while p is within 200 basis
-points of the block-open probability, so from the block after a real move it
-waits until p catches up instead of moving collateral between the sides at the
-lagging p.
-Settlement uses p alone. The pool keeps its times as full 64-bit seconds, so the
-accumulator and its value at the close stay correct past 2^32 seconds, in 2106.
-Without such a window the market has no price: in the first 30 minutes after
-bootstrap, after a gap of more than 30 minutes without a checkpoint, and on a
-market whose pool never had liquidity. The vault then sells nothing, so a buy
-goes to the AMM and the mint path, and a sale that would merge against the vault
-and `RebalanceBootstrapVault` abort. Settlement prices the market over the
-window that ends at the close; with no checkpoint 30 to 60 minutes before the
-close it skips its merge and splits the budget at even odds. `TwapPriceBps`
-reads 0 while no window qualifies, and `Render` shows `none`. These protections
-hold within one transaction; the known limits below list what they leave open.
+**What a buyer pays.** The vault needs a full 30 minutes of two-sided pool
+history. It uses the highest probability observed for the outcome being bought,
+including updates in the current block, plus half the spread, capped at par.
+The whole-share invoice rounds up. Both reserves must have covered the entire
+sellable quantity throughout the window. Otherwise the vault offers nothing
+and the order can continue to the AMM or the mint path. The displayed time
+average is not a guaranteed execution quote.
+
+**What a provider earns.** Each provider keeps its own remaining outcome
+shares. Neither an operator nor settlement may merge them with a different
+provider's shares. Separately, `FundBudget` funds a trading-period incentive.
+The split uses how many shares were supplied, for how long, and the average
+probability over the market's life. A provider keeps the time already earned
+when withdrawing. A claim does not reset the clock.
+
+**What finalization does.** `FinalizeMarket` can finish a resolved market with
+providers still on the books. It releases only amounts demonstrably unowned.
+Providers can still withdraw their shares and claim their earnings. A later
+call can collect new rounding dust, not the same funds twice.
 
 #### Known limits
 
-The review of the block-open floor measured these limits in a 1,000,000 pool
-with a provider's 300,000 YES in the vault, after a real move of YES from 5000 to
-about 8030. [docs/DESIGN.md](docs/DESIGN.md#known-limits) gives the details.
-
-- In the block of a real move, a vault fill and a rebalance still use the price
-  before the move. A buyer of the vault's YES gains about 89,000, and a caller
-  who deposits NO and rebalances takes about 91,000 from the provider, both at
-  no cost.
-- A push held across one block boundary moves the block-open probability. In a
-  quiet pool holding it costs 1,736, and a vault fill after it nets about
-  87,000. When an arbitrageur restores the pool first, it costs about 207,000
-  and pays only for a vault of more than about 694,000 YES.
-- The settlement merge uses the window price, which lags a move near the close:
-  a caller who deposits the other side before the close takes about 91,000.
-- The rebalance tolerance of 200 basis points moves up to 2% of the merged
-  collateral between the sides at no cost.
-- A deposit for a valid address that nobody controls can never be withdrawn,
-  so `FinalizeMarket` waits for it forever.
-- A pool much thinner than the vault's inventory can be held at a distorted
-  price for a whole window when nobody arbitrages it: with 300,000 YES in the
-  vault and a 10,000 pool, the vault sold 299,971 YES for 10,378.
+A pool records local trades, not external information. The window cannot
+identify a price that was wrong for its entire duration. One short-lived
+high or low depth observation can also keep the vault expensive or unavailable
+for up to 30 minutes plus one bucket (less than 150 extra seconds). The depth
+check constrains an offer, not cumulative turnover after replenishment. A
+withdrawal of liquidity can disable vault fills; it cannot disable LP exits.
+Inactive positions stay reserved and may retain dust. There is no automatic
+forfeiture. See [the vault specification](docs/VAULT-SPEC.md) for rounding,
+reward eligibility, and storage changes.
 
 ### 1.2 The Gauge native extension
 
@@ -175,7 +127,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 506 test functions
+1. `gno test ./...` compiles every package and realm and runs 530 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -247,10 +199,10 @@ of each realm follows the custody of the assets it accounts for.
 | Realm | Role | Principal entry points |
 | --- | --- | --- |
 | `r/gauge/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms, each id only by the realm that issued it | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply`, `IssuerOf` |
-| `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, accumulator of the YES probability and its value at the market close, the probability at the start of each block, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `CumulativeAt`, `CumulativeAtClose`, `BlockOpenYesBps` |
+| `r/gauge/amm` | Constant-product pools, liquidity, swaps, cumulative probability, rolling price and depth history | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `CumulativeAt`, `CumulativeAtClose`, `VaultWindow` |
 | `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
 | `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
-| `r/gauge/router` | Market making router: vault positions, three venue routing, collateral budget, unpaid multicast, checkpoints of the pool accumulator that price the vault, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `Multicall`, `ProvideLiquidity`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps` |
+| `r/gauge/router` | Vault positions and incentives, order routing, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps`, `SettleRebalanceBudget`, `IsFinalized` |
 | `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskDepths` |
 | `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `GetOrderbook`, `FillOrdersThenSwap` |
 | `r/gauge/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
@@ -325,7 +277,8 @@ The pool realm has three more rules.
   the fee and quote views that take a `now` argument, such as `QuoteExactIn`,
   change nothing. Swaps stop at the close, but liquidity can still move after
   it, so the first update after the close keeps the accumulator at the close,
-  and `CumulativeAtClose` returns it for the router's settlement price.
+  and `CumulativeAtClose` supplies that value to the lifetime incentive
+  calculation and the post-close TWAP view.
 - `GetPool` returns a copy of the pool. A method of a package type runs with the
   storage of the realm that owns its receiver, so a caller that held the stored
   pool could change it through the pool methods.
@@ -424,11 +377,9 @@ gnokey sign -tx-path tx.json -chainid dev -account-number <n> -account-sequence 
 gnokey broadcast tx.json
 ```
 
-`router.Multicall` is for unpaid operations only. Its `[]Op` argument cannot be
-passed by a MsgCall, so it is called from a `gnokey maketx run` script, whose
-coins never leave the caller. It takes no payment: it accepts `sell`, `deposit`,
-`withdraw`, `merge`, `claim`, `ask`, and `sellBid`, and the paid kinds of the
-source (`buy`, `split`, `bid`, `fillAsk`) abort as unknown operations.
+`router.Multicall` takes no payment. Its `[]Op` argument cannot be passed by a
+MsgCall. Use individual realm entry points for unpaid operations. The paid
+kinds `buy`, `split`, `bid` and `fillAsk` are not Multicall operations.
 `tools/node_rollback_check.sh` pays one entry point of every realm by MsgCall on
 a real node; docs/DEMO.md records a run.
 
@@ -467,11 +418,10 @@ bech32m checksum, which name the same account but never equal the address of a
 call. A role therefore cannot go to a string that no account acts from, and
 `pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver. The router
 applies the same check to every account it credits with a vault deposit
-(`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity`, and
-the mint fallback of `Buy`): only the owner of a deposit can withdraw it, and
-`FinalizeMarket` waits for every deposit. The check makes an address canonical,
-not controlled, so a deposit for a valid address that nobody controls still
-holds `FinalizeMarket` (see [Known limits](#known-limits)).
+(`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity`,
+and the mint fallback of `Buy` or `BuyWithSweep`). This checks the spelling,
+not whether a recipient still controls a key. Only the owner can withdraw,
+but finalization does not depend on the owner acting.
 
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.
@@ -518,11 +468,10 @@ request. A client branches on the code and a person still reads the detail.
 
 Events follow one schema. The name is a CamelCase verb phrase, the first argument
 names the subject, and every value is a string, so a client indexes the emitted
-attributes without a decoder. `MarketCreated`, `Split`, `Merged`, `Bought`, `Sold`,
-`VaultDeposit`, `AskDeposited`, `BidFilled`, `OrderPlaced`, `OrderFilled`,
-`ReportSubmitted`, `ConditionFinalized`, `HeaderSubmitted`, `SlotVerified`,
-`TwapVerified`, `StorageMarketResolved`, and `TwapMarketResolved` are the events
-that a monitor consumes. The full table is in
+attributes without a decoder. A monitor can follow the vault through
+`VaultDeposit`, `VaultWithdraw`, `BudgetFunded`, `BudgetFrozen`,
+`ProceedsClaimed`, `MarketFinalized` and `FinalizeSwept`. Identify the emitting
+realm as well as the event name. Selected events are listed in
 [docs/PORTING.md](docs/PORTING.md#failure-codes-and-events), and the oracle events
 are in [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md#63-events).
 
@@ -890,6 +839,23 @@ imports keeps an empty signer. The state oracle then belongs to its own address,
 and the resolver tests and the live demo act as that address to register
 relayers.
 
+### Run the vault proof locally
+
+With the same `GNOROOT`, `gno`, `gnokey` and `gnodev` on `PATH`, and Python 3:
+
+```sh
+NODE_PORT=36657 tools/check_vault.sh
+```
+
+The runner compares the checked-in fixture to the independent generator,
+replays identical histories with extra claims, and runs a longer generated
+fixture in an isolated copy. It also runs the regular suite and a local
+`gnodev` transaction check. It needs no live Ethereum or Polygon service.
+The simulated clock cases are realm tests. The node run does not advance the
+clock to make a vault eligible early. See [vault accounting](docs/DESIGN.md#vault-accounting)
+for the claim-timing argument and [D6 and D7](docs/VAULT-SPEC.md) for the
+assumptions behind rewards and prices.
+
 ### 4.4 Run a local node and query the realms
 
 ```
@@ -1057,13 +1023,11 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 2. `PMFeeHook` dynamic fee curves, skew protection, price impact limits, close
    window modes, and volatility.
 3. The merge solver property suite, including all seven overflow guards.
-4. Router vault accounting, order routing, and merge paths.
-5. Time weighted prices, including the vault's price windows, the bound on a
-   swap held for one block, the fill price after a real move and its floor at
-   the block-open probability, quotes that match the buy in the next block, the
-   rebalance that waits for the window to catch up and its boundary at 200 basis
-   points, times past 2^32 seconds, and what the vault refuses without a window,
-   unpaid multicast operations, and MsgCall arguments.
+4. Vault conservation, claim timing, time-weighted budget allocation, late
+   withdrawals, nonblocking finalization and order routing.
+5. Bounded pool history, two-sided pricing and depth, quote and execution
+   agreement, full-second timestamps beyond 2^32, unpaid multicast operations
+   and MsgCall arguments.
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
 8. The price level orderbook: placement, partial and full fills, cancel and claim,
@@ -1076,28 +1040,28 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 506 test functions is:
+The distribution of the 530 test functions is:
 
 | Package | Test functions |
 | --- | --- |
 | `p/gauge/math` | 13 |
 | `p/gauge/errors` | 3 |
 | `p/gauge/ledger` | 10 |
-| `p/gauge/amm` | 9 |
+| `p/gauge/amm` | 19 |
 | `p/gauge/feehook` | 13 |
 | `p/gauge/router` | 22 |
 | `p/gauge/mpt` | 19 |
 | `r/gauge/shares` | 7 |
-| `r/gauge/amm` | 21 |
+| `r/gauge/amm` | 25 |
 | `r/gauge/pamm` | 53 |
 | `r/gauge/pm` | 17 |
-| `r/gauge/router` | 133 |
+| `r/gauge/router` | 143 |
 | `r/gauge/orderbook` | 65 |
 | `r/gauge/pmrouter` | 29 |
 | `r/gauge/resolver` | 42 |
 | `r/gauge/gaspm` | 32 |
 | `r/gauge/stateoracle` | 18 |
-| Total | 506 |
+| Total | 530 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one

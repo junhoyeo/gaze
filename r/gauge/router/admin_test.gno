@@ -45,7 +45,7 @@ func TestDeployerIsTheTreasury(cur realm, t *testing.T) {
 // MsgCall passes an address argument as a string that nothing checks, and a
 // treasury that is not a canonical address could never name another account.
 // That includes the upper case spelling of the treasury's own address, which
-// passes address.IsValid. SetTreasury used to refuse only the empty address.
+// passes address.IsValid.
 func TestSetTreasuryRefusesInvalidAddress(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000",

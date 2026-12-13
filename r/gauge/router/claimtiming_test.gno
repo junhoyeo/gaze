@@ -5,17 +5,20 @@ import (
 	"strconv"
 	"testing"
 
+	poolmath "gno.land/p/gauge/amm"
 	"gno.land/p/gauge/math"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
 )
 
-// Claim timing (VAULT-SPEC 3.6, section 7 items 13 and 16): when a provider
-// claims must not change what any provider earns. A claim pays collateral
-// already earned and leaves the deposits and the side as they are. Every test
-// runs the same operations twice, once with extra ClaimProceeds calls, and
-// requires each provider's lifetime payout (collateral and shares) and the
-// treasury's sweep to be exactly equal.
+// Claim timing (VAULT-SPEC 3.6 and section 7): when a provider claims must not
+// change what any provider earns. A claim pays collateral already earned and
+// leaves the deposits and the side as they are; after the close it also
+// realizes the provider's part of the incentive pot, which the share-time of
+// the provider fixed (VAULT-SPEC D6). Every test runs the same operations
+// twice, once with extra ClaimProceeds calls, and requires each provider's
+// lifetime payout (collateral and shares) and the treasury's sweep to be
+// exactly equal.
 
 // payout is what an account received during one run.
 type payout struct{ coins, yes, no int64 }
@@ -63,7 +66,7 @@ var closeAndExit = func(cur realm, t *testing.T, market string, actors []address
 	for _, who := range actors {
 		exitEverything(cur, t, market, who)
 	}
-	if getVault(market).hasDeposits() {
+	if vaultHasDeposits(market) {
 		t.Fatal("a deposit remains after every provider left")
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -91,25 +94,30 @@ func sameLifetimePayouts(t *testing.T, actors []address, base, early []payout,
 	near(t, "treasury sweep", earlyTreasury, baseTreasury, 0)
 }
 
-// floorRun is the owner's shape. Two providers hold both sides; buyers take all
-// but three shares of each side, so each provider holds one and a half shares
-// of each side; a budget arrives; the settlement merge leaves each side at its
-// one-share floor, with the providers holding fractions of it. With extra set,
-// every provider claims after the trades and after settlement.
+// floorRun drives both sides to their floor shares. Two providers hold both
+// sides for a while; buyers take all but three shares of each side, so each
+// provider holds one and a half shares of each side for a while longer; a
+// budget arrives; at the close the budget is divided by the share-time each
+// provider supplied, and every provider leaves the side's floor shares in
+// fractions. With extra set, every provider claims after the trades and after
+// settlement.
+
 var floorRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) {
 	resetRealm()
 	market := pricedClosable(cur, t, "Claim timing floor "+boolString(extra))
 	useTestTreasury()
-	// Alice buys; her purchase may mint its last share, which makes her a
-	// provider of the other side too.
+	// Alice buys from the vault; she counts as an actor in case a purchase
+	// makes her a provider.
 	actors := []address{bob(), carol(), alice()}
 	for _, isYes := range []bool{true, false} {
 		depositSide(cur, bob(), market, isYes, 30_001)
 		depositSide(cur, carol(), market, isYes, 30_000)
 	}
 	start := []payout{payoutOf(market, bob()), payoutOf(market, carol()), payoutOf(market, alice())}
+	testing.SkipHeights(60)
 	buyFromVault(cur, market, true, math.I64(59_998))
 	buyFromVault(cur, market, false, math.I64(59_998))
+	testing.SkipHeights(60)
 	claims := 0
 	if extra {
 		for _, who := range actors {
@@ -122,6 +130,7 @@ var floorRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) 
 	fundRouter(80_500)
 	FundBudget(cross(cur), market, 80_500)
 	testing.SetOriginSend(chain.NewCoins())
+	testing.SkipHeights(10)
 	n, out, swept := closeAndExit(cur, t, market, actors, extra, start)
 	return claims + n, out, swept
 }
@@ -151,26 +160,26 @@ func TestClaimTimingKeepsPayoutsAtTheFloor(cur realm, t *testing.T) {
 }
 
 // lowOwnedRun has little owned inventory and a large budget. Bob and Carol
-// deposit YES at a ratio of 999,999 to 3; a buyer takes all but the floor
-// share, so Carol holds 3/1,000,002 of it; Bob leaves, and his fraction of the
-// share becomes ownerless. The whole budget of 10^15 then goes to Carol's tiny
-// deposit, so each fine unit of her deposit is worth hundreds of collateral
-// units. With extra set, every provider claims after Bob leaves and after
-// settlement.
+// deposit YES at a ratio of 999,999 to 3; in the same block a buyer takes all
+// but the floor share, so Carol holds 3/1,000,002 of it, and Bob leaves, so his
+// fraction of the share becomes ownerless and he supplied no share-time. Only
+// Carol's tiny deposit then supplies share-time, and the whole budget of 10^15
+// goes to it, so each fine unit of her deposit is worth hundreds of collateral
+// units. The pool is deep enough to cover the side's million shares. With
+// extra set, every provider claims after Bob leaves and after settlement.
 var lowOwnedRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) {
 	resetRealm()
-	market := pricedClosable(cur, t, "Claim timing low owned "+boolString(extra))
+	market := bootstrapClosable(cur, t, "Claim timing low owned "+boolString(extra), 2_000_000)
+	warmUp()
 	useTestTreasury()
 	actors := []address{bob(), carol(), alice()}
 	depositSide(cur, bob(), market, true, 999_999)
 	depositSide(cur, carol(), market, true, 3)
 	start := []payout{payoutOf(market, bob()), payoutOf(market, carol()), payoutOf(market, alice())}
 	buyFromVault(cur, market, true, math.I64(1_000_001))
-	// The buy may mint its last share, which gives Alice a NO deposit; she
-	// leaves too, so the YES side takes the whole budget.
 	exitEverything(cur, t, market, bob())
 	exitEverything(cur, t, market, alice())
-	if getVault(market).no.takesGains() {
+	if no := getVault(market).no; no.deposits != 0 || !no.exposure().IsZero() {
 		t.Fatal("the NO side would take part of the budget")
 	}
 	if owned := getVault(market).yes.owned(); owned.Gt(dec("10000000000000000000000000000000")) {
@@ -188,6 +197,7 @@ var lowOwnedRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int6
 	fundRouter(1_000_000_000_000_000)
 	FundBudget(cross(cur), market, 1_000_000_000_000_000)
 	testing.SetOriginSend(chain.NewCoins())
+	testing.SkipHeights(10)
 	n, out, swept := closeAndExit(cur, t, market, actors, extra, start)
 	return claims + n, out, swept
 }
@@ -202,6 +212,9 @@ func TestClaimTimingWithLittleOwnedInventory(cur realm, t *testing.T) {
 	t.Logf("no extra claims: carol %d, treasury %d", base[1].coins, baseTreasury)
 	t.Logf("extra claims: carol %d, treasury %d", early[1].coins, earlyTreasury)
 	sameLifetimePayouts(t, []address{bob(), carol(), alice()}, base, early, baseTreasury, earlyTreasury)
+	// Carol's deposit supplied all the share-time, so she takes the budget up
+	// to rounding, besides her part of the sale.
+	near(t, "Carol's collateral", base[1].coins, 1_000_000_000_000_000, 2)
 }
 
 // claimOp is one recorded operation of the randomized claim-timing sequence.
@@ -229,7 +242,7 @@ var playClaimOp = func(cur realm, market string, op claimOp) {
 	case 3:
 		Sell(cross(cur), market, op.isYes, math.I64(op.amount), zero(), op.who)
 	case 4:
-		RebalanceBootstrapVault(cross(cur), market, zero(), 0)
+		testing.SkipHeights(op.amount)
 	case 5:
 		fundRouter(op.amount)
 		FundBudget(cross(cur), market, op.amount)
@@ -254,32 +267,48 @@ var nextClaimOp = func(market string, r *rng, actors []address) (claimOp, bool) 
 		units := math.ToInt64(v.side(op.isYes).compounded(st))
 		op.amount = 1 + units*r.next(16)/10
 	case 2:
-		avail := v.side(op.isYes).forSale()
-		if avail.IsZero() {
+		price, offered := vaultOffer(market, op.isYes)
+		if offered.IsZero() {
 			return op, false
 		}
-		q := math.Add(math.I64(1), math.Mod(math.I64(r.next(1<<31)), avail))
-		op.amount = math.ToInt64(collateralForShares(q, fillPrice(market, op.isYes)))
-		if op.amount == 0 {
-			return op, false
-		}
+		q := math.Add(math.I64(1), math.Mod(math.I64(r.next(1<<31)), offered))
+		op.amount = math.ToInt64(invoiceFor(q, price))
 	case 3:
-		// A one-share sale merges against the opposite vault side, as in the
+		// A sale of part of the actor's shares through the pool, as in the
 		// sequence of TestRandomRouterSequenceKeepsVaultBooks.
-		if shares.BalanceOf(op.who, sideOf(market, op.isYes)).IsZero() || v.side(!op.isYes).forSale().IsZero() {
+		held := shares.BalanceOf(op.who, sideOf(market, op.isYes))
+		if held.IsZero() {
 			return op, false
 		}
-		op.amount = 1
+		amount := math.Add(math.I64(1), math.Mod(math.I64(r.next(1<<31)), held))
+		if QuoteSell(market, op.isYes, amount).IsZero() {
+			return op, false
+		}
+		op.amount = math.ToInt64(amount)
+	case 4:
+		op.amount = 1 + r.next(60)
 	case 5:
 		op.amount = 1 + r.next(50_000)
 	}
 	return op, true
 }
 
-// The randomized sequence of item 1, recorded once and replayed with claims
-// inserted at random points (VAULT-SPEC section 7 item 16). Every recorded
-// operation runs unchanged in the replay, so a claim must not remove a deposit
-// that a later withdrawal uses.
+// alignToWindowInterval waits until the block time has the residue modulo
+// the interval of the pool's window (amm.WindowInterval) that it had at the
+// recorded run, so a replay sees the same interval boundaries at the same
+// times after its bootstrap.
+func alignToWindowInterval(residue int64) {
+	for nowUnix()%poolmath.WindowInterval != residue {
+		testing.SkipHeights(1)
+	}
+}
+
+// A randomized sequence like that of TestRandomRouterSequenceKeepsVaultBooks,
+// recorded once and replayed with claims inserted at random points (VAULT-SPEC
+// 3.6). Every recorded operation runs unchanged in the replay, so a claim must
+// not remove a deposit that a later withdrawal uses. The replay starts at the
+// same offset from the pool window's interval boundaries, so it repeats every
+// vault fill exactly.
 func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	defer keepTreasury()()
 	actors := []address{alice(), bob(), carol(), dave(), erin()}
@@ -292,7 +321,9 @@ func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	}
 
 	resetRealm()
-	market := pricedClosable(cur, t, "Claim timing random")
+	residue := nowUnix() % poolmath.WindowInterval
+	market := bootstrapClosable(cur, t, "Claim timing random", deepSeed)
+	warmUp()
 	useTestTreasury()
 	start := starts(market)
 	r := &rng{seed: 20261212}
@@ -309,7 +340,9 @@ func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	_, base, baseTreasury := closeAndExit(cur, t, market, actors, false, start)
 
 	resetRealm()
-	market = pricedClosable(cur, t, "Claim timing random replay")
+	alignToWindowInterval(residue)
+	market = bootstrapClosable(cur, t, "Claim timing random replay", deepSeed)
+	warmUp()
 	start = starts(market)
 	insert := &rng{seed: 777}
 	claims := 0
@@ -324,8 +357,6 @@ func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	}
 	n, early, earlyTreasury := closeAndExit(cur, t, market, actors, true, start)
 	claims += n
-	// One-share sales merge against the vault for no collateral, so fewer
-	// claims find collateral than when sales without a pool paid the budget.
 	if claims < 20 {
 		t.Fatalf("only %d extra claims ran", claims)
 	}

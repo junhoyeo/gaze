@@ -7,12 +7,18 @@
 // package feehook is evaluated inside the pool, which replaces the EVM hook
 // callback with a deterministic function call.
 //
+// The pool also keeps the recent extremes of its price and depth in a fixed
+// ring, the vault window of docs/VAULT-SPEC.md D7, which the router sells
+// vault shares against.
+//
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). The economic design is theirs; the Gno
 // adaptation is described in docs/PORTING.md. See README.md for the credit.
 package amm
 
 import (
+	"math/bits"
+
 	"gno.land/p/gauge/errors"
 	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
@@ -27,6 +33,29 @@ func MinimumLiquidity() *uint256.Uint {
 // ProbabilityScale is the precision of the YES probability that the pool
 // accumulates: a probability of one is 10^18.
 const ProbabilityScale int64 = 1_000_000_000_000_000_000
+
+// The vault window covers the last WindowSeconds of the pool, W in VAULT-SPEC
+// D7, in WindowSlots intervals of WindowInterval seconds: the twelve complete
+// intervals of W and the current partial one. A read covers the intervals that
+// overlap the last W seconds, so it can reach back less than one interval
+// further than W.
+const (
+	WindowInterval int64 = 150
+	WindowSlots          = 13
+	WindowSeconds        = (WindowSlots - 1) * WindowInterval
+)
+
+// A slot of the vault window takes slotValues entries of Pool.window: the
+// interval it holds (a block time divided by WindowInterval, or -1 while the
+// slot is empty), the highest probability of token0 in the interval in basis
+// points rounded up, the lowest rounded down, and the smallest reserve.
+const (
+	slotInterval = iota
+	slotHigh
+	slotLow
+	slotDepth
+	slotValues
+)
 
 // Hook is the per pool prediction market policy record. It replaces the EVM
 // transient storage caches: values live with the pool and the pool realm resets
@@ -70,6 +99,13 @@ type Pool struct {
 	// changes.
 	OpenHeight int64
 	OpenYesBps int64
+
+	// windowStart is the block time from which the pool has held reserves on
+	// both sides under its current price orientation, and window the ring of
+	// the vault window: WindowSlots slots of slotValues entries. One array
+	// keeps the ring in one stored object.
+	windowStart int64
+	window      [WindowSlots * slotValues]int64
 
 	Hook Hook
 }
@@ -183,9 +219,10 @@ func (p *Pool) CumulativeAt(now int64) *uint256.Uint {
 	return math.Add(p.YesCumulative, math.Mul(p.YesProbability(), math.I64(elapsed)))
 }
 
-// Update adds the probability of the previous interval to the accumulator
-// before replacing the reserves. now and height are the block time and height;
-// the first update of a block records the probability before it.
+// Update adds the probability of the previous interval to the accumulator and
+// records the change in the vault window before replacing the reserves. Every
+// change of the reserves goes through it. now and height are the block time
+// and height; the first update of a block records the probability before it.
 func (p *Pool) Update(balance0, balance1 *uint256.Uint, now, height int64) {
 	if balance0.Gt(uint256.NewUint(uint64(math.MaxUint112))) ||
 		balance1.Gt(uint256.NewUint(uint64(math.MaxUint112))) {
@@ -200,6 +237,7 @@ func (p *Pool) Update(balance0, balance1 *uint256.Uint, now, height int64) {
 		p.YesCumulativeAtClose = p.CumulativeAt(closeAt)
 	}
 	p.YesCumulative = p.CumulativeAt(now)
+	p.recordWindow(balance0, balance1, now)
 	p.BlockTimestampLast = now
 	p.Reserve0 = balance0.Clone()
 	p.Reserve1 = balance1.Clone()
@@ -229,6 +267,135 @@ func TwapBetween(start, end *uint256.Uint, lastTimestamp, now int64) int64 {
 	}
 	elapsed := math.Mul(math.I64(now-lastTimestamp), math.I64(ProbabilityScale))
 	return math.ToInt64(math.MulDiv(math.Sub(end, start), math.I64(math.BPS), elapsed))
+}
+
+// live reports whether the pool holds reserves on both sides. No other state
+// has a price.
+func (p *Pool) live() bool {
+	return !p.Reserve0.IsZero() && !p.Reserve1.IsZero()
+}
+
+// recordWindow adds a change of the reserves to balance0 and balance1 at now to
+// the vault window. The slot of the interval that holds now takes the state
+// before the change and the state after it, so a read sees every state the
+// pool held, also one that lasted no time between two updates of one block. A
+// state that lasts across intervals needs no write: it is the state before
+// the next change, or the current state. A change from a state without
+// reserves on both sides starts the window again, and a change to such a
+// state records nothing, since the window is not ready while it lasts.
+func (p *Pool) recordWindow(balance0, balance1 *uint256.Uint, now int64) {
+	if balance0.IsZero() || balance1.IsZero() {
+		return
+	}
+	if !p.live() {
+		p.startWindow(balance0, balance1, now)
+		return
+	}
+	p.observe(p.Reserve0, p.Reserve1, now)
+	p.observe(balance0, balance1, now)
+}
+
+// startWindow empties the vault window and starts it at now with the state r0,
+// r1. The window is ready WindowSeconds later if the pool keeps reserves on
+// both sides and its orientation that long.
+func (p *Pool) startWindow(r0, r1 *uint256.Uint, now int64) {
+	for at := 0; at < len(p.window); at += slotValues {
+		p.window[at+slotInterval] = -1
+	}
+	p.windowStart = now
+	p.observe(r0, r1, now)
+}
+
+// RestartWindow starts the vault window again at now from the current
+// reserves, as the first liquidity of a pool does. The pool realm calls it
+// when a market turns the price orientation of a pool that holds liquidity
+// around. A pool without reserves on both sides starts its window with its
+// next liquidity.
+func (p *Pool) RestartWindow(now int64) {
+	if p.live() {
+		p.startWindow(p.Reserve0, p.Reserve1, now)
+	}
+}
+
+// observe widens the slot of the interval that holds now to a state r0, r1. A
+// slot that holds an older interval starts over from the state.
+func (p *Pool) observe(r0, r1 *uint256.Uint, now int64) {
+	low, high, depth := windowState(r0, r1)
+	interval := now / WindowInterval
+	at := int(interval%WindowSlots) * slotValues
+	if p.window[at+slotInterval] != interval {
+		p.window[at+slotInterval] = interval
+		p.window[at+slotHigh] = high
+		p.window[at+slotLow] = low
+		p.window[at+slotDepth] = depth
+		return
+	}
+	if high > p.window[at+slotHigh] {
+		p.window[at+slotHigh] = high
+	}
+	if low < p.window[at+slotLow] {
+		p.window[at+slotLow] = low
+	}
+	if depth < p.window[at+slotDepth] {
+		p.window[at+slotDepth] = depth
+	}
+}
+
+// windowState returns the probability of token0, the token1 reserve over both
+// reserves, in basis points rounded down and rounded up, and the smaller
+// reserve, for a state with reserves on both sides. Update caps each reserve at
+// math.MaxUint112, an int64 constant, so the reserves and their sum fit in 64
+// bits and the product with 10,000 in 128.
+func windowState(r0, r1 *uint256.Uint) (low, high, depth int64) {
+	a, b := r0.Uint64(), r1.Uint64()
+	hi, lo := bits.Mul64(b, uint64(math.BPS))
+	q, rem := bits.Div64(hi, lo, a+b)
+	low, high = int64(q), int64(q)
+	if rem != 0 {
+		high++
+	}
+	if a < b {
+		return low, high, int64(a)
+	}
+	return low, high, int64(b)
+}
+
+// VaultWindow returns the vault window at now: the highest YES probability in
+// basis points rounded up, the lowest rounded down, and the smallest reserve on
+// either side, over every state the pool held from WindowSeconds before now,
+// the current reserves included. The first interval it reads can reach back
+// less than WindowInterval seconds further. ready is false until the pool has
+// held reserves on both sides under its current orientation for
+// WindowSeconds; the result then bounds nothing: 10,000, 0 and zero depth.
+// The depth is a new value. now must not precede the last update.
+func (p *Pool) VaultWindow(now int64) (yesHighBps, yesLowBps int64, depth *uint256.Uint, ready bool) {
+	if !p.live() || now-p.windowStart < WindowSeconds {
+		return math.BPS, 0, uint256.Zero(), false
+	}
+	low, high, least := windowState(p.Reserve0, p.Reserve1)
+	// Starting the window empties every slot, so a slot that holds an interval
+	// was written after the start. The start, a block time, lies at least
+	// WindowSeconds before now, so first is not negative and an empty slot
+	// (-1) falls below it.
+	first := now/WindowInterval - (WindowSlots - 1)
+	for at := 0; at < len(p.window); at += slotValues {
+		if p.window[at+slotInterval] < first {
+			continue
+		}
+		if p.window[at+slotHigh] > high {
+			high = p.window[at+slotHigh]
+		}
+		if p.window[at+slotLow] < low {
+			low = p.window[at+slotLow]
+		}
+		if p.window[at+slotDepth] < least {
+			least = p.window[at+slotDepth]
+		}
+	}
+	if !p.yesIsToken0() {
+		high, low = math.BPS-low, math.BPS-high
+	}
+	return high, low, uint256.NewUint(uint64(least)), true
 }
 
 // AmountOut computes the exact input quote without mutating the pool.
@@ -312,9 +479,13 @@ func (p *Pool) AddLiquidity(
 	return amount0, amount1, liquidity
 }
 
-// RemoveLiquidity burns liquidity and returns the underlying amounts.
+// RemoveLiquidity burns liquidity and returns the underlying amounts. now and
+// height are the block time and height. Rounding can move the price, and the
+// smaller reserves lower the depth of the vault window at once, so the
+// removal goes through Update: it accrues the elapsed interval at the old
+// reserves and records both states in the window.
 func (p *Pool) RemoveLiquidity(
-	liquidity, amount0Min, amount1Min *uint256.Uint,
+	liquidity, amount0Min, amount1Min *uint256.Uint, now, height int64,
 ) (*uint256.Uint, *uint256.Uint) {
 	if liquidity.IsZero() || p.Supply.IsZero() || liquidity.Gt(p.Supply) {
 		errors.Fail(errors.State, "invalid liquidity amount")
@@ -325,8 +496,7 @@ func (p *Pool) RemoveLiquidity(
 		errors.Fail(errors.State, "insufficient output amount")
 	}
 	p.Supply = math.Sub(p.Supply, liquidity)
-	p.Reserve0 = math.Sub(p.Reserve0, amount0)
-	p.Reserve1 = math.Sub(p.Reserve1, amount1)
+	p.Update(math.Sub(p.Reserve0, amount0), math.Sub(p.Reserve1, amount1), now, height)
 	return amount0, amount1
 }
 

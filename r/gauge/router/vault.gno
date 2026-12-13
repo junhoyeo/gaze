@@ -4,6 +4,7 @@ import (
 	"gno.land/p/gauge/errors"
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/gauge/pamm"
 )
 
 // The vault of a market has two sides, YES and NO, each a vaultSide of
@@ -17,11 +18,6 @@ func (v *Vault) side(isYes bool) *vaultSide {
 	return v.no
 }
 
-// hasDeposits reports whether either side has a deposit.
-func (v *Vault) hasDeposits() bool {
-	return v.yes.deposits > 0 || v.no.deposits > 0
-}
-
 func (p *Position) stake(isYes bool) *sideStake {
 	if isYes {
 		return p.yes
@@ -29,17 +25,26 @@ func (p *Position) stake(isYes bool) *sideStake {
 	return p.no
 }
 
-// hasPosition reports whether the position has a deposit or pending
-// collateral on either side.
-func (p *Position) hasPosition() bool {
-	return !p.yes.amount.IsZero() || !p.no.amount.IsZero() ||
-		!p.yes.pending.IsZero() || !p.no.pending.IsZero()
+// hasPosition reports whether the position holds anything in the market's
+// vault: a deposit or pending collateral on either side, or share-time that can
+// still earn a part of the incentive pot, including that of a deposit already
+// withdrawn. While the market trades any share-time counts, since a budget
+// funded later rewards it. From the close on only a nonzero reward that is not
+// yet realized counts, whether or not a transaction has frozen the budget yet
+// (awards).
+func (p *Position) hasPosition(marketId string) bool {
+	v := getVault(marketId)
+	yes, no := awards(marketId, v)
+	trading := pamm.TradingOpen(marketId)
+	return v.yes.holds(p.yes, trading, yes) || v.no.holds(p.no, trading, no)
 }
 
-// claimable returns the stake's settled collateral plus the gain since its
-// snapshot that it has not claimed yet.
-func (v *vaultSide) claimable(st *sideStake) *uint256.Uint {
-	return math.Add(st.pending, v.gain(st))
+// claimable returns the stake's pending collateral, the gain since its snapshot
+// that it has not claimed yet, and its part of the side's award a that is not
+// yet realized (awards), which is zero while the market trades. A realized
+// reward is in the pending collateral and counts once.
+func (v *vaultSide) claimable(st *sideStake, a sideAward) *uint256.Uint {
+	return math.Add(math.Add(st.pending, v.gain(st)), v.rewardIn(st, a))
 }
 
 // PreviewVaultWithdrawal returns the YES and NO tokens a provider would
@@ -59,9 +64,10 @@ func PreviewVaultWithdrawal(marketId string, user address, isYes bool, units *ui
 }
 
 // invariantOk checks the vault books of a market. On each side P is in
-// [10^27, 10^36], the deposit count matches the stakes with a recorded
-// deposit, and the compounded deposits sum to at most owned = D * F - U, which
-// is at most D * F.
+// [10^27, 10^36], the deposit and participant counts match the stakes, the
+// compounded deposits sum to at most owned = D * F - U, which is at most
+// D * F, the scores sum to at most L, and the unrealized rewards sum to at most
+// the part of the pot the side still holds.
 func invariantOk(marketId string) bool {
 	v := getVault(marketId)
 	return sideOk(marketId, v.yes, true) && sideOk(marketId, v.no, false)
@@ -71,16 +77,23 @@ func sideOk(marketId string, s *vaultSide, isYes bool) bool {
 	if s.product.Lt(sideMinP()) || s.product.Gt(sidePrecision()) {
 		return false
 	}
-	sum := zero()
-	n := 0
+	sum, scores, rewards := zero(), zero(), zero()
+	n, participants := 0, 0
 	// Position keys are "marketId/user", and '0' follows '/'.
 	positions.Iterate(marketId+"/", marketId+"0", func(_ string, value any) bool {
 		st := value.(*Position).stake(isYes)
 		if !st.amount.IsZero() {
 			n++
 		}
+		if st.participates() {
+			participants++
+		}
 		sum = math.Add(sum, s.compoundedFine(st))
+		scores = math.Add(scores, s.score(st))
+		rewards = math.Add(rewards, s.reward(st))
 		return false
 	})
-	return n == s.deposits && s.unowned.Lte(math.Mul(s.total, sideFine())) && sum.Lte(s.owned())
+	return n == s.deposits && participants == s.participants &&
+		s.unowned.Lte(math.Mul(s.total, sideFine())) && sum.Lte(s.owned()) &&
+		scores.Lte(s.ownedTime) && rewards.Lte(s.budgetRemaining())
 }

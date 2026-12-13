@@ -22,7 +22,7 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
 
 - **Specification author** (the orchestrating agent). It read Liquity v2's `StabilityPool.sol` at
   d262669 on 2026-12-11 to study and test the design. On 2026-12-12 it wrote
-  `docs/VAULT-SPEC.md` in its own words (d406c5f). It amended the spec ten times:
+  `docs/VAULT-SPEC.md` in its own words (d406c5f). The changes through PR #13 were:
   - 113b516: the step 2 implementer reported that `ClaimProceeds` shares the withdrawal cooldown,
     and the author found that `FinalizeMarket` left collateral dust without an owner.
   - 77ca6a2: after the independent review of the core, and after comparing the budget split
@@ -43,6 +43,7 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
   - 9032b2e: the next review showed that a caller could push the spot back to the window price before buying, and
     that the rebalance ran at a lagging price after a real move. Fills now floor at the block-open price, and the
     rebalance waits until the window price is near it.
+  - 021bc7d: document the measured limits of the block-open price.
 
   The spec has no Liquity v2 code, identifiers or line references. The author wrote no vault code
   and resolved no conflicts inside vault code. It ran the gates and checked every commit.
@@ -103,6 +104,38 @@ and the hashes above are the reworded ones.
 
 A machine restart on 2026-12-13 deleted the reviewers' report files, which were kept outside the
 repository. Their findings are recorded in the spec amendments and in the commit messages above.
+
+## Vault proof branch, 2026-12-13
+
+After PR #13 the specification author defined a new set of rules in `efdb119`
+before implementation, then clarified time and rounding terminology in `01f5792`.
+A separate functional review found that the first post-close payment could
+exceed what the position showed before the budget froze. `82a2fdf` specifies
+read-only previews of these rewards at the actual close.
+The new branch is a proposal rather than a deployment. Its implementation did
+not use an earlier review's scratch files. The following sessions shared this
+branch, with separate ownership of the files:
+
+| Work | Commits |
+| --- | --- |
+| AMM price and depth history, compared with a slow history scan | `c4ddb25`, `9d085d6` |
+| Deposit share-time, incentive accounting and finalization | `43ac555`, `552239f` |
+| Buy and sell routing, cooldown and integration tests | `520b911`, `ddfcbab`, `f23e555` |
+| Independent arithmetic model and generated comparison | `5d02807` |
+| Local-node transactions and explicit check count | `d143066`, `48a416f` |
+| Review follow-up: node previews and quote agreement | `c21e743`, `b93c70d`, `c3fcda2` |
+| Review follow-up: read-only close previews, participation and test notes | `d6dba56`, `6b6d58e`, `37ebcd0` |
+
+The permitted inputs for these sessions were the repository and specification,
+the Gno toolchain for language and test questions, and the same paper and v1
+reference as above. The arithmetic session used the repository's previous
+model and checked the integer implementation against a per-owner rational
+reference. The node session reported an inconsistent score preview for a
+nonzero time snapshot; the accounting session corrected it and added a
+regression test. The specification author maintained the written rules and
+ran the checks, without writing vault implementation code. Two additional
+read-only arithmetic review attempts produced no report, code or commits;
+they are not counted as verification.
 
 ## Credit
 

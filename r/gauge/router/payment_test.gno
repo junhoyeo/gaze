@@ -113,8 +113,9 @@ func TestPaymentRequiresTheOriginCall(cur realm, t *testing.T) {
 	testing.SetOriginSend(chain.NewCoins())
 }
 
-// The review's reproduction: Dave funds market B's budget without paying, and
-// the budget of market A would pay Bob at B's settlement.
+// A budget is funded only by the call that pays it: Dave's unpaid FundBudget
+// for market B aborts, so B's settlement allocates nothing to Bob, and the
+// router keeps market A's budget for A.
 func TestUnpaidBudgetCannotTakeAnotherMarketsBudget(cur realm, t *testing.T) {
 	resetRealm()
 	fundedMarket(cur, t, "Market A", 500_000)

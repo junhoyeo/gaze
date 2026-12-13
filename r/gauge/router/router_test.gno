@@ -61,24 +61,32 @@ func routerBalance() int64 {
 	return banker.NewReadonlyBanker().GetCoin(routerAddr(), "ugnot")
 }
 
-// ageDeposit back-dates the last deposit of a vault position so that the
-// withdrawal cooldown of the source router has elapsed. Gno tests cannot move the
-// clock, so the timestamp is the only thing to move.
+// ageDeposit back-dates the last deposit of a vault position by the cooldown
+// that deposit started, so that the cooldown has elapsed. Gno tests cannot move
+// the clock back, so the timestamp is the only thing to move.
 func ageDeposit(marketId string, user address) {
 	p := getPositionIfAny(marketId, user)
 	if p != nil {
-		p.LastDeposit = nowUnix() - LateWithdrawCooldown - 1
+		p.LastDeposit = nowUnix() - p.Cooldown
 	}
 }
 
-// fillPrice returns the price a vault fill of one side pays now. It panics when
-// the market has no price window.
+// fillPrice returns the price in basis points at which the vault sells one side
+// of a market now (vaultOffer). It panics when the side offers nothing: the
+// pool's window is not ready or does not cover the side's shares for sale.
 func fillPrice(market string, isYes bool) int64 {
-	p, ok := openPrice(market)
-	if !ok {
-		panic("the market has no price window")
+	price, offered := vaultOffer(market, isYes)
+	if offered.IsZero() {
+		panic("the vault offers nothing on this side")
 	}
-	return buyPrice(salePrice(isYes, p, blockOpenBps(market)))
+	return price
+}
+
+// vaultHasDeposits reports whether either side of a market's vault has a
+// deposit.
+func vaultHasDeposits(market string) bool {
+	v := getVault(market)
+	return v.yes.deposits > 0 || v.no.deposits > 0
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {
@@ -111,29 +119,41 @@ var bootstrap = func(cur realm, t *testing.T, desc string, seed int64) string {
 	return marketId
 }
 
-// pricedSeed is the smallest pool seed the AMM accepts. The vault prices a
-// market only from its pool's accumulator (VAULT-SPEC D7), and a pool this
-// small takes no buy of more than a few hundred units within its price impact
-// ceiling. Tests that need the vault to sell at even odds while vault fills and
-// the mint path serve the buys, which used to run on a market without a pool,
-// run on such a market.
-const pricedSeed int64 = 1_001
+// pricedSeed is the pool seed of pricedMarket. A vault side sells only while
+// the least reserve of its pool over the last 1,800 seconds covers all the
+// shares the side has for sale (VAULT-SPEC D7), so the vault of such a market
+// sells sides of up to pricedSeed + 1 shares. The pool refuses a buy of more
+// than about a quarter of its seed under its price impact ceiling, so such a
+// buy that the vault does not fill reaches the mint path.
+const pricedSeed int64 = 200_000
 
-// warmUp advances the chain by MinTwapInterval seconds, so that the checkpoint
-// a market recorded at bootstrap opens its first price window. Calls in the
-// same block then price the vault over that window. Like every SkipHeights, it
-// clears the realm and the coins the test set.
+// deepSeed is the pool seed of markets whose vault sides hold millions of
+// shares.
+const deepSeed int64 = 10_000_000
+
+// warmUp advances the chain by MinTwapInterval seconds, the 1,800 seconds of
+// the pool's window (amm.VaultWindow), so that the pool of a market seeded at
+// bootstrap has a ready window and the checkpoint of the bootstrap opens the
+// first window of TwapPriceBps. Like every SkipHeights, it clears the realm and
+// the coins the test set.
 func warmUp() {
 	testing.SkipHeights(MinTwapInterval / 5)
 }
 
-// pricedMarket bootstraps a market with pricedSeed and warms it up. Its pool
-// stays at even odds, so the vault sells at 5000 plus the spread.
-var pricedMarket = func(cur realm, t *testing.T, desc string) string {
+// pooledMarket bootstraps a market whose pool is seeded with seed and warms it
+// up. Its pool stays at even odds, so the vault sells either side at 5000 plus
+// half the spread, 5050, while the side has at most seed shares for sale.
+var pooledMarket = func(cur realm, t *testing.T, desc string, seed int64) string {
 	t.Helper()
-	market := bootstrap(cur, t, desc, pricedSeed)
+	market := bootstrap(cur, t, desc, seed)
 	warmUp()
 	return market
+}
+
+// pricedMarket is pooledMarket with pricedSeed.
+var pricedMarket = func(cur realm, t *testing.T, desc string) string {
+	t.Helper()
+	return pooledMarket(cur, t, desc, pricedSeed)
 }
 
 func TestBootstrapSeedsPool(cur realm, t *testing.T) {
@@ -223,7 +243,7 @@ func TestBuyFillsFromVaultFirst(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	DepositToVault(cross(cur), marketId, true, bought, bob())
 
-	// The vault sells once the market has a price.
+	// The vault sells once the pool has a full window.
 	warmUp()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100_000)
@@ -275,7 +295,9 @@ func TestSellUsesAmmAndMerge(cur realm, t *testing.T) {
 	}
 }
 
-func TestQuoteSellMatchesExecutionInterval(cur realm, t *testing.T) {
+// QuoteSell and Sell agree on unchanged inputs: a sale in the block of its
+// quote, on the same pool state, pays exactly the quoted collateral.
+func TestQuoteSellMatchesExecution(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Quote sell", 2_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -285,23 +307,22 @@ func TestQuoteSellMatchesExecutionInterval(cur realm, t *testing.T) {
 	if quote.IsZero() {
 		t.Fatal("quote is zero")
 	}
-	t.Log("bought:", bought.String(), "balance:", shares.BalanceOf(bob(), marketId).String(), "quote:", quote.String())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	out, _ := Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())
-	// The quote is computed before the sale moves the pool, so it must be close.
-	diff := math.AbsDiff(out, quote)
-	tolerance := math.Div(quote, math.I64(10))
-	if diff.Gt(tolerance) {
-		t.Fatalf("quote %s drifted from execution %s", quote.String(), out.String())
+	if !out.Eq(quote) {
+		t.Fatalf("quote %s, execution %s", quote.String(), out.String())
 	}
 }
 
-// A pool without liquidity has no accumulator, so a market seeded with nothing
-// has no price however long it waits (VAULT-SPEC D7). A sale that would merge
-// against the vault is refused even with a budget, and the vault sells nothing.
-func TestMarketWithoutPoolLiquidityHasNoPrice(cur realm, t *testing.T) {
+// A pool without liquidity has no window and no accumulator, so a market seeded
+// with nothing never offers vault shares however long it waits, and its TWAP
+// view reads 0 (VAULT-SPEC D7). A sale has no route there: it aborts before it
+// takes a share, and neither the vault's inventory nor the budget pays for it
+// (VAULT-SPEC D2).
+func TestMarketWithoutPoolLiquidityHasNoVaultOfferOrSaleRoute(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Market without pool liquidity", 0)
+	m := pamm.GetMarket(marketId)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
 	if _, source := Buy(cross(cur), marketId, true, 100_000, 0, bob()); source != "mint" {
@@ -317,13 +338,29 @@ func TestMarketWithoutPoolLiquidityHasNoPrice(cur realm, t *testing.T) {
 	if p := TwapPriceBps(marketId); p != 0 {
 		t.Fatalf("a market without pool liquidity has price %d", p)
 	}
+	// The mint left Bob 100,000 NO in the vault, which the vault does not offer.
 	if quote := QuoteBootstrapBuy(marketId, false, math.I64(10_000)); !quote.VaultShares.IsZero() {
-		t.Fatal("the vault quoted a fill without a price")
+		t.Fatal("the vault quoted a fill without a price window")
 	}
+	if b := GetLiquidityBreakdown(marketId, false); !b.VaultDepth.IsZero() || b.EffectiveBps != 0 {
+		t.Fatalf("the breakdown reports %s NO at %d", b.VaultDepth.String(), b.EffectiveBps)
+	}
+	if quote := QuoteSell(marketId, true, math.I64(1_000)); !quote.IsZero() {
+		t.Fatalf("a sale without a route quoted %s", quote.String())
+	}
+	held := shares.BalanceOf(bob(), m.Id)
+	yesD, noD, _ := VaultState(marketId)
+	coins := routerBalance()
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	mustAbortWith(t, "sale against the vault", "no price", func() {
+	mustAbortWith(t, "sale without a route", "no route", func() {
 		Sell(cross(cur), marketId, true, math.I64(1_000), uint256.Zero(), bob())
 	})
+	if !shares.BalanceOf(bob(), m.Id).Eq(held) {
+		t.Fatal("the refused sale took the seller's shares")
+	}
+	if y, n, _ := VaultState(marketId); !y.Eq(yesD) || !n.Eq(noD) || routerBalance() != coins {
+		t.Fatal("the refused sale changed the vault or the router's collateral")
+	}
 	eqUint(t, "budget", BudgetOf(marketId), 100_000)
 }
 

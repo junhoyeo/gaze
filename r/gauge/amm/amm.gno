@@ -137,6 +137,12 @@ func OpenMarket(
 	p.Hook.Start = nowUnix()
 	p.Hook.Config = cfg
 	p.Hook.State = feehook.MarketState{Close: close, Resolved: false}
+	// A pool without a market prices token0 as YES. A market whose YES is
+	// token1 turns the price around, so the vault window of a pool that
+	// already holds liquidity starts again (VAULT-SPEC D7).
+	if !yesIsToken0 {
+		p.RestartWindow(nowUnix())
+	}
 	return poolId
 }
 
@@ -301,10 +307,7 @@ func RemoveLiquidity(
 	shares.Move(cross(cur), caller, self, LpId(poolId), liquidity)
 	shares.Burn(cross(cur), self, LpId(poolId), liquidity)
 
-	// Rounding on withdrawal can move the price. Accrue the elapsed interval
-	// at the old reserve ratio before burning the position.
-	p.Update(p.Reserve0, p.Reserve1, nowUnix(), currentHeight())
-	a0, a1 := p.RemoveLiquidity(liquidity, amount0Min, amount1Min)
+	a0, a1 := p.RemoveLiquidity(liquidity, amount0Min, amount1Min, nowUnix(), currentHeight())
 	if !a0.IsZero() {
 		shares.Move(cross(cur), self, to, p.Id0, a0)
 	}
@@ -421,6 +424,17 @@ func CumulativeAtClose(poolId string) *uint256.Uint {
 // own transaction.
 func BlockOpenYesBps(poolId string) int64 {
 	return getPool(poolId).BlockOpenYesBps(currentHeight())
+}
+
+// VaultWindow returns a pool's vault window at the block time (VAULT-SPEC
+// D7): the highest YES probability in basis points rounded up, the lowest
+// rounded down, and the smallest reserve on either side over the last
+// amm.WindowSeconds, the current reserves and every update of the current
+// block included. ready is false, with 10,000, 0 and zero depth, until the
+// pool has held reserves on both sides under its market's orientation for that
+// long. The depth is a new value that shares nothing with the pool.
+func VaultWindow(poolId string) (yesHighBps, yesLowBps int64, depth *uint256.Uint, ready bool) {
+	return getPool(poolId).VaultWindow(nowUnix())
 }
 
 // TimestampLast exposes the last pool update time.

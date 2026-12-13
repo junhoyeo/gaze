@@ -185,7 +185,7 @@ and `address.IsValid` accepts more than one spelling of an address: it decodes
 bech32, which also reads an all upper case string and a bech32m checksum. The
 realms compare a stored address with the address of a call, which the chain
 always writes in lower case with the bech32 checksum, so a role, a resolver, a
-relayer or a reporter stored in another spelling could never act. The four
+relayer or reporter stored in another spelling could never act. The role
 handovers, both `RegisterRelayer` functions, `AddReporter`, `pm.CreateMarket`
 and `pamm.CreateMarket` therefore call `errors.RequireAddress`, which requires
 `IsValid` and that the string equal the bech32 encoding of the bytes it decodes
@@ -194,11 +194,10 @@ call. `SetTreasury` first refused only the empty address, so a typo or the upper
 case spelling of the treasury locked the role. The router applies the same
 check to every account it credits with a vault deposit, in `depositHeld`, where
 `DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity` and
-the mint fallback of `Buy` all end. Only the owner of a deposit can withdraw it,
-and `FinalizeMarket` waits for every deposit, so a deposit for a spelling that
-no account acts from kept the market from finalizing. The check cannot tell
-whether anyone controls a canonical address: a deposit for one that nobody
-controls still holds `FinalizeMarket` (docs/DESIGN.md, Known limits).
+the mint fallback of `Buy` or `BuyWithSweep` all end. Only the deposit owner
+can withdraw it.
+An inactive receiver retains its own rights after finalization. The canonical
+address check guarantees the spelling, not that somebody still has the key.
 
 ## The hook
 
@@ -328,98 +327,54 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   deposits and the side as they are, so a claim at any moment leaves every
   lifetime payout exactly as it would have been. `HasYesDeposit` and `HasNoDeposit` report a deposit whose whole shares
   read zero.
-- Every sale (a vault fill, a merge against the opposite side, a rebalance)
-  shrinks all deposits of the side by the same factor and pays them the
-  collateral in proportion. Positions settle their earned collateral before
-  their deposit changes, including on a mint fallback.
-- A side with deposits keeps one share that no sale can take, so its running
-  product never reaches zero.
-- `RebalanceBootstrapVault` merges pairs instead of swapping through the AMM, so
-  no side ever holds the other token.
-- The settled budget is shared between the sides by the value of their owned
-  inventory, D * 10^36 - U times price, measured before the settlement merge, as
-  the source weights by inventory value. Within a side the budget is divided by
-  the owned inventory, so ownerless inventory takes no part. A side takes part
-  only when it has a deposit and owns at least 10^-18 share; otherwise its part
-  goes to the other side, or stays for the treasury. Rounding leaves less than
-  n * 10^-18 + s * 10^-27 of a side's part unallocated, with n settles and sales
-  and s sales since the side last emptied, and that remainder goes to the
-  treasury.
-- `FundBudget` is allowed only while the market trades, so the budget cannot
-  grow after trading stops, and settlement distributes it once.
-- The price p of every vault use comes from the pool's accumulator over a window
-  of `MinTwapInterval` to twice that, starting at a checkpoint the router
-  recorded (VAULT-SPEC D7). The source router reads the spot price until its
-  first TWAP update and keeps the price of that update for the interval; the
-  port records no price. ZAMM accumulates the reserve ratio, as Uniswap V2 does.
-  The port's pool accumulates the YES probability with 10^18 precision instead,
-  which lies between 0 and 1, so a swap held for one block moves p by at most
-  that block's share of the window; one block at an extreme ratio moved the
-  price of the ratio's average from 5000 to 9709. Checkpoints are recorded at
-  bootstrap, on every router call that acts on the market, at most once per
-  block, and by `UpdateTwap`. Without a qualifying window the vault does not
-  fill, the merge against the opposite side and `RebalanceBootstrapVault` abort,
-  and settlement skips its merge and splits the budget at 5000. Settlement's
-  window ends at the close, and the pool keeps its accumulator at the close
-  because liquidity can still move after it. `TwapPriceBps` reads 0 while no
-  window qualifies.
-- The window lags a real move of the pool, so a vault fill sells a side at the
-  higher of its p and its block-open probability, plus the spread, and the
-  merge against the opposite side pays the providers the same price. The
-  block-open probability is the pool's probability before the first update of
-  the block, recorded by the pool, which no trade within the block changes. A
-  floor at the spot of the moment let a caller push the spot back to p, buy at
-  p and swap back in one transaction, and let a depositor raise the price for
-  the buyers after it.
-- `RebalanceBootstrapVault` merges at p and aborts before the close unless p is
-  within 200 basis points (`RebalanceToleranceBps`) of the block-open YES
-  probability, so from the block after a real move it waits until p catches up
-  rather than moving collateral between the sides at the lagging p. The
-  settlement merge and the budget split use p alone. docs/DESIGN.md lists what
-  the floor and the guard leave open under Known limits.
-- Every division rounds down, and no remainder goes to the last provider.
-  `FinalizeMarket` sends the unowned remainders, shares and collateral, to the
-  treasury after the last deposit leaves and clears D and U of both sides, and pending collateral stays
-  claimable after that.
-- A deposit whose whole shares read zero can still be withdrawn: it pays no
-  shares and leaves the side, so it cannot block `FinalizeMarket` for long.
+- Sales alone reduce other providers' inventory. A separate time integral
+  keeps prior liquidity eligible for the budget after a provider withdraws.
+  Withheld fractions and the collateral they earn are accounted for separately.
+- `RebalanceBootstrapVault` has been removed. Settlement does not merge
+  opposite inventories. `SettleRebalanceBudget` returns the newly allocated
+  incentive and zero merged pairs. Neither the router nor a caller chooses a
+  trading price for converting another provider's tokens at close.
+- Funding stops at close. The number of shares supplied and how long they
+  were supplied determine each provider's score. The market-lifetime price
+  weights the two sides. Section D6 of [the vault spec](VAULT-SPEC.md) defines
+  eligibility, time accounting, rounding and the unseeded case.
+- A vault sale uses a conservative price high and a minimum of both reserves
+  over a rolling window. The time-weighted view is informational. The storage
+  and execution cost of the window do not depend on the number of swaps.
+- `FinalizeMarket` no longer waits for the last deposit. `IsFinalized` can be
+  true while a holder can still withdraw, claim sale proceeds or collect an
+  earned incentive. Only proven dust or unallocated funding can be swept.
+  `RedeemVaultWinningShares` never redeems a holder's share for the treasury.
 - A deposit credited to another account (`DepositToVault` with a receiver,
-  `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy`, and
-  `Multicall`) is allowed only while the receiver has no deposit and no pending
-  collateral in the market's vault. Otherwise a third party could restart the
+  `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy` or
+  `BuyWithSweep`, and `Multicall`) is allowed only if the receiver has no existing position or
+  outstanding earnings. Otherwise a third party could restart the
   cooldown that the receiver's withdrawals and claims wait for. Every receiver
   of a deposit must be a canonical address.
 
 Multicall redeems only the user's transferred winning shares via `ClaimAmount`,
 leaving the router's own vault inventory available to its providers.
 
-**Deployment:** the vault position layout, the pool's accumulator, its times and
-its block-open record, and the metric observation index differ from the
+**Deployment:** the vault's time indices, position records, finalization flag,
+pool price and depth history, and metric observation index differ from the
 previous storage layout. A new deployment starts empty. An existing populated
 realm needs a separate migration before upgrading. A prior 32-sample buffer
 alone cannot reconstruct older observations.
 
 Three routing paths exist, in the same order as the source.
 
-1. The vault fills from its inventory of the bought side at the higher of the
-   time weighted price and the block-open price, plus half the spread. The fill
-   is a sale on that side, so its providers give up the shares and earn the
-   collateral. Without a price window the vault does not fill and the next
-   venues take the order.
+1. The vault offers the bought side at its recent high plus half the spread,
+   capped at par, with the invoice rounded up. It needs 30 minutes of history
+   and both reserves must have covered the offer throughout that window.
+   Otherwise the order goes to the next venue.
 2. The AMM fills the remainder through the market realm buy helper, which splits
    collateral and swaps the opposite leg.
 3. The mint path splits collateral, delivers the wanted side to the buyer, and
    deposits the opposite side into the vault on behalf of the buyer.
 
-The sell path uses the quadratic solver for the AMM leg, merges the balanced
-pair, and returns the leftovers. When the solver swaps nothing the router fills
-from the vault inventory of the opposite side at the price of a vault fill,
-paid from the rebalance budget. That fill needs a price window. A pool with
-liquidity has one once a checkpoint is old enough, and its solver swaps nothing
-only for a sale too small to swap: a single share near even odds, a few more of
-the likely side of a skewed pool. A pool without liquidity never has one, so a
-sale on a market whose pool has no inventory aborts, as one without a vault
-counterparty does.
+The sell path uses the AMM solver, merges the seller's balanced pairs and
+returns leftovers. It no longer draws on the incentive budget for an order
+with no viable swap. `mergeByMint` was removed.
 
 ## The orderbook
 
@@ -564,26 +519,21 @@ message. The port keeps that shape:
   opposite side as a vault position of the recipient.
 - `MintAndSellOther` splits, hands the kept side to the recipient, and sells the
   opposite side into the order book above a price floor, with the remainder sold
-  through the AMM and the vault.
-- `RebalanceBootstrapVault` merges the pairs that both vault sides have for
-  sale into collateral, instead of swapping through the AMM as the source does.
-  The YES side earns the merged collateral times the YES price of the
-  accumulator window that ends now, and the NO side the rest. It returns the
-  pairs merged and the YES side's collateral, and it aborts without a window.
+  through the AMM if there is an executable route.
 - `WithdrawFromVaultWithDeadline` and `DepositToVaultWithDeadline` add the
   deadline the source checks, and the withdrawal cooldown is enforced: six hours
   after a normal deposit and twenty four hours when the deposit landed within
-  twelve hours of the close, for a withdrawal and for a harvest alike.
+  twelve hours of its scheduled close, for a withdrawal and for a claim alike.
+  A subsequent early close does not change the cooldown.
   `WithdrawCooldownRemaining` reports the seconds that are left.
 
 The quote layer answers what a trade would do without executing it:
 `QuoteBootstrapBuy` walks the vault, the AMM, and the mint gate in the order that
 `Buy` uses and reports the shares of each venue and the source label,
 `QuoteSellWithBootstrap` prices a sale, and `QuoteBuyWithSweep` and
-`QuoteSellWithSweep` walk the aggregated book. A query runs at the height of the
-last committed block, so `QuoteBuy` and `QuoteBootstrapBuy` price the vault for
-a buy in the next block: at the higher of p and the pool's probability now,
-which that block opens at when no other trade lands first. `GetMarketSummary`,
+`QuoteSellWithSweep` walk the aggregated book. `QuoteBuy` and
+`QuoteBootstrapBuy` use the same rate and depth gate as a vault fill on the
+same pool state. `GetMarketSummary`,
 `GetLiquidityBreakdown`, `GetUserFullPosition`, `GetUserActivePositions`,
 `GetUserPositionsBatch`, and `GetUserAllLimitOrders` are the portfolio and market
 views that `PMHookQuoter.sol` serves. The last one reads the per user position
@@ -718,25 +668,40 @@ and a person still reads the detail. The arithmetic helpers report `OVERFLOW`,
 the guards that the market policy raises report `HALTED`, and a swap past its
 engine limit reports `PRICE_IMPACT`, which is the selector of the source hook.
 
-Events follow one schema. The name is a CamelCase verb phrase, the first argument
-names the subject, and every value is a string so that a client can index the
-emitted attributes without a decoder:
+The following selection of events uses string attributes. Use the emitting
+realm as well as the event name, since several realms emit `ProceedsClaimed`.
 
 | Event | Emitted by | Attributes |
 | --- | --- | --- |
-| `MarketCreated` | `pamm`, `pm`, `gaspm` | `marketId`, `description`, `resolver`, `close` |
-| `MarketClosed`, `MarketResolved` | `pamm` | `marketId`, `outcome` |
-| `Split`, `Merged` | `pamm` | `to`, `marketId`, `amount` |
-| `Credited` | `pamm` | `from`, `amount` |
-| `Bought`, `Sold` | `pamm`, `router` | `marketId`, `buyer`, `shares`, `collateral`, `source` |
+| `Created` | `pamm` | `marketId`, `noId`, `resolver`, `collateral`, `close` |
+| `Closed` | `pamm` | `marketId`, `closedAt`, `by` |
+| `Resolved` | `pamm` | `marketId`, `outcome` |
+| `Split` | `pamm` | `to`, `marketId`, `shares`, `used` |
+| `Merged` | `pamm` | `to`, `marketId`, `merged`, `collateralOut` |
+| `Bought` | `pamm` | `to`, `id`, `amount` |
+| `Bought`, `Sold` | `pm` | `to`, `id`, `amount` |
+| `TreasurySet` | `router` | `treasury` |
+| `MintAndVault` | `router` | `marketId`, `user`, `keepYes`, `shares`, `vaultShares` (direct mint); `marketId`, `user`, `isYes`, `shares` (buy fallback) |
+| `MintAndSellOther` | `router` | `marketId`, `user`, `keepYes`, `collateralIn`, `collateralRecovered` |
+| `BudgetFunded` | `router` | `marketId`, `amount` |
+| `VaultWinningSharesRedeemed` | `router` | `marketId`, `outcome`, `shares`, `payout` |
+| `ProceedsClaimed` | `router` | `marketId`, `user`, `amount` |
 | `VaultDeposit` | `router` | `marketId`, `user`, `isYes`, `shares` |
 | `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `shares` |
-| `VaultRebalanced` | `router` | `marketId`, `merged`, `yesCollateral`, `noCollateral` |
+| `BudgetFrozen` | `router` | `marketId`, `priceBps`, `yesPot`, `noPot`, `unallocated` |
+| `BudgetSettled` | `router` | `marketId`, `distributed`, `sharesMerged` (always zero) |
+| `MarketFinalized` | `router` | `marketId`, `toDAO` (one terminal transition) |
+| `FinalizeSwept` | `router` | `marketId`, `redeemed`, `unallocatedBudget`, `saleDust`, `rewardResidual` |
 | `LiquidityProvided` | `router` | `marketId`, `user`, `yesVault`, `noVault`, `ammLiquidity` |
-| `OrderPlaced`, `OrderFilled`, `OrderCancelled`, `ProceedsClaimed` | `pmrouter` | `orderHash`, `marketId`, `owner`, `shares`, `collateral` |
-| `AskDeposited`, `AskFilled`, `BidDeposited`, `BidFilled` | `orderbook` | `marketId`, `isYes`, `priceBps`, `shares`, `collateral` |
+| `OrderPlaced` | `pmrouter` | `orderHash`, `marketId`, `owner`, `isYes`, `isBuy`, `shares`, `collateral`, `deadline`, `partialFill` |
+| `OrderFilled` | `pmrouter` | `orderHash`, `taker`, `shares`, `collateral`, `to` |
+| `OrderCancelled` | `pmrouter` | `orderHash`, `owner` |
+| `ProceedsClaimed` | `pmrouter` | `orderHash`, `to`, `shares`, `collateral` |
+| `AskFilled`, `BidFilled` | `orderbook` | `marketId`, `priceBps`, `shares`, `collateral`; direct fills also emit `user` |
+| `ProceedsClaimed` | `orderbook` | `user`, `marketId`, `priceBps`, `collateral` |
 | `Updated` | `gaspm` | `value` |
-| `ReportSubmitted`, `ConditionFinalized` | `resolver` | `marketId`, `value`, `outcome` |
+| `StorageMarketResolved` | `resolver` | `marketId`, `blockNumber`, `value`, `outcome` |
+| `TwapMarketResolved` | `resolver` | `marketId`, `average`, `price`, `seconds`, `outcome` |
 
 ## Behaviors that are not reproduced
 
@@ -776,7 +741,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 506 test functions
+1. `gno test ./...` compiles every package and realm and runs 530 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.
@@ -810,14 +775,10 @@ transaction fatal and cannot be caught by `defer` and `recover`.
 
 Every test function starts at the same block time and height, and
 `testing.SkipHeights` advances five seconds per block. A test that needs times
-past 2^32 seconds sets the block time with `testing.SetContext`. The vault has
-no price until a checkpoint is `MinTwapInterval` old, so router tests that sell
-from the vault, rebalance or settle with a merge first call `warmUp`, which
-skips 360 blocks. Tests that used to run the vault on a market without a pool,
-at the empty pool's even odds, now seed the smallest pool the AMM accepts
-(`pricedSeed`, 1,001) through `pricedMarket` or `pricedClosable`: the pool stays
-at even odds, and its price impact ceiling keeps it from taking any but tiny
-buys, so vault fills and the mint path still serve the orders.
+past 2^32 seconds sets the block time with `testing.SetContext`. Vault tests
+advance simulated time to establish a price history and seed both reserves
+when a vault trade is expected. The real node check does not shorten a clock
+or use production test hooks.
 
 A test function always runs with the storage of its own package.
 `testing.SetRealm` changes only the caller that later crossing calls see, and

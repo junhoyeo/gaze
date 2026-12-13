@@ -98,7 +98,7 @@ func TestSkewedPoolPricesAndLiquidityRefunds(cur realm, t *testing.T) {
 		if want <= 5000 || GetMarketSummary(market).PriceBps != want {
 			t.Fatalf("incorrect YES spot for token order %v", yesFirst)
 		}
-		// No price before the bootstrap checkpoint is MinTwapInterval old. Then
+		// No TWAP before the bootstrap checkpoint is MinTwapInterval old. Then
 		// the window of the idle pool gives the YES price for either token order.
 		if TwapPriceBps(market) != 0 {
 			t.Fatal("a price before the first window")
@@ -184,11 +184,16 @@ func TestMintAndSellOther(cur realm, t *testing.T) {
 	eqUint(t, "bid level left", orderbook.BidDepth(marketId, false, 3000), 0)
 }
 
-// TestRebalanceBootstrapVault covers the merge-only rebalance: the pairs both
-// sides have for sale become collateral, split by the TWAP price.
-func TestRebalanceBootstrapVault(cur realm, t *testing.T) {
+// TestEachVaultSideSellsOnlyItsOwnInventory covers the separation of the two
+// vault sides (VAULT-SPEC D1, D2): no call merges them, so each side sells only
+// to buyers of its token and only its providers earn from it. Bob deposits
+// 100,000 NO and Carol 40,000 YES. At 5050 a buyer pays 20,200 for all but the
+// floor share of Carol's YES, 39,999 shares, and another 20,200 for 40,000 of
+// Bob's NO; Carol earns the YES sale and Bob the NO sale, and each withdraws
+// what its side has left.
+func TestEachVaultSideSellsOnlyItsOwnInventory(cur realm, t *testing.T) {
 	resetRealm()
-	marketId := bootstrap(cur, t, "Rebalance vault market", 1_000_000)
+	marketId := bootstrap(cur, t, "Separate vault sides", 1_000_000)
 	warmUp()
 
 	// Bob deposits NO and Carol deposits YES.
@@ -199,38 +204,38 @@ func TestRebalanceBootstrapVault(cur realm, t *testing.T) {
 	fundRouter(40_000)
 	MintAndVault(cross(cur), marketId, 40_000, false, carol())
 
-	// Each side keeps one share, so 39,999 pairs merge. At even odds the YES side
-	// earns the floor of half the collateral and the NO side the rest.
-	merged, yesValue := RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
-	eqUint(t, "pairs merged", merged, 39_999)
-	eqUint(t, "YES side collateral", yesValue, 19_999)
+	// 39,999 shares at 5050 cost 20,199.495, invoiced at 20,200; 40,000 cost
+	// exactly 20,200.
+	if paid := buyFromVault(cur, marketId, true, math.I64(39_999)); paid != 20_200 {
+		t.Fatalf("the YES buy paid %d", paid)
+	}
+	if paid := buyFromVault(cur, marketId, false, math.I64(40_000)); paid != 20_200 {
+		t.Fatalf("the NO buy paid %d", paid)
+	}
 	vYes, vNo, _ := VaultState(marketId)
 	eqUint(t, "vault YES", vYes, 1)
-	eqUint(t, "vault NO", vNo, 60_001)
+	eqUint(t, "vault NO", vNo, 60_000)
 	if !invariantOk(marketId) {
-		t.Fatal("vault invariant broken after the rebalance")
+		t.Fatal("vault invariant broken after the sales")
 	}
-	// Nothing is left to merge.
-	merged, _ = RebalanceBootstrapVault(cross(cur), marketId, uint256.Zero(), 0)
-	eqUint(t, "second rebalance", merged, 0)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
 	noOut, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
-	eqUint(t, "NO returned", noOut, 60_001)
-	eqUint(t, "NO side proceeds", ClaimProceeds(cross(cur), marketId, bob()), 20_000)
+	eqUint(t, "NO returned", noOut, 60_000)
+	eqUint(t, "NO side proceeds", ClaimProceeds(cross(cur), marketId, bob()), 20_200)
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	ageDeposit(marketId, carol())
 	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, math.I64(40_000), carol())
 	eqUint(t, "YES returned", yesOut, 1)
-	eqUint(t, "YES side proceeds", ClaimProceeds(cross(cur), marketId, carol()), 19_999)
+	eqUint(t, "YES side proceeds", ClaimProceeds(cross(cur), marketId, carol()), 20_200)
 	noId := pamm.GetMarket(marketId).NoId
 	eqUint(t, "router YES", shares.BalanceOf(routerAddr(), marketId), 0)
 	eqUint(t, "router NO", shares.BalanceOf(routerAddr(), noId), 0)
 }
 
-// TestWithdrawalCooldown covers the cooldown that keeps a late deposit from
-// harvesting the fees of a position it did not hold.
+// TestWithdrawalCooldown covers the cooldown that keeps a fresh deposit from
+// being withdrawn at once.
 func TestWithdrawalCooldown(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Cooldown market", 1_000_000)
@@ -256,6 +261,86 @@ func TestWithdrawalCooldown(cur realm, t *testing.T) {
 	if !withdrawn.Eq(bought) {
 		t.Fatalf("withdrawn %s of %s", withdrawn.String(), bought.String())
 	}
+}
+
+// checkCooldown fails unless the view reports left seconds of the provider's
+// cooldown and a withdrawal and a claim agree with it: both abort while
+// seconds are left.
+var checkCooldown = func(cur realm, t *testing.T, market string, who address, left int64) {
+	t.Helper()
+	if got := WithdrawCooldownRemaining(market, who); got != left {
+		t.Fatalf("cooldown remaining %d, want %d", got, left)
+	}
+	if left == 0 {
+		return
+	}
+	testing.SetRealm(testing.NewUserRealm(who))
+	mustAbortWith(t, "withdrawal in the cooldown", "WITHDRAWAL_TOO_SOON", func() {
+		WithdrawFromVault(cross(cur), market, true, math.I64(1), who)
+	})
+	mustAbortWith(t, "claim in the cooldown", "WITHDRAWAL_TOO_SOON", func() {
+		ClaimProceeds(cross(cur), market, who)
+	})
+}
+
+// The cooldown of a deposit is fixed when it lands, by the close then
+// scheduled (VAULT-SPEC D5): six hours for a deposit more than twelve hours
+// before the close and twenty four hours for one inside the last twelve. A
+// later early close does not change it, though the deposit then lies within
+// twelve hours of the close. The view, withdrawals and claims follow the one
+// rule of the stored cooldown.
+func TestTheCooldownIsFixedWhenTheDepositLands(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrapClosable(cur, t, "Cooldown fixed at the deposit", 0)
+	closeAt := pamm.GetMarket(market).Close
+
+	// Bob deposits thirteen hours before the close, Carol eleven hours before.
+	testing.SkipHeights((closeAt - 13*3600 - nowUnix()) / 5)
+	depositSide(cur, bob(), market, true, 10_000)
+	checkCooldown(cur, t, market, bob(), WithdrawCooldown)
+	testing.SkipHeights(2 * 3600 / 5)
+	depositSide(cur, carol(), market, true, 10_000)
+	checkCooldown(cur, t, market, carol(), LateWithdrawCooldown)
+	checkCooldown(cur, t, market, bob(), WithdrawCooldown-2*3600)
+
+	// The resolver closes the market an hour later.
+	testing.SkipHeights(3600 / 5)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	pamm.CloseMarket(cross(cur), market)
+	checkCooldown(cur, t, market, bob(), WithdrawCooldown-3*3600)
+	checkCooldown(cur, t, market, carol(), LateWithdrawCooldown-3600)
+
+	// Bob's six hours end one block later than this, and he withdraws then.
+	testing.SkipHeights((WithdrawCooldown-3*3600)/5 - 1)
+	checkCooldown(cur, t, market, bob(), 5)
+	testing.SkipHeights(1)
+	checkCooldown(cur, t, market, bob(), 0)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	out, _ := WithdrawFromVault(cross(cur), market, true, math.I64(10_000), bob())
+	eqUint(t, "Bob's withdrawal", out, 10_000)
+	checkCooldown(cur, t, market, carol(), LateWithdrawCooldown-3600-(WithdrawCooldown-3*3600))
+}
+
+// A deposit never ends a cooldown that is already running sooner: the
+// position keeps the later of its running cooldown and the one the new deposit
+// starts (VAULT-SPEC D5). Bob's first deposit is given eight hours left of a
+// twenty four hour cooldown, more than the six hours his next deposit starts.
+func TestALaterDepositDoesNotShortenTheCooldown(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "Cooldown never shortened", 0)
+	depositSide(cur, bob(), market, true, 10_000)
+	p := getPositionIfAny(market, bob())
+	p.LastDeposit = nowUnix() - 16*3600
+	p.Cooldown = LateWithdrawCooldown
+	checkCooldown(cur, t, market, bob(), 8*3600)
+	testing.SkipHeights(1)
+	depositSide(cur, bob(), market, true, 10_000)
+	checkCooldown(cur, t, market, bob(), 8*3600-5)
+	// Once the running cooldown has less left than a new deposit starts, the
+	// new deposit's cooldown applies.
+	testing.SkipHeights(7 * 3600 / 5)
+	depositSide(cur, bob(), market, true, 10_000)
+	checkCooldown(cur, t, market, bob(), WithdrawCooldown)
 }
 
 // TestQuoteBootstrapBuy covers the quote of a buy across the venues.
@@ -291,10 +376,14 @@ func TestQuoteBootstrapBuy(cur realm, t *testing.T) {
 	}
 }
 
-// TestQuoteSellWithBootstrap covers the quote of a sell.
+// TestQuoteSellWithBootstrap covers the quote of a sell: on unchanged inputs,
+// the same block and pool state, the sale pays exactly the quoted collateral
+// and swaps the quoted shares, and the seller keeps the shares the quote did
+// not merge (VAULT-SPEC section 6).
 func TestQuoteSellWithBootstrap(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Quote sell market", 1_000_000)
+	noId := pamm.GetMarket(marketId).NoId
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
@@ -303,14 +392,25 @@ func TestQuoteSellWithBootstrap(cur realm, t *testing.T) {
 	held := shares.BalanceOf(bob(), marketId)
 
 	quote := QuoteSellWithBootstrap(marketId, true, held)
-	if !quote.UsesAmm || quote.Source != "amm" {
-		t.Fatalf("sell quote source: %s", quote.Source)
+	if !quote.UsesAmm || quote.Source != "amm" || quote.SharesSwapped.IsZero() ||
+		!quote.Collateral.Eq(QuoteSell(marketId, true, held)) {
+		t.Fatalf("sell quote: %s collateral, %s swapped (%s)", quote.Collateral.String(),
+			quote.SharesSwapped.String(), quote.Source)
 	}
+	coins, noHeld := coinBalanceOf(bob()), shares.BalanceOf(bob(), noId)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	out, _ := Sell(cross(cur), marketId, true, held, uint256.Zero(), bob())
-	diff := math.AbsDiff(out, quote.Collateral)
-	if diff.Gt(math.Div(quote.Collateral, math.I64(10))) {
-		t.Fatalf("sell quote %s drifted from execution %s", quote.Collateral.String(), out.String())
+	out, source := Sell(cross(cur), marketId, true, held, uint256.Zero(), bob())
+	if !out.Eq(quote.Collateral) || source != quote.Source || coinBalanceOf(bob())-coins != math.ToInt64(out) {
+		t.Fatalf("sell quote %s (%s), execution %s (%s)", quote.Collateral.String(), quote.Source, out.String(),
+			source)
+	}
+	// The unswapped YES and the swap's NO merge pair by pair; what is left of
+	// either returns to the seller.
+	leftYes := math.Sub(math.Sub(held, quote.SharesSwapped), out)
+	leftNo := math.Sub(shares.BalanceOf(bob(), noId), noHeld)
+	eqUint(t, "YES returned", shares.BalanceOf(bob(), marketId), math.ToInt64(leftYes))
+	if !leftYes.IsZero() && !leftNo.IsZero() {
+		t.Fatalf("the seller got back %s YES and %s NO, which would merge", leftYes.String(), leftNo.String())
 	}
 }
 
@@ -358,7 +458,7 @@ func TestMarketSummary(cur realm, t *testing.T) {
 	if summary.PriceBps < 1 || summary.PriceBps > 9999 {
 		t.Fatalf("summary price: %d", summary.PriceBps)
 	}
-	// The vault has no price until the bootstrap checkpoint is MinTwapInterval
+	// The TWAP has no window until the bootstrap checkpoint is MinTwapInterval
 	// old, and the summary reports that as 0.
 	if summary.TwapBps != 0 {
 		t.Fatalf("summary twap before the first window: %d", summary.TwapBps)
