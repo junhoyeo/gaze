@@ -425,11 +425,13 @@ Three pieces are adapted to Gno.
    coins stay with its caller even though `OriginSend` reports them. The running obligation of each market
    is kept beside the pools and must never exceed the balance of the realm.
 3. The router reaches the book through `SweepAsks` and `SweepBids`, which walk the
-   levels in price order and report the shares, the collateral, and the number of
-   levels that were touched. A buy sends its collateral to the book and receives
-   the unspent part back, then routes the remainder through the vault, the AMM,
-   and the mint path. A sell moves the position into the router, the book takes
-   only the shares it consumes, and the remainder stays for the other venues.
+   levels in price order, at most `MaxSweepLevels` of them (see
+   [POOLED-EXECUTION.md](POOLED-EXECUTION.md)), and report the shares, the
+   collateral, and the number of levels that were touched. A buy sends its
+   collateral to the book and receives the unspent part back, then routes the
+   remainder through the vault, the AMM, and the mint path. A sell moves the
+   position into the router, the book takes only the shares it consumes, and the
+   remainder stays for the other venues.
 
 The views of the source contract map as follows.
 
@@ -437,7 +439,7 @@ The views of the source contract map as follows.
 | --- | --- |
 | `getPoolDepths` | `orderbook.AskDepths` |
 | `getBidPoolDepths` | `orderbook.BidDepths` |
-| `getOrderbook` | `orderbook.DepthsAt`, `orderbook.GetOrderbook` |
+| `getOrderbook` | `orderbook.DepthsAt`, `orderbook.GetOrderbook`, with `orderbook.AskPage` and `orderbook.BidPage` for the levels past one read |
 | `getPoolInfo` | `orderbook.AskInfo` |
 | `getBidPoolInfo` | `orderbook.BidInfo` |
 | `getBestAsk` | `orderbook.BestAsk` |
@@ -531,9 +533,9 @@ The quote layer answers what a trade would do without executing it:
 `QuoteBootstrapBuy` walks the vault, the AMM, and the mint gate in the order that
 `Buy` uses and reports the shares of each venue and the source label,
 `QuoteSellWithBootstrap` prices a sale, and `QuoteBuyWithSweep` and
-`QuoteSellWithSweep` walk the aggregated book. `QuoteBuy` and
-`QuoteBootstrapBuy` use the same rate and depth gate as a vault fill on the
-same pool state. `GetMarketSummary`,
+`QuoteSellWithSweep` quote the book part of a sweep from the levels the sweep
+walks. `QuoteBuy` and `QuoteBootstrapBuy` use the same rate and depth gate as a
+vault fill on the same pool state. `GetMarketSummary`,
 `GetLiquidityBreakdown`, `GetUserFullPosition`, `GetUserActivePositions`,
 `GetUserPositionsBatch`, and `GetUserAllLimitOrders` are the portfolio and market
 views that `PMHookQuoter.sol` serves. The last one reads the per user position

@@ -91,12 +91,17 @@ type Level struct {
 	Depth    *uint256.Uint
 }
 
-// Book is the orderbook view of one market side.
+// Book is the orderbook view of one market side. Asks and Bids hold the leading
+// levels of each side, at most MaxQueryLevels of them. MoreAsks and MoreBids
+// report that a side has active levels beyond the last one shown; AskPage and
+// BidPage continue from the price of that last level.
 type Book struct {
 	MarketId     string
 	IsYes        bool
 	Asks         []Level // shares for sale, cheapest first
 	Bids         []Level // collateral offered, highest first
+	MoreAsks     bool    // more ask levels above the last one in Asks
+	MoreBids     bool    // more bid levels below the last one in Bids
 	BestAskPrice int64
 	BestAskDepth *uint256.Uint
 	BestBidPrice int64
@@ -1179,67 +1184,44 @@ func BidInfo(marketId string, isYes bool, priceBps int64) (*uint256.Uint, *uint2
 	return p.TotalCollateral.Clone(), p.TotalScaled.Clone(), p.SharesAcquired.Clone()
 }
 
-// levelsOf collects the active levels of one side in the order the book shows.
-func levelsOf(marketId string, isYes bool, isAsk bool) []Level {
-	out := []Level{}
-	prefix := levelPrefix(marketId, isYes)
-	index := bidLevels
-	if isAsk {
-		index = askLevels
-	}
-	collect := func(key string, value any) bool {
-		priceBps := parsePrice(key[len(prefix):])
-		var depth *uint256.Uint
-		if isAsk {
-			depth = AskDepth(marketId, isYes, priceBps)
-		} else {
-			depth = BidDepth(marketId, isYes, priceBps)
-		}
-		if depth.IsZero() {
-			return false
-		}
-		out = append(out, Level{PriceBps: priceBps, Depth: depth})
-		return false
-	}
-	if isAsk {
-		// Asks are shown cheapest first.
-		index.Iterate(prefix, prefix+"\xff", collect)
-		return out
-	}
-	// Bids are shown at the highest price first.
-	index.ReverseIterate(prefix, prefix+"\xff", collect)
-	return out
+// bestLevel returns the price and the depth of the first level of one side in
+// book order, or zero when the side is empty. It reads one entry of the index.
+func bestLevel(marketId string, isYes bool, isAsk bool) (int64, *uint256.Uint) {
+	priceBps, depth := int64(0), zero()
+	eachLevel(marketId, isYes, isAsk, 0, 1, func(level Level) bool {
+		priceBps, depth = level.PriceBps, level.Depth
+		return true
+	})
+	return priceBps, depth
 }
 
 // BestAsk returns the lowest ask price and its depth, or zero when the side has
 // no shares for sale.
 func BestAsk(marketId string, isYes bool) (int64, *uint256.Uint) {
-	levels := levelsOf(marketId, isYes, true)
-	if len(levels) == 0 {
-		return 0, zero()
-	}
-	return levels[0].PriceBps, levels[0].Depth
+	return bestLevel(marketId, isYes, true)
 }
 
 // BestBid returns the highest bid price and its depth, or zero when the side has
 // no collateral offered.
 func BestBid(marketId string, isYes bool) (int64, *uint256.Uint) {
-	levels := levelsOf(marketId, isYes, false)
-	if len(levels) == 0 {
-		return 0, zero()
-	}
-	return levels[0].PriceBps, levels[0].Depth
+	return bestLevel(marketId, isYes, false)
 }
 
-// GetOrderbook returns the full book of one market side: every active ask level
-// from the cheapest price upward, every active bid level from the highest price
-// downward, and the best prices of both sides.
+// GetOrderbook returns the leading levels of one market side: at most
+// MaxQueryLevels active ask levels from the cheapest price upward, at most
+// MaxQueryLevels active bid levels from the highest price downward, and the best
+// prices of both sides. MoreAsks and MoreBids report a side that goes deeper,
+// and AskPage and BidPage read the rest.
 func GetOrderbook(marketId string, isYes bool) Book {
+	asks := AskPage(marketId, isYes, 0, MaxQueryLevels)
+	bids := BidPage(marketId, isYes, 0, MaxQueryLevels)
 	book := Book{
 		MarketId:     marketId,
 		IsYes:        isYes,
-		Asks:         levelsOf(marketId, isYes, true),
-		Bids:         levelsOf(marketId, isYes, false),
+		Asks:         asks.Levels,
+		Bids:         bids.Levels,
+		MoreAsks:     asks.More,
+		MoreBids:     bids.More,
 		BestAskPrice: 0,
 		BestAskDepth: zero(),
 		BestBidPrice: 0,
@@ -1410,7 +1392,18 @@ func RecomputeSharesOwed(marketId string, isYes bool) *uint256.Uint {
 	return total
 }
 
-// Render shows the books of every market, or of one market.
+// levelCount returns the number of levels a view shows for one side, or says
+// that the side has more levels than one read returns.
+func levelCount(levels []Level, more bool) string {
+	if more {
+		return "more than " + strconv.Itoa(len(levels))
+	}
+	return strconv.Itoa(len(levels))
+}
+
+// Render shows the books of every market, or of one market. Each side shows at
+// most MaxQueryLevels levels. A side with more levels says so, and the detail
+// of a market names the cursor that reads the rest.
 func Render(path string) string {
 	var b strings.Builder
 	b.WriteString("# Gauge orderbook\n\n")
@@ -1420,10 +1413,10 @@ func Render(path string) string {
 			book := GetOrderbook(key, true)
 			no := GetOrderbook(key, false)
 			b.WriteString("\n## " + key + "\n")
-			b.WriteString("- yes asks: " + strconv.Itoa(len(book.Asks)) +
-				", yes bids: " + strconv.Itoa(len(book.Bids)) + "\n")
-			b.WriteString("- no asks: " + strconv.Itoa(len(no.Asks)) +
-				", no bids: " + strconv.Itoa(len(no.Bids)) + "\n")
+			b.WriteString("- yes asks: " + levelCount(book.Asks, book.MoreAsks) +
+				", yes bids: " + levelCount(book.Bids, book.MoreBids) + "\n")
+			b.WriteString("- no asks: " + levelCount(no.Asks, no.MoreAsks) +
+				", no bids: " + levelCount(no.Bids, no.MoreBids) + "\n")
 			b.WriteString("- best yes ask: " + math.FormatI64(book.BestAskPrice) +
 				" bps, depth " + book.BestAskDepth.String() + "\n")
 			b.WriteString("- best yes bid: " + math.FormatI64(book.BestBidPrice) +
@@ -1447,6 +1440,11 @@ func Render(path string) string {
 			b.WriteString("- " + math.FormatI64(level.PriceBps) + " bps: " +
 				level.Depth.String() + " shares\n")
 		}
+		if book.MoreAsks {
+			last := math.FormatI64(book.Asks[len(book.Asks)-1].PriceBps)
+			b.WriteString("- more ask levels above " + last + " bps: AskPage with cursor " +
+				last + "\n")
+		}
 		b.WriteString("bids (collateral offered, highest first):\n")
 		if len(book.Bids) == 0 {
 			b.WriteString("- none\n")
@@ -1454,6 +1452,11 @@ func Render(path string) string {
 		for _, level := range book.Bids {
 			b.WriteString("- " + math.FormatI64(level.PriceBps) + " bps: " +
 				level.Depth.String() + " collateral\n")
+		}
+		if book.MoreBids {
+			last := math.FormatI64(book.Bids[len(book.Bids)-1].PriceBps)
+			b.WriteString("- more bid levels below " + last + " bps: BidPage with cursor " +
+				last + "\n")
 		}
 	}
 	b.WriteString("\nmarket " + path + "\n")
