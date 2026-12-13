@@ -965,7 +965,7 @@ func AskInfo(marketId string, isYes bool, priceBps int64) (*uint256.Uint, *uint2
 		return zero(), zero(), zero()
 	}
 	a := p.Account
-	return a.Inventory.Clone(), a.units(math.Mul(a.Inventory, fineUnit())), a.Earned.Clone()
+	return a.Inventory.Clone(), a.levelUnits(), a.Earned.Clone()
 }
 
 // BidInfo returns the collateral offered at one bid level, the liquidity units
@@ -976,7 +976,7 @@ func BidInfo(marketId string, isYes bool, priceBps int64) (*uint256.Uint, *uint2
 		return zero(), zero(), zero()
 	}
 	a := p.Account
-	return a.Inventory.Clone(), a.units(math.Mul(a.Inventory, fineUnit())), a.Earned.Clone()
+	return a.Inventory.Clone(), a.levelUnits(), a.Earned.Clone()
 }
 
 // levelsOf collects the active levels of one side in the order the book shows.
@@ -1068,8 +1068,7 @@ func GetSpread(marketId string, isYes bool) (int64, *uint256.Uint, int64, *uint2
 // already paid.
 func positionView(a *levelAccount, u *position) (*uint256.Uint, *uint256.Uint, *uint256.Uint,
 	*uint256.Uint) {
-	left := a.remaining(u)
-	return a.units(left), math.Div(left, fineUnit()), a.pending(u), u.Paid.Clone()
+	return a.positionUnits(u), a.withdrawable(u), a.pending(u), u.Paid.Clone()
 }
 
 // AskPositionOf returns the position of a user in an ask pool: its liquidity
