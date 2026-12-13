@@ -69,10 +69,17 @@ import (
 // and the exact growth of a gain below 2*10^76, within 256 bits.
 
 // maxScaleGap is the largest number of scales a position reads past its own.
-// P stays within [10^36, 10^45], so past that gap a position holds less than
-// 10^-8 of a unit of any deposit below 2^63 units, and it reads zero. The gap
-// also keeps the exact sum of a gain within 256 bits.
-const maxScaleGap = 3
+// P stays within [10^36, 10^45], so a position 7 scales behind holds less than
+// d*10^-54 of its deposit d. For a deposit below 2^63 units that is below
+// 10^-17 fine units, and the payout it can still earn, at less than 2*10^4 per
+// unit of inventory, stays below one fine unit, which the upward rounding of
+// a gain absorbs.
+const maxScaleGap = 6
+
+// exactScales is the number of later scales a gain weighs exactly. Their
+// growth is summed in units of 10^-27, which keeps it within 256 bits; each
+// scale after them adds its sum rounded up at that precision.
+const exactScales = 3
 
 // fineUnit is the number of fine units per unit of inventory or payout, 10^18.
 func fineUnit() *uint256.Uint {
@@ -235,35 +242,44 @@ func (s *cycleSums) fold(depth *uint256.Uint) {
 }
 
 // holding returns the inventory the position holds at depth, in fine units:
-// ceil(d*P/(P_d*10^(9*gap))) after the fold, zero past maxScaleGap.
+// ceil(d*P/(P_d*10^(9*gap))) after the fold, computed as two ceilings, which
+// round once; zero past maxScaleGap.
 func (s *cycleSums) holding(u *position, depth *uint256.Uint) *uint256.Uint {
 	v := s.view(depth)
 	gap := v.scale - u.Scale
 	if gap > maxScaleGap {
 		return zero()
 	}
-	return math.MulDivUp(u.Amount, v.product, math.Mul(u.Product, scalePower(gap)))
+	return math.MulDivUp(math.MulDivUp(u.Amount, v.product, u.Product), uint256.One(),
+		scalePower(gap))
 }
 
 // gain returns the payout the position earned since its snapshot, in fine
 // units: ceil(d*G/P_d), where G is the growth of the folded sums since the
-// snapshot over the scales it reads, each later scale divided by 10^9 per step.
-// G is summed exactly in units of 10^-9k, so the gain rounds once. It reads at
-// most maxScaleGap+1 sums.
+// snapshot over the scales it reads, each later scale divided by 10^9 per
+// step. The first exactScales later scales are summed exactly in units of
+// 10^-9w, w being the number of them read; each further scale up to
+// maxScaleGap adds its sum divided by 10^9 per extra step, rounded up. The
+// gain is monotone and reads at most maxScaleGap+1 sums.
 func (s *cycleSums) gain(u *position, depth *uint256.Uint) *uint256.Uint {
 	if u.Amount.IsZero() {
 		return zero()
 	}
 	v := s.view(depth)
 	gap := v.scale - u.Scale
-	if gap > maxScaleGap {
-		gap = maxScaleGap
+	w := gap
+	if w > exactScales {
+		w = exactScales
 	}
-	growth := math.Mul(math.Sub(s.sumAfter(v, u.Scale), u.Sum), scalePower(gap))
-	for j := 1; j <= gap; j++ {
-		growth = math.Add(growth, math.Mul(s.sumAfter(v, u.Scale+j), scalePower(gap-j)))
+	growth := math.Mul(math.Sub(s.sumAfter(v, u.Scale), u.Sum), scalePower(w))
+	for j := 1; j <= w; j++ {
+		growth = math.Add(growth, math.Mul(s.sumAfter(v, u.Scale+j), scalePower(w-j)))
 	}
-	return math.MulDivUp(u.Amount, growth, math.Mul(u.Product, scalePower(gap)))
+	for j := exactScales + 1; j <= gap && j <= maxScaleGap; j++ {
+		growth = math.Add(growth, math.MulDivUp(s.sumAfter(v, u.Scale+j), uint256.One(),
+			scalePower(j-exactScales)))
+	}
+	return math.MulDivUp(u.Amount, growth, math.Mul(u.Product, scalePower(w)))
 }
 
 // padded writes n with ten digits, so keys sort in numeric order.
