@@ -80,7 +80,10 @@ inside the Solidity contracts were split out.
    router, and the metric factory are the only realms allowed to mint or burn,
    and the list is a compile time constant.
 2. Pool inventory lives with `r/gauge/amm`, because the pool realm must hold the
-   shares it quotes against.
+   shares it quotes against. `amm.GetPool` returns a copy of a pool. A method of
+   a package type runs with the storage of the realm that owns its receiver, so
+   a realm that returned the stored pool would let any caller change it through
+   the pool methods.
 3. Collateral custody stays with `r/gauge/pamm`, which tracks a reserve per
    denom. A mint is accepted only when the reserve covers everything the realm
    owes in the denom plus the new one: the collateral that unresolved markets
@@ -125,12 +128,21 @@ equivalent that matters here, so the policy is a value:
   the pipeline that combines them.
 - `r/gauge/amm` stores a `Hook` record with the policy, the market id, the open
   time, the market state, and the volatility history.
-- `r/gauge/pamm` pushes close and resolution changes into the pool with
-  `amm.SyncMarket`.
+- `r/gauge/pamm` registers the policy with `amm.OpenMarket` and pushes close and
+  resolution changes into the pool with `amm.SyncMarket`. Only `pamm` and `amm`
+  may call either, so no other caller can open, halt, or reopen a pool.
 
 The reentrancy guard disappears because a Gno realm call cannot reenter the same
 message. The price impact limit is enforced by the router before it executes an
 AMM leg, which matches the effect of the post hook reverting the trade.
+
+An EVM contract reads `block.timestamp` and `block.number` itself, so no caller
+can supply them. The port keeps that property: every state changing entry point
+of `r/gauge/amm` reads the block time and height inside the realm and takes
+neither from its caller, so only chain time feeds the price accumulator, the
+volatility history, and the close halt. The views, such as `QuoteExactIn`,
+`CurrentFeeBps`, and `CumulativeAt`, keep a `now` argument because they change
+nothing.
 
 ## Routers
 
@@ -634,3 +646,10 @@ resets bank balances. Every test therefore clears the market registry of its own
 package first and funds its own coins in the same function. The negative tests
 use the test builtin `revive`, because a panic that crosses a realm boundary is
 transaction fatal and cannot be caught by `defer` and `recover`.
+
+A test function always runs with the storage of its own package.
+`testing.SetRealm` changes only the caller that later crossing calls see, and
+only for the function that calls it, so a helper that sets the realm and
+returns has no effect on its caller. A check that must run in another realm is
+a file test with its own package path, such as
+`r/gauge/amm/foreign_realm_filetest.gno`.

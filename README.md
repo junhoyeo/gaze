@@ -173,9 +173,11 @@ node.
 The execution graph is acyclic. `pamm` calls `amm` to swap and to add liquidity,
 and `amm` never calls `pamm`. Instead, `pamm` pushes close and resolution state
 into the pool registry with `SyncMarket`, which replaces the EVM hook callback
-that a Gno realm cannot perform. The proof path is a straight line: the resolver
-reads a header and a cached slot from the oracle realm, and the oracle realm calls
-the pure verifier with no storage of its own.
+that a Gno realm cannot perform. Only `pamm` and `amm` may call `OpenMarket` and
+`SyncMarket`, so no other caller can open, halt, or reopen a pool. The proof
+path is a straight line: the resolver reads a header and a cached slot from the
+oracle realm, and the oracle realm calls the pure verifier with no storage of
+its own.
 
 ### 2.2 Realms under `r/gauge`
 
@@ -246,6 +248,20 @@ collateral waits in the reserve between calls, so `FreeReserve`, the reserve
 minus everything owed, is zero after every message. There is no `Deposit`: the
 port first had one, and a deposit that no mint spent in the same call was
 reserve that anyone could split and merge out.
+
+The pool realm has three more rules.
+
+- Only `pamm` and `amm` change the lifecycle and the policy of a pool:
+  `OpenMarket`, `SyncMarket`, `SetPolicy`, and `SetBootstrapStart` abort for
+  every other caller.
+- Every state change of a pool reads the time and the height of the chain
+  inside `r/gauge/amm` and takes neither from its caller. Only chain time feeds
+  the price accumulator behind the router's time weighted price, the volatility
+  history, and the close halt. The views that take a `now` argument, such as
+  `QuoteExactIn` and `CumulativeAt`, change nothing.
+- `GetPool` returns a copy of the pool. A method of a package type runs with the
+  storage of the realm that owns its receiver, so a caller that held the stored
+  pool could change it through the pool methods.
 
 A realm that spends collateral for its caller, or credits a balance that can
 later be withdrawn, first checks that the coins reached it in this call. It
@@ -909,7 +925,10 @@ The distribution of the 438 test functions is:
 | Total | 438 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
-that were fetched from a public node minutes earlier.
+that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
+file test, `foreign_realm_filetest.gno`, as a realm outside the deployment: it
+changes every amount that the AMM hands out and checks that the stored pool does
+not change.
 
 ## 7. Documentation
 

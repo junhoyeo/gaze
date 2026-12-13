@@ -41,7 +41,9 @@ mpt <- stateoracle <- resolver
 `pamm` calls `amm` to swap and add liquidity. `amm` never calls `pamm`, and it
 learns about market state through `SyncMarket` calls that `pamm` makes when a
 market closes or resolves. This is the substitute for the EVM hook callback and
-it keeps the realm graph acyclic, which Gno requires.
+it keeps the realm graph acyclic, which Gno requires. Only `pamm` and `amm` may
+call `OpenMarket` and `SyncMarket`, so only the market realm opens the market of
+a pool, and no other caller can halt a pool or reopen a resolved one.
 
 ## Invariants
 
@@ -127,6 +129,12 @@ where a single call can observe them.
 
     `tools/node_rollback_check.sh` calls one paid entry point of every realm
     this way on a real node (docs/DEMO.md).
+12. Pool clock and lifecycle. Every state change of a pool reads the block time
+    and height inside `r/gauge/amm` and takes neither from its caller, so only
+    chain time feeds the price accumulator, the volatility history, and the
+    close halt. Only `pamm` and `amm` may open the market of a pool, change its
+    close or resolution, or change its fee policy. The pool views return
+    copies, so no caller can change a pool through a value it received.
 
 ## Vault accounting
 
@@ -213,7 +221,8 @@ sets D and U of both sides to zero. Pending collateral stays claimable.
 for sale and splits the merged collateral at the clamped TWAP YES price
 (VAULT-SPEC D2). The split is only as good as the TWAP: if the TWAP is off by
 dP, then dP times the merged collateral moves from one side's depositors to the
-other's. The settlement merge splits at the same price.
+other's. The settlement merge splits at the same price. The TWAP reads the pool
+accumulator, which only chain time advances (see Pricing).
 
 A deposit credited to another account is allowed only while that account has no
 deposit and no pending collateral in the market's vault. Withdrawals and claims
@@ -233,6 +242,12 @@ that widens as the pool moves away from even odds. Time weighted prices come fro
 the pool accumulator for the YES token in the pool's actual token order. A
 read includes the elapsed time at the last recorded reserves, even when the
 pool has not traded since the previous checkpoint.
+
+Only chain time feeds the accumulator. Each update of a pool adds the price
+since the previous update times the block seconds in between and records the
+block time as the last update. A swap, a deposit, and a withdrawal read that
+time inside `r/gauge/amm`, so a caller cannot date a trade to move the time
+weighted price, and a second update in the same block adds nothing.
 
 ## Fee policy
 
