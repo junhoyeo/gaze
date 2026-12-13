@@ -697,7 +697,8 @@ realm as well as the event name, since several realms emit `ProceedsClaimed`.
 | `OrderFilled` | `pmrouter` | `orderHash`, `taker`, `shares`, `collateral`, `to` |
 | `OrderCancelled` | `pmrouter` | `orderHash`, `owner` |
 | `ProceedsClaimed` | `pmrouter` | `orderHash`, `to`, `shares`, `collateral` |
-| `AskFilled`, `BidFilled` | `orderbook` | `marketId`, `priceBps`, `shares`, `collateral` |
+| `AskFilled`, `BidFilled` | `orderbook` | `marketId`, `priceBps`, `shares`, `collateral`; direct fills also emit `user` |
+| `ProceedsClaimed` | `orderbook` | `user`, `marketId`, `priceBps`, `collateral` |
 | `Updated` | `gaspm` | `value` |
 | `StorageMarketResolved` | `resolver` | `marketId`, `blockNumber`, `value`, `outcome` |
 | `TwapMarketResolved` | `resolver` | `marketId`, `average`, `price`, `seconds`, `outcome` |

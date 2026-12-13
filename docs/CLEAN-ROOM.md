@@ -123,6 +123,8 @@ branch, with separate ownership of the files:
 | Buy and sell routing, cooldown and integration tests | `520b911`, `ddfcbab`, `f23e555` |
 | Independent arithmetic model and generated comparison | `5d02807` |
 | Local-node transactions and explicit check count | `d143066`, `48a416f` |
+| Review follow-up: node previews and quote agreement | `c21e743`, `b93c70d`, `c3fcda2` |
+| Review follow-up: read-only close previews, participation and test notes | `d6dba56`, `6b6d58e`, `37ebcd0` |
 
 The permitted inputs for these sessions were the repository and specification,
 the Gno toolchain for language and test questions, and the same paper and v1
