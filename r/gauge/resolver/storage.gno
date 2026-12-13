@@ -2,9 +2,9 @@
 //
 // The oracle realm of the port settles a market from a signed report. This file
 // adds the trustless path. A market binds to one storage slot of one contract on
-// one chain, and any caller can settle it by presenting a Merkle Patricia Trie
-// proof that the slot holds the value at a registered block. The proof is checked
-// in r/gauge/stateoracle against the state root of that block, so the settlement
+// one chain at one block, and any caller can settle it by presenting a Merkle
+// Patricia Trie proof of the slot at that block. The proof is checked in
+// r/gauge/stateoracle against the state root of that block, so the settlement
 // depends on the foreign chain and not on a relayer report or a dispute window.
 //
 // The second path binds a market to the average of a cumulative price counter over
@@ -25,19 +25,20 @@ import (
 	"gno.land/r/gauge/stateoracle"
 )
 
-// StorageCondition binds a market to one storage slot of a foreign contract.
+// StorageCondition binds a market to one storage slot of a foreign contract at
+// one block. The market settles on the value of the slot at BlockNumber and at no
+// other height.
 type StorageCondition struct {
-	MarketId       string
-	ChainId        uint64
-	Contract       string
-	Slot           string
-	BlockNumberMin uint64
-	Op             Op
-	Threshold      *uint256.Uint
-	Upper          *uint256.Uint
-	Value          *uint256.Uint
-	BlockNumber    uint64
-	Settled        bool
+	MarketId    string
+	ChainId     uint64
+	Contract    string
+	Slot        string
+	BlockNumber uint64
+	Op          Op
+	Threshold   *uint256.Uint
+	Upper       *uint256.Uint
+	Value       *uint256.Uint
+	Settled     bool
 }
 
 // TwapCondition binds a market to a cumulative price average over two blocks.
@@ -73,41 +74,34 @@ func init() {
 	twapIndex = make([]string, 0, 16)
 }
 
-// CreateStorageMarket opens a market that settles from a verified foreign storage
-// slot and registers the binding in the same call.
+// CreateStorageMarket opens a market that settles from the value of one foreign
+// storage slot at one block, and binds it in the same call. The block is the
+// exact height whose header settles the market, so it must be nonzero: the header
+// registry refuses block zero.
 func CreateStorageMarket(cur realm, description string, chainId uint64, contractAddr, storageSlot string,
-	blockNumberMin uint64, op Op, threshold, upper *uint256.Uint,
+	blockNumber uint64, op Op, threshold, upper *uint256.Uint,
 	close int64, dispute int64, canClose bool) (string, string) {
-	marketId, noId := CreateMarket(cur, description, Scalar, op, threshold, upper, close, dispute, canClose)
-	registerStorage(marketId, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper)
-	chain.Emit("StorageMarketCreated", "marketId", marketId, "chainId", strconv.FormatUint(chainId, 10),
-		"contract", contractAddr, "slot", storageSlot)
-	return marketId, noId
-}
-
-func registerStorage(marketId string, chainId uint64, contractAddr, storageSlot string,
-	blockNumberMin uint64, op Op, threshold, upper *uint256.Uint) {
-	if storageConditions.Has(marketId) {
-		errors.Fail(errors.State, "storage condition already registered")
-	}
 	requireBinding(chainId, contractAddr)
 	requireSlot(storageSlot)
-	if blockNumberMin == 0 {
+	if blockNumber == 0 {
 		errors.Fail(errors.Validation, "block number is zero")
 	}
-	condition := &StorageCondition{
-		MarketId:       marketId,
-		ChainId:        chainId,
-		Contract:       contractAddr,
-		Slot:           storageSlot,
-		BlockNumberMin: blockNumberMin,
-		Op:             op,
-		Threshold:      threshold.Clone(),
-		Upper:          upper.Clone(),
-		Value:          uint256.Zero(),
-	}
-	storageConditions.Set(marketId, condition)
+	marketId, noId := CreateMarket(cur, description, Scalar, op, threshold, upper, close, dispute, canClose)
+	storageConditions.Set(marketId, &StorageCondition{
+		MarketId:    marketId,
+		ChainId:     chainId,
+		Contract:    contractAddr,
+		Slot:        storageSlot,
+		BlockNumber: blockNumber,
+		Op:          op,
+		Threshold:   threshold.Clone(),
+		Upper:       upper.Clone(),
+		Value:       uint256.Zero(),
+	})
 	storageIndex = append(storageIndex, marketId)
+	chain.Emit("StorageMarketCreated", "marketId", marketId, "chainId", strconv.FormatUint(chainId, 10),
+		"contract", contractAddr, "slot", storageSlot, "blockNumber", strconv.FormatUint(blockNumber, 10))
+	return marketId, noId
 }
 
 // requireBinding refuses a binding that no proof could ever settle: a zero chain id
@@ -175,38 +169,34 @@ func StorageMarketAt(i int) (string, bool) {
 	return storageIndex[i], true
 }
 
-// ResolveFromStateOracle settles a storage bound market from a Merkle proof. The
-// caller supplies the proofs of the account and of the slot, the oracle realm
-// verifies them against the registered header, and the market resolves on the
-// value that the proof establishes.
-func ResolveFromStateOracle(cur realm, marketId string, blockNumber uint64,
-	accountProof, storageProof []string) bool {
-	condition, ok := storageConditionPtr(marketId)
-	if !ok {
-		errors.Fail(errors.NotFound, "market has no storage binding")
-	}
-	if condition.Settled {
-		errors.Fail(errors.State, "market already settled")
-	}
-	if blockNumber < condition.BlockNumberMin {
-		errors.Fail(errors.Timing, "block is before the minimum of the condition")
-	}
-	value := stateoracle.VerifyAndStoreSlot(cross(cur), condition.ChainId, blockNumber,
+// ResolveFromStateOracle settles a storage bound market from a Merkle proof of its
+// slot at the block of the market. The caller supplies the proofs of the account
+// and of the slot, the oracle realm verifies them against the header of that
+// block and caches the value, and the market resolves on it. A proof taken at any
+// other block does not verify against that header.
+func ResolveFromStateOracle(cur realm, marketId string, accountProof, storageProof []string) bool {
+	condition := openStorageCondition(marketId)
+	value := stateoracle.VerifyAndStoreSlot(cross(cur), condition.ChainId, condition.BlockNumber,
 		condition.Contract, condition.Slot, accountProof, storageProof)
-	outcome := evaluateValue(condition.Op, value, condition.Threshold, condition.Upper)
-	settleMarket(cross(cur), marketId, outcome)
-	condition.Value = value.Clone()
-	condition.BlockNumber = blockNumber
-	condition.Settled = true
-	chain.Emit("StorageMarketResolved", "marketId", marketId, "blockNumber",
-		strconv.FormatUint(blockNumber, 10), "value", value.String(), "outcome", boolString(outcome))
-	return outcome
+	return settleStorage(cur, condition, value)
 }
 
-// ResolveFromVerifiedSlot settles a storage bound market from a slot that the
-// oracle realm has already verified. It lets a caller pay for the proof once and
-// settle several markets from the same read.
-func ResolveFromVerifiedSlot(cur realm, marketId string, blockNumber uint64) bool {
+// ResolveFromVerifiedSlot settles a storage bound market from the value that the
+// oracle realm already verified for its slot at the block of the market. It lets
+// a caller pay for the proof once and settle every market on the same slot and
+// block. A value verified at another block does not settle the market.
+func ResolveFromVerifiedSlot(cur realm, marketId string) bool {
+	condition := openStorageCondition(marketId)
+	value, found := stateoracle.ReadSlot(condition.ChainId, condition.BlockNumber, condition.Contract, condition.Slot)
+	if !found {
+		errors.Fail(errors.NotFound, "slot is not verified at the block of the market")
+	}
+	return settleStorage(cur, condition, value)
+}
+
+// openStorageCondition returns the stored binding of a storage market that has
+// not settled.
+func openStorageCondition(marketId string) *StorageCondition {
 	condition, ok := storageConditionPtr(marketId)
 	if !ok {
 		errors.Fail(errors.NotFound, "market has no storage binding")
@@ -214,20 +204,17 @@ func ResolveFromVerifiedSlot(cur realm, marketId string, blockNumber uint64) boo
 	if condition.Settled {
 		errors.Fail(errors.State, "market already settled")
 	}
-	if blockNumber < condition.BlockNumberMin {
-		errors.Fail(errors.Timing, "block is before the minimum of the condition")
-	}
-	value, found := stateoracle.ReadSlot(condition.ChainId, blockNumber, condition.Contract, condition.Slot)
-	if !found {
-		errors.Fail(errors.NotFound, "slot is not verified at that block")
-	}
+	return condition
+}
+
+// settleStorage resolves a storage market on the value of its slot at its block.
+func settleStorage(cur realm, condition *StorageCondition, value *uint256.Uint) bool {
 	outcome := evaluateValue(condition.Op, value, condition.Threshold, condition.Upper)
-	settleMarket(cross(cur), marketId, outcome)
+	settleMarket(cross(cur), condition.MarketId, outcome)
 	condition.Value = value.Clone()
-	condition.BlockNumber = blockNumber
 	condition.Settled = true
-	chain.Emit("StorageMarketResolved", "marketId", marketId, "blockNumber",
-		strconv.FormatUint(blockNumber, 10), "value", value.String(), "outcome", boolString(outcome))
+	chain.Emit("StorageMarketResolved", "marketId", condition.MarketId, "blockNumber",
+		strconv.FormatUint(condition.BlockNumber, 10), "value", value.String(), "outcome", boolString(outcome))
 	return outcome
 }
 
@@ -408,11 +395,10 @@ func renderStorage() string {
 		out += "- chain: " + strconv.FormatUint(condition.ChainId, 10) + "\n"
 		out += "- contract: " + condition.Contract + "\n"
 		out += "- slot: " + condition.Slot + "\n"
-		out += "- block at least: " + strconv.FormatUint(condition.BlockNumberMin, 10) + "\n"
+		out += "- block: " + strconv.FormatUint(condition.BlockNumber, 10) + "\n"
 		out += "- threshold: " + condition.Threshold.String() + "\n"
 		if condition.Settled {
 			out += "- value: " + condition.Value.String() + "\n"
-			out += "- settled at block: " + strconv.FormatUint(condition.BlockNumber, 10) + "\n"
 		}
 	}
 	out += "\n## Average markets\n"

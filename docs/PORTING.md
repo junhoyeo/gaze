@@ -575,16 +575,21 @@ pays the seed and the buy with `msg.value`. Here the constructors spend coins
 the resolver realm holds, so a constructor that spends anything accepts only a
 direct user call (`IsUserCall` and `runtime.AssertOriginCall`) whose send equals
 the seed plus the buy exactly, in `ugnot` only. No deployment realm calls them.
-A condition can also be attached to a market that another realm created, through
-`RegisterConditionForExistingMarket` and `RegisterRatioConditionForExistingMarket`,
-provided that the open market already names this realm as its resolver.
+Every market takes its condition in the call that opens it. The source resolver
+can also attach a condition to a market that was created elsewhere. The port
+first did the same with `RegisterConditionForExistingMarket` and
+`RegisterRatioConditionForExistingMarket`, and any caller could then choose the
+condition of an open market that named this realm as its resolver. Both are
+removed. A market that names this realm but was opened in `r/gauge/pamm` directly
+has no condition and never settles.
 
 The port adds a second settlement path that the source does not have. A market can
-bind to one storage slot of a foreign contract, and any caller can settle it by
-presenting the Merkle Patricia Trie proof of that slot at a block whose state root
-a relayer registered. `p/gauge/mpt` verifies the proof and `r/gauge/stateoracle`
-holds the roots, so the settlement needs no report and no dispute window. A second
-form of the same path settles on a two block price average of a Uniswap V2 pair.
+bind to one storage slot of a foreign contract at one block, and any caller can
+settle it by presenting the Merkle Patricia Trie proof of that slot at that block,
+once a relayer registered the state root of the block. `p/gauge/mpt` verifies the
+proof and `r/gauge/stateoracle` holds the roots, so the settlement needs no report
+and no dispute window. A second form of the same path settles on a two block price
+average of a Uniswap V2 pair.
 A price that is moved by `ΔP` for `Δt` seconds of a window of `W` seconds moves
 that average by `ΔP × Δt / W`, so a longer window dilutes a short distortion but
 does not bound it. `docs/STATE-ORACLE-SPEC.md` specifies the header layer, the
@@ -593,9 +598,17 @@ proof format, the average, and the mirroring policy.
 Three views close the loop for a client. `Preview` reports whether a report
 exists, whether the condition holds, the reported value, and whether the market is
 ready to settle. `BuildDescription` renders a condition as a sentence.
-`ResolveExpiredFalse` settles a market whose close time passed without a report,
-which the source resolver does when a market ends without its condition becoming
-observable.
+`ResolveExpiredFalse` settles NO a market that received no report, which the
+source resolver does when a market ends without its condition becoming
+observable. The port first allowed it at the close, so any caller could settle a
+market NO before a relayer had time to report the value at the close. It now
+waits for the close plus an expiry grace: the dispute window of the market, and
+at least `MinExpiryGrace`, one hour. `SubmitReport` refuses a first report from
+the same second, so a market without a report has one outcome at every time. A
+report that replaces an earlier one is still accepted until the market settles,
+and its dispute window starts again. The check compares the time since the close
+with the grace, so a close or a dispute window near the largest int64 cannot
+overflow it.
 
 ## Metric markets
 
@@ -741,7 +754,7 @@ realm as well as the event name, since several realms emit `ProceedsClaimed`.
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 530 test functions
+1. `gno test ./...` compiles every package and realm and runs 536 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

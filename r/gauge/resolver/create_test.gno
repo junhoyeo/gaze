@@ -3,6 +3,8 @@ package resolver
 import (
 	"chain"
 	"chain/banker"
+	"strconv"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -111,47 +113,28 @@ func TestCreateSeedAndBuy(cur realm, t *testing.T) {
 	checkFreeReserve(t, "seed and buy")
 }
 
-// TestRegisterConditionForExistingMarket covers attaching a condition to a market
-// that another realm created.
-func TestRegisterConditionForExistingMarket(cur realm, t *testing.T) {
-	resetRealm()
+// A market that names this realm as its resolver but was opened in the market
+// realm directly has no condition, and no entry point attaches one afterwards:
+// the market takes no report, no expiry, and no settlement.
+func TestMarketOpenedElsewhereHasNoCondition(cur realm, t *testing.T) {
+	resetBoth()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	otherResolver, _ := pamm.CreateMarket(cross(cur), "Other resolver", alice(), Denom,
-		nowUnix()+7200, true)
-	mustAbort(t, "incompatible resolver", func() {
-		RegisterConditionForExistingMarket(cross(cur), otherResolver, Scalar, GTE, math.I64(42),
-			uint256.Zero(), 60)
+	RegisterRelayer(cross(cur), alice(), pubKeyForTest())
+	closeAt := nowUnix() + 600
+	marketId, _ := pamm.CreateMarket(cross(cur), uniqueLabel("Opened in the market realm"), resolverAddr(), Denom,
+		closeAt, true)
+	mustAbortWith(t, "report", "NOT_FOUND", func() {
+		SubmitReport(cross(cur), marketId, math.I64(1), uint256.Zero(), "")
 	})
-	marketId, _ := pamm.CreateMarket(cross(cur), "Foreign market", resolverAddr(), Denom,
-		nowUnix()+7200, true)
-
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	RegisterConditionForExistingMarket(cross(cur), marketId, Scalar, GTE, math.I64(42),
-		uint256.Zero(), 60)
-	m := GetMarket(marketId)
-	if m.Op != GTE || m.Threshold.String() != "42" {
-		t.Fatal("the condition was not stored")
-	}
-	mustAbort(t, "double registration", func() {
-		RegisterConditionForExistingMarket(cross(cur), marketId, Scalar, GTE, math.I64(42),
-			uint256.Zero(), 60)
-	})
-
+	setTime(closeAt + MinExpiryGrace)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	RegisterRelayer(cross(cur), bob(), pubKeyForTest())
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	SubmitReport(cross(cur), marketId, math.I64(42), uint256.Zero(), "")
-	testing.SkipHeights(21)
-	if !Finalize(cross(cur), marketId) || !pamm.MarketInfo(marketId).Resolved {
-		t.Fatal("a registered condition must actually be able to settle its market")
+	mustAbortWith(t, "expiry", "NOT_FOUND", func() { ResolveExpiredFalse(cross(cur), marketId) })
+	mustAbortWith(t, "finalization", "NOT_FOUND", func() { Finalize(cross(cur), marketId) })
+	if MarketCount() != 0 || IsResolved(marketId) {
+		t.Fatal("the resolver took a market that it did not open")
 	}
-
-	// The ratio variant is a thin wrapper over the same path.
-	otherId, _ := pamm.CreateMarket(cross(cur), "Foreign ratio market", resolverAddr(), Denom,
-		nowUnix()+7200, true)
-	RegisterRatioConditionForExistingMarket(cross(cur), otherId, LTE, math.I64(3), 0)
-	if GetMarket(otherId).Kind != Ratio {
-		t.Fatal("the ratio condition was not stored")
+	if resolved, _ := pamm.ResolvedOf(marketId); resolved {
+		t.Fatal("the market resolved without a condition")
 	}
 }
 
@@ -193,34 +176,173 @@ func pubKeyForTest() string {
 	return key
 }
 
-// TestResolveExpiredFalse covers the path that settles a market which ended
-// without a report.
+// TestResolveExpiredFalse covers the path that settles NO a market which
+// received no report by the end of its reporting window. With a zero dispute
+// window the grace is MinExpiryGrace, so the expiry is refused before the close,
+// at the close, and one second before the grace has passed.
 func TestResolveExpiredFalse(cur realm, t *testing.T) {
-	resetRealm()
+	resetBoth()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	// A market whose resolver may close it early.
-	marketId, _ := CreateNumericMarket(cross(cur), "Expired market", GTE, math.I64(100),
-		nowUnix()+7200, 0, true)
+	closeAt := nowUnix() + 7200
+	marketId, _ := CreateNumericMarket(cross(cur), uniqueLabel("Expired market"), GTE, math.I64(100),
+		closeAt, 0, true)
+	for _, at := range []int64{closeAt - 1, closeAt, closeAt + MinExpiryGrace - 1} {
+		setTime(at)
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		mustAbortWith(t, "expiry inside the reporting window", "TIMING the reporting window has not ended", func() {
+			ResolveExpiredFalse(cross(cur), marketId)
+		})
+	}
 
-	mustAbort(t, "resolve before the close", func() {
-		ResolveExpiredFalse(cross(cur), marketId)
-	})
-
-	// Once the market is closed, it settles to false without a report.
-	testing.SetRealm(testing.NewCodeRealm("gno.land/r/gauge/resolver"))
-	pamm.CloseMarket(cross(cur), marketId)
+	setTime(closeAt + MinExpiryGrace)
+	testing.SetRealm(testing.NewUserRealm(bob()))
 	if ResolveExpiredFalse(cross(cur), marketId) {
 		t.Fatal("an expired market resolved to true")
 	}
-	if !IsResolved(marketId) {
-		t.Fatal("the market is not resolved")
+	if !IsResolved(marketId) || OutcomeOf(marketId) {
+		t.Fatal("the market is not resolved to false")
 	}
-	if OutcomeOf(marketId) {
-		t.Fatal("the outcome is not false")
+	if resolved, yes := pamm.ResolvedOf(marketId); !resolved || yes {
+		t.Fatal("the collateral market is not resolved to NO")
 	}
-	mustAbort(t, "second settlement", func() {
+	mustAbortWith(t, "second settlement", "already settled", func() {
 		ResolveExpiredFalse(cross(cur), marketId)
 	})
+	mustAbortWith(t, "unknown market", "NOT_FOUND", func() {
+		ResolveExpiredFalse(cross(cur), "unknown")
+	})
+}
+
+// The expiry grace is the dispute window of the market, and at least
+// MinExpiryGrace. For each window the expiry is refused one second before the
+// grace has passed since the close and allowed at that second.
+func TestExpiryGraceFollowsTheDisputeWindow(cur realm, t *testing.T) {
+	resetBoth()
+	cases := []struct{ dispute, grace int64 }{
+		{0, MinExpiryGrace},
+		{1, MinExpiryGrace},
+		{MinExpiryGrace, MinExpiryGrace},
+		{MinExpiryGrace + 1, MinExpiryGrace + 1},
+		{86_400, 86_400},
+	}
+	for _, c := range cases {
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		closeAt := nowUnix() + 600
+		id, _ := CreateNumericMarket(cross(cur), uniqueLabel("Expiry grace"), GTE, math.I64(1), closeAt,
+			c.dispute, false)
+		if got := expiryGrace(getMarket(id)); got != c.grace {
+			t.Fatalf("dispute window %d: grace %d, want %d", c.dispute, got, c.grace)
+		}
+		if !strings.Contains(Render(id), "- expiry grace: "+strconv.FormatInt(c.grace, 10)+"\n") {
+			t.Fatalf("dispute window %d: the view does not show the grace", c.dispute)
+		}
+		setTime(closeAt + c.grace - 1)
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		mustAbortWith(t, "expiry one second early", "TIMING", func() {
+			ResolveExpiredFalse(cross(cur), id)
+		})
+		setTime(closeAt + c.grace)
+		testing.SetRealm(testing.NewUserRealm(bob()))
+		if ResolveExpiredFalse(cross(cur), id) || !IsResolved(id) {
+			t.Fatalf("dispute window %d: the market did not expire NO at the end of the grace", c.dispute)
+		}
+	}
+}
+
+// A first report is accepted until the reporting window ends and refused from
+// the second at which ResolveExpiredFalse is allowed, so a market without a
+// report has one outcome at every time. A report of the value at the close is
+// accepted at the close, and a report that replaces an earlier one is accepted
+// after the window and starts its dispute window again.
+func TestReportingWindowEndsWhenExpiryStarts(cur realm, t *testing.T) {
+	resetBoth()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	RegisterRelayer(cross(cur), alice(), pubKeyForTest())
+	closeAt := nowUnix() + 600
+	open := func(label string, dispute int64) string {
+		id, _ := CreateNumericMarket(cross(cur), uniqueLabel(label), GTE, math.I64(100), closeAt, dispute, false)
+		return id
+	}
+	atClose := open("Report at the close", 0)
+	lastSecond := open("Report in the last second of the window", 60)
+	late := open("Report after the window", 60)
+	corrected := open("Report corrected after the window", 60)
+	report := func(id string, value int64) {
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		SubmitReport(cross(cur), id, math.I64(value), uint256.Zero(), "")
+	}
+
+	// At the close the market cannot expire, and the value at the close settles
+	// it at once when its dispute window is zero.
+	setTime(closeAt)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	mustAbortWith(t, "expiry at the close", "TIMING", func() {
+		ResolveExpiredFalse(cross(cur), atClose)
+	})
+	report(atClose, 150)
+	if !Finalize(cross(cur), atClose) {
+		t.Fatal("the report at the close should settle YES")
+	}
+
+	setTime(closeAt + MinExpiryGrace - 1)
+	report(lastSecond, 150)
+	report(corrected, 150)
+
+	setTime(closeAt + MinExpiryGrace)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "first report after the window", "TIMING the reporting window has ended", func() {
+		SubmitReport(cross(cur), late, math.I64(150), uint256.Zero(), "")
+	})
+	if ResolveExpiredFalse(cross(cur), late) || !IsResolved(late) {
+		t.Fatal("the market without a report should expire NO")
+	}
+	for _, id := range []string{lastSecond, corrected} {
+		mustAbortWith(t, "expiry of a reported market", "a report exists", func() {
+			ResolveExpiredFalse(cross(cur), id)
+		})
+	}
+	report(corrected, 50)
+
+	setTime(closeAt + MinExpiryGrace + 59)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	if !Finalize(cross(cur), lastSecond) {
+		t.Fatal("the report from the last second should settle YES after its dispute window")
+	}
+	mustAbortWith(t, "replaced report inside its dispute window", "TIMING", func() {
+		Finalize(cross(cur), corrected)
+	})
+	setTime(closeAt + MinExpiryGrace + 60)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	if Finalize(cross(cur), corrected) {
+		t.Fatal("the replaced report should settle NO")
+	}
+}
+
+// The reporting window compares the time since the close with the grace, so a
+// close or a dispute window near the largest int64 cannot wrap the end of the
+// window into the past.
+func TestReportingWindowNearTheLargestTime(cur realm, t *testing.T) {
+	resetBoth()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	RegisterRelayer(cross(cur), alice(), pubKeyForTest())
+	const maxTime = int64(1<<63 - 1)
+	farClose, _ := CreateNumericMarket(cross(cur), uniqueLabel("Close at the largest time"), GTE, math.I64(1),
+		maxTime, 0, false)
+	closeAt := nowUnix() + 600
+	longDispute, _ := CreateNumericMarket(cross(cur), uniqueLabel("Largest dispute window"), GTE, math.I64(1),
+		closeAt, maxTime, false)
+
+	setTime(closeAt + 100*MinExpiryGrace)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	for _, id := range []string{farClose, longDispute} {
+		mustAbortWith(t, "expiry", "TIMING the reporting window has not ended", func() {
+			ResolveExpiredFalse(cross(cur), id)
+		})
+		SubmitReport(cross(cur), id, math.I64(1), uint256.Zero(), "")
+		if !GetMarket(id).Reported || IsResolved(id) {
+			t.Fatal("the reporting window ended early")
+		}
+	}
 }
 
 // ammSupply returns the LP supply of the pool of a market.
