@@ -794,8 +794,7 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint25
 		inId = m.NoId
 	}
 	zeroForOne := id1 != inId
-	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, amount, minOut, zeroForOne, to,
-		nowUnix(), runtime.ChainHeight())
+	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, amount, minOut, zeroForOne, to)
 }
 
 // routedOrders keeps the individual order IDs that the aggregated book view
@@ -996,8 +995,7 @@ func sellSharesForCollateral(cur realm, marketId string, sellYes bool, amount *u
 		return zero()
 	}
 	seller := callerAddr()
-	swapOut := amm.SwapExactIn(cross(cur), seller, poolId, swapIn, pairs, zeroForOne,
-		thisAddr(), now, runtime.ChainHeight())
+	swapOut := amm.SwapExactIn(cross(cur), seller, poolId, swapIn, pairs, zeroForOne, thisAddr())
 	// Pull only as many additional shares as can be paired, leaving any
 	// excess on the seller's account. Return excess swap output as well.
 	shares.Move(cross(cur), seller, thisAddr(), inId, pairs)

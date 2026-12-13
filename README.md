@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 438 test functions across 17 packages, all passing |
+| Test suite | 443 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -115,7 +115,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 438 test functions
+1. `gno test ./...` compiles every package and realm and runs 443 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -173,9 +173,11 @@ node.
 The execution graph is acyclic. `pamm` calls `amm` to swap and to add liquidity,
 and `amm` never calls `pamm`. Instead, `pamm` pushes close and resolution state
 into the pool registry with `SyncMarket`, which replaces the EVM hook callback
-that a Gno realm cannot perform. The proof path is a straight line: the resolver
-reads a header and a cached slot from the oracle realm, and the oracle realm calls
-the pure verifier with no storage of its own.
+that a Gno realm cannot perform. Only `pamm` and `amm` may call `OpenMarket` and
+`SyncMarket`, so no other caller can open, halt, or reopen a pool. The proof
+path is a straight line: the resolver reads a header and a cached slot from the
+oracle realm, and the oracle realm calls the pure verifier with no storage of
+its own.
 
 ### 2.2 Realms under `r/gauge`
 
@@ -246,6 +248,20 @@ collateral waits in the reserve between calls, so `FreeReserve`, the reserve
 minus everything owed, is zero after every message. There is no `Deposit`: the
 port first had one, and a deposit that no mint spent in the same call was
 reserve that anyone could split and merge out.
+
+The pool realm has three more rules.
+
+- Only `pamm` and `amm` change the lifecycle and the policy of a pool:
+  `OpenMarket`, `SyncMarket`, `SetPolicy`, and `SetBootstrapStart` abort for
+  every other caller.
+- Every state change of a pool reads the time and the height of the chain
+  inside `r/gauge/amm` and takes neither from its caller. Only chain time feeds
+  the price accumulator behind the router's time weighted price, the volatility
+  history, and the close halt. The views that take a `now` argument, such as
+  `QuoteExactIn` and `CumulativeAt`, change nothing.
+- `GetPool` returns a copy of the pool. A method of a package type runs with the
+  storage of the realm that owns its receiver, so a caller that held the stored
+  pool could change it through the pool methods.
 
 A realm that spends collateral for its caller, or credits a balance that can
 later be withdrawn, first checks that the coins reached it in this call. It
@@ -885,7 +901,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 438 test functions is:
+The distribution of the 443 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -897,7 +913,7 @@ The distribution of the 438 test functions is:
 | `p/gauge/router` | 22 |
 | `p/gauge/mpt` | 19 |
 | `r/gauge/shares` | 6 |
-| `r/gauge/amm` | 13 |
+| `r/gauge/amm` | 18 |
 | `r/gauge/pamm` | 44 |
 | `r/gauge/pm` | 14 |
 | `r/gauge/router` | 108 |
@@ -906,10 +922,13 @@ The distribution of the 438 test functions is:
 | `r/gauge/resolver` | 34 |
 | `r/gauge/gaspm` | 27 |
 | `r/gauge/stateoracle` | 14 |
-| Total | 438 |
+| Total | 443 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
-that were fetched from a public node minutes earlier.
+that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
+file test, `foreign_realm_filetest.gno`, as a realm outside the deployment: it
+changes every amount that the AMM hands out and checks that the stored pool does
+not change.
 
 ## 7. Documentation
 

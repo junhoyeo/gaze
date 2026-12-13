@@ -21,21 +21,25 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "cum",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice(), 1_000)
+		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
+	start := nowUnix()
 
 	first := Cumulative0(poolId)
 	if !first.IsZero() {
 		t.Fatalf("fresh accumulator: %s", first.String())
 	}
 
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice(), 2_000, 2)
+	testing.SkipHeights(200)
+	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
+	firstSwap := nowUnix()
 	afterFirst := Cumulative0(poolId)
 	if afterFirst.IsZero() {
 		t.Fatal("the first swap did not advance the accumulator")
 	}
 
 	// A second swap an hour later must add to the same accumulator.
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice(), 5_600, 3)
+	testing.SkipHeights(720)
+	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
 	afterSecond := Cumulative0(poolId)
 	if !afterSecond.Gt(afterFirst) {
 		t.Fatalf("the accumulator was replaced instead of advanced: %s then %s",
@@ -45,11 +49,11 @@ func TestCumulativePriceAccumulatesAcrossSwaps(cur realm, t *testing.T) {
 	// The window of the second leg alone is priced from the later checkpoint,
 	// and the price of the first leg from the start, so both are valid
 	// probabilities rather than underflows.
-	whole := TwapBps(poolId, first, 1_000, 5_600)
+	whole := TwapBps(poolId, first, start, nowUnix())
 	if whole < 1 || whole > 9999 {
 		t.Fatalf("twap over both legs: %d", whole)
 	}
-	secondLeg := TwapBps(poolId, afterFirst, 2_000, 5_600)
+	secondLeg := TwapBps(poolId, afterFirst, firstSwap, nowUnix())
 	if secondLeg < 1 || secondLeg > 9999 {
 		t.Fatalf("twap over the second leg: %d", secondLeg)
 	}
@@ -67,25 +71,23 @@ func TestPriceImpactCeilingIsEnforcedInsideTheAmm(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("impact-yes", "impact-no", "impact")
 	seedShares(cur, alice(), id0, id1, 1_000_000)
-	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	OpenMarket(cross(cur), id0, id1, "impact", "impact-market", nowUnix()+7200, true,
-		feehook.DefaultConfig(), nowUnix())
+		feehook.DefaultConfig())
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "impact",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice(), nowUnix())
+		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
 
 	// A small order stays inside the twelve point ceiling of the default policy.
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice(),
-		nowUnix(), 2)
+	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
 
 	// An order that would move the probability by more than twelve points is
 	// rejected by the pool itself.
 	mustAbort(t, "exact in above the ceiling", func() {
-		SwapExactIn(cross(cur), alice(), poolId, math.I64(300_000), uint256.Zero(), true,
-			alice(), nowUnix(), 3)
+		SwapExactIn(cross(cur), alice(), poolId, math.I64(300_000), uint256.Zero(), true, alice())
 	})
 	mustAbort(t, "exact out above the ceiling", func() {
-		SwapExactOut(cross(cur), alice(), poolId, math.I64(200_000), math.I64(400_000), true,
-			alice(), nowUnix(), 4)
+		SwapExactOut(cross(cur), alice(), poolId, math.I64(200_000), math.I64(400_000), true, alice())
 	})
 
 	// The reserves did not move from the rejected swaps.
@@ -107,14 +109,13 @@ func TestPriceImpactCanBeDisabled(cur realm, t *testing.T) {
 	seedShares(cur, alice(), id0, id1, 1_000_000)
 	cfg := feehook.DefaultConfig()
 	cfg.Flags = cfg.Flags &^ feehook.FlagPriceImpact
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
+	OpenMarket(cross(cur), id0, id1, "nolimit", "nolimit-market", nowUnix()+7200, true, cfg)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	OpenMarket(cross(cur), id0, id1, "nolimit", "nolimit-market", nowUnix()+7200, true, cfg,
-		nowUnix())
 	AddLiquidity(cross(cur), alice(), id0, id1, "nolimit",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice(), nowUnix())
+		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
 
-	out := SwapExactIn(cross(cur), alice(), poolId, math.I64(300_000), uint256.Zero(), true,
-		alice(), nowUnix(), 2)
+	out := SwapExactIn(cross(cur), alice(), poolId, math.I64(300_000), uint256.Zero(), true, alice())
 	if out.IsZero() {
 		t.Fatal("a pool without the ceiling rejected the swap")
 	}
@@ -126,24 +127,28 @@ func TestPolicyViews(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("view2-yes", "view2-no", "view2")
 	seedShares(cur, alice(), id0, id1, 1_000_000)
+	start := nowUnix()
+	closeAt := start + 7200
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
+	OpenMarket(cross(cur), id0, id1, "view2", "view2-market", closeAt, true,
+		feehook.DefaultConfig())
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	OpenMarket(cross(cur), id0, id1, "view2", "view2-market", 9_000, true,
-		feehook.DefaultConfig(), 1_000)
 	AddLiquidity(cross(cur), alice(), id0, id1, "view2",
-		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice(), 1_000)
+		math.I64(500_000), math.I64(500_000), uint256.Zero(), uint256.Zero(), alice())
 
 	if MarketIdOf(poolId) != "view2-market" {
 		t.Fatalf("market id: %s", MarketIdOf(poolId))
 	}
-	if BootstrapStartOf(poolId) != 1_000 {
+	// The launch window starts at the block time of the registration.
+	if BootstrapStartOf(poolId) != start {
 		t.Fatalf("bootstrap start: %d", BootstrapStartOf(poolId))
 	}
 	window, close := CloseWindowOf(poolId)
-	if window != feehook.DefaultConfig().CloseWindow || close != 9_000 {
+	if window != feehook.DefaultConfig().CloseWindow || close != closeAt {
 		t.Fatalf("close window %d close %d", window, close)
 	}
 
-	r0, r1, price, fee, supply := PoolState(poolId, 1_000)
+	r0, r1, price, fee, supply := PoolState(poolId, start)
 	if r0.String() != "500000" || r1.String() != "500000" {
 		t.Fatalf("reserves: %s %s", r0.String(), r1.String())
 	}
@@ -157,9 +162,11 @@ func TestPolicyViews(cur realm, t *testing.T) {
 		t.Fatal("no lp supply")
 	}
 
-	// Two swaps at different heights record two snapshots.
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice(), 2_000, 2)
-	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), false, alice(), 2_100, 3)
+	// Two swaps in different blocks record two snapshots.
+	testing.SkipHeights(1)
+	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), true, alice())
+	testing.SkipHeights(1)
+	SwapExactIn(cross(cur), alice(), poolId, math.I64(4_000), uint256.Zero(), false, alice())
 	history := PriceHistory(poolId)
 	if len(history) != 2 {
 		t.Fatalf("price history: %d", len(history))
@@ -170,7 +177,7 @@ func TestPolicyViews(cur realm, t *testing.T) {
 	if history[0].PriceBps < 1 || history[0].PriceBps > 9999 {
 		t.Fatalf("history price: %d", history[0].PriceBps)
 	}
-	if v := Volatility(poolId, 2_100); v < 0 {
+	if v := Volatility(poolId, nowUnix()); v < 0 {
 		t.Fatalf("volatility: %d", v)
 	}
 }
@@ -181,11 +188,12 @@ func TestPolicyChangesAreRestricted(cur realm, t *testing.T) {
 	resetRealm()
 	id0, id1, _, poolId := PoolKey("perm-yes", "perm-no", "perm")
 	seedShares(cur, alice(), id0, id1, 1_000_000)
-	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetRealm(testing.NewCodeRealm(shares.PammPath))
 	OpenMarket(cross(cur), id0, id1, "perm", "perm-market", nowUnix()+7200, true,
-		feehook.DefaultConfig(), nowUnix())
+		feehook.DefaultConfig())
+	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddLiquidity(cross(cur), alice(), id0, id1, "perm",
-		math.I64(100_000), math.I64(100_000), uint256.Zero(), uint256.Zero(), alice(), nowUnix())
+		math.I64(100_000), math.I64(100_000), uint256.Zero(), uint256.Zero(), alice())
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbort(t, "user policy change", func() {

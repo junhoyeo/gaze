@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"chain/runtime"
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
 
@@ -38,6 +39,20 @@ func init() {
 // thisAddr returns the address of this realm, which holds pool inventory.
 func thisAddr() address {
 	return unsafe.CurrentRealm().Address()
+}
+
+// nowUnix returns the block time. Every state change of a pool reads the time
+// and the height of the chain here and never takes them from its caller,
+// because the price accumulator, the volatility history, and the close halt
+// depend on them.
+func nowUnix() int64 {
+	return time.Now().Unix()
+}
+
+// currentHeight returns the block height, which limits the volatility history
+// to one snapshot per block.
+func currentHeight() int64 {
+	return runtime.ChainHeight()
 }
 
 func toHex(b [32]byte) string {
@@ -74,8 +89,16 @@ func Exists(poolId string) bool {
 	return pools.Has(poolId)
 }
 
-// GetPool returns the stored pool or panics.
+// GetPool returns a copy of a stored pool or panics. A method of a package type
+// runs with the storage of the realm that owns its receiver, so a caller that
+// held the stored pool could change it through the pool methods. Only this
+// realm changes its pools.
 func GetPool(poolId string) *amm.Pool {
+	return getPool(poolId).Clone()
+}
+
+// getPool returns the stored pool or panics.
+func getPool(poolId string) *amm.Pool {
 	v := pools.Get(poolId)
 	if v == nil {
 		errors.Fail(errors.NotFound, "pool not found")
@@ -96,10 +119,12 @@ func getOrCreatePool(id0, id1, feeId string) *amm.Pool {
 
 // OpenMarket registers a prediction market pool with its fee policy. It is
 // called by the market realm when a market is created or when liquidity is
-// first added for a market.
+// first added for a market. Only the lifecycle realms may call it, and the
+// launch fee window starts at the block time.
 func OpenMarket(
-	cur realm, a, b, feeId string, marketId string, close int64, yesIsToken0 bool, cfg feehook.Config, now int64,
+	cur realm, a, b, feeId string, marketId string, close int64, yesIsToken0 bool, cfg feehook.Config,
 ) string {
+	requireRegistrar()
 	id0, id1, fee, poolId := PoolKey(a, b, feeId)
 	p := getOrCreatePool(id0, id1, fee)
 	if p.Hook.Active {
@@ -111,42 +136,44 @@ func OpenMarket(
 	p.Hook.Active = true
 	p.Hook.MarketId = marketId
 	p.Hook.YesIsToken0 = yesIsToken0
-	p.Hook.Start = now
+	p.Hook.Start = nowUnix()
 	p.Hook.Config = cfg
 	p.Hook.State = feehook.MarketState{Close: close, Resolved: false}
 	return poolId
 }
 
-// SyncMarket updates the lifecycle data a fee policy depends on.
+// SyncMarket updates the lifecycle data a fee policy depends on. Only the
+// lifecycle realms may call it.
 func SyncMarket(cur realm, poolId string, close int64, resolved bool) {
+	requireRegistrar()
 	if !pools.Has(poolId) {
 		return
 	}
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	p.Hook.State.Close = close
 	p.Hook.State.Resolved = resolved
 }
 
-// requireRegistrar restricts a policy change to the realms that own the market
-// lifecycle of a pool.
+// requireRegistrar restricts a lifecycle or policy change to the realms that
+// own the market lifecycle of a pool.
 func requireRegistrar() {
 	prev := unsafe.PreviousRealm().PkgPath()
 	if prev != shares.PammPath && prev != shares.AmmPath {
-		errors.Fail(errors.Unauthorized, "caller may not change the pool policy")
+		errors.Fail(errors.Unauthorized, "caller may not change the pool lifecycle or policy")
 	}
 }
 
 // SetPolicy replaces the fee policy of a pool.
 func SetPolicy(cur realm, poolId string, cfg feehook.Config) {
 	requireRegistrar()
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	p.Hook.Config = cfg
 }
 
 // SetBootstrapStart rebases the launch fee window of a pool.
 func SetBootstrapStart(cur realm, poolId string, start int64) {
 	requireRegistrar()
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	p.Hook.Start = start
 	chain.Emit("BootstrapStartAdjusted", "poolId", poolId, "start", math.FormatI64(start))
 }
@@ -156,7 +183,7 @@ func HasHook(poolId string) bool {
 	if !pools.Has(poolId) {
 		return false
 	}
-	return GetPool(poolId).Hook.Active
+	return getPool(poolId).Hook.Active
 }
 
 // CurrentFeeBps returns the live fee of a pool, or feehook.Halted.
@@ -164,7 +191,7 @@ func CurrentFeeBps(poolId string, now int64) int64 {
 	if !pools.Has(poolId) {
 		return feehook.Halted
 	}
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	if !p.Hook.Active {
 		errors.Fail(errors.State, "pool has no fee policy")
 	}
@@ -173,24 +200,24 @@ func CurrentFeeBps(poolId string, now int64) int64 {
 
 // SpotPriceBps returns the pool probability of token0 in basis points.
 func SpotPriceBps(poolId string) int64 {
-	return GetPool(poolId).SpotPriceBps()
+	return getPool(poolId).SpotPriceBps()
 }
 
 // Reserves returns the current reserves of a pool.
 func Reserves(poolId string) (*uint256.Uint, *uint256.Uint) {
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	return p.Reserve0.Clone(), p.Reserve1.Clone()
 }
 
 // LpSupply returns the LP supply of a pool.
 func LpSupply(poolId string) *uint256.Uint {
-	return GetPool(poolId).Supply.Clone()
+	return getPool(poolId).Supply.Clone()
 }
 
 // QuoteExactIn returns the output of a swap without executing it. The fee comes
 // from the pool policy when one is registered.
 func QuoteExactIn(poolId string, amountIn *uint256.Uint, zeroForOne bool, now int64) *uint256.Uint {
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	fee := int64(0)
 	if p.Hook.Active {
 		fee = p.CurrentFeeBps(now)
@@ -204,7 +231,7 @@ func QuoteExactIn(poolId string, amountIn *uint256.Uint, zeroForOne bool, now in
 // QuoteExactOut returns the input a swap needs for an exact output, without
 // executing it. The fee comes from the pool policy when one is registered.
 func QuoteExactOut(poolId string, amountOut *uint256.Uint, zeroForOne bool, now int64) *uint256.Uint {
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	fee := int64(0)
 	if p.Hook.Active {
 		fee = p.CurrentFeeBps(now)
@@ -235,7 +262,7 @@ func authorizePayer(payer address) {
 
 // AddLiquidity pulls the payer shares into the pool and mints LP tokens.
 func AddLiquidity(
-	cur realm, payer address, a, b, feeId string, amount0Desired, amount1Desired, amount0Min, amount1Min *uint256.Uint, to address, now int64,
+	cur realm, payer address, a, b, feeId string, amount0Desired, amount1Desired, amount0Min, amount1Min *uint256.Uint, to address,
 ) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	authorizePayer(payer)
 	id0, id1, fee, poolId := PoolKey(a, b, feeId)
@@ -247,7 +274,7 @@ func AddLiquidity(
 	shares.Move(cross(cur), caller, self, id0, amount0Desired)
 	shares.Move(cross(cur), caller, self, id1, amount1Desired)
 
-	used0, used1, liquidity := p.AddLiquidity(amount0Desired, amount1Desired, amount0Min, amount1Min, now)
+	used0, used1, liquidity := p.AddLiquidity(amount0Desired, amount1Desired, amount0Min, amount1Min, nowUnix())
 
 	// Return the difference between the offered and the used amounts.
 	excess0 := math.Sub(amount0Desired, used0)
@@ -268,7 +295,7 @@ func RemoveLiquidity(
 	cur realm, payer address, poolId string, liquidity, amount0Min, amount1Min *uint256.Uint, to address,
 ) (*uint256.Uint, *uint256.Uint) {
 	authorizePayer(payer)
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	caller := payer
 	self := thisAddr()
 
@@ -277,7 +304,7 @@ func RemoveLiquidity(
 
 	// Rounding on withdrawal can move the price. Accrue the elapsed interval
 	// at the old reserve ratio before burning the position.
-	p.Update(p.Reserve0, p.Reserve1, time.Now().Unix())
+	p.Update(p.Reserve0, p.Reserve1, nowUnix())
 	a0, a1 := p.RemoveLiquidity(liquidity, amount0Min, amount1Min)
 	if !a0.IsZero() {
 		shares.Move(cross(cur), self, to, p.Id0, a0)
@@ -290,12 +317,13 @@ func RemoveLiquidity(
 
 // SwapExactIn executes a swap against the pool.
 func SwapExactIn(
-	cur realm, payer address, poolId string, amountIn, amountOutMin *uint256.Uint, zeroForOne bool, to address, now, block int64,
+	cur realm, payer address, poolId string, amountIn, amountOutMin *uint256.Uint, zeroForOne bool, to address,
 ) *uint256.Uint {
 	authorizePayer(payer)
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	caller := payer
 	self := thisAddr()
+	now := nowUnix()
 
 	fee := int64(0)
 	if p.Hook.Active {
@@ -322,19 +350,20 @@ func SwapExactIn(
 		shares.Move(cross(cur), self, to, outId, amountOut)
 	}
 	if p.Hook.Active {
-		p.RecordSnapshot(now, block)
+		p.RecordSnapshot(now, currentHeight())
 	}
 	return amountOut
 }
 
 // SwapExactOut executes a swap for an exact output.
 func SwapExactOut(
-	cur realm, payer address, poolId string, amountOut, amountInMax *uint256.Uint, zeroForOne bool, to address, now, block int64,
+	cur realm, payer address, poolId string, amountOut, amountInMax *uint256.Uint, zeroForOne bool, to address,
 ) *uint256.Uint {
 	authorizePayer(payer)
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	caller := payer
 	self := thisAddr()
+	now := nowUnix()
 
 	fee := int64(0)
 	if p.Hook.Active {
@@ -363,30 +392,30 @@ func SwapExactOut(
 	}
 	shares.Move(cross(cur), self, to, outId, amountOut)
 	if p.Hook.Active {
-		p.RecordSnapshot(now, block)
+		p.RecordSnapshot(now, currentHeight())
 	}
 	return amountIn
 }
 
 // TwapBps returns the time weighted probability of token0.
 func TwapBps(poolId string, fromCumulative *uint256.Uint, fromTimestamp, now int64) int64 {
-	return GetPool(poolId).TwapBps(fromCumulative, fromTimestamp, now)
+	return getPool(poolId).TwapBps(fromCumulative, fromTimestamp, now)
 }
 
 // Cumulative0 exposes the price accumulator for TWAP observers.
 func Cumulative0(poolId string) *uint256.Uint {
-	return GetPool(poolId).Price0Cumulative.Clone()
+	return getPool(poolId).Price0Cumulative.Clone()
 }
 
 // CumulativeAt includes the elapsed time since the last pool update without
 // changing the stored reserves or accumulator.
 func CumulativeAt(poolId string, now int64, token0 bool) *uint256.Uint {
-	return GetPool(poolId).CurrentCumulative(now, token0)
+	return getPool(poolId).CurrentCumulative(now, token0)
 }
 
 // TimestampLast exposes the last pool update time.
 func TimestampLast(poolId string) int64 {
-	return GetPool(poolId).BlockTimestampLast
+	return getPool(poolId).BlockTimestampLast
 }
 
 // PoolCount returns the number of pools.
@@ -398,7 +427,7 @@ func PoolCount() int {
 // supply of a pool in one call. It is the getPoolState view of the source hook.
 func PoolState(poolId string, now int64) (
 	*uint256.Uint, *uint256.Uint, int64, int64, *uint256.Uint) {
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	fee := int64(0)
 	if p.Hook.Active {
 		fee = p.CurrentFeeBps(now)
@@ -408,13 +437,13 @@ func PoolState(poolId string, now int64) (
 
 // MarketIdOf returns the market a pool serves, or an empty string.
 func MarketIdOf(poolId string) string {
-	return GetPool(poolId).Hook.MarketId
+	return getPool(poolId).Hook.MarketId
 }
 
 // PriceHistory returns the probability snapshots of a pool in the order they
 // were recorded, oldest first.
 func PriceHistory(poolId string) []feehook.Snapshot {
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	out := make([]feehook.Snapshot, 0, feehook.SnapshotCount)
 	for i := 0; i < feehook.SnapshotCount; i++ {
 		slot := (p.Hook.History.Index + i) % feehook.SnapshotCount
@@ -429,7 +458,7 @@ func PriceHistory(poolId string) []feehook.Snapshot {
 
 // Volatility returns the volatility fee a pool would charge right now.
 func Volatility(poolId string, now int64) int64 {
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	if !p.Hook.Active {
 		return 0
 	}
@@ -439,13 +468,13 @@ func Volatility(poolId string, now int64) int64 {
 // CloseWindowOf returns the close window in seconds and the market close time of
 // a pool.
 func CloseWindowOf(poolId string) (int64, int64) {
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	return p.Hook.Config.CloseWindow, p.Hook.State.Close
 }
 
 // BootstrapStartOf returns the launch window origin of a pool.
 func BootstrapStartOf(poolId string) int64 {
-	return GetPool(poolId).Hook.Start
+	return getPool(poolId).Hook.Start
 }
 
 // Render shows pool state.
@@ -467,7 +496,7 @@ func Render(path string) string {
 		})
 		return b.String()
 	}
-	p := GetPool(path)
+	p := getPool(path)
 	b.WriteString("\npool " + path + "\n")
 	b.WriteString("- id0: " + p.Id0 + "\n")
 	b.WriteString("- id1: " + p.Id1 + "\n")
@@ -500,7 +529,7 @@ func itoa(v int) string {
 // MaxPriceImpactBps returns the price impact ceiling of a pool policy, or zero
 // when the pool has no limit.
 func MaxPriceImpactBps(poolId string) int64 {
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	if !p.Hook.Active {
 		return 0
 	}
@@ -510,7 +539,7 @@ func MaxPriceImpactBps(poolId string) int64 {
 // PriceImpactOf returns the probability change a swap would cause, in basis
 // points.
 func PriceImpactOf(poolId string, amountIn *uint256.Uint, zeroForOne bool, now int64) int64 {
-	p := GetPool(poolId)
+	p := getPool(poolId)
 	fee := int64(0)
 	if p.Hook.Active {
 		fee = p.CurrentFeeBps(now)

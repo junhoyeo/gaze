@@ -72,6 +72,19 @@ func NewPool(id0, id1, feeId string) *Pool {
 	}
 }
 
+// Clone returns a copy of the pool that shares no amount with it, so a change
+// to the copy leaves the pool as it was.
+func (p *Pool) Clone() *Pool {
+	c := *p
+	c.Reserve0 = p.Reserve0.Clone()
+	c.Reserve1 = p.Reserve1.Clone()
+	c.Price0Cumulative = p.Price0Cumulative.Clone()
+	c.Price1Cumulative = p.Price1Cumulative.Clone()
+	c.KLast = p.KLast.Clone()
+	c.Supply = p.Supply.Clone()
+	return &c
+}
+
 // IsEmpty reports whether the pool has no liquidity.
 func (p *Pool) IsEmpty() bool {
 	return p.Supply.IsZero()
