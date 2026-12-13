@@ -245,6 +245,13 @@ scores in the event rather than a second map. A view of an uncollected position 
 transaction must neither scan providers nor load older markets to perform this cleanup. No retroactive
 sweep of already deployed data is required.
 
+For a single market and owner, expose a read-only `HasUnrealizedReward(marketId, user)` boolean.
+It is true after trading ends if either side still has participation that has not been realized, even
+when its share of the award is zero. Before close and for an absent or fully realized record it is
+false. This flag identifies an accounting step, not a positive payment or an expired cooldown. It must
+work before the first transaction freezes the budget. It does not change the meanings of active
+positions or claimable amounts. Do not scan markets or accounts or write state to return it.
+
 ## 6. Public behavior and compatibility
 
 - Preserve the meaning of BootstrapMarket, Buy, BuyWithSweep, Sell, quotes and positions. The wallet
