@@ -85,13 +85,16 @@ formats the payload from a JSON response reproduces the signed bytes.
 
 The owner of the registry, the account that deployed it, controls the relayer
 set, the signature requirement, and the quorum, and hands the role over with
-`TransferOwnership`, which refuses an invalid address. `SetThreshold` raises the
-number of distinct relayers that a header needs, and `SubmitHeaderBundle` accepts
-a comma separated list of `address:signature` attestations where every signer
-must be registered and no key counts twice, even when the owner registered it
-under two addresses. `SetRequireSignature(false)` lifts the requirement, which is
-appropriate only on a local chain where the submission path is already controlled,
-and the default keeps the requirement in force.
+`TransferOwnership`, which requires a canonical address. `SetThreshold` raises
+the number of distinct relayer keys that a header needs, up to the number of
+distinct keys registered, and `SubmitHeaderBundle` accepts a comma separated
+list of `address:signature` attestations where every signer must be registered
+and no key counts twice, even when the owner registered it under two addresses
+or in two spellings. The registry stores each key as its 32 bytes in 64 lower
+case hex digits and counts keys by those bytes. `SetRequireSignature(false)`
+lifts the requirement, which is appropriate only on a local chain where the
+submission path is already controlled, and the default keeps the requirement in
+force.
 
 The registry rejects a second header for a block that carries a different root and
 treats a repeated header with the same root as a no operation. The first rule
@@ -477,10 +480,10 @@ public Polygon node.
 | Function | Caller | Effect |
 | --- | --- | --- |
 | `Owner()` | any | returns the owner, which is the deploying account until it transfers the role |
-| `TransferOwnership(cur, address)` | owner | hands the registry to another account; refuses an invalid address |
+| `TransferOwnership(cur, address)` | owner | hands the registry to another account; refuses an address that is not canonical |
 | `SetRequireSignature(cur, bool)` | owner | toggles the attestation requirement |
-| `SetThreshold(cur, int)` | owner | sets the number of attestations |
-| `RegisterRelayer(cur, address, hexKey)` | owner | adds an Ed25519 key |
+| `SetThreshold(cur, int)` | owner | sets the number of distinct keys that must attest, at most the number of distinct registered keys while signatures are required |
+| `RegisterRelayer(cur, address, hexKey)` | owner | adds an Ed25519 key, stored as 64 lower case hex digits |
 | `RevokeRelayer(cur, address)` | owner | removes a key |
 | `SubmitHeader(cur, chain, block, timestamp, root, sig)` | relayer | records an attested header |
 | `SubmitHeaderBundle(cur, chain, block, timestamp, root, bundle)` | any | records a header with a quorum |

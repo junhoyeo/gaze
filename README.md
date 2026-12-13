@@ -230,7 +230,7 @@ realm stores and calls, so it can be tested without a chain.
 | Package | Role |
 | --- | --- |
 | `p/gauge/math` | Checked 256 bit arithmetic on top of `gno.land/p/onbloc/uint256/v0`: `Add`, `Sub`, `Mul`, `Div`, `MulDiv`, `MulDivUp`, basis point helpers, `Sqrt` by Newton iteration, absolute difference, decimal parsing, and formatting |
-| `p/gauge/errors` | The failure vocabulary shared by every realm. Every first party abort reads `gauge: <CODE> <detail>`, and `CodeOf` extracts the code |
+| `p/gauge/errors` | The failure vocabulary shared by every realm. Every first party abort reads `gauge: <CODE> <detail>`, and `CodeOf` extracts the code. `RequireAddress` is the one check of an address that a realm stores |
 | `p/gauge/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id, plus `DeriveId`, the length prefixed hash behind every share id |
 | `p/gauge/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the accumulator of the YES probability |
 | `p/gauge/feehook` | The dynamic fee policy that replaces `PMFeeHook.sol`: bootstrap decay on four curves, skew protection, asymmetric imbalance, volatility, the four close window modes, fee cap, and the price impact limit |
@@ -296,11 +296,14 @@ The pool realm has three more rules.
 The market realm bounds the pools of a market. `Resolve`, `CloseMarket`, and
 every fee policy change of `r/gauge/pamm` update the pool of each fee tier of the
 market in one message, so a market keeps at most `MaxFeeTiers`, eight, tiers.
-Only a deployment realm may call `EnsurePool` or `RegisterFeeId`, the entry
-points of `pamm` open the pool they trade against themselves, and a fee id is
-one non empty tier without a comma. Before these rules anyone could append any
-number of tiers to any market, and about 20,000 of them put `Resolve` above the
-block gas limit.
+Only a deployment realm may call `EnsurePool` or `RegisterFeeId`, or add a tier
+through another entry point of `pamm`. A user call may use only a tier that the
+market has, or the default tier 30 while it has none, and `CreateMarketAndSeed`
+gives a new market the tier it seeds. A fee id is one non empty tier without a
+comma. Before these rules anyone could append any number of tiers to any market,
+and about 20,000 of them put `Resolve` above the block gas limit. With the cap
+alone, anyone could still fill the eight tiers of another creator's market with
+the smallest seeds, 8,008 ugnot in all, and lock out the creator's tier.
 
 A view must not return a pointer into the storage of its realm. A caller in
 another realm cannot assign to a field of the record, but it can run a method of
@@ -416,11 +419,14 @@ the former holder then loses it. `r/gauge/shares`, `r/gauge/amm`,
 | `r/gauge/pmrouter` | admin | `Register`, which enables orders on a market and sets its fee tier | `SetAdmin` |
 
 A MsgCall passes an `address` argument as a string that the VM does not check.
-`TransferOwnership`, `SetFeeAdmin`, `SetAdmin`, `RegisterRelayer`, and
-`AddReporter` therefore refuse an address that is not valid bech32
-(`address.IsValid`), so a role cannot go to a string that no account controls,
-and `pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver.
-`router.SetTreasury` refuses only the empty address.
+`TransferOwnership`, `SetFeeAdmin`, `SetAdmin`, `SetTreasury`, `RegisterRelayer`,
+and `AddReporter` therefore require a canonical address
+(`errors.RequireAddress`): valid bech32 with the chain's prefix, in lower case,
+with the bech32 checksum, which is how the chain writes the address of a call.
+`address.IsValid` alone also accepts the upper case spelling of an address and a
+bech32m checksum, which name the same account but never equal the address of a
+call. A role therefore cannot go to a string that no account acts from, and
+`pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver.
 
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.
@@ -498,13 +504,15 @@ HeaderPayload(chainId, blockNumber, timestamp, stateRoot)
 
 with an Ed25519 key. The registry stores the lowercase hexadecimal form of the
 root, so a client that formats the payload from a JSON response reproduces the
-signed bytes. `SetThreshold` raises the number of distinct relayers that a header
-needs, and `SubmitHeaderBundle` accepts a comma separated list of
-`address:signature` attestations where every signer must be registered and no
-key counts twice, even when the owner registered it under two addresses.
-`SetRequireSignature(false)` lifts the requirement, which is appropriate only on a
-local chain where the submission path is already controlled, and the default keeps
-the requirement in force.
+signed bytes. `SetThreshold` raises the number of distinct relayer keys that a
+header needs, up to the number of distinct keys registered, and
+`SubmitHeaderBundle` accepts a comma separated list of `address:signature`
+attestations where every signer must be registered and no key counts twice, even
+when the owner registered it under two addresses or in two spellings. The
+registry stores each key as its 32 bytes in 64 lower case hex digits and counts
+keys by those bytes. `SetRequireSignature(false)` lifts the requirement, which is
+appropriate only on a local chain where the submission path is already
+controlled, and the default keeps the requirement in force.
 
 The registry rejects a second header for a block that carries a different root and
 treats a repeated header with the same root as a no operation. The first rule

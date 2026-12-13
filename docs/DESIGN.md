@@ -139,10 +139,12 @@ where a single call can observe them.
     close or resolution, or change its fee policy. The pool views return
     copies, so no caller can change a pool through a value it received.
 13. Bounded fee tiers. A market keeps at most `MaxFeeTiers`, eight, fee tiers,
-    and only the deployment realms and the entry points of `pamm` add one, each
-    a non empty id without a comma. `Resolve`, `CloseMarket`, and a fee policy
-    change update the pool of every tier in one message, so their gas stays
-    bounded and every market can settle.
+    and only the deployment realms and `pamm`'s `CreateMarketAndSeed` add one,
+    each a non empty id without a comma. A user call of `pamm` uses only a tier
+    the market has, or the default tier 30 while it has none, so nobody can fill
+    the tiers of another creator's market. `Resolve`, `CloseMarket`, and a fee
+    policy change update the pool of every tier in one message, so their gas
+    stays bounded and every market can settle.
 
 ## Vault accounting
 
@@ -376,9 +378,12 @@ registers a market and its fee tier. A role moves only when its holder hands it
 over, with `TransferOwnership` for the three owners, `SetFeeAdmin`,
 `SetTreasury`, or `SetAdmin`, and the former holder then loses it. README section
 2.5 lists the functions that each role controls. A MsgCall passes an address
-argument as a string that nothing checks, so every handover but `SetTreasury`
-and every registration of a relayer or a reporter refuses an address that is not
-valid bech32, and the two market realms refuse such a resolver.
+argument as a string that nothing checks, so every handover, every registration
+of a relayer or a reporter, and the resolver of a market in the two market
+realms require a canonical address (`errors.RequireAddress`): valid bech32 in
+lower case with the bech32 checksum, which is how the chain writes the address
+of a call. `address.IsValid` alone also accepts the upper case spelling of an
+address and a bech32m checksum, and a role stored in either could never act.
 
 An exported function must not hand another realm a pointer into the storage of
 its realm. A caller in another realm cannot assign to a field of a stored record,
@@ -391,13 +396,14 @@ their records through unexported accessors such as `getMarket`.
 The cross chain state oracle has a different boundary and it is worth stating in
 one place. A header enters the registry with the attestation of the relayer set,
 which the owner of the registry controls and which can require a quorum of
-distinct keys. Below the header, everything is arithmetic: the account proof, the
-storage proof, and the price average are checked against the root, so the
-settlement of a storage market depends on the root and on nothing else. The trust
-therefore sits in the header layer alone, and that layer is the one that a light
-client or a zero knowledge verifier can replace without touching a market. Section
-2 of `docs/STATE-ORACLE-SPEC.md` states the upgrade path and section 5 states the
-depth policy for a mirrored real money market.
+distinct keys, compared as their bytes. Below the header, everything is
+arithmetic: the account proof, the storage proof, and the price average are
+checked against the root, so the settlement of a storage market depends on the
+root and on nothing else. The trust therefore sits in the header layer alone, and
+that layer is the one that a light client or a zero knowledge verifier can
+replace without touching a market. Section 2 of `docs/STATE-ORACLE-SPEC.md`
+states the upgrade path and section 5 states the depth policy for a mirrored
+real money market.
 
 ## Reading the code
 
