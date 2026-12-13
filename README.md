@@ -687,8 +687,11 @@ the realm keeps the value and refuses a second settlement. The proof path needs
 no report and no dispute window, because the value is a cryptographic fact about
 the root. A market with a proof binding refuses `SubmitReport` and
 `ResolveExpiredFalse`, so neither a relayer report nor the close time can settle
-it against the proof. After its close it waits for a proof. The report path keeps
-its dispute window for the condition types that have no slot to prove.
+it against the proof. A storage market stays unsettled after the close until
+relayers register its exact header and someone proves the slot. A later header
+cannot replace a missing one. If that header never arrives, a holder can still
+merge a YES and NO pair, but there is no general refund for a single side.
+The report path keeps its dispute window for conditions with no slot to prove.
 
 The average record is keyed by the chain, the contract, the two slots, and the two
 blocks. Every slot is keyed by its 32 byte word, so `0xa` and its zero padded form
