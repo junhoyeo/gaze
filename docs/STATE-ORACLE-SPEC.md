@@ -51,16 +51,18 @@ caller         VerifyAndStoreSlot(chainId, block, contract, slot, accountProof, 
                     v
         slot cache: (chain, block, contract, slot) -> value
                     |
-caller         ResolveFromStateOracle(marketId, block, accountProof, storageProof)
+caller         ResolveFromStateOracle(marketId, accountProof, storageProof)
                     |
                     v
         r/gauge/resolver: compare(value, threshold) -> pamm.Resolve -> pamm.Claim
 ```
 
-The slot cache is the reason one header serves many markets. The first caller
-pays for the proof and every later market reads the cached value through
-`ReadSlot`, which also makes `ResolveFromVerifiedSlot` sufficient for the second
-and later markets on the same slot. The average record does the same for price
+The market names the block, so `ResolveFromStateOracle` verifies the proofs
+against the header of that block and takes no block from its caller. The slot
+cache is the reason one header serves many markets. The first caller pays for the
+proof and every later market reads the cached value through `ReadSlot`, which
+also makes `ResolveFromVerifiedSlot` sufficient for the second and later markets
+on the same slot and block. The average record does the same for price
 averages: `ResolveTwapFromVerifiedAverage` settles every later market on a range
 without a proof.
 
@@ -128,10 +130,18 @@ they are, which is the property the separation exists for.
 
 ### 2.3 Finality depth
 
-A storage market's `BlockNumberMin` is an **absolute lower bound** on the proof
-block. For example, a minimum of 1,000 rejects block 999 and accepts both block
-1,000 and a newly produced block 1,200. It does not count confirmations, compare
-the block with a canonical tip, or verify consensus finality.
+A storage market names one **exact** proof block, `BlockNumber`, when it opens,
+and an average market names its two blocks. Settlement reads those blocks and no
+others. The proof entry verifies the proofs against the header of the market's
+block, and the cache entry reads the value or the average recorded for exactly
+that block, so a value at another height never settles the market, earlier or
+later. For example, a storage market on block 1,000 refuses the values at block
+999 and at block 1,200, even when both headers are registered. The block number
+does not count confirmations, compare the block with a canonical tip, or verify
+consensus finality.
+
+A payout market is the one exception: its `BlockNumberMin` is a lower bound.
+Section 5.3 states why a lower bound still gives that market one answer.
 
 Relayers must apply the source chain's finality policy **before** attesting each
 header, including both endpoints of a price average. The registry rejects a
@@ -433,6 +443,20 @@ The procedure is:
 3. After the oracle reports, any holder submits `eth_getProof` for the two slots at
    a registered block at or above the minimum, and the market resolves.
 
+The minimum is a lower bound on purpose, unlike the exact block of a storage
+market. The oracle reports at a block that nobody knows when the mirror opens, so
+an exact block chosen at creation could fall before the report and leave the
+mirror unable to settle. The lower bound still gives one answer. `reportPayouts`
+writes the numerators and their sum once, in one transaction, and refuses a
+second report, so at any block either the denominator is zero and the market
+refuses the proof, or the numerators and the denominator hold the one reported
+payout. Every block that the market accepts therefore settles it the same way.
+The argument relies on the bound contract being ConditionalTokens, and a contract
+that can rewrite those slots has no such guarantee. `PayoutConditionOf` and
+`Render` show the minimum, and after the settlement the block that settled the
+market. `TestPayoutMarketSettlesAtALaterBlock` settles a mirror whose minimum lies
+1,000 blocks below the capture.
+
 `TestPayoutMarketResolvesYes`, `TestPayoutMarketResolvesNo`, and
 `TestPayoutMarketRefusesAnOpenCondition` replay `proofs.PolygonCTF`, a capture of
 ConditionalTokens at Polygon block 98850642 that holds a resolved YES condition, a
@@ -505,20 +529,26 @@ storage proof so that a caller can reuse one account proof for several slots.
 
 | Function | Effect |
 | --- | --- |
-| `CreateStorageMarket(cur, description, chain, contract, slot, blockMin, op, threshold, upper, close, dispute, canClose)` | opens a market and binds it to a slot |
-| `ResolveFromStateOracle(cur, marketId, block, accountProof, storageProof)` | settles from a proof |
-| `ResolveFromVerifiedSlot(cur, marketId, block)` | settles from a cached value |
+| `CreateStorageMarket(cur, description, chain, contract, slot, block, op, threshold, upper, close, dispute, canClose)` | opens a market and binds it to a slot at one block; refuses block zero, a zero chain, and a malformed contract or slot |
+| `ResolveFromStateOracle(cur, marketId, accountProof, storageProof)` | settles from a proof against the header of the market's block |
+| `ResolveFromVerifiedSlot(cur, marketId)` | settles from the value cached at the market's block |
 | `CreateTwapMarket(cur, description, chain, contract, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | opens an average market; refuses a zero chain, a malformed contract or slot, the same slot twice, and decimals outside 0 to 36 |
 | `ResolveTwapFromStateOracle(cur, marketId, proofsA..., proofsB...)` | verifies six proofs, records the average, and settles |
 | `ResolveTwapFromVerifiedAverage(cur, marketId)` | settles from an average that is already recorded for the same range |
 | `PayoutSlots(conditionId)` | returns the YES numerator slot and the denominator slot of a ConditionalTokens condition |
-| `CreatePayoutMarket(cur, description, chain, contract, conditionId, blockMin, threshold, close, dispute, canClose)` | opens a market on a reported payout |
-| `ResolvePayoutFromStateOracle(cur, marketId, block, accountProof, numeratorProof, denominatorProof)` | settles from the YES numerator and the denominator at one block |
+| `CreatePayoutMarket(cur, description, chain, contract, conditionId, blockMin, threshold, close, dispute, canClose)` | opens a market on a reported payout, with the lowest accepted block |
+| `ResolvePayoutFromStateOracle(cur, marketId, block, accountProof, numeratorProof, denominatorProof)` | settles from the YES numerator and the denominator at one registered block at or above the minimum |
 
 The operator is the same set that the report path uses: `EQ`, `GT`, `LT`, `GTE`,
 `LTE`, and `NEQ`. A condition with a non zero upper bound also requires the value
 to stay at or below it, which expresses a range. A market with a proof binding
 refuses `SubmitReport`, so a relayer report cannot settle it against the proof.
+
+A storage market and an average market fix their blocks when they open, and
+their settlement entries take no block. The binding views `StorageConditionOf`
+and `TwapConditionOf` and the realm's `Render` show those blocks before and after
+the settlement. A payout market takes the block from its caller and records it
+in `PayoutConditionOf` when it settles (section 5.3).
 
 The average record is keyed by the chain, the contract, the cumulative slot, the
 timestamp slot, and both blocks. Every slot in the slot cache and in the average
@@ -539,10 +569,11 @@ with the captured Ethereum pair:
 
 A proof bound market of any kind refuses `ResolveExpiredFalse`. Its close time
 ends trading, and the market then waits for a proof, because the expiry rule of
-the report path, which settles an unreported market NO, would let any caller
-settle a mirror before the source chain reports. The market realm has no
-cancellation or refund path today, so a market whose source never reports stays
-unsettled, and a holder can only merge a YES and NO pair back into collateral.
+the report path, which settles a market NO when no report arrived by its close
+plus its expiry grace, would let any caller settle a mirror before the source
+chain reports. The market realm has no cancellation or refund path today, so a
+market whose source never reports stays unsettled, and a holder can only merge a
+YES and NO pair back into collateral.
 
 ### 6.3 Events
 
@@ -555,7 +586,9 @@ unsettled, and a holder can only merge a YES and NO pair back into collateral.
 | `HeaderSubmitted` | chainId, blockNumber, timestamp, stateRoot |
 | `SlotVerified` | chainId, blockNumber, contract, slot, value |
 | `TwapVerified` | chainId, contract, slot, timestampSlot, blockA, blockB, seconds, average |
-| `StorageMarketCreated`, `TwapMarketCreated`, `PayoutMarketCreated` | marketId, chainId, contract, slot, blocks, or conditionId |
+| `StorageMarketCreated` | marketId, chainId, contract, slot, blockNumber |
+| `TwapMarketCreated` | marketId, chainId, contract, blockA, blockB |
+| `PayoutMarketCreated` | marketId, chainId, contract, conditionId, blockNumberMin |
 | `StorageMarketResolved`, `TwapMarketResolved`, `PayoutMarketResolved`, `MarketResolved` | marketId, block, value, price, or payout, outcome |
 
 ### 6.4 Error codes
@@ -565,11 +598,11 @@ Every abort starts with `gauge: <CODE>` and a client reads the code with
 
 | Code | When |
 | --- | --- |
-| `VALIDATION` | a malformed root, signature, key, contract, slot, threshold, decimals, or window |
+| `VALIDATION` | a malformed root, signature, key, contract, slot, threshold, decimals, or window, or a block of zero |
 | `UNAUTHORIZED` | a caller that is not the owner or not a registered relayer |
 | `STATE` | a header with a different root, a settlement of a settled market, a quorum that is not met, an average with no update, a payout that is not reported, a report or an expiry on a proof bound market |
-| `TIMING` | a block below the minimum of a condition, a market that is not closed |
-| `NOT_FOUND` | an unknown header, slot, average, market, or binding |
+| `TIMING` | a payout block below the minimum of its condition, a market that is not closed |
+| `NOT_FOUND` | an unknown header, slot, average, market, or binding, including a slot that is not cached at the block of a storage market |
 | `PROOF` | a header signature or a Merkle proof that does not verify |
 | `OVERFLOW` | arithmetic that does not fit the fixed width |
 

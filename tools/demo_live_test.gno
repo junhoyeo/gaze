@@ -86,8 +86,7 @@ func TestLiveStateOracle(cur realm, t *testing.T) {
 	marketId, _ := resolver.CreateStorageMarket(cross(cur),
 		"Live demo: Polygon pool liquidity above one", poly.ChainId, poly.Account, liquiditySlot,
 		poly.BlockNumber, resolver.GTE, math.I64(1), uint256.Zero(), nowPlus(7200), 0, true)
-	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.BlockNumber,
-		poly.AccountProof, poly.SlotProof(liquiditySlot))
+	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.AccountProof, poly.SlotProof(liquiditySlot))
 	resolved, yes := pamm.ResolvedOf(marketId)
 	t.Logf("storage market %s resolved=%v outcome=%v", marketId, resolved, yes)
 	if !resolved || outcome != liquidity.Gte(math.I64(1)) || yes != outcome {

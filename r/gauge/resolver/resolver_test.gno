@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"testing"
+	"time"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
@@ -24,6 +25,13 @@ func alice() address {
 
 func bob() address {
 	return testutils.TestAddress("bob")
+}
+
+// setTime moves the block time to a unix second, one block later. The realm of
+// the test stays, and a test sets it again before a call that reads the caller.
+func setTime(unix int64) {
+	ctx := testing.GetContext()
+	testing.SetContext(testing.Context{Height: ctx.Height + 1, Time: time.Unix(unix, 0)})
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {

@@ -89,9 +89,13 @@ where a single call can observe them.
    operations compose as several MsgCalls in one transaction, which is atomic:
    a failing message reverts every message and the coins they sent.
 8. Proof settlement. A storage market resolves on a value that the verifier
-   derived from a header root. The realm stores the block and the value that the
-   proof established, so a second settlement of the same market cannot use a
-   different block or a different value.
+   derived from a header root. The market names one block when it opens, and
+   both of its settlement entries, from a proof or from the slot cache, read
+   that block and no other, so the binding, the view and the settled value
+   always name the same height. A payout market instead accepts any block at or
+   above its minimum, because the source writes a payout once and every block
+   at which the payout is set holds the same answer. The realm stores the value
+   that settled a market and refuses a second settlement.
 9. Orderbook backing. The collateral a market owes to its bid pools and its
    unclaimed ask proceeds never exceeds the balance of the orderbook realm, and
    the shares it holds equal the ask inventory it offers plus the shares its bid
@@ -327,10 +331,14 @@ The realms that may mint shares are a compile time list. A user realm may only
 act on its own position, while a deployment realm may act for a position it
 services, and the pool realm checks which case applies before it moves shares.
 The resolver accepts reports only from the keys that its owner registered, and a
-report cannot settle a market until its dispute window has passed. The resolver
-and the state oracle store a key as its 32 bytes in 64 lower case hex digits,
-whatever spelling the owner used, and refuse a string that is not 32 bytes of
-hex.
+report cannot settle a market until its dispute window has passed. A market takes
+its condition in the call that opens it, and no caller can attach a condition to
+a market afterwards. A market without a report settles NO only after its expiry
+grace has passed since its close. The grace is the dispute window, and at least
+one hour. From that second the resolver refuses a first report, so a report and
+the expiry never compete for one market. The resolver and the state oracle store
+a key as its 32 bytes in 64 lower case hex digits, whatever spelling the owner
+used, and refuse a string that is not 32 bytes of hex.
 
 Every realm that mints into the share ledger derives its ids in its own domain.
 `ledger.DeriveId` hashes the package path of the realm, a tag, and the fields of
