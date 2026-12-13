@@ -125,9 +125,11 @@ func QuoteSellWithBootstrap(marketId string, sellYes bool, sharesIn *uint256.Uin
 // walks (orderbook.SweepAskLevels): the cheapest active ask levels up to
 // maxPriceBps inclusive, at most orderbook.MaxSweepLevels of them. A ceiling
 // outside 1 to 9999 skips the book, so the quote buys nothing and leaves the
-// whole collateral. It rounds as the sweep does: a whole level costs
-// ceil(depth * price / 10000), and a level the collateral cannot empty sells
-// floor(rest * 10000 / price) shares for ceil(shares * price / 10000).
+// whole collateral. Each level prices its lot with its running invoice
+// (orderbook.QuoteAskLevel), as SweepAsks does: the credit that earlier fills
+// left in the level's cycle counts, and a level that sells nothing is passed
+// over. A sweep takes from each level once, so the levels' current invoices
+// price the whole walk.
 func QuoteBuyWithSweep(marketId string, buyYes bool, collateral *uint256.Uint,
 	maxPriceBps int64) (*uint256.Uint, *uint256.Uint) {
 	remaining := collateral.Clone()
@@ -136,15 +138,8 @@ func QuoteBuyWithSweep(marketId string, buyYes bool, collateral *uint256.Uint,
 		if remaining.IsZero() {
 			break
 		}
-		cost := math.MulDivUp(level.Depth, math.I64(level.PriceBps), math.I64(math.BPS))
-		if remaining.Gte(cost) {
-			sharesOut = math.Add(sharesOut, level.Depth)
-			remaining = math.Sub(remaining, cost)
-			continue
-		}
-		buy := math.MulDiv(remaining, math.I64(math.BPS), math.I64(level.PriceBps))
-		cost = math.MulDivUp(buy, math.I64(level.PriceBps), math.I64(math.BPS))
-		sharesOut = math.Add(sharesOut, buy)
+		bought, cost := orderbook.QuoteAskLevel(marketId, buyYes, level.PriceBps, remaining)
+		sharesOut = math.Add(sharesOut, bought)
 		remaining = math.Sub(remaining, cost)
 	}
 	return sharesOut, remaining
@@ -155,10 +150,11 @@ func QuoteBuyWithSweep(marketId string, buyYes bool, collateral *uint256.Uint,
 // would leave for the AMM. It walks the levels that the sweep walks
 // (orderbook.SweepBidLevels): the highest active bid levels down to minPriceBps
 // inclusive, at most orderbook.MaxSweepLevels of them. A floor outside 1 to 9999
-// skips the book, so the quote sells nothing and leaves every share. It rounds
-// as the sweep does: a level that the sale empties pays its whole depth for
-// floor(depth * 10000 / price) shares, and a level it does not empty pays
-// ceil(shares * price / 10000).
+// skips the book, so the quote sells nothing and leaves every share. Each level
+// prices its lot with its running invoice (orderbook.QuoteBidLevel), as
+// SweepBids does: the fraction of a coin that earlier fills left unpaid in the
+// level's cycle counts, and a level that would pay nothing for the shares is
+// passed over.
 func QuoteSellWithSweep(marketId string, sellYes bool, sharesIn *uint256.Uint,
 	minPriceBps int64) (*uint256.Uint, *uint256.Uint) {
 	remaining := sharesIn.Clone()
@@ -167,15 +163,9 @@ func QuoteSellWithSweep(marketId string, sellYes bool, sharesIn *uint256.Uint,
 		if remaining.IsZero() {
 			break
 		}
-		capacity := math.MulDiv(level.Depth, math.I64(math.BPS), math.I64(level.PriceBps))
-		if remaining.Gte(capacity) {
-			collateralOut = math.Add(collateralOut, level.Depth)
-			remaining = math.Sub(remaining, capacity)
-			continue
-		}
-		paid := math.MulDivUp(remaining, math.I64(level.PriceBps), math.I64(math.BPS))
+		sold, paid := orderbook.QuoteBidLevel(marketId, sellYes, level.PriceBps, remaining)
 		collateralOut = math.Add(collateralOut, paid)
-		remaining = zero()
+		remaining = math.Sub(remaining, sold)
 	}
 	return collateralOut, remaining
 }

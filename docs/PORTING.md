@@ -390,20 +390,24 @@ The economic model is the one in the source contract.
    shares and pays what it earns to its liquidity providers.
 2. A bid pool buys one side at a fixed price level. It holds the collateral and
    hands the acquired shares to its liquidity providers.
-3. Both pools issue liquidity units for a deposit. A deposit after a fill is
-   priced at the current ratio of units to inventory, which is
-   `mulDiv(amount, totalScaled, totalInventory)` rounded down, so a late provider
-   pays the full value of the rewards that are already booked. A reward debt per
-   position, together with an accumulator (`accCollPerScaled` for an ask pool and
-   `accSharesPerScaled` for a bid pool), keeps the pending amount of each position
-   correct across partial fills, cancellations, and claims.
-4. An ask fill pays `ceil(shares * price / 10000)`, a bid fill pays
-   `ceil(shares * price / 10000)` from the bidder to the seller, and both round
-   up so that the provider is never shortchanged by a unit of collateral.
-5. Cancelling a position claims its pending rewards first and then returns the
-   unfilled inventory. A pool that is fully filled has no inventory to price a
-   withdrawal against, so `ExitDepletedAskPool` and `ExitDepletedBidPool` burn
-   the units directly; without them the level would stay locked forever.
+3. A fill takes from every provider of a level in proportion to the inventory
+   it still holds and pays it in the same proportion, so a provider that joins
+   late earns only from later fills. The source issues liquidity units priced at
+   the ratio of units to inventory; the port keeps the proportions but not the
+   units, as described in "Level accounting" below.
+4. A pooled ask charges `ceil(total shares * price / 10000)` per cycle. A
+   bid pays `floor(total shares * price / 10000)` per cycle. Each fill moves
+   the change in that invoice, not a freshly rounded amount. An order with
+   zero consideration cannot execute. The [invoice rules](ORDERBOOK-INVOICES.md)
+   give the inverse quantities, credit bounds and examples. `QuoteFillAsk`
+   returns the direct send. `QuoteAskLevel` and `QuoteBidLevel` return shares
+   and collateral for the part that can execute in a sweep.
+5. Cancelling a position returns its whole units of unfilled inventory and pays
+   its pending payout in the same call. A fill that takes all of a level's
+   inventory ends the level's cycle, and the next deposit starts a new cycle at
+   once; the providers of the ended cycle keep their payout and claim it at any
+   time. `ExitDepletedAskPool` and `ExitDepletedBidPool` close a position that
+   has no whole unit left to withdraw and pay its payout.
 6. `MigrateAskPosition` and `MigrateBidPosition` move a position between levels
    without sending the inventory out of the realm.
 
@@ -412,8 +416,9 @@ Three pieces are adapted to Gno.
 1. The price bitmap of the source contract becomes an ordered index per market
    and side, keyed by the zero padded price. Both structures answer the same
    question, which levels are active, and the tree also gives the level order
-   that a sweep needs. A level leaves the index when its inventory reaches zero,
-   so the views never report an empty level.
+   that a sweep needs. A level leaves the index when its inventory reaches zero
+   or a prior ask credit covers the entire remaining lot. That inventory still
+   belongs to its providers. A fresh deposit can make the ask executable again.
 2. The source contract holds the collateral of a message with `msg.value` and
    accounts for it with transient storage. A Gno realm holds coins on its own
    account, so the book verifies that a message delivered what it spends: a
@@ -447,6 +452,49 @@ The views of the source contract map as follows.
 | `getSpread` | `orderbook.GetSpread` |
 | `getUserPosition` | `orderbook.AskPositionOf` |
 | `getBidPosition` | `orderbook.BidPositionOf` |
+
+### Level accounting
+
+The source contract prices a deposit at the ratio of liquidity units to
+inventory. Units issued against a shrinking inventory grow without bound after
+repeated partial fills, and a level that a fill emptied cannot price a deposit
+at all, so the source keeps it closed until every provider has exited. The port
+keeps the proportions of every fill and replaces the units with its own
+accounting in `r/gauge/orderbook/cycle.gno`.
+
+- A level runs in cycles. A cycle ends when the level's inventory reaches zero,
+  and the next deposit starts a new one at once. A position of an ended cycle
+  is dormant: it holds no inventory, and its payout reads from a record of the
+  cycle, which is dropped once every dormant position has settled.
+- Fills change only the inventory D and the cycle's payout E. A deposit or a
+  withdrawal folds the fills since the previous one into a product P, the part
+  of a deposit that the fills left, and a sum S, the payout per unit of deposit
+  weighted by P. A position records its deposit d in fine units of 10^-18 with
+  the P and S of its snapshot. It holds d*(P/P_d)*(D/D_s), where D_s is the
+  inventory at the last fold, and it has earned d*(S-S_d)/P_d plus its part of
+  the fills since that fold. P starts at 10^45 and is multiplied by 10^9 when it
+  falls below 10^36, with S kept per scale, so precision does not decay and
+  every operation does a bounded amount of work.
+- Reading a position rounds down. A fold rounds P and S up, by less than one
+  part in 10^36, so a deposit or a withdrawal never lowers what another
+  position reads. A withdrawal takes at most the level's inventory, and a cycle
+  never credits more payout than its fills paid. A position whose snapshot
+  follows the last fold reads with one rounding, so whole-number shares read
+  exactly.
+- Claims take no snapshot and fold nothing, so the time of a claim never
+  changes a payout. Payouts are paid in whole units, and the fraction stays
+  with the position.
+- A position that withdraws every whole unit leaves its fraction of a unit in
+  the level. When the last position leaves a cycle, the inventory still in the
+  level and the payout no position was credited become reserved: the realm
+  keeps them and counts them in its custody checks, no position can take them,
+  and the level starts a new cycle. The uncredited payout of an ended cycle is
+  reserved the same way once its last dormant position has settled.
+- The views keep their shapes. The second value of `AskInfo` and `BidInfo` and
+  the first value of `AskPositionOf` and `BidPositionOf` are liquidity units:
+  the inventory, or the position's deposit, measured at the start of the cycle,
+  which fills do not change. The fourth value of the position views is the
+  payout already paid to the position.
 
 ## The escrowed order layer
 
@@ -577,16 +625,21 @@ pays the seed and the buy with `msg.value`. Here the constructors spend coins
 the resolver realm holds, so a constructor that spends anything accepts only a
 direct user call (`IsUserCall` and `runtime.AssertOriginCall`) whose send equals
 the seed plus the buy exactly, in `ugnot` only. No deployment realm calls them.
-A condition can also be attached to a market that another realm created, through
-`RegisterConditionForExistingMarket` and `RegisterRatioConditionForExistingMarket`,
-provided that the open market already names this realm as its resolver.
+Every market takes its condition in the call that opens it. The source resolver
+can also attach a condition to a market that was created elsewhere. The port
+first did the same with `RegisterConditionForExistingMarket` and
+`RegisterRatioConditionForExistingMarket`, and any caller could then choose the
+condition of an open market that named this realm as its resolver. Both are
+removed. A market that names this realm but was opened in `r/gauge/pamm` directly
+has no condition and never settles.
 
 The port adds a second settlement path that the source does not have. A market can
-bind to one storage slot of a foreign contract, and any caller can settle it by
-presenting the Merkle Patricia Trie proof of that slot at a block whose state root
-a relayer registered. `p/gauge/mpt` verifies the proof and `r/gauge/stateoracle`
-holds the roots, so the settlement needs no report and no dispute window. A second
-form of the same path settles on a two block price average of a Uniswap V2 pair.
+bind to one storage slot of a foreign contract at one block, and any caller can
+settle it by presenting the Merkle Patricia Trie proof of that slot at that block,
+once a relayer registered the state root of the block. `p/gauge/mpt` verifies the
+proof and `r/gauge/stateoracle` holds the roots, so the settlement needs no report
+and no dispute window. A second form of the same path settles on a two block price
+average of a Uniswap V2 pair.
 A price that is moved by `ΔP` for `Δt` seconds of a window of `W` seconds moves
 that average by `ΔP × Δt / W`, so a longer window dilutes a short distortion but
 does not bound it. `docs/STATE-ORACLE-SPEC.md` specifies the header layer, the
@@ -595,9 +648,17 @@ proof format, the average, and the mirroring policy.
 Three views close the loop for a client. `Preview` reports whether a report
 exists, whether the condition holds, the reported value, and whether the market is
 ready to settle. `BuildDescription` renders a condition as a sentence.
-`ResolveExpiredFalse` settles a market whose close time passed without a report,
-which the source resolver does when a market ends without its condition becoming
-observable.
+`ResolveExpiredFalse` settles NO a market that received no report, which the
+source resolver does when a market ends without its condition becoming
+observable. The port first allowed it at the close, so any caller could settle a
+market NO before a relayer had time to report the value at the close. It now
+waits for the close plus an expiry grace: the dispute window of the market, and
+at least `MinExpiryGrace`, one hour. `SubmitReport` refuses a first report from
+the same second, so a market without a report has one outcome at every time. A
+report that replaces an earlier one is still accepted until the market settles,
+and its dispute window starts again. The check compares the time since the close
+with the grace, so a close or a dispute window near the largest int64 cannot
+overflow it.
 
 ## Metric markets
 
@@ -743,7 +804,7 @@ realm as well as the event name, since several realms emit `ProceedsClaimed`.
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 530 test functions
+1. `gno test ./...` compiles every package and realm and runs 565 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

@@ -51,35 +51,14 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
 				break
 			}
 			p := existingAskPool(marketId, isYes, level.PriceBps)
-			if p == nil || p.TotalShares.IsZero() {
+			if p == nil || p.Account.Inventory.IsZero() {
 				continue
 			}
-			depth := p.TotalShares
-			costToFill := math.MulDivUp(depth, math.I64(level.PriceBps), math.I64(Bps))
-			toBuy := zero()
-			cost := zero()
-			if remaining.Gte(costToFill) {
-				toBuy = depth.Clone()
-				cost = costToFill
-			} else {
-				toBuy = math.MulDiv(remaining, math.I64(Bps), math.I64(level.PriceBps))
-				if toBuy.IsZero() {
-					continue
-				}
-				cost = math.MulDivUp(toBuy, math.I64(level.PriceBps), math.I64(Bps))
-				if cost.Gt(remaining) {
-					toBuy = math.Sub(toBuy, uint256.One())
-					cost = math.MulDivUp(toBuy, math.I64(level.PriceBps), math.I64(Bps))
-				}
-			}
-			if toBuy.IsZero() || cost.IsZero() {
+			toBuy, cost, credit := askLot(p.Account.Inventory, remaining, level.PriceBps, p.Account.Remainder)
+			if toBuy.IsZero() {
 				continue
 			}
-			fillAsk(p, toBuy, cost)
-			adjustOwed(marketId, cost, false)
-			if p.TotalShares.IsZero() {
-				markLevel(marketId, isYes, true, level.PriceBps, false)
-			}
+			fillAsk(p, toBuy, cost, credit)
 			sharesOut = math.Add(sharesOut, toBuy)
 			remaining = math.Sub(remaining, cost)
 			levelsFilled++
@@ -134,31 +113,14 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
 				break
 			}
 			p := existingBidPool(marketId, isYes, level.PriceBps)
-			if p == nil || p.TotalCollateral.IsZero() {
+			if p == nil || p.Account.Inventory.IsZero() {
 				continue
 			}
-			depth := p.TotalCollateral
-			maxShares := math.MulDiv(depth, math.I64(Bps), math.I64(level.PriceBps))
-			if maxShares.IsZero() {
+			toSell, toReceive, unpaid := bidLot(p.Account.Inventory, remaining, level.PriceBps, p.Account.Remainder)
+			if toSell.IsZero() {
 				continue
 			}
-			toSell := zero()
-			toReceive := zero()
-			if remaining.Gte(maxShares) {
-				toSell = maxShares.Clone()
-				toReceive = depth.Clone()
-			} else {
-				toSell = remaining.Clone()
-				toReceive = math.MulDivUp(toSell, math.I64(level.PriceBps), math.I64(Bps))
-			}
-			if toSell.IsZero() || toReceive.IsZero() {
-				continue
-			}
-			fillBid(p, toSell, toReceive)
-			adjustOwed(marketId, toReceive, true)
-			if p.TotalCollateral.IsZero() {
-				markLevel(marketId, isYes, false, level.PriceBps, false)
-			}
+			fillBid(p, toSell, toReceive, unpaid)
 			collateralOut = math.Add(collateralOut, toReceive)
 			remaining = math.Sub(remaining, toSell)
 			levelsFilled++

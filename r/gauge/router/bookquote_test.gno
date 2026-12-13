@@ -112,8 +112,9 @@ func TestQuoteBuyWithSweepRoundsAndStopsAtTheCeiling(cur realm, t *testing.T) {
 	eqUint(t, "collateral the book took", owedDelta(marketId, owed), 17)
 	eqUint(t, "rest of the ceiling level", orderbook.AskDepth(marketId, true, 7001), 2)
 
-	// The 2 shares left at 7001 cost ceil(1.4002) = 2. The level at 7002 is
-	// above the ceiling, so 8 units go to the router venues.
+	// The 2 shares left at 7001 cost ceil((14002 - 993) / 10000) = 2, net of the
+	// credit the first fill left. The level at 7002 is above the ceiling, so 8
+	// units go to the router venues.
 	quoted, left = QuoteBuyWithSweep(marketId, true, math.I64(10), 7001)
 	eqUint(t, "second quoted shares", quoted, 2)
 	eqUint(t, "second quoted remainder", left, 8)
@@ -210,10 +211,10 @@ func TestQuoteSellWithSweepWalksTheBoundedSweep(cur realm, t *testing.T) {
 }
 
 // TestQuoteSellWithSweepRoundsAndStopsAtTheFloor covers the arithmetic of the
-// sell quote against the fill: a level the sale empties pays its whole depth
-// for floor(depth * 10000 / price) shares, a level it does not empty pays
-// ceil(shares * price / 10000), and the level at the floor is included while
-// the next one down is not.
+// sell quote against the fill: each level pays its cumulative invoice,
+// floor((shares * price + unpaid) / 10000), and carries the unpaid fraction, so
+// a level is empty at the first share whose invoice reaches its depth. The
+// level at the floor is included while the next one down is not.
 func TestQuoteSellWithSweepRoundsAndStopsAtTheFloor(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Quote sell rounding", 1_000_000)
@@ -222,10 +223,12 @@ func TestQuoteSellWithSweepRoundsAndStopsAtTheFloor(cur realm, t *testing.T) {
 	placeBid(cur, t, marketId, carol(), 10, 3332)
 	splitFor(cur, bob(), marketId, 100)
 
-	// The 13 at 6667 buys floor(19.499) = 19 shares and pays all 13. The other
-	// 11 shares get ceil(3.6663) = 4 of the 7 at 3333.
+	// The 13 at 6667 is empty after ceil(130000 / 6667) = 20 shares, which pay
+	// floor(13.334) = 13, while 19 shares would pay only floor(12.6673) = 12.
+	// The other 10 shares get floor(3.333) = 3 of the 7 at 3333, which carries
+	// 3330 ten-thousandths unpaid.
 	quoted, left := QuoteSellWithSweep(marketId, true, math.I64(30), 3333)
-	eqUint(t, "quoted collateral", quoted, 17)
+	eqUint(t, "quoted collateral", quoted, 16)
 	eqUint(t, "quoted remainder", left, 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true,
@@ -234,13 +237,14 @@ func TestQuoteSellWithSweepRoundsAndStopsAtTheFloor(cur realm, t *testing.T) {
 		t.Fatalf("fill: %s of %s collateral from %d levels (%s)", fromBook.String(),
 			total.String(), levels, source)
 	}
-	eqUint(t, "rest of the floor level", orderbook.BidDepth(marketId, true, 3333), 3)
+	eqUint(t, "rest of the floor level", orderbook.BidDepth(marketId, true, 3333), 4)
 
-	// The 3 left at 3333 buy floor(9.0009) = 9 shares and pay all 3. The level
-	// at 3332 is below the floor, so 11 shares go to the AMM.
+	// The 4 left at 3333 are empty after ceil((40000 - 3330) / 3333) = 12
+	// shares, which pay floor((39996 + 3330) / 10000) = 4. The level at 3332 is
+	// below the floor, so 8 shares go to the AMM.
 	quoted, left = QuoteSellWithSweep(marketId, true, math.I64(20), 3333)
-	eqUint(t, "second quoted collateral", quoted, 3)
-	eqUint(t, "second quoted remainder", left, 11)
+	eqUint(t, "second quoted collateral", quoted, 4)
+	eqUint(t, "second quoted remainder", left, 8)
 	held := shares.BalanceOf(bookAddr(), marketId)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	total, fromBook, levels, source = SellWithSweep(cross(cur), marketId, true,
@@ -249,7 +253,7 @@ func TestQuoteSellWithSweepRoundsAndStopsAtTheFloor(cur realm, t *testing.T) {
 		t.Fatalf("second fill: %s of %s collateral from %d levels (%s)", fromBook.String(),
 			total.String(), levels, source)
 	}
-	eqUint(t, "shares the floor level took", math.Sub(shares.BalanceOf(bookAddr(), marketId), held), 9)
+	eqUint(t, "shares the floor level took", math.Sub(shares.BalanceOf(bookAddr(), marketId), held), 12)
 	eqUint(t, "level below the floor", orderbook.BidDepth(marketId, true, 3332), 10)
 }
 

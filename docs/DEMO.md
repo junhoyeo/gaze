@@ -74,6 +74,11 @@ the node answers with an error also fails the run.
 
 ## A recorded run
 
+This transcript predates the exact-block rule for storage markets. In the
+current resolver the storage section prints `- block: N` once. The two older
+lines, `- block at least:` and `- settled at block:`, show the same height in
+this run. Only a payout market still accepts a block above its minimum.
+
 The output below is from one run on 2026-12-13 with `GAP_SECONDS=75`. Block
 numbers and values change with every run, which is the point. The first three
 fetch attempts found no pair update between the sampled blocks, so the tool
