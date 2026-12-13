@@ -87,6 +87,22 @@ more than the vault holds. The remainders belong to nobody, and `FinalizeMarket`
 sends them to the treasury after the last provider leaves. [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) states the rules, and
 [docs/DESIGN.md](docs/DESIGN.md#vault-accounting) explains how value moves.
 
+The vault takes its YES price from the pool's price accumulator, never from the
+pool's reserves at the moment of a call, which a caller can move and restore
+inside one transaction (VAULT-SPEC D7). The router records checkpoints, a block
+time with the accumulator at that time, at bootstrap and on each call that acts
+on a market, at most one per block and at most four per market. The price is the
+average over a window of 30 to 60 minutes that starts at a checkpoint, so a swap
+moves it only by the share of the window it lasts. Without such a window the
+market has no price: in the first 30 minutes after bootstrap, after a gap of more
+than 30 minutes without a checkpoint, and on a market whose pool never had
+liquidity. The vault then sells nothing, so a buy goes to the AMM and the mint
+path, and a sale that would merge against the vault and `RebalanceBootstrapVault`
+abort. Settlement prices the market over the window that ends at the close; with
+no checkpoint 30 to 60 minutes before the close it skips its merge and splits
+the budget at even odds. `TwapPriceBps` reads 0 while no window qualifies, and
+`Render` shows `none`.
+
 ### 1.2 The Gauge native extension
 
 The Solidity resolver reads foreign state with `staticcall`, which a Gno realm
@@ -187,10 +203,10 @@ of each realm follows the custody of the assets it accounts for.
 | Realm | Role | Principal entry points |
 | --- | --- | --- |
 | `r/gauge/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms, each id only by the realm that issued it | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply`, `IssuerOf` |
-| `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, cumulative price accumulator, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `TwapBps`, `Cumulative0` |
+| `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, cumulative price accumulator and its value at the market close, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `TwapBps`, `Cumulative0`, `CumulativeAtClose` |
 | `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
 | `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
-| `r/gauge/router` | Market making router: vault positions, three venue routing, collateral budget, unpaid multicast, pool TWAP checkpoints, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `Multicall`, `ProvideLiquidity`, `QuoteBuy`, `GetUserFullPosition` |
+| `r/gauge/router` | Market making router: vault positions, three venue routing, collateral budget, unpaid multicast, checkpoints of the pool accumulator that price the vault, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `Multicall`, `ProvideLiquidity`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps` |
 | `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskDepths` |
 | `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `GetOrderbook`, `FillOrdersThenSwap` |
 | `r/gauge/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
@@ -260,7 +276,10 @@ The pool realm has three more rules.
   inside `r/gauge/amm` and takes neither from its caller. Only chain time feeds
   the price accumulator behind the router's time weighted price, the volatility
   history, and the close halt. The views that take a `now` argument, such as
-  `QuoteExactIn` and `CumulativeAt`, change nothing.
+  `QuoteExactIn` and `CumulativeAt`, change nothing. Swaps stop at the close,
+  but liquidity can still move after it, so the first update after the close
+  keeps the accumulators at the close, and `CumulativeAtClose` returns them for
+  the router's settlement price.
 - `GetPool` returns a copy of the pool. A method of a package type runs with the
   storage of the realm that owns its receiver, so a caller that held the stored
   pool could change it through the pool methods.
@@ -977,7 +996,8 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
    window modes, and volatility.
 3. The merge solver property suite, including all seven overflow guards.
 4. Router vault accounting, order routing, and merge paths.
-5. Time weighted prices, unpaid multicast operations, and MsgCall arguments.
+5. Time weighted prices, including the vault's price windows and what it refuses
+   without one, unpaid multicast operations, and MsgCall arguments.
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
 8. The price level orderbook: placement, partial and full fills, cancel and claim,
