@@ -45,10 +45,12 @@ func TestLiveStateOracle(cur realm, t *testing.T) {
 	pairA := liveEthereumPairA
 	pairB := liveEthereumPairB
 
-	// 1. The relayer that signed the captured headers takes its place in the
-	// registry, and the headers enter it with their signatures.
-	stateoracle.Init(cross(cur))
+	// 1. The owner of the registry registers the relayer that signed the captured
+	// headers, and the headers enter it with their signatures. gno test loads the
+	// registry without a signer, so it belongs to its own address.
+	testing.SetRealm(testing.NewUserRealm(stateoracle.Owner()))
 	stateoracle.RegisterRelayer(cross(cur), demoCaller(), poly.RelayerPubKey)
+	testing.SetRealm(testing.NewUserRealm(demoCaller()))
 	stateoracle.SubmitHeader(cross(cur), poly.ChainId, poly.BlockNumber, poly.Timestamp, poly.StateRoot, poly.HeaderSignature)
 	stateoracle.SubmitHeader(cross(cur), pairA.ChainId, pairA.BlockNumber, pairA.Timestamp, pairA.StateRoot, pairA.HeaderSignature)
 	stateoracle.SubmitHeader(cross(cur), pairB.ChainId, pairB.BlockNumber, pairB.Timestamp, pairB.StateRoot, pairB.HeaderSignature)

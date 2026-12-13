@@ -1,9 +1,10 @@
 // First node transaction of the live demo: tools/demo_state_oracle.sh appends the
 // captured fixtures to this file and sends it with `gnokey maketx run`.
 //
-// The signer becomes the owner of the registry on a fresh node, registers the
-// relayer key that signed the captured headers, submits the three headers, and
-// settles a storage market on the Polygon pool liquidity from its proof.
+// gnodev deploys the packages with the key that signs this transaction, so the
+// signer owns the registry. It registers the relayer key that signed the
+// captured headers, submits the three headers, and settles a storage market on
+// the Polygon pool liquidity from its proof.
 package main
 
 import (
@@ -18,7 +19,6 @@ import (
 
 func main(cur realm) {
 	poly := livePolygonPool
-	stateoracle.Init(cross(cur))
 	stateoracle.RegisterRelayer(cross(cur), cur.Address(), poly.RelayerPubKey)
 	for _, s := range []Snapshot{poly, liveEthereumPairA, liveEthereumPairB} {
 		stateoracle.SubmitHeader(cross(cur), s.ChainId, s.BlockNumber, s.Timestamp, s.StateRoot, s.HeaderSignature)

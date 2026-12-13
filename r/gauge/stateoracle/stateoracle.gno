@@ -100,6 +100,15 @@ func init() {
 	slotIndex = make([]string, 0, 16)
 	twapIndex = make([]string, 0, 16)
 	chainIndex = make([]uint64, 0, 4)
+	// Deployment and init are one transaction, so the origin caller is the
+	// account that deployed the registry. Only gno test loads a package without
+	// a signer. The registry then belongs to its own address, and the tests of a
+	// realm that imports it act as that address.
+	owner = unsafe.OriginCaller()
+	if owner == (address("")) {
+		owner = thisAddr()
+	}
+	chain.Emit("OwnershipTransferred", "owner", owner.String())
 }
 
 func thisAddr() address {
@@ -114,20 +123,16 @@ func nowUnix() int64 {
 	return time.Now().Unix()
 }
 
-// Init sets the owner of the registry. The first caller becomes the owner and
-// later calls return without changing it, which matches the ownership pattern of
-// the metric factory realm.
-func Init(cur realm) {
-	if owner != (address("")) {
-		return
-	}
-	owner = callerAddr()
-	chain.Emit("OwnershipTransferred", "owner", owner.String())
-}
-
 // Owner returns the registry owner.
 func Owner() address {
 	return owner
+}
+
+// TransferOwnership hands the registry to a new owner.
+func TransferOwnership(cur realm, next address) {
+	requireOwner()
+	owner = next
+	chain.Emit("OwnershipTransferred", "owner", next.String())
 }
 
 // SetRequireSignature toggles whether a header submission needs a relayer
@@ -499,9 +504,7 @@ func Render(path string) string {
 	b.WriteString("relayers: " + strconv.Itoa(relayers.Size()) + "\n")
 	b.WriteString("signatures required: " + boolString(requireSig) + "\n")
 	b.WriteString("threshold: " + strconv.Itoa(signatureQuorum) + "\n")
-	if owner != (address("")) {
-		b.WriteString("owner: " + owner.String() + "\n")
-	}
+	b.WriteString("owner: " + owner.String() + "\n")
 	b.WriteString("\n## Headers\n")
 	for _, chainId := range chainIndex {
 		block := LatestBlock(chainId)
@@ -543,9 +546,6 @@ func Render(path string) string {
 }
 
 func requireOwner() {
-	if owner == (address("")) {
-		errors.Fail(errors.Unauthorized, "registry is not initialized")
-	}
 	if callerAddr() != owner {
 		errors.Fail(errors.Unauthorized, "caller is not the owner")
 	}
