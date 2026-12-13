@@ -16,12 +16,11 @@ import (
 	"chain/banker"
 	"chain/runtime"
 	"chain/runtime/unsafe"
-	"crypto/keccak256"
-	"encoding/hex"
 	"strconv"
 	"strings"
 	"time"
 
+	"gno.land/p/gauge/ledger"
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
@@ -75,25 +74,22 @@ func nowUnix() int64 {
 	return time.Now().Unix()
 }
 
-func hexOf(b [32]byte) string {
-	return hex.EncodeToString(b[:])
-}
-
 // Q is the fixed point scale of the payout per share.
 func Q() *uint256.Uint {
 	return math.Q()
 }
 
-// GetMarketId derives the YES share id from the description and resolver.
+// GetMarketId derives the YES share id from the description and resolver. The
+// hash covers the package path of this realm and each field with its length, so
+// no other pm market, and no market of another realm that mints into the share
+// ledger, has the same id.
 func GetMarketId(description string, resolver address) string {
-	h := keccak256.Sum256([]byte("PMARKET:YES" + description + resolver.String()))
-	return hexOf(h)
+	return ledger.DeriveId(shares.PmPath, "YES", description, resolver.String())
 }
 
-// GetNoId derives the NO share id.
+// GetNoId derives the NO share id from the YES id.
 func GetNoId(marketId string) string {
-	h := keccak256.Sum256([]byte("PMARKET:NO" + marketId))
-	return hexOf(h)
+	return ledger.DeriveId(shares.PmPath, "NO", marketId)
 }
 
 // GetMarket returns a copy of a market or panics. The copy shares no pointer with
