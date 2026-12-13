@@ -414,3 +414,141 @@ func TestBidLevelCyclesWithTurnoverAndReentry(cur realm, t *testing.T) {
 	requireBidSharesMatch(t, marketId, levels, 460)
 	checkInvariants(t, marketId)
 }
+
+// TestAskRefillByMigrationAndCancels refills a sold out ask level by migrating a
+// position into it, empties it again with a cancel and a migration out, and
+// refills it once more. Alice, who sold out first, keeps her proceeds through
+// every step.
+func TestAskRefillByMigrationAndCancels(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Provider lifecycle ask migration")
+	levels := []int64{5000, 6000}
+	lifecycleAsk(cur, marketId, alice(), 40, 5000)
+	lifecycleAsk(cur, marketId, bob(), 40, 6000)
+	lifecycleBuy(cur, t, marketId, 5000, 40, 20, false)
+
+	// Bob refills the sold out level with half of his position at 6000.
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	migrated, claimed := MigrateAskPosition(cross(cur), marketId, false, 6000, 5000, math.I64(20),
+		bob())
+	eqUint(t, "bob migrated in", migrated, 20)
+	eqUint(t, "bob proceeds at 6000", claimed, 0)
+	price, depth := BestAsk(marketId, false)
+	if price != 5000 {
+		t.Fatalf("best ask after the migration: %d", price)
+	}
+	eqUint(t, "refilled depth", depth, 20)
+	eqUint(t, "depth left at 6000", AskDepth(marketId, false, 6000), 20)
+	requireAskPosition(t, "alice after the migration", marketId, 5000, alice(), 0, 20)
+
+	// Carol joins, and twenty of the forty shares sell for 10: bob and carol earn
+	// 5 each.
+	lifecycleAsk(cur, marketId, carol(), 20, 5000)
+	lifecycleBuy(cur, t, marketId, 5000, 20, 10, false)
+	requireAskProceedsMatch(t, marketId, levels, 30)
+
+	// Carol cancels and bob moves the rest back to 6000, which empties the level
+	// without a fill.
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), carol())
+	eqUint(t, "carol cancel", withdrawn, 10)
+	eqUint(t, "carol proceeds at the cancel", claimed, 5)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	migrated, claimed = MigrateAskPosition(cross(cur), marketId, false, 5000, 6000, uint256.Zero(),
+		bob())
+	eqUint(t, "bob migrated out", migrated, 10)
+	eqUint(t, "bob proceeds at 5000", claimed, 5)
+	price, depth = BestAsk(marketId, false)
+	if price != 6000 {
+		t.Fatalf("best ask after the cancels: %d", price)
+	}
+	eqUint(t, "depth at 6000", depth, 30)
+	requireAskPosition(t, "alice after the cancels", marketId, 5000, alice(), 0, 20)
+
+	// Carol refills the level a second time, and both levels sell out.
+	lifecycleAsk(cur, marketId, carol(), 10, 5000)
+	requireAskPosition(t, "carol back", marketId, 5000, carol(), 10, 0)
+	lifecycleBuy(cur, t, marketId, 5000, 10, 5, false)
+	lifecycleBuy(cur, t, marketId, 6000, 30, 18, false)
+	requireAskProceedsMatch(t, marketId, levels, 53)
+
+	eqAmount(t, "alice claim", lifecycleClaimAsk(cur, t, marketId, alice(), 5000), 20)
+	eqAmount(t, "bob claim at 6000", lifecycleClaimAsk(cur, t, marketId, bob(), 6000), 18)
+	eqAmount(t, "bob claim at 5000", lifecycleClaimAsk(cur, t, marketId, bob(), 5000), 0)
+	eqAmount(t, "carol claim", lifecycleClaimAsk(cur, t, marketId, carol(), 5000), 5)
+	eqAmount(t, "bob proceeds", coinOf(bob()), 23)
+	eqAmount(t, "carol proceeds", coinOf(carol()), 10)
+	eqUint(t, "carol NO shares", shares.BalanceOf(carol(), sideId(marketId, false)), 10)
+	eqUint(t, "dave NO shares", shares.BalanceOf(dave(), sideId(marketId, false)), 100)
+	requireAskProceedsMatch(t, marketId, levels, 53)
+	checkInvariants(t, marketId)
+}
+
+// TestBidRefillByMigrationAndCancels is the bid side of the case above.
+func TestBidRefillByMigrationAndCancels(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Provider lifecycle bid migration")
+	levels := []int64{4000, 5000}
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	splitTo(cross(cur), t, marketId, 175, dave())
+	lifecycleBid(cur, marketId, alice(), 20, 5000)
+	lifecycleBid(cur, marketId, bob(), 40, 4000)
+	lifecycleSell(cur, t, marketId, 5000, 40, 20, false)
+
+	// Bob refills the spent level with half of his collateral at 4000.
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	migrated, claimed := MigrateBidPosition(cross(cur), marketId, true, 4000, 5000, math.I64(20),
+		bob())
+	eqUint(t, "bob migrated in", migrated, 20)
+	eqUint(t, "bob shares at 4000", claimed, 0)
+	price, depth := BestBid(marketId, true)
+	if price != 5000 {
+		t.Fatalf("best bid after the migration: %d", price)
+	}
+	eqUint(t, "refilled depth", depth, 20)
+	eqUint(t, "depth left at 4000", BidDepth(marketId, true, 4000), 20)
+	requireBidPosition(t, "alice after the migration", marketId, 5000, alice(), 0, 40)
+
+	// Carol joins, and forty shares spend 20 of the 40: bob and carol acquire 20
+	// each.
+	lifecycleBid(cur, marketId, carol(), 20, 5000)
+	lifecycleSell(cur, t, marketId, 5000, 40, 20, false)
+	requireBidSharesMatch(t, marketId, levels, 80)
+
+	// Carol cancels and bob moves the rest back to 4000, which empties the level
+	// without a fill.
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 5000, uint256.Zero(),
+		carol())
+	eqUint(t, "carol cancel", withdrawn, 10)
+	eqUint(t, "carol shares at the cancel", claimed, 20)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	migrated, claimed = MigrateBidPosition(cross(cur), marketId, true, 5000, 4000, uint256.Zero(),
+		bob())
+	eqUint(t, "bob migrated out", migrated, 10)
+	eqUint(t, "bob shares at 5000", claimed, 20)
+	price, depth = BestBid(marketId, true)
+	if price != 4000 {
+		t.Fatalf("best bid after the cancels: %d", price)
+	}
+	eqUint(t, "depth at 4000", depth, 30)
+	requireBidPosition(t, "alice after the cancels", marketId, 5000, alice(), 0, 40)
+
+	// Carol refills the level a second time, and both levels are spent.
+	lifecycleBid(cur, marketId, carol(), 10, 5000)
+	requireBidPosition(t, "carol back", marketId, 5000, carol(), 10, 0)
+	lifecycleSell(cur, t, marketId, 5000, 20, 10, false)
+	lifecycleSell(cur, t, marketId, 4000, 75, 30, false)
+	requireBidSharesMatch(t, marketId, levels, 175)
+
+	eqAmount(t, "alice claim", lifecycleClaimBid(cur, t, marketId, alice(), 5000), 40)
+	eqAmount(t, "bob claim at 4000", lifecycleClaimBid(cur, t, marketId, bob(), 4000), 75)
+	eqAmount(t, "bob claim at 5000", lifecycleClaimBid(cur, t, marketId, bob(), 5000), 0)
+	eqAmount(t, "carol claim", lifecycleClaimBid(cur, t, marketId, carol(), 5000), 20)
+	eqUint(t, "bob shares", shares.BalanceOf(bob(), marketId), 95)
+	eqUint(t, "carol shares", shares.BalanceOf(carol(), marketId), 40)
+	eqAmount(t, "carol collateral back", coinOf(carol()), 10)
+	eqAmount(t, "dave proceeds", coinOf(dave()), 80)
+	requireBidSharesMatch(t, marketId, levels, 175)
+	checkInvariants(t, marketId)
+}
