@@ -143,11 +143,13 @@ func TestViewsShowRewardsFromTheClose(cur realm, t *testing.T) {
 	}
 }
 
-// Share-time counts as a position while it can still earn a part of the
-// budget: before the close, and after it while the budget is nonzero. With an
-// empty budget a provider who left holds nothing once the market closes
-// (VAULT-SPEC D5).
-func TestShareTimeCountsAsAPositionWhileABudgetIsPossible(cur realm, t *testing.T) {
+// Share-time counts as a position while its reward can be nonzero: any
+// share-time while the market trades, since a budget funded later rewards it,
+// and from the close on only share-time whose reward is nonzero and not yet
+// realized, as the views preview it before a transaction freezes the budget.
+// With an empty budget that reward is zero, so a provider who left holds
+// nothing once the market closes (VAULT-SPEC D5).
+func TestShareTimeCountsAsAPositionWhileItsRewardCanBeNonzero(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrapClosable(cur, t, "Position without a budget", 0)
 	depositSide(cur, dave(), market, false, 500)
