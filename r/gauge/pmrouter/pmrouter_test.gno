@@ -67,9 +67,7 @@ var newMarket = func(cur realm, t *testing.T, desc string, seed int64) string {
 		coins := chain.NewCoins(chain.NewCoin(Denom, seed))
 		testing.IssueCoins(collateralAddr(), coins)
 		testing.SetOriginSend(coins)
-		pamm.Deposit(cross(cur), seed)
-		pamm.SplitAndAddLiquidity(cross(cur), marketId, math.I64(seed), "30",
-			uint256.Zero(), uint256.Zero(), uint256.Zero(), alice(), 0)
+		pamm.SplitAndAddLiquidity(cross(cur), marketId, seed, "30", 0, 0, 0, alice(), 0)
 	} else {
 		pamm.EnsurePool(cross(cur), marketId, "30")
 	}
@@ -82,8 +80,7 @@ var mintShares = func(cur realm, t *testing.T, marketId string, amount int64, to
 	coins := chain.NewCoins(chain.NewCoin(Denom, amount))
 	testing.IssueCoins(collateralAddr(), coins)
 	testing.SetOriginSend(coins)
-	pamm.Deposit(cross(cur), amount)
-	pamm.Split(cross(cur), marketId, math.I64(amount), to)
+	pamm.Split(cross(cur), marketId, amount, to)
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {
@@ -432,6 +429,10 @@ func TestFillOrdersThenSwap(cur realm, t *testing.T) {
 		0, 0, bob(), nowUnix()+60)
 	if fromBook.IsZero() {
 		t.Fatal("the book did not fill")
+	}
+	// The AMM leg credits the market realm and spends the credit on the buy.
+	if free := pamm.FreeReserve(Denom); free != 0 {
+		t.Fatalf("the market realm holds %d of free reserve", free)
 	}
 	eqUint(t, "book shares", fromBook, 100)
 	if total.Lte(fromBook) {

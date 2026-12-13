@@ -31,11 +31,11 @@ func TestSellYesForExactCollateral(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fund(cur, t, 1_000_000)
 	marketId, _, _ := CreateMarketAndSeed(cross(cur), "Exact yes market", alice(), CollateralUgnot,
-		nowUnix()+7200, false, math.I64(1_000_000), "30", uint256.Zero(), alice(), 0)
+		nowUnix()+7200, false, 1_000_000, "30", 0, alice(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fund(cur, t, 100_000)
-	Split(cross(cur), marketId, math.I64(100_000), bob())
+	Split(cross(cur), marketId, 100_000, bob())
 	eqUint(t, "bob yes", shares.BalanceOf(bob(), marketId), 100_000)
 
 	before := coinOf(bob())
@@ -56,12 +56,11 @@ func TestSellNoForExactCollateral(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fund(cur, t, 1_000_000)
 	marketId, noId, _ := CreateMarketAndSeed(cross(cur), "Exact no market", alice(),
-		CollateralUgnot, nowUnix()+7200, false, math.I64(1_000_000), "30", uint256.Zero(),
-		alice(), 0)
+		CollateralUgnot, nowUnix()+7200, false, 1_000_000, "30", 0, alice(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fund(cur, t, 100_000)
-	Split(cross(cur), marketId, math.I64(100_000), bob())
+	Split(cross(cur), marketId, 100_000, bob())
 
 	_, out := SellNoForExactCollateral(cross(cur), marketId, math.I64(10_000),
 		math.I64(100_000), uint256.Zero(), "30", bob(), 0)
@@ -77,12 +76,11 @@ func TestExactCollateralGuards(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fund(cur, t, 1_000_000)
 	marketId, _, _ := CreateMarketAndSeed(cross(cur), "Exact guard market", alice(),
-		CollateralUgnot, nowUnix()+7200, false, math.I64(1_000_000), "30", uint256.Zero(),
-		alice(), 0)
+		CollateralUgnot, nowUnix()+7200, false, 1_000_000, "30", 0, alice(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fund(cur, t, 100_000)
-	Split(cross(cur), marketId, math.I64(100_000), bob())
+	Split(cross(cur), marketId, 100_000, bob())
 
 	// A maximum input below the collateral itself can never succeed.
 	mustFatal(t, "input bound below the output", func() {
@@ -118,7 +116,7 @@ func TestBatchMarketViews(cur realm, t *testing.T) {
 	// The user position view follows the holder index.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fund(cur, t, 10_000)
-	Split(cross(cur), first, math.I64(10_000), bob())
+	Split(cross(cur), first, 10_000, bob())
 	positions := GetUserPositions(bob(), 0, 10)
 	if len(positions) != 1 {
 		t.Fatalf("user positions: %d", len(positions))
@@ -143,8 +141,7 @@ func TestPoolStateView(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fund(cur, t, 100_000)
 	marketId, _, _ := CreateMarketAndSeed(cross(cur), "State view market", alice(),
-		CollateralUgnot, nowUnix()+7200, false, math.I64(100_000), "30", uint256.Zero(),
-		alice(), 0)
+		CollateralUgnot, nowUnix()+7200, false, 100_000, "30", 0, alice(), 0)
 
 	r0, r1, price, fee, supply := GetPoolState(marketId, "30", nowUnix())
 	eqUint(t, "reserve0", r0, 100_000)

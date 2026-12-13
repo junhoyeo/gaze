@@ -11,17 +11,8 @@ import (
 var seedLiquidity = func(cur realm, t *testing.T, marketId string, amount int64, feeId string) {
 	t.Helper()
 	fund(cur, t, amount)
-	mustFatalFree(t, func() {
-		SplitAndAddLiquidity(cross(cur), marketId, math.I64(amount), feeId,
-			uint256.Zero(), uint256.Zero(), uint256.Zero(), alice(), 0)
-	})
-}
-
-func mustFatalFree(t *testing.T, fn func()) {
-	t.Helper()
-	if exc := revive(fn); exc != nil {
-		t.Fatalf("unexpected abort: %v", exc)
-	}
+	SplitAndAddLiquidity(cross(cur), marketId, amount, feeId, 0, 0, 0, alice(), 0)
+	noFunds()
 }
 
 func TestBuyYesRoutesThroughAmm(cur realm, t *testing.T) {
@@ -32,9 +23,8 @@ func TestBuyYesRoutesThroughAmm(cur realm, t *testing.T) {
 	seedLiquidity(cur, t, marketId, 1_000_000, "30")
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fund(cur, t, 200_000)
-	yesOut := BuyYes(cross(cur), marketId, math.I64(100_000), uint256.Zero(), uint256.Zero(),
-		"30", bob(), 0)
+	fund(cur, t, 100_000)
+	yesOut := BuyYes(cross(cur), marketId, 100_000, 0, 0, "30", bob(), 0)
 	if yesOut.Lte(math.I64(100_000)) {
 		t.Fatalf("buy yes should receive more than the split: %s", yesOut.String())
 	}
@@ -56,9 +46,8 @@ func TestBuyNoRoutesThroughAmm(cur realm, t *testing.T) {
 	seedLiquidity(cur, t, marketId, 1_000_000, "30")
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fund(cur, t, 200_000)
-	noOut := BuyNo(cross(cur), marketId, math.I64(100_000), uint256.Zero(), uint256.Zero(),
-		"30", bob(), 0)
+	fund(cur, t, 100_000)
+	noOut := BuyNo(cross(cur), marketId, 100_000, 0, 0, "30", bob(), 0)
 	if noOut.Lte(math.I64(100_000)) {
 		t.Fatalf("buy no should receive more than the split: %s", noOut.String())
 	}
@@ -72,9 +61,8 @@ func TestSellYesReturnsCollateral(cur realm, t *testing.T) {
 	seedLiquidity(cur, t, marketId, 1_000_000, "30")
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	fund(cur, t, 200_000)
-	yesOut := BuyYes(cross(cur), marketId, math.I64(100_000), uint256.Zero(), uint256.Zero(),
-		"30", bob(), 0)
+	fund(cur, t, 100_000)
+	yesOut := BuyYes(cross(cur), marketId, 100_000, 0, 0, "30", bob(), 0)
 
 	// Sell half the position back.
 	half := math.Div(yesOut, math.I64(2))

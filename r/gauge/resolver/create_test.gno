@@ -75,6 +75,17 @@ func TestCreateAndSeed(cur realm, t *testing.T) {
 	if liquidity.IsZero() || ratioId == "" {
 		t.Fatal("ratio seeding failed")
 	}
+	checkFreeReserve(t, "seed")
+}
+
+// checkFreeReserve fails unless the market realm owes all of its reserve, which
+// holds when every constructor spends exactly what it credited in the same
+// call.
+func checkFreeReserve(t *testing.T, step string) {
+	t.Helper()
+	if free := pamm.FreeReserve(Denom); free != 0 {
+		t.Fatalf("%s: the market realm holds %d of free reserve", step, free)
+	}
 }
 
 // TestCreateSeedAndBuy covers the constructor that seeds and buys.
@@ -97,6 +108,7 @@ func TestCreateSeedAndBuy(cur realm, t *testing.T) {
 	if bought.IsZero() || ratioId == "" {
 		t.Fatal("ratio seed and buy failed")
 	}
+	checkFreeReserve(t, "seed and buy")
 }
 
 // TestRegisterConditionForExistingMarket covers attaching a condition to a market

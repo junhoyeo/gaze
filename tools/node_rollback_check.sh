@@ -29,9 +29,10 @@
 #   7. The same Buy with a minSharesOut equal to what it delivers succeeds.
 #   8. One paid entry point of every other realm is called by MsgCall with the
 #      exact -send, and the realm's balance or position changes by exactly the
-#      amount: orderbook.CreateBidPool, pmrouter.MakeOrder, pamm.Deposit,
+#      amount: orderbook.CreateBidPool, pmrouter.MakeOrder, pamm.Split,
 #      pm.BuyYes, resolver.CreateNumericMarketAndSeed and
-#      gaspm.CreateMarketAndBuy.
+#      gaspm.CreateMarketAndBuy. After the last call the market realm's free
+#      reserve is zero.
 #
 # The script exits non-zero on any mismatch.
 #
@@ -400,12 +401,16 @@ compare "pmrouter ugnot" "$((before + ORDER))" "$(balance "$PMROUTER")"
 compare "caller orders" "$((orders_before + 1))" \
 	"$(uqeval "gno.land/r/gauge/pmrouter.GetUserOrderCount(address(\"$DEPLOYER\"))")"
 
-CREDIT=70000
+SPLIT=70000
 before="$(balance "$PAMM")"
 reserve_before="$(uqeval 'gno.land/r/gauge/pamm.ReserveOf("ugnot")')"
-paidcall "pamm.Deposit" "$CREDIT" pamm Deposit "$CREDIT"
-compare "pamm ugnot" "$((before + CREDIT))" "$(balance "$PAMM")"
-compare "pamm reserve" "$((reserve_before + CREDIT))" "$(uqeval 'gno.land/r/gauge/pamm.ReserveOf("ugnot")')"
+yes_before="$(shares_of "$MARKET")"
+no_before="$(shares_of "$NO_ID")"
+paidcall "pamm.Split" "$SPLIT" pamm Split "$MARKET" "$SPLIT" "$DEPLOYER"
+compare "pamm ugnot" "$((before + SPLIT))" "$(balance "$PAMM")"
+compare "pamm reserve" "$((reserve_before + SPLIT))" "$(uqeval 'gno.land/r/gauge/pamm.ReserveOf("ugnot")')"
+compare "caller YES shares" "$((yes_before + SPLIT))" "$(shares_of "$MARKET")"
+compare "caller NO shares" "$((no_before + SPLIT))" "$(shares_of "$NO_ID")"
 
 PAR=30000
 tx "pm.CreateMarket" ok call -pkgpath gno.land/r/gauge/pm -func CreateMarket \
@@ -438,6 +443,7 @@ GAS_MARKET="$(result 0)"
 compare "pamm ugnot" "$((before + GSEED + GBUY))" "$(balance "$PAMM")"
 compare "gaspm ugnot" "$gaspm_before" "$(balance "$GASPM")"
 compare "caller gaspm YES shares" "$(result 1)" "$(shares_of "$GAS_MARKET")"
+compare "pamm free reserve" 0 "$(uqeval 'gno.land/r/gauge/pamm.FreeReserve("ugnot")')"
 
 echo
 if [ "$FAILURES" -ne 0 ]; then

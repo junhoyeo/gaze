@@ -95,8 +95,8 @@ func seedPool(cur realm, marketId string, seed *uint256.Uint, feeId string) *uin
 		return uint256.Zero()
 	}
 	fundPamm(cur, seed)
-	_, liquidity := pamm.SplitAndAddLiquidity(cross(cur), marketId, seed, feeId,
-		uint256.Zero(), uint256.Zero(), uint256.Zero(), callerAddr(), 0)
+	_, liquidity := pamm.SplitAndAddLiquidity(cross(cur), marketId, math.ToInt64(seed), feeId,
+		0, 0, 0, callerAddr(), 0)
 	return liquidity
 }
 
@@ -107,10 +107,10 @@ func buySide(cur realm, marketId string, buyYes bool, collateral *uint256.Uint,
 	}
 	fundPamm(cur, collateral)
 	if buyYes {
-		return pamm.BuyYes(cross(cur), marketId, collateral, uint256.Zero(), uint256.Zero(),
-			feeId, callerAddr(), 0)
+		return pamm.BuyYes(cross(cur), marketId, math.ToInt64(collateral), 0, 0, feeId,
+			callerAddr(), 0)
 	}
-	return pamm.BuyNo(cross(cur), marketId, collateral, uint256.Zero(), uint256.Zero(), feeId,
+	return pamm.BuyNo(cross(cur), marketId, math.ToInt64(collateral), 0, 0, feeId,
 		callerAddr(), 0)
 }
 

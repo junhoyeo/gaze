@@ -106,7 +106,7 @@ func SetDefaultFeeConfig(cur realm, cfg feehook.Config) {
 func SetMarketFeeConfig(cur realm, marketId string, cfg feehook.Config) {
 	requireFeeAdmin()
 	validateConfig(cfg)
-	GetMarket(marketId)
+	getMarket(marketId)
 	feeConfigsInit()
 	feeConfigs.Set(marketId, cfg)
 	pushPolicy(cur, marketId, cfg)
@@ -127,7 +127,7 @@ func ClearMarketFeeConfig(cur realm, marketId string) {
 // AdjustBootstrapStart rebases the launch fee window of the pools of a market.
 func AdjustBootstrapStart(cur realm, marketId, feeId string, start int64) {
 	requireFeeAdmin()
-	GetMarket(marketId)
+	getMarket(marketId)
 	if feeId == "" {
 		feeId = canonicalFeeId(marketId)
 	}

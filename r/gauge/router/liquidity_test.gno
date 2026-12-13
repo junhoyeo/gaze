@@ -31,6 +31,7 @@ func TestProvideLiquidity(cur realm, t *testing.T) {
 	yesVault, noVault, ammLp := ProvideLiquidity(cross(cur), marketId, 100_000,
 		10_000, 20_000, 0, 0, 0,
 		bob(), 0)
+	checkFreeReserve(t, "ProvideLiquidity")
 	eqUint(t, "vault yes units", yesVault, 10_000)
 	eqUint(t, "vault no units", noVault, 20_000)
 	if ammLp.IsZero() {
@@ -174,6 +175,7 @@ func TestMintAndSellOther(cur realm, t *testing.T) {
 	fundRouter(50_000)
 	kept, recovered := MintAndSellOther(cross(cur), marketId, 50_000, true, 2500,
 		bob(), 0)
+	checkFreeReserve(t, "MintAndSellOther")
 	eqUint(t, "kept shares", kept, 50_000)
 	if recovered.IsZero() {
 		t.Fatal("the opposite side recovered nothing")

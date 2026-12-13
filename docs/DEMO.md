@@ -380,10 +380,13 @@ What one run proves:
 7. The same Buy with `minSharesOut` equal to that amount succeeds and delivers
    exactly it.
 8. One paid MsgCall per realm moves exactly its send: `orderbook.CreateBidPool`,
-   `pmrouter.MakeOrder`, `pamm.Deposit`, `pm.BuyYes`,
+   `pmrouter.MakeOrder`, `pamm.Split`, `pm.BuyYes`,
    `resolver.CreateNumericMarketAndSeed` (threshold `"100"` as a decimal string)
-   and `gaspm.CreateMarketAndBuy`. The coins the resolver and gaspm constructors
-   receive reach the market realm, and neither keeps any.
+   and `gaspm.CreateMarketAndBuy`. `pamm.Split` raises the market realm's
+   reserve by its send and gives the caller as many YES and NO shares. The coins
+   the resolver and gaspm constructors receive reach the market realm, and
+   neither keeps any. After the last call the market realm's free reserve
+   (`pamm.FreeReserve`) is zero.
 
 A passing run (gno a9d308e):
 
@@ -397,24 +400,24 @@ A passing run (gno a9d308e):
    market: 4dac1f4d636310e65e04ef4032c7ca11974bd7aeef0ea88ac8cf33dbef54b675
    bootstrapped markets: 1 (expected 1) ok
    pamm ugnot: 1000000 (expected 1000000) ok
-   caller ugnot: 9999871328000 (expected 9999871328000) ok
+   caller ugnot: 9999863280000 (expected 9999863280000) ok
 
 == 2. MsgCall that sends 250000ugnot to the router and aborts
    UpdateTwap on an unknown market: included at height 5, failed with "market is not bootstrapped"
    aborted MsgCall: router ugnot: 0 (expected 0) ok
-   aborted MsgCall: caller ugnot: 9999870328000 (expected 9999870328000) ok
+   aborted MsgCall: caller ugnot: 9999862280000 (expected 9999862280000) ok
    aborted MsgCall: router Render unchanged ok
 
 == 3. MsgRun that bootstraps a market, pays the router and panics
    bootstrap then panic: included at height 7, failed with "abort after the effects"
    panicking MsgRun: router ugnot: 0 (expected 0) ok
-   panicking MsgRun: caller ugnot: 9999869328000 (expected 9999869328000) ok
+   panicking MsgRun: caller ugnot: 9999861280000 (expected 9999861280000) ok
    panicking MsgRun: router Render unchanged ok
 
 == 4. MsgRun script that pays router.Buy with -send 250000ugnot
    script payer: included at height 9, failed with "collateral can only be paid by a direct user call"
    script payer: router ugnot: 0 (expected 0) ok
-   script payer: caller ugnot: 9999868328000 (expected 9999868328000) ok
+   script payer: caller ugnot: 9999860280000 (expected 9999860280000) ok
    script payer: router Render unchanged ok
 
 == 5. MsgCalls of router.MintAndVault that deposit 100000 shares on each vault side
@@ -429,14 +432,14 @@ A passing run (gno a9d308e):
    the Buy delivers 464778 YES shares
    Buy with minSharesOut 464779: included at height 15, failed with "insufficient output"
    unreachable Buy: router ugnot: 0 (expected 0) ok
-   unreachable Buy: caller ugnot: 9999862032100 (expected 9999862032100) ok
+   unreachable Buy: caller ugnot: 9999853984100 (expected 9999853984100) ok
    unreachable Buy: router Render unchanged ok
 
 == 7. the same Buy with minSharesOut 464778
    Buy with minSharesOut 464778: included at height 17, succeeded
    Buy output: 464778 (expected 464778) ok
    caller YES shares: 564778 (expected 564778) ok
-   caller ugnot: 9999860772500 (expected 9999860772500) ok
+   caller ugnot: 9999852724500 (expected 9999852724500) ok
 
 == 8. one paid MsgCall per realm with the exact -send
    orderbook.CreateBidPool: included at height 19, succeeded
@@ -446,9 +449,11 @@ A passing run (gno a9d308e):
    pmrouter.MakeOrder: included at height 23, succeeded
    pmrouter ugnot: 40000 (expected 40000) ok
    caller orders: 1 (expected 1) ok
-   pamm.Deposit: included at height 25, succeeded
+   pamm.Split: included at height 25, succeeded
    pamm ugnot: 1469501 (expected 1469501) ok
    pamm reserve: 1469501 (expected 1469501) ok
+   caller YES shares: 634778 (expected 634778) ok
+   caller NO shares: 170000 (expected 170000) ok
    pm.CreateMarket: included at height 27, succeeded
    pm.BuyYes: included at height 29, succeeded
    pm ugnot: 30000 (expected 30000) ok
@@ -461,6 +466,7 @@ A passing run (gno a9d308e):
    pamm ugnot: 1629501 (expected 1629501) ok
    gaspm ugnot: 0 (expected 0) ok
    caller gaspm YES shares: 35903 (expected 35903) ok
+   pamm free reserve: 0 (expected 0) ok
 
 PASS: every paid MsgCall moved exactly its send, and every failed transaction left the router and the caller unchanged apart from the fee
 ```

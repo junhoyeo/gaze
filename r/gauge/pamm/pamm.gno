@@ -106,8 +106,17 @@ func GetNoId(marketId string) string {
 	return hexOf(h)
 }
 
-// GetMarket returns the market record or panics.
+// GetMarket returns a copy of the market record or panics. With the stored
+// record, a caller in another realm could write to this realm's storage
+// through the CollateralLocked pointer.
 func GetMarket(marketId string) *Market {
+	m := *getMarket(marketId)
+	m.CollateralLocked = m.CollateralLocked.Clone()
+	return &m
+}
+
+// getMarket returns the stored market record or panics.
+func getMarket(marketId string) *Market {
 	v := markets.Get(marketId)
 	if v == nil {
 		errors.Fail(errors.NotFound, "market not found")
@@ -122,7 +131,7 @@ func MarketById(marketId string) bool {
 
 // TradingOpen reports whether new positions may be opened.
 func TradingOpen(marketId string) bool {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	return !m.Resolved && nowUnix() < m.Close
 }
 
@@ -200,7 +209,7 @@ func indexKey(i int) string {
 
 // CloseMarket lets a resolver end trading early.
 func CloseMarket(cur realm, marketId string) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	caller := callerAddr()
 	if caller != m.Resolver {
 		errors.Fail(errors.Unauthorized, "only the resolver may close")
@@ -221,7 +230,7 @@ func CloseMarket(cur realm, marketId string) {
 
 // Resolve sets the winning outcome.
 func Resolve(cur realm, marketId string, outcome bool) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	caller := callerAddr()
 	if caller != m.Resolver {
 		errors.Fail(errors.Unauthorized, "only the resolver may resolve")
@@ -303,7 +312,7 @@ func MarketAt(i int) (string, bool) {
 
 // WinningId returns the id of the winning side once a market resolved.
 func WinningId(marketId string) string {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Outcome {
 		return m.Id
 	}
@@ -313,7 +322,7 @@ func WinningId(marketId string) string {
 // ImpliedYesOdds returns the pot split that the parimutuel style odds imply,
 // expressed as the NO share of total supply.
 func ImpliedYesOdds(marketId string) int64 {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	yesSupply := shares.TotalSupply(m.Id)
 	noSupply := shares.TotalSupply(m.NoId)
 	total := math.Add(yesSupply, noSupply)
@@ -340,37 +349,39 @@ func setReserve(denom string, amount int64) {
 	reserves.Set(denom, amount)
 }
 
-// Deposit credits the collateral sent with the call. The chain credits the coins
-// to the realm before execution, and this bookkeeping makes them spendable.
-// Only a direct user call that sends exactly the amount can deposit. A
-// deployment realm that transferred coins in uses Credit instead.
-func Deposit(cur realm, collateral int64) {
-	amount := math.Amount("amount", collateral)
-	if amount.IsZero() {
-		errors.Fail(errors.Validation, "amount is zero")
+// isDeploymentRealm reports whether a package path is one of the deployment
+// realms, which transfer collateral into custody and credit it before a mint.
+func isDeploymentRealm(path string) bool {
+	switch path {
+	case shares.RouterPath, shares.GaspPath, shares.PammPath, shares.OrderbookPath,
+		shares.PmRouterPath, shares.ResolverPath:
+		return true
 	}
-	requirePayment(cur, amount)
-	held := uint256.NewUint(uint64(selfCoin(cur, CollateralUgnot)))
-	if amount.Gt(held) {
-		errors.Fail(errors.Transfer, "deposit exceeds the balance of the realm")
-	}
-	setReserve(CollateralUgnot, reserveOf(CollateralUgnot)+math.ToInt64(amount))
-	chain.Emit("Deposit", "amount", amount.String())
-	runtime.AssertOriginCall()
+	return false
 }
 
-// requirePayment checks that the caller paid the collateral Deposit credits.
-// Only a direct user call can pay: in a MsgCall the chain credits the sent
-// coins to this realm before execution. A MsgRun script also reports its coins
-// in OriginSend, but they stay with the script's caller, so IsUserCall is
-// required rather than IsUser. The coins must be exactly the amount, in the
-// collateral denom only, so nothing is left here without a reserve entry.
+// takePayment accepts the collateral that a mint spends. A listed deployment
+// realm transferred the coins in and called Credit before this call, so the
+// reserve already holds them. Otherwise the caller must be a direct user call
+// that carries the coins: in a MsgCall the chain credits them to this realm
+// before execution, and the reserve grows by the amount here. A MsgRun script
+// also reports its coins in OriginSend, but they stay with the script's
+// caller, so IsUserCall is required rather than IsUser. The user must send
+// exactly the amount, in ugnot only, so nothing is left here outside the
+// reserve. Every other caller aborts. The mint spends the whole amount in the
+// same call, so no collateral waits in the reserve for a later call.
 //
-// The entry point also calls runtime.AssertOriginCall in its own body, because
-// that assertion counts call frames and fails from inside a helper.
-func requirePayment(cur realm, amount *uint256.Uint) {
-	if !cur.Previous().IsUserCall() {
-		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call")
+// It reports whether a user paid. The entry point then calls
+// runtime.AssertOriginCall in its own body, because that assertion counts call
+// frames and fails from inside a helper. It runs at the end of the body: a
+// message is atomic, so its failure reverts everything the call did.
+func takePayment(cur realm, amount *uint256.Uint) bool {
+	prev := cur.Previous()
+	if isDeploymentRealm(prev.PkgPath()) {
+		return false
+	}
+	if !prev.IsUserCall() {
+		errors.Fail(errors.Unauthorized, "collateral can only be paid by a direct user call or a deployment realm")
 	}
 	sent := uint256.Zero()
 	for _, coin := range unsafe.OriginSend() {
@@ -380,15 +391,17 @@ func requirePayment(cur realm, amount *uint256.Uint) {
 		sent = math.Add(sent, uint256.NewUint(uint64(coin.Amount)))
 	}
 	if !sent.Eq(amount) {
-		errors.Fail(errors.Transfer, "the call must send exactly the collateral it deposits")
+		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
 	}
+	setReserve(CollateralUgnot, reserveOf(CollateralUgnot)+math.ToInt64(amount))
+	return true
 }
 
 // Credit credits collateral that a deployment realm transferred into custody.
+// The deployment realm spends it in the same call, with one of the entry
+// points that mint.
 func Credit(cur realm, amount *uint256.Uint) {
-	prev := unsafe.PreviousRealm().PkgPath()
-	if prev != shares.RouterPath && prev != shares.GaspPath && prev != shares.PammPath &&
-		prev != shares.OrderbookPath && prev != shares.PmRouterPath && prev != shares.ResolverPath {
+	if !isDeploymentRealm(unsafe.PreviousRealm().PkgPath()) {
 		errors.Fail(errors.Unauthorized, "unauthorized credit")
 	}
 	if amount.IsZero() {
@@ -400,6 +413,13 @@ func Credit(cur realm, amount *uint256.Uint) {
 // ReserveOf returns the collateral the realm accounts for.
 func ReserveOf(denom string) int64 {
 	return reserveOf(denom)
+}
+
+// FreeReserve returns the reserve of a denom minus everything the realm owes in
+// it. Every mint is paid in the call that makes it, so the free reserve is zero
+// after every message; a negative value would be a shortfall.
+func FreeReserve(denom string) int64 {
+	return reserveOf(denom) - math.ToInt64(owedTotal(denom))
 }
 
 // bank returns the realm banker used for collateral custody.
@@ -428,20 +448,28 @@ func sendCoins(cur realm, to address, denom string, amount *uint256.Uint) {
 	bank(cur).SendCoins(thisAddr(), to, chain.NewCoins(chain.NewCoin(denom, n)))
 }
 
-// requireBacked verifies that the realm holds enough collateral for every
-// outstanding market obligation plus the requested extra amount. This is the
-// invariant that replaces msg.value accounting: coins must physically exist in
-// the realm before shares are minted.
-func requireBacked(cur realm, denom string, extra *uint256.Uint) {
+// owedTotal returns everything the realm owes in a denom: the collateral that
+// unresolved markets lock and what resolved markets still owe the winners who
+// have not claimed. A claim lowers the CollateralLocked of a resolved market,
+// so the field is the unclaimed part in both cases.
+func owedTotal(denom string) *uint256.Uint {
 	total := uint256.Zero()
 	markets.Iterate("", "", func(key string, value any) bool {
 		m := value.(*Market)
-		if m.Collateral == denom && !m.Resolved {
+		if m.Collateral == denom {
 			total = math.Add(total, m.CollateralLocked)
 		}
 		return false
 	})
-	required := math.Add(total, extra)
+	return total
+}
+
+// requireBacked verifies that the reserve covers everything the realm owes in
+// the denom plus the requested extra amount. This is the invariant that
+// replaces msg.value accounting: coins must physically exist in the realm
+// before shares are minted.
+func requireBacked(cur realm, denom string, extra *uint256.Uint) {
+	required := math.Add(owedTotal(denom), extra)
 	have := uint256.NewUint(uint64(reserveOf(denom)))
 	if have.Lt(required) {
 		errors.Fail(errors.Transfer, "collateral not deposited for the call")

@@ -3,6 +3,7 @@ package pamm
 import (
 	"gno.land/p/gauge/errors"
 	"chain"
+	"chain/runtime"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
@@ -10,43 +11,44 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-// Split locks collateral and mints a YES and a NO share per unit.
-func Split(cur realm, marketId string, collateralIn *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+// Split locks collateral and mints a YES and a NO share per unit. The caller
+// pays the collateral as takePayment describes.
+func Split(cur realm, marketId string, collateralIn int64, to address) (*uint256.Uint, *uint256.Uint) {
+	collateral := math.Amount("collateralIn", collateralIn)
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
 	}
-	if collateralIn.IsZero() {
+	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
-	requireBacked(cur, m.Collateral, collateralIn)
+	userPaid := takePayment(cur, collateral)
+	requireBacked(cur, m.Collateral, collateral)
 
-	m.CollateralLocked = math.Add(m.CollateralLocked, collateralIn)
-	shares.Mint(cross(cur), to, m.Id, collateralIn)
-	shares.Mint(cross(cur), to, m.NoId, collateralIn)
+	m.CollateralLocked = math.Add(m.CollateralLocked, collateral)
+	shares.Mint(cross(cur), to, m.Id, collateral)
+	shares.Mint(cross(cur), to, m.NoId, collateral)
 	recordUser(to, m.Id)
 	chain.Emit("Split", "to", to.String(), "marketId", marketId,
-		"shares", collateralIn.String(), "used", collateralIn.String())
-	return collateralIn.Clone(), collateralIn.Clone()
+		"shares", collateral.String(), "used", collateral.String())
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
+	return collateral.Clone(), collateral.Clone()
 }
 
 // splitToSelf is the internal variant that mints to the realm, used by the buy
-// helpers so that the swap leg can immediately spend the NO shares.
-func splitToSelf(cur realm, m *Market, collateralIn *uint256.Uint) *uint256.Uint {
-	if m.Resolved || nowUnix() >= m.Close {
-		errors.Fail(errors.State, "market closed")
-	}
-	if collateralIn.IsZero() {
-		errors.Fail(errors.Validation, "amount is zero")
-	}
-	requireBacked(cur, m.Collateral, collateralIn)
-	m.CollateralLocked = math.Add(m.CollateralLocked, collateralIn)
-	shares.Mint(cross(cur), thisAddr(), m.Id, collateralIn)
-	shares.Mint(cross(cur), thisAddr(), m.NoId, collateralIn)
-	return collateralIn.Clone()
+// and liquidity helpers so that the next leg can spend the shares at once. The
+// entry point checks the market and the amount and takes the payment first.
+func splitToSelf(cur realm, m *Market, collateral *uint256.Uint) *uint256.Uint {
+	requireBacked(cur, m.Collateral, collateral)
+	m.CollateralLocked = math.Add(m.CollateralLocked, collateral)
+	shares.Mint(cross(cur), thisAddr(), m.Id, collateral)
+	shares.Mint(cross(cur), thisAddr(), m.NoId, collateral)
+	return collateral.Clone()
 }
 
 // Merge burns a YES and a NO pair and returns the collateral.
@@ -57,7 +59,7 @@ func Merge(cur realm, marketId string, sharesIn *uint256.Uint, to address) (*uin
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Resolved {
 		errors.Fail(errors.State, "market closed")
 	}
@@ -103,7 +105,7 @@ func claimSingle(cur realm, marketId string, amount *uint256.Uint, to address) (
 	if to == (address("")) {
 		errors.Fail(errors.Validation, "invalid receiver")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if !m.Resolved {
 		errors.Fail(errors.State, "market not resolved")
 	}
@@ -124,7 +126,7 @@ func ClaimMany(cur realm, marketIds []string, to address) *uint256.Uint {
 		if !markets.Has(marketId) {
 			continue
 		}
-		m := GetMarket(marketId)
+		m := getMarket(marketId)
 		if !m.Resolved {
 			continue
 		}

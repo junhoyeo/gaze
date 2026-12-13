@@ -26,16 +26,15 @@ var depositSide = func(cur realm, who address, market string, isYes bool, amount
 	testing.SetOriginSend(chain.NewCoins())
 }
 
-// splitFor gives a user a pair of shares as two MsgCalls would: a paid deposit
-// into the market realm, then the split.
+// splitFor gives a user a pair of shares as a paid MsgCall of the market
+// realm's Split would.
 var splitFor = func(cur realm, who address, market string, amount int64) {
 	testing.SetRealm(testing.NewUserRealm(who))
 	coins := chain.NewCoins(chain.NewCoin(Denom, amount))
 	testing.IssueCoins(pammAddr(), coins)
 	testing.SetOriginSend(coins)
-	pamm.Deposit(cross(cur), amount)
+	pamm.Split(cross(cur), market, amount, who)
 	testing.SetOriginSend(chain.NewCoins())
-	pamm.Split(cross(cur), market, math.I64(amount), who)
 }
 
 // checkProvider verifies Bob's units on one side and the vault inventory and

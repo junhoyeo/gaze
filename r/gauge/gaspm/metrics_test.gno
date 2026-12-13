@@ -267,6 +267,11 @@ func TestCreateMarketAndBuy(cur realm, t *testing.T) {
 	if bought.IsZero() {
 		t.Fatal("no shares were bought")
 	}
+	// The factory credits the market realm for the seed and the buy and spends
+	// both credits in the same call.
+	if free := pamm.FreeReserve(Denom); free != 0 {
+		t.Fatalf("the market realm holds %d of free reserve", free)
+	}
 	info := pamm.MarketInfo(marketId)
 	if info.Description != "Create and buy" {
 		t.Fatalf("description: %s", info.Description)

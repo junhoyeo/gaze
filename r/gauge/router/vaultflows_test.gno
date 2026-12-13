@@ -185,10 +185,12 @@ func TestRandomRouterSequenceKeepsVaultBooks(cur realm, t *testing.T) {
 	actors := []address{alice(), bob(), carol(), dave(), erin()}
 	r := &rng{seed: 20261212}
 	counts := map[string]int{}
+	checkFreeReserve(t, "bootstrap")
 	for i := 0; i < 160; i++ {
 		op := randomStep(cur, market, r, actors)
 		counts[op]++
 		checkVaultBooks(t, market, op)
+		checkFreeReserve(t, op)
 	}
 	for _, op := range []string{"MintAndVault", "DepositToVault", "WithdrawFromVault", "Buy", "Sell",
 		"RebalanceBootstrapVault", "FundBudget", "ClaimProceeds"} {
@@ -202,8 +204,10 @@ func TestRandomRouterSequenceKeepsVaultBooks(cur realm, t *testing.T) {
 	pamm.CloseMarket(cross(cur), market)
 	SettleRebalanceBudget(cross(cur), market)
 	checkVaultBooks(t, market, "SettleRebalanceBudget")
+	checkFreeReserve(t, "SettleRebalanceBudget")
 	for _, who := range actors {
 		exitEverything(cur, t, market, who)
+		checkFreeReserve(t, "exit")
 	}
 	if getVault(market).hasDeposits() {
 		t.Fatal("a deposit remains after every provider left")
@@ -211,6 +215,7 @@ func TestRandomRouterSequenceKeepsVaultBooks(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	pamm.Resolve(cross(cur), market, r.next(2) == 0)
 	FinalizeMarket(cross(cur), market)
+	checkFreeReserve(t, "FinalizeMarket")
 	if routerBalance() != 0 {
 		t.Fatalf("router kept %d after the last exit and finalize", routerBalance())
 	}

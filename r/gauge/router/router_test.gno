@@ -77,6 +77,16 @@ func mustAbort(t *testing.T, label string, fn func()) {
 	}
 }
 
+// checkFreeReserve fails unless the market realm owes all of its reserve, which
+// holds when every mint spends exactly what the router credited for it in the
+// same call.
+func checkFreeReserve(t *testing.T, step string) {
+	t.Helper()
+	if free := pamm.FreeReserve(Denom); free != 0 {
+		t.Fatalf("%s: the market realm holds %d of free reserve", step, free)
+	}
+}
+
 var bootstrap = func(cur realm, t *testing.T, desc string, seed int64) string {
 	t.Helper()
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -93,6 +103,7 @@ var bootstrap = func(cur realm, t *testing.T, desc string, seed int64) string {
 func TestBootstrapSeedsPool(cur realm, t *testing.T) {
 	resetRealm()
 	marketId := bootstrap(cur, t, "Bootstrap pool", 1_000_000)
+	checkFreeReserve(t, "seeded bootstrap")
 	poolId, _ := poolFor(marketId)
 	if amm.LpSupply(poolId).IsZero() {
 		t.Fatal("pool has no supply")
@@ -112,6 +123,7 @@ func TestBuyMintsWhenVaultAndPoolEmpty(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(100_000)
 	out, source := Buy(cross(cur), marketId, true, 100_000, 0, bob())
+	checkFreeReserve(t, "mint fallback")
 	if out.String() != "100000" {
 		t.Fatalf("mint fallback output: %s", out.String())
 	}
@@ -202,7 +214,11 @@ func TestSellUsesAmmAndMerge(cur realm, t *testing.T) {
 	marketId := bootstrap(cur, t, "Sell merge", 2_000_000)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundRouter(300_000)
-	bought, _ := Buy(cross(cur), marketId, true, 300_000, 0, bob())
+	bought, source := Buy(cross(cur), marketId, true, 300_000, 0, bob())
+	if source != "amm" {
+		t.Fatalf("buy source: %s", source)
+	}
+	checkFreeReserve(t, "buy through the AMM")
 
 	before := shares.BalanceOf(bob(), marketId)
 	out, source := Sell(cross(cur), marketId, true, bought, uint256.Zero(), bob())

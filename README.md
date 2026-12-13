@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 432 test functions across 17 packages, all passing |
+| Test suite | 438 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -115,7 +115,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 432 test functions
+1. `gno test ./...` compiles every package and realm and runs 438 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -186,7 +186,7 @@ of each realm follows the custody of the assets it accounts for.
 | --- | --- | --- |
 | `r/gauge/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply` |
 | `r/gauge/amm` | ZAMM singleton: pool registry, pool inventory of shares, LP supply, swaps, spot price, cumulative price accumulator, and the fee policy record of each market | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `SpotPriceBps`, `TwapBps`, `Cumulative0` |
-| `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf` |
+| `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
 | `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
 | `r/gauge/router` | Market making router: vault positions, three venue routing, collateral budget, unpaid multicast, pool TWAP checkpoints, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `Multicall`, `ProvideLiquidity`, `QuoteBuy`, `GetUserFullPosition` |
 | `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskDepths` |
@@ -236,10 +236,16 @@ The realms that may mint shares are a compile time list. A user realm may act on
 on its own position, a deployment realm may act for a position it services, and
 the share ledger and the pool realm check which case applies before they move
 shares. Collateral custody stays with `r/gauge/pamm`, which tracks a reserve per
-denom and accepts a mint only when the reserve covers every unresolved obligation
-plus the new one. A trusted deployment realm credits the reserve with `Credit`
-after it sends coins, and a user credits it with `Deposit` in the same message
-that carries the coins.
+denom and accepts a mint only when the reserve covers everything it owes in the
+denom plus the new one: the collateral that unresolved markets lock and the
+winnings that resolved markets still owe the holders who have not claimed. A
+mint is paid in the call that makes it. A user's MsgCall sends exactly the
+collateral and the mint raises the reserve by it; a trusted deployment realm
+sends the coins and credits the reserve with `Credit` just before its mint. No
+collateral waits in the reserve between calls, so `FreeReserve`, the reserve
+minus everything owed, is zero after every message. There is no `Deposit`: the
+port first had one, and a deposit that no mint spent in the same call was
+reserve that anyone could split and merge out.
 
 A realm that spends collateral for its caller, or credits a balance that can
 later be withdrawn, first checks that the coins reached it in this call. It
@@ -263,8 +269,8 @@ take payments are:
 | `r/gauge/orderbook` | `SweepAsks` | direct user call, or the router, pamm or orderbook realm | exactly the `collateralIn` ceiling, ugnot only; the unused part is refunded to `refundTo`, the caller by default |
 | `r/gauge/pmrouter` | `MakeOrder` (buy), `FillOrder` (buy side) | direct user call, or the router, pamm or pmrouter realm | exactly the amount spent, ugnot only |
 | `r/gauge/pmrouter` | `FillOrdersThenSwap` (buy) | direct user call, or the router, pamm or pmrouter realm | exactly the `amount` budget, ugnot only; dust the AMM cannot use is refunded to the caller |
-| `r/gauge/pamm` | `Deposit` | direct user call | exactly the amount, ugnot only |
-| `r/gauge/pamm` | `Credit` | the router, gaspm, pamm, orderbook, pmrouter or resolver realm | none; the caller transferred the coins first |
+| `r/gauge/pamm` | `Split`, `BuyYes`, `BuyNo`, `SplitAndAddLiquidity`, `CreateMarketAndSeed` | direct user call, or the router, gaspm, pamm, orderbook, pmrouter or resolver realm after `Credit` | exactly the collateral argument, ugnot only; a deployment realm sends nothing |
+| `r/gauge/pamm` | `Credit` | the router, gaspm, pamm, orderbook, pmrouter or resolver realm | none; the caller transferred the coins first and spends the credit on a mint in the same call |
 | `r/gauge/pm` | `BuyYes`, `BuyNo` | direct user call | exactly the amount, ugnot only |
 | `r/gauge/resolver` | `CreateNumericMarketAndSeed`, `CreateRatioMarketAndSeed`, `CreateNumericMarketSeedAndBuy`, `CreateRatioMarketSeedAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
 | `r/gauge/gaspm` | `CreateMarketAndBuy`, `CreateRangeMarketAndBuy`, `CreateWindowMarketAndBuy`, `CreateWindowRangeMarketAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
@@ -274,7 +280,8 @@ a spending ceiling requires exactly the ceiling and refunds the unused part
 before it returns. The resolver and gaspm
 constructors need no payment when they spend nothing. `r/gauge/pm` also accepts
 a buy only when its balance covers the pot of every market, including what
-resolved markets still owe winners who have not claimed. The owner of
+resolved markets still owe winners who have not claimed, and `r/gauge/pamm`
+counts those winnings when it checks a mint. The owner of
 `r/gauge/gaspm` withdraws the factory's reward reserve with `Withdraw`.
 
 #### Paying by MsgCall
@@ -878,7 +885,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 432 test functions is:
+The distribution of the 438 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -891,7 +898,7 @@ The distribution of the 432 test functions is:
 | `p/gauge/mpt` | 19 |
 | `r/gauge/shares` | 6 |
 | `r/gauge/amm` | 13 |
-| `r/gauge/pamm` | 38 |
+| `r/gauge/pamm` | 44 |
 | `r/gauge/pm` | 14 |
 | `r/gauge/router` | 108 |
 | `r/gauge/orderbook` | 65 |
@@ -899,7 +906,7 @@ The distribution of the 432 test functions is:
 | `r/gauge/resolver` | 34 |
 | `r/gauge/gaspm` | 27 |
 | `r/gauge/stateoracle` | 14 |
-| Total | 432 |
+| Total | 438 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier.

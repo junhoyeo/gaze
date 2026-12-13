@@ -1040,11 +1040,9 @@ func swapWithCollateral(cur realm, marketId string, buyYes bool, collateral *uin
 	before = shares.BalanceOf(to, id)
 	fundPamm(cur, collateral)
 	if buyYes {
-		pamm.BuyYes(cross(cur), marketId, collateral, uint256.Zero(), uint256.Zero(),
-			FeeIdOf(marketId), to, 0)
+		pamm.BuyYes(cross(cur), marketId, math.ToInt64(collateral), 0, 0, FeeIdOf(marketId), to, 0)
 	} else {
-		pamm.BuyNo(cross(cur), marketId, collateral, uint256.Zero(), uint256.Zero(),
-			FeeIdOf(marketId), to, 0)
+		pamm.BuyNo(cross(cur), marketId, math.ToInt64(collateral), 0, 0, FeeIdOf(marketId), to, 0)
 	}
 	after := shares.BalanceOf(to, id)
 	if after.Lte(before) {

@@ -58,7 +58,7 @@ func ProvideLiquidity(cur realm, marketId string, collateral int64, vaultYesShar
 
 	// Split the collateral inside the market realm, then hand each part on.
 	fundPamm(cur, amount)
-	pamm.Split(cross(cur), marketId, amount, thisAddr())
+	pamm.Split(cross(cur), marketId, math.ToInt64(amount), thisAddr())
 
 	vaultYesMinted := zero()
 	vaultNoMinted := zero()
@@ -125,7 +125,7 @@ func MintAndVault(cur realm, marketId string, collateralIn int64, keepYes bool,
 	}
 	requireDepositReceiver(marketId, callerAddr(), to)
 	fundPamm(cur, collateral)
-	pamm.Split(cross(cur), marketId, collateral, thisAddr())
+	pamm.Split(cross(cur), marketId, math.ToInt64(collateral), thisAddr())
 	keepId := marketId
 	if !keepYes {
 		keepId = pamm.GetMarket(marketId).NoId
@@ -158,7 +158,7 @@ func MintAndSellOther(cur realm, marketId string, collateralIn int64, keepYes bo
 		to = callerAddr()
 	}
 	fundPamm(cur, collateral)
-	pamm.Split(cross(cur), marketId, collateral, thisAddr())
+	pamm.Split(cross(cur), marketId, math.ToInt64(collateral), thisAddr())
 	keepId := marketId
 	if !keepYes {
 		keepId = pamm.GetMarket(marketId).NoId
