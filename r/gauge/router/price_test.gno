@@ -172,12 +172,11 @@ var priceTwins = func(cur realm, t *testing.T, desc string) (string, string, int
 	return markets[0], markets[1], start
 }
 
-// A checkpoint stores the accumulator, never a price (VAULT-SPEC section 7
-// item 23). Two pools take the same swaps in one block, a lift and its undo. A
-// checkpoint recorded while one pool is lifted and a checkpoint recorded after
-// the other is restored give the same prices for the next hour. A lift that
-// lasts a block shows in later prices exactly as the accumulator recorded its
-// five seconds.
+// A checkpoint stores the accumulator, never a price. Two pools take the same
+// swaps in one block, a lift and its undo. A checkpoint recorded while one pool
+// is lifted and a checkpoint recorded after the other is restored give the same
+// prices for the next hour. A lift that lasts a block shows in later prices
+// exactly as the accumulator recorded its five seconds.
 func TestACheckpointRecordedAfterASwapStoresNoPrice(cur realm, t *testing.T) {
 	resetRealm()
 	plain, traded, _ := priceTwins(cur, t, "Checkpoint after a swap")
@@ -225,9 +224,9 @@ func TestACheckpointRecordedAfterASwapStoresNoPrice(cur realm, t *testing.T) {
 
 // The pool accumulates the YES probability, which lies in [0, 1], so a price
 // held for one block moves p by at most one block's share of the window,
-// 10000 * 5 / 1800 basis points rounded up, however far it moves the pool
-// (VAULT-SPEC section 7 item 24). Lifts of a 1,000,000 pool to YES 7000, 9900
-// and 9999 each last the block before the first window qualifies.
+// 10000 * 5 / 1800 basis points rounded up, however far it moves the pool.
+// Lifts of a 1,000,000 pool to YES 7000, 9900 and 9999 each last the block
+// before the first window qualifies.
 func TestAPriceHeldForOneBlockMovesTheTwapByAtMostItsShareOfTheWindow(cur realm, t *testing.T) {
 	bound := oneBlockShare(MinTwapInterval)
 	for _, target := range []int64{7000, 9900, 9999} {
@@ -252,11 +251,10 @@ func TestAPriceHeldForOneBlockMovesTheTwapByAtMostItsShareOfTheWindow(cur realm,
 	}
 }
 
-// After the close the TWAP's window ends at the close (VAULT-SPEC section 7
-// item 22). Checkpoint attempts, liquidity moves and time after the close leave
-// p as it was at the close, and swaps are halted. A market that closes before
-// its bootstrap checkpoint is MinTwapInterval old has no window at the close and
-// reads 0 after it.
+// After the close the TWAP's window ends at the close. Checkpoint attempts,
+// liquidity moves and time after the close leave p as it was at the close, and
+// swaps are halted. A market that closes before its bootstrap checkpoint is
+// MinTwapInterval old has no window at the close and reads 0 after it.
 func TestTheTwapAfterTheCloseEndsAtTheClose(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrapClosable(cur, t, "Window ends at the close", 1_000_000)
@@ -394,12 +392,12 @@ var wideTimeRun = func(cur realm, t *testing.T, desc string) wideTimes {
 }
 
 // The pool keeps its times as full seconds, so its window, its accumulator and
-// its value at the close stay correct past 2^32 seconds (VAULT-SPEC section 7
-// item 28). The same sequence runs at the usual test time and again with the
-// clock moved so that the market bootstraps 1,000 seconds before 2^32: its
-// window and the TWAP's window at the close span 2^32, and the close and every
-// update after it lie past it. Both runs give the same offers, prices and
-// budget allocation.
+// its value at the close stay correct past 2^32 seconds (VAULT-SPEC section 7).
+// The same sequence runs at the usual test time and again with the clock moved
+// so that the market bootstraps 1,000 seconds before 2^32: its window and the
+// TWAP's window at the close span 2^32, and the close and every update after
+// it lie past it. Both runs give the same offers, prices and budget
+// allocation.
 func TestPricesStayCorrectPast2To32Seconds(cur realm, t *testing.T) {
 	resetRealm()
 	usual := wideTimeRun(cur, t, "Times before 2^32")

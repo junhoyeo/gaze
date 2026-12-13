@@ -241,7 +241,7 @@ func TestDustRefillsDoNotOverflowTheVault(cur realm, t *testing.T) {
 
 // A deposit can compound to zero shares, for example one share in a side that
 // sells all but a few. Its owner must still be able to remove it, or the side
-// keeps a deposit forever and the market can never be finalized.
+// keeps a deposit forever and never resets.
 func TestWithdrawRemovesADepositThatCompoundedToZero(cur realm, t *testing.T) {
 	resetRealm()
 	market := pooledMarket(cur, t, "Zero compounded deposit", deepSeed)

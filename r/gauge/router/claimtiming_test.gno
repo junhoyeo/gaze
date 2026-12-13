@@ -11,14 +11,14 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-// Claim timing (VAULT-SPEC 3.6, section 7 items 13 and 16): when a provider
-// claims must not change what any provider earns. A claim pays collateral
-// already earned and leaves the deposits and the side as they are; after the
-// close it also realizes the provider's part of the incentive pot, which the
-// share-time of the provider fixed (VAULT-SPEC D6). Every test runs the same
-// operations twice, once with extra ClaimProceeds calls, and requires each
-// provider's lifetime payout (collateral and shares) and the treasury's sweep
-// to be exactly equal.
+// Claim timing (VAULT-SPEC 3.6 and section 7): when a provider claims must not
+// change what any provider earns. A claim pays collateral already earned and
+// leaves the deposits and the side as they are; after the close it also
+// realizes the provider's part of the incentive pot, which the share-time of
+// the provider fixed (VAULT-SPEC D6). Every test runs the same operations
+// twice, once with extra ClaimProceeds calls, and requires each provider's
+// lifetime payout (collateral and shares) and the treasury's sweep to be
+// exactly equal.
 
 // payout is what an account received during one run.
 type payout struct{ coins, yes, no int64 }
@@ -94,12 +94,14 @@ func sameLifetimePayouts(t *testing.T, actors []address, base, early []payout,
 	near(t, "treasury sweep", earlyTreasury, baseTreasury, 0)
 }
 
-// floorRun is the owner's shape. Two providers hold both sides for a while;
-// buyers take all but three shares of each side, so each provider holds one and
-// a half shares of each side for a while longer; a budget arrives; at the close
-// the budget is divided by the share-time each provider supplied, and every
-// provider leaves the side's floor shares in fractions. With extra set, every
-// provider claims after the trades and after settlement.
+// floorRun drives both sides to their floor shares. Two providers hold both
+// sides for a while; buyers take all but three shares of each side, so each
+// provider holds one and a half shares of each side for a while longer; a
+// budget arrives; at the close the budget is divided by the share-time each
+// provider supplied, and every provider leaves the side's floor shares in
+// fractions. With extra set, every provider claims after the trades and after
+// settlement.
+
 var floorRun = func(cur realm, t *testing.T, extra bool) (int, []payout, int64) {
 	resetRealm()
 	market := pricedClosable(cur, t, "Claim timing floor "+boolString(extra))
@@ -301,11 +303,12 @@ func alignToWindowInterval(residue int64) {
 	}
 }
 
-// The randomized sequence of item 1, recorded once and replayed with claims
-// inserted at random points (VAULT-SPEC section 7 item 16). Every recorded
-// operation runs unchanged in the replay, so a claim must not remove a deposit
-// that a later withdrawal uses. The replay starts at the same offset from the
-// pool window's interval boundaries, so it repeats every vault fill exactly.
+// A randomized sequence like that of TestRandomRouterSequenceKeepsVaultBooks,
+// recorded once and replayed with claims inserted at random points (VAULT-SPEC
+// 3.6). Every recorded operation runs unchanged in the replay, so a claim must
+// not remove a deposit that a later withdrawal uses. The replay starts at the
+// same offset from the pool window's interval boundaries, so it repeats every
+// vault fill exactly.
 func TestClaimTimingInARandomSequence(cur realm, t *testing.T) {
 	defer keepTreasury()()
 	actors := []address{alice(), bob(), carol(), dave(), erin()}

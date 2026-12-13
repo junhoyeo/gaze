@@ -150,7 +150,7 @@ func TestInvariantProceedsOnlyAfterFill(cur realm, t *testing.T) {
 		t.Fatal("claim before any fill should abort")
 	}
 
-	// A vault sale creates proceeds for the LP, once the market has a price.
+	// A vault sale creates proceeds for the LP, once the pool has a full window.
 	warmUp()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(30_000)
