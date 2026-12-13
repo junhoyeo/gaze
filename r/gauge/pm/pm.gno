@@ -111,16 +111,15 @@ func getMarket(marketId string) *Market {
 	return v.(*Market)
 }
 
-// CreateMarket opens a parimutuel market. The resolver must be a valid address:
-// a MsgCall passes an address argument as a string that nothing checks, and no
-// account could resolve a market for any other string.
+// CreateMarket opens a parimutuel market. The resolver must be a canonical
+// address (errors.RequireAddress): a MsgCall passes an address argument as a
+// string that nothing checks, and no account could resolve a market for any
+// other string.
 func CreateMarket(cur realm, description string, resolver address, close int64, canClose bool) (string, string) {
 	if close <= nowUnix() {
 		errors.Fail(errors.Validation, "invalid close time")
 	}
-	if !resolver.IsValid() {
-		errors.Fail(errors.Validation, "invalid resolver")
-	}
+	errors.RequireAddress("resolver", resolver)
 	marketId := GetMarketId(description, resolver)
 	if markets.Has(marketId) {
 		errors.Fail(errors.State, "market exists")

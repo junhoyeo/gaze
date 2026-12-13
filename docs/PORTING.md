@@ -172,19 +172,26 @@ did. Those paths are removed.
 
 Only the current holder hands a role over, and the former holder then loses it.
 A handover to an address that no account can act from would lock the role, so
-`TransferOwnership`, `SetFeeAdmin`, and `SetAdmin` refuse every address that
-`address.IsValid` rejects, and `SetTreasury` refuses the empty address.
+`TransferOwnership`, `SetFeeAdmin`, `SetAdmin`, and `SetTreasury` require a
+canonical address, as the next paragraph describes.
 The source router sends ownerless value to a constant DAO address; here the
 treasury starts as the deployer. `pmrouter.Register` sets the fee tier that the
 orders of a market trade against, so only the administrator calls it. The
 alternative, the creator of the market, would need `r/gauge/pamm` to record
 creators, which it does not.
 
-A MsgCall passes an address argument as a string that the VM does not check.
-`TransferOwnership`, `SetFeeAdmin`, `SetAdmin`, both `RegisterRelayer`
-functions, and `AddReporter` therefore refuse an address that is not valid
-bech32, and `pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver.
-`SetTreasury` does not check its argument yet.
+A MsgCall passes an address argument as a string that the VM does not check,
+and `address.IsValid` accepts more than one spelling of an address: it decodes
+bech32, which also reads an all upper case string and a bech32m checksum. The
+realms compare a stored address with the address of a call, which the chain
+always writes in lower case with the bech32 checksum, so a role, a resolver, a
+relayer or a reporter stored in another spelling could never act. The four
+handovers, both `RegisterRelayer` functions, `AddReporter`, `pm.CreateMarket`
+and `pamm.CreateMarket` therefore call `errors.RequireAddress`, which requires
+`IsValid` and that the string equal the bech32 encoding of the bytes it decodes
+to. The check decodes and encodes in Gno and costs about 5.6 million gas per
+call. `SetTreasury` first refused only the empty address, so a typo or the upper
+case spelling of the treasury locked the role.
 
 ## The hook
 
@@ -210,11 +217,16 @@ market keeps at most `MaxFeeTiers`, eight, tiers. Each tier adds about 290,000
 gas to `Resolve`, so eight keep it near 2.4 million gas, far below the block gas
 limit, while the router, the order layer, and the create helpers each open one
 tier per market. Only the deployment realms call `EnsurePool` and
-`RegisterFeeId`, and the entry points of `pamm` open the pool they trade against
-themselves. The registry stores the tiers of a market as one comma separated
-string, so a fee id must be non empty and free of commas. The port first
-accepted any caller and any string, and about 20,000 tiers put `Resolve` above
-the block gas limit, so the market could never resolve.
+`RegisterFeeId`, or add a tier through another entry point of `pamm`.
+`CreateMarketAndSeed` gives a new market the tier it seeds, and any other user
+call opens only the pool of a tier the market has, or of the default tier 30
+while it has none. The registry stores the tiers of a market as one comma
+separated string, so a fee id must be non empty and free of commas. The port
+first accepted any caller and any string, and about 20,000 tiers put `Resolve`
+above the block gas limit, so the market could never resolve. With the cap
+alone, a user could still fill the eight tiers of another creator's market with
+seeds of 1,001 ugnot, after which the creator's tier and pmrouter's
+`EnsurePool` were refused.
 
 The reentrancy guard disappears because a Gno realm call cannot reenter the same
 message. The price impact limit is enforced by the router before it executes an
@@ -733,7 +745,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 488 test functions
+1. `gno test ./...` compiles every package and realm and runs 494 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

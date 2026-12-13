@@ -3,6 +3,7 @@ package pm
 import (
 	"chain"
 	"chain/banker"
+	"strings"
 	"testing"
 
 	"gno.land/p/gauge/math"
@@ -269,13 +270,16 @@ func TestImpliedOdds(cur realm, t *testing.T) {
 }
 
 // A MsgCall passes an address argument as a string that nothing checks, so a
-// market must refuse a resolver that is not a valid address. The share id
-// collision with pamm needed the resolver "ugnot".
+// market must refuse a resolver that is not a canonical address. The share id
+// collision with pamm needed the resolver "ugnot". The upper case spelling of
+// an address passes address.IsValid, but no call comes from it, so nobody could
+// resolve the market.
 func TestCreateMarketRefusesInvalidResolver(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 3600
-	for _, resolver := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+	for _, resolver := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000",
+		address(strings.ToUpper(alice().String()))} {
 		mustAbortWith(t, "resolver "+resolver.String(), "invalid resolver", func() {
 			CreateMarket(cross(cur), "Invalid resolver", resolver, closeAt, false)
 		})
@@ -284,4 +288,28 @@ func TestCreateMarketRefusesInvalidResolver(cur realm, t *testing.T) {
 		t.Fatalf("market count: %d", MarketCount())
 	}
 	CreateMarket(cross(cur), "Invalid resolver", alice(), closeAt, false)
+}
+
+// pm hashes each field of a market id with its length (ledger.DeriveId), so
+// two field lists that read the same back to back still give different ids.
+// pm opens a market only for a canonical resolver, and every canonical address
+// has the same length, so no two markets that pm opens read the same back to
+// back. The test therefore opens one market and derives, with GetMarketId, the
+// ids of the two field lists that move the boundary between its description
+// and its resolver by one character. Without the length prefix all three would
+// hash the same string.
+func TestMarketIdKeepsTheFieldBoundary(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	desc := "Loan repaid by "
+	yes, no := CreateMarket(cross(cur), desc, alice(), nowUnix()+3600, false)
+	a := alice().String()
+	for _, moved := range []string{
+		GetMarketId(desc+a[:1], address(a[1:])),
+		GetMarketId(desc[:len(desc)-1], address(desc[len(desc)-1:]+a)),
+	} {
+		if moved == yes || moved == no {
+			t.Fatalf("a moved field boundary gives the id %s of the market", moved)
+		}
+	}
 }

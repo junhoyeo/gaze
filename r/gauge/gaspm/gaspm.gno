@@ -144,12 +144,10 @@ func requireOwner() {
 }
 
 // AddReporter authorizes a metric reporter. Only the owner adds reporters, and a
-// reporter must be a valid address.
+// reporter must be a canonical address.
 func AddReporter(cur realm, reporter address) {
 	requireOwner()
-	if !reporter.IsValid() {
-		errors.Fail(errors.Validation, "invalid reporter address")
-	}
+	errors.RequireAddress("reporter", reporter)
 	reporters.Set(reporter.String(), true)
 }
 
@@ -250,13 +248,11 @@ func SetPublicCreation(cur realm, enabled bool) {
 	chain.Emit("PublicCreationSet", "enabled", boolString(enabled))
 }
 
-// TransferOwnership hands the factory to a new owner, which must be a valid
+// TransferOwnership hands the factory to a new owner, which must be a canonical
 // address.
 func TransferOwnership(cur realm, next address) {
 	requireOwner()
-	if !next.IsValid() {
-		errors.Fail(errors.Validation, "invalid owner address")
-	}
+	errors.RequireAddress("owner", next)
 	owner = next
 	chain.Emit("OwnershipTransferred", "owner", next.String())
 }

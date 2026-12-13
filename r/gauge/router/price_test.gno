@@ -417,6 +417,45 @@ func TestSettlementWithoutAWindowSplitsTheBudgetEvenly(cur realm, t *testing.T) 
 	}
 }
 
+// Item 22: settlement prices the market over the window that ends at the
+// close, however long after the close it runs. Twin markets take the same lift
+// of YES and close in the same block. One settles in that block; the other
+// settles three windows later, when no checkpoint lies within 2 *
+// MinTwapInterval of the block time, so a window that ended at the block time
+// would leave it without a price. Both merge the same pairs and split the
+// budget alike.
+func TestALateSettlementUsesTheWindowAtTheClose(cur realm, t *testing.T) {
+	resetRealm()
+	early, late, _ := priceTwins(cur, t, "Late settlement", 300_000, 100_000)
+	for _, market := range []string{early, late} {
+		splitFor(cur, mallory(), market, 500_000)
+		swapChunks(cur, mallory(), market, false, math.I64(400_000))
+	}
+	if spot := yesSpot(late); spot < 6000 {
+		t.Fatalf("the swap left YES at %d", spot)
+	}
+	testing.SkipHeights(MinTwapInterval / 10)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	pamm.CloseMarket(cross(cur), early)
+	pamm.CloseMarket(cross(cur), late)
+	p := TwapPriceBps(early)
+	distributedE, mergedE := SettleRebalanceBudget(cross(cur), early)
+
+	testing.SkipHeights(3 * MinTwapInterval / 5)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	distributedL, mergedL := SettleRebalanceBudget(cross(cur), late)
+	vE, vL := getVault(early), getVault(late)
+	if p <= 5000 || mergedE.IsZero() {
+		t.Fatalf("price %d and %s pairs merged at the close, so the test shows nothing", p, mergedE.String())
+	}
+	if !distributedL.Eq(distributedE) || !mergedL.Eq(mergedE) ||
+		!vL.yes.collateral.Eq(vE.yes.collateral) || !vL.no.collateral.Eq(vE.no.collateral) {
+		t.Fatalf("settled late: %s pairs, YES %s, NO %s; at the close: %s pairs, YES %s, NO %s",
+			mergedL.String(), vL.yes.collateral.String(), vL.no.collateral.String(),
+			mergedE.String(), vE.yes.collateral.String(), vE.no.collateral.String())
+	}
+}
+
 // Item 23: a checkpoint stores the accumulator, never a price. Two pools take
 // the same swaps in one block, a lift and its undo. A checkpoint recorded while
 // one pool is lifted and a checkpoint recorded after the other is restored give

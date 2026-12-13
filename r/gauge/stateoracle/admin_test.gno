@@ -1,6 +1,9 @@
 package stateoracle
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // gno test runs the init of a package without a signer, so unsafe.OriginCaller()
 // is empty there. gno runs init functions in file name order, so this one runs
@@ -59,11 +62,13 @@ func TestDeployerOwnsTheRegistry(cur realm, t *testing.T) {
 
 // TestOwnerRefusesInvalidAddresses covers the addresses the owner stores: a
 // MsgCall passes an address argument as a string that nothing checks, and an
-// owner or a relayer that is not an address could never act.
+// owner or a relayer that is not a canonical address could never act. That
+// includes the upper case spelling of an address, which passes address.IsValid.
 func TestOwnerRefusesInvalidAddresses(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000",
+		address(strings.ToUpper(alice().String()))} {
 		mustAbort(t, "register the relayer "+next.String(), func() {
 			RegisterRelayer(cross(cur), next, relayerPubKey)
 		})

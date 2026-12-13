@@ -43,12 +43,10 @@ func FeeAdmin() address {
 }
 
 // SetFeeAdmin hands the fee configuration to a new administrator, which must be
-// a valid address.
+// a canonical address.
 func SetFeeAdmin(cur realm, next address) {
 	requireFeeAdmin()
-	if !next.IsValid() {
-		errors.Fail(errors.Validation, "invalid fee admin address")
-	}
+	errors.RequireAddress("fee admin", next)
 	feeAdmin = next
 	chain.Emit("FeeAdminSet", "admin", next.String())
 }

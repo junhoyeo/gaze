@@ -152,12 +152,10 @@ func Admin() address {
 }
 
 // SetAdmin hands the registration of markets to a new administrator, which must
-// be a valid address.
+// be a canonical address.
 func SetAdmin(cur realm, next address) {
 	requireAdmin()
-	if !next.IsValid() {
-		errors.Fail(errors.Validation, "invalid admin address")
-	}
+	errors.RequireAddress("admin", next)
 	admin = next
 	chain.Emit("AdminSet", "admin", next.String())
 }

@@ -154,15 +154,13 @@ func SetResolverFeeBps(cur realm, bps int64) {
 }
 
 // CreateMarket opens a market. Any caller may create one for itself as the
-// resolver. The resolver must be a valid address: a MsgCall passes an address
-// argument as a string that nothing checks, and no account could resolve a
-// market for any other string.
+// resolver. The resolver must be a canonical address (errors.RequireAddress):
+// a MsgCall passes an address argument as a string that nothing checks, and no
+// account could resolve a market for any other string.
 func CreateMarket(
 	cur realm, description string, resolver address, collateral string, close int64, canClose bool,
 ) (string, string) {
-	if !resolver.IsValid() {
-		errors.Fail(errors.Validation, "invalid resolver")
-	}
+	errors.RequireAddress("resolver", resolver)
 	if close <= nowUnix() {
 		errors.Fail(errors.Validation, "invalid close time")
 	}
@@ -273,7 +271,9 @@ func feeList(marketId string) []string {
 
 // RegisterFeeId records a pool fee tier used by a market so lifecycle changes
 // reach every pool. Only a deployment realm may call it. The entry points of
-// this realm register the tier of the pool they use through ensurePool.
+// this realm register the tier of the pool they use through ensurePool when a
+// deployment realm calls them, and CreateMarketAndSeed registers the tier it
+// seeds.
 func RegisterFeeId(cur realm, marketId, feeId string) {
 	requireDeploymentRealm(cur)
 	getMarket(marketId)
@@ -298,6 +298,20 @@ func registerFeeId(marketId, feeId string) {
 	}
 	existing = append(existing, feeId)
 	marketFees.Set(marketId, strings.Join(existing, ","))
+}
+
+// hasFeeTier reports whether a market has a fee tier. A market without a
+// registered tier has the default tier that canonicalFeeId reports.
+func hasFeeTier(marketId, feeId string) bool {
+	if feeId == canonicalFeeId(marketId) {
+		return true
+	}
+	for _, f := range feeList(marketId) {
+		if f == feeId {
+			return true
+		}
+	}
+	return false
 }
 
 // requireDeploymentRealm restricts an entry point to the deployment realms.
