@@ -272,10 +272,11 @@ func priceBpsOf(o *Order) int64 {
 
 // GetOrderbook returns the aggregated bid and ask levels of one side of a
 // market. Bids are the buy orders, priced high to low, and asks are the sell
-// orders, priced low to high. Each list aggregates the best depth unexpired
-// orders of its direction, DefaultViewOrders for a depth of zero or less and
-// at most MaxViewOrders, so the last level can hold only part of the orders
-// at its price. GetActiveOrdersPage lists the rest of a book.
+// orders, priced low to high. Each side scans at most MaxViewScan entries
+// and aggregates up to depth live orders, capped at MaxViewOrders (default
+// DefaultViewOrders). The last price may be incomplete. Expired listings can
+// exhaust the scan even when more live orders follow. Use GetActiveOrdersPage
+// from the beginning for a cursor.
 func GetOrderbook(marketId string, isYes bool, depth int) ([]Level, []Level) {
 	depth = viewLimit(depth)
 	return levelsOf(marketId, isYes, true, depth), levelsOf(marketId, isYes, false, depth)

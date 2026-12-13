@@ -126,6 +126,32 @@ func TestSweepAsksStopsAfterMaxSweepLevels(cur realm, t *testing.T) {
 	checkInvariants(t, marketId)
 }
 
+func TestZeroPaymentBidsCountTowardSweepLimit(cur realm, t *testing.T) {
+	resetRealm()
+	prices := priceLadder(5000, 1, MaxSweepLevels)
+	market := bookWithBids(cur, t, "Zero payment prefix", prices, sameAmounts(2, len(prices)))
+	// None of the better bids can pay for one share. A previous sale at
+	// 4000 left a remainder of 6000, so one share can fill there.
+	placeBid(cur, t, market, alice(), 2, 4000)
+	eqUint(t, "first sale", sellBid(cur, t, market, 4, 4000), 1)
+	n, pay := QuoteBidLevel(market, true, 4000, math.I64(1))
+	eqUint(t, "shares at deeper bid", n, 1)
+	eqUint(t, "payment at deeper bid", pay, 1)
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	splitTo(cross(cur), t, market, 1, bob())
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	paid, used, levels := SweepBids(cross(cur), market, true, math.I64(1), 4000, uint256.Zero(), bob(), 0)
+	if levels != 0 {
+		t.Fatalf("filled %d levels beyond the zero-payment prefix", levels)
+	}
+	eqUint(t, "collateral paid", paid, 0)
+	eqUint(t, "shares sold", used, 0)
+	eqUint(t, "shares kept", shares.BalanceOf(bob(), market), 1)
+	eqUint(t, "untouched bid", BidDepth(market, true, 4000), 1)
+	checkInvariants(t, market)
+}
+
 // TestSweepBidsStopsAfterMaxSweepLevels covers the level bound of a sell: the
 // sweep sells into the MaxSweepLevels highest bid levels, the seller keeps the
 // shares they could not take, and the next sweep continues below.
