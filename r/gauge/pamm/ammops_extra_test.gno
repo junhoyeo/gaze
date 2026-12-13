@@ -128,7 +128,8 @@ func TestBatchMarketViews(cur realm, t *testing.T) {
 	}
 
 	// The pool of a market without liquidity has no policy yet, so the state view
-	// is asked after the pool is opened.
+	// is asked after a deployment realm opened the pool.
+	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
 	EnsurePool(cross(cur), first, "30")
 	if _, _, price, _, supply := GetPoolState(first, "30", nowUnix()); !supply.IsZero() {
 		t.Fatalf("empty pool supply: %s at %d", supply.String(), price)

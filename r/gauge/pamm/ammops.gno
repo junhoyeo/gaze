@@ -12,17 +12,24 @@ import (
 )
 
 // EnsurePool registers the canonical pool of a market with the AMM realm and
-// returns its pool id.
+// returns its pool id. Only a deployment realm may call it, because every pool
+// adds a fee tier that Resolve and CloseMarket update.
 func EnsurePool(cur realm, marketId, feeId string) string {
-	m := getMarket(marketId)
+	requireDeploymentRealm(cur)
+	return ensurePool(cur, getMarket(marketId), feeId)
+}
+
+// ensurePool registers the fee tier and opens its pool. The entry points of this
+// realm call it for the pool they trade against.
+func ensurePool(cur realm, m *Market, feeId string) string {
+	registerFeeId(m.Id, feeId)
 	id0, _, _, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
-	amm.OpenMarket(cross(cur), m.Id, m.NoId, feeId, marketId, m.Close, m.Id == id0, feehookConfigOf(marketId))
+	amm.OpenMarket(cross(cur), m.Id, m.NoId, feeId, m.Id, m.Close, m.Id == id0, feehookConfigOf(m.Id))
 	// A new fee tier can be registered after resolution. Existing pools are
 	// already kept in sync when CloseMarket or Resolve runs.
 	if m.Resolved {
 		amm.SyncMarket(cross(cur), poolId, m.Close, true)
 	}
-	RegisterFeeId(cur, marketId, feeId)
 	return poolId
 }
 
@@ -74,7 +81,7 @@ func addSplitLiquidity(
 	amount0Min, amount1Min, minLiquidity *uint256.Uint, to address,
 ) (*uint256.Uint, *uint256.Uint) {
 	split := splitToSelf(cur, m, collateral)
-	EnsurePool(cur, m.Id, feeId)
+	ensurePool(cur, m, feeId)
 	id0, id1, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	used0, used1, liquidity := amm.AddLiquidity(cross(cur), thisAddr(), m.Id, m.NoId, feeId,
 		split, split, amount0Min, amount1Min, to)
@@ -134,7 +141,7 @@ func RemoveLiquidityToCollateral(
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 	m := getMarket(marketId)
-	EnsurePool(cur, marketId, feeId)
+	ensurePool(cur, m, feeId)
 	id0, _, _, poolId := amm.PoolKey(m.Id, m.NoId, feeId)
 
 	a0, a1 := amm.RemoveLiquidity(cross(cur), callerAddr(), poolId, liquidity, amount0Min, amount1Min, thisAddr())
@@ -233,7 +240,7 @@ func BuyYes(
 	}
 	userPaid := takePayment(cur, collateral)
 	split := splitToSelf(cur, m, collateral)
-	poolId := EnsurePool(cur, marketId, feeId)
+	poolId := ensurePool(cur, m, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	noIsZeroForOne := id0 == m.NoId
 
@@ -272,7 +279,7 @@ func BuyNo(
 	}
 	userPaid := takePayment(cur, collateral)
 	split := splitToSelf(cur, m, collateral)
-	poolId := EnsurePool(cur, marketId, feeId)
+	poolId := ensurePool(cur, m, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	yesIsZeroForOne := id0 == m.Id
 
@@ -316,7 +323,7 @@ func SellYes(
 	if yesToSwap.Gt(yesAmount) {
 		errors.Fail(errors.Validation, "invalid swap amount")
 	}
-	poolId := EnsurePool(cur, marketId, feeId)
+	poolId := ensurePool(cur, m, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	yesIsZeroForOne := id0 == m.Id
 
@@ -376,7 +383,7 @@ func SellNo(
 	if noToSwap.Gt(noAmount) {
 		errors.Fail(errors.Validation, "invalid swap amount")
 	}
-	poolId := EnsurePool(cur, marketId, feeId)
+	poolId := ensurePool(cur, m, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	noIsZeroForOne := id0 == m.NoId
 
@@ -446,7 +453,7 @@ func sellForExactCollateral(
 		errors.Fail(errors.State, "market closed")
 	}
 	caller := callerAddr()
-	poolId := EnsurePool(cur, marketId, feeId)
+	poolId := ensurePool(cur, m, feeId)
 	id0, _, _, _ := amm.PoolKey(m.Id, m.NoId, feeId)
 	sellIsZeroForOne := id0 == m.Id
 	if !sellYes {

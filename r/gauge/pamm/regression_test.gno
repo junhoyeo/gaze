@@ -169,6 +169,7 @@ func TestRegressionPoolKeyIsCanonical(cur realm, t *testing.T) {
 		t.Fatal("empty pool id")
 	}
 	// A second registration must return the same pool.
+	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
 	other := EnsurePool(cross(cur), marketId, "30")
 	if other != poolId {
 		t.Fatal("pool id is not deterministic")

@@ -177,6 +177,7 @@ func TestTradingPreservesBootstrapStart(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	CloseMarket(cross(cur), marketId)
 	Resolve(cross(cur), marketId, true)
+	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
 	EnsurePool(cross(cur), marketId, "30")
 	if amm.BootstrapStartOf(poolId) != start || !amm.GetPool(poolId).Hook.State.Resolved ||
 		amm.CurrentFeeBps(poolId, nowUnix()) <= math.BPS {

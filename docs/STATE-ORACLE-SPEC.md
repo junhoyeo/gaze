@@ -85,10 +85,11 @@ formats the payload from a JSON response reproduces the signed bytes.
 
 The owner of the registry, the account that deployed it, controls the relayer
 set, the signature requirement, and the quorum, and hands the role over with
-`TransferOwnership`. `SetThreshold` raises the number of distinct relayers that a
-header needs, and `SubmitHeaderBundle` accepts a comma separated list of
-`address:signature` attestations where every signer must be registered and no
-signer counts twice. `SetRequireSignature(false)` lifts the requirement, which is
+`TransferOwnership`, which refuses an invalid address. `SetThreshold` raises the
+number of distinct relayers that a header needs, and `SubmitHeaderBundle` accepts
+a comma separated list of `address:signature` attestations where every signer
+must be registered and no key counts twice, even when the owner registered it
+under two addresses. `SetRequireSignature(false)` lifts the requirement, which is
 appropriate only on a local chain where the submission path is already controlled,
 and the default keeps the requirement in force.
 
@@ -476,7 +477,7 @@ public Polygon node.
 | Function | Caller | Effect |
 | --- | --- | --- |
 | `Owner()` | any | returns the owner, which is the deploying account until it transfers the role |
-| `TransferOwnership(cur, address)` | owner | hands the registry to another account |
+| `TransferOwnership(cur, address)` | owner | hands the registry to another account; refuses an invalid address |
 | `SetRequireSignature(cur, bool)` | owner | toggles the attestation requirement |
 | `SetThreshold(cur, int)` | owner | sets the number of attestations |
 | `RegisterRelayer(cur, address, hexKey)` | owner | adds an Ed25519 key |

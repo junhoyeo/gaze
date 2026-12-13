@@ -171,6 +171,9 @@ did. Those paths are removed.
 | `r/gauge/pmrouter` | administrator that registers a market and its fee tier | `SetAdmin` |
 
 Only the current holder hands a role over, and the former holder then loses it.
+A handover to an address that no account can act from would lock the role, so
+`TransferOwnership`, `SetFeeAdmin`, and `SetAdmin` refuse every address that
+`address.IsValid` rejects, and `SetTreasury` refuses the empty address.
 The source router sends ownerless value to a constant DAO address; here the
 treasury starts as the deployer. `pmrouter.Register` sets the fee tier that the
 orders of a market trade against, so only the administrator calls it. The
@@ -200,6 +203,18 @@ equivalent that matters here, so the policy is a value:
 - `r/gauge/pamm` registers the policy with `amm.OpenMarket` and pushes close and
   resolution changes into the pool with `amm.SyncMarket`. Only `pamm` and `amm`
   may call either, so no other caller can open, halt, or reopen a pool.
+
+A market has one pool per fee tier, and `pamm` walks the tiers of the market in
+`Resolve`, `CloseMarket`, and every fee policy change, so it bounds them. A
+market keeps at most `MaxFeeTiers`, eight, tiers. Each tier adds about 290,000
+gas to `Resolve`, so eight keep it near 2.4 million gas, far below the block gas
+limit, while the router, the order layer, and the create helpers each open one
+tier per market. Only the deployment realms call `EnsurePool` and
+`RegisterFeeId`, and the entry points of `pamm` open the pool they trade against
+themselves. The registry stores the tiers of a market as one comma separated
+string, so a fee id must be non empty and free of commas. The port first
+accepted any caller and any string, and about 20,000 tiers put `Resolve` above
+the block gas limit, so the market could never resolve.
 
 The reentrancy guard disappears because a Gno realm call cannot reenter the same
 message. The price impact limit is enforced by the router before it executes an
@@ -605,10 +620,14 @@ height based average.
 
 Ownership, the creation reward with its cooldown, public creation, withdrawal,
 and batch creation are preserved. The owner is the account that deployed the
-factory, and only the owner adds reporters. The batch entry point replaces the
-`multicall` of the Solidity factory. `SetObservationReward` adds the per
-observation reward that the source factory pays a reporter, which no creation
-path covers.
+factory, and only the owner adds and removes reporters, with `AddReporter` and
+`RemoveReporter`. The batch entry point replaces the `multicall` of the Solidity
+factory. It creates the markets for its caller, so the creation rule and the
+reward cooldown apply as they do to single creations, and a batch earns at most
+one reward. The port first created them as the factory itself, which paid the
+reward to the factory, restarted the cooldown, and refused the owner while public
+creation was off. `SetObservationReward` adds the per observation reward that the
+source factory pays a reporter, which no creation path covers.
 
 ## Failure codes and events
 
@@ -687,7 +706,7 @@ emitted attributes without a decoder:
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 466 test functions
+1. `gno test ./...` compiles every package and realm and runs 473 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

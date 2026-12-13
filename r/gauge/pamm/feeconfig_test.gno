@@ -6,6 +6,7 @@ import (
 	"gno.land/p/gauge/feehook"
 	"gno.land/p/gauge/math"
 	"gno.land/r/gauge/amm"
+	"gno.land/r/gauge/shares"
 )
 
 // TestFeeConfigDefaultsAndOverrides covers the policy store that PMFeeHook.sol
@@ -76,7 +77,9 @@ func TestFeeConfigReachesThePool(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	marketId, _ := CreateMarket(cross(cur), "Fee push market", alice(), CollateralUgnot,
 		nowUnix()+7200, false)
+	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
 	poolId := EnsurePool(cross(cur), marketId, "30")
+	testing.SetRealm(testing.NewUserRealm(alice()))
 
 	before := amm.CurrentFeeBps(poolId, nowUnix())
 	cfg := GetMarketFeeConfig(marketId)
