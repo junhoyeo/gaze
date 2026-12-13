@@ -42,9 +42,13 @@ func FeeAdmin() address {
 	return feeAdmin
 }
 
-// SetFeeAdmin hands the fee configuration to a new administrator.
+// SetFeeAdmin hands the fee configuration to a new administrator, which must be
+// a valid address.
 func SetFeeAdmin(cur realm, next address) {
 	requireFeeAdmin()
+	if !next.IsValid() {
+		errors.Fail(errors.Validation, "invalid fee admin address")
+	}
 	feeAdmin = next
 	chain.Emit("FeeAdminSet", "admin", next.String())
 }

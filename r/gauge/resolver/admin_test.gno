@@ -60,3 +60,25 @@ func TestOwnerAdministersRelayers(cur realm, t *testing.T) {
 	}
 	TransferOwnership(cross(cur), alice())
 }
+
+// TestOwnerRefusesInvalidAddresses covers the addresses the owner stores: a
+// MsgCall passes an address argument as a string that nothing checks, and an
+// owner or a relayer that is not an address could never act.
+func TestOwnerRefusesInvalidAddresses(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+		mustAbort(t, "register the relayer "+next.String(), func() {
+			RegisterRelayer(cross(cur), next, pubKeyForTest())
+		})
+		mustAbort(t, "hand the role to "+next.String(), func() {
+			TransferOwnership(cross(cur), next)
+		})
+		if IsRelayer(next) {
+			t.Fatalf("relayer %q was registered", next.String())
+		}
+	}
+	if Owner() != alice() {
+		t.Fatalf("owner: %s", Owner().String())
+	}
+}

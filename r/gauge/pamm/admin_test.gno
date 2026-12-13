@@ -59,3 +59,19 @@ func TestDeployerAdministersFees(cur realm, t *testing.T) {
 	}
 	SetFeeAdmin(cross(cur), alice())
 }
+
+// TestSetFeeAdminRefusesInvalidAddress covers the handover of the role: a MsgCall
+// passes an address argument as a string that nothing checks, and a role handed
+// to a string that is not an address could never be used or handed back.
+func TestSetFeeAdminRefusesInvalidAddress(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	for _, next := range []address{"", "ugnot", "g1alice0000000000000000000000000000000000"} {
+		mustFatal(t, "hand the role to "+next.String(), func() {
+			SetFeeAdmin(cross(cur), next)
+		})
+	}
+	if FeeAdmin() != alice() {
+		t.Fatalf("fee admin: %s", FeeAdmin().String())
+	}
+}
