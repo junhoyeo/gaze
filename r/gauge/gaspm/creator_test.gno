@@ -5,8 +5,6 @@ import (
 	"chain/runtime"
 	"testing"
 
-	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 )
 
@@ -16,7 +14,7 @@ import (
 func TestMarketsAreOpenedForTheCaller(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{100})
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	plain, _ := CreateMarket(cross(cur), "Creator of a plain market", GTE, math.I64(10), uint256.Zero(), 1,
+	plain, _ := CreateMarket(cross(cur), "Creator of a plain market", GTE, "10", "0", 1,
 		nowUnix()+3600)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -45,15 +43,15 @@ func TestCreatorsOpenEquivalentMetricMarkets(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{100})
 	desc := "Equivalent metric market"
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	first, _ := CreateMarket(cross(cur), desc, GTE, math.I64(10), uint256.Zero(), 1, nowUnix()+3600)
+	first, _ := CreateMarket(cross(cur), desc, GTE, "10", "0", 1, nowUnix()+3600)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	second, _ := CreateMarket(cross(cur), desc, GTE, math.I64(10), uint256.Zero(), 1, nowUnix()+3600)
+	second, _ := CreateMarket(cross(cur), desc, GTE, "10", "0", 1, nowUnix()+3600)
 	if first == second || first != pamm.GetMarketId(alice(), desc, factoryAddr(), Denom) ||
 		second != pamm.GetMarketId(bob(), desc, factoryAddr(), Denom) {
 		t.Fatalf("the markets of alice and bob have the ids %s and %s", first, second)
 	}
 	mustAbortWith(t, "bob opens his description again", "market exists", func() {
-		CreateMarket(cross(cur), desc, LTE, math.I64(5), uint256.Zero(), 1, nowUnix()+7200)
+		CreateMarket(cross(cur), desc, LTE, "5", "0", 1, nowUnix()+7200)
 	})
 	mustAbortWith(t, "bob batches his description again", "market exists", func() {
 		batchOfOne(cur, desc)
