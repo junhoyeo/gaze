@@ -5,6 +5,7 @@ import (
 
 	"gno.land/p/gauge/errors"
 	"gno.land/p/gauge/math"
+	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 )
 
@@ -23,40 +24,57 @@ import (
 // the record of its cycle.
 //
 // A segment is the time between two deposits or withdrawals in a cycle.
-// Fills change only the inventory D and the cycle's payout E. A position whose snapshot starts the current segment, with deposit
-// d, holds d*D/D_s and has earned d*(E-E_s)/D_s, where D_s and E_s are the
-// values at the start of the segment. Each reads with one rounding, so fills
-// alone never cost a provider a unit.
+// Fills change only the inventory D and the cycle's payout E. A deposit or a
+// withdrawal folds the segment into the product P and the sum S: P becomes
+// P*D/D_s, the part of a deposit that the segment's fills left, and S grows by
+// P*(E-E_s)/D_s, the payout per unit of deposit weighted by P, where D_s and
+// E_s are the values at the start of the segment. A position records its
+// deposit d with the P and S of its snapshot. It holds d*P/P_d and has earned
+// d*(S-S_d)/P_d, both read after folding the open segment the way the next
+// deposit or withdrawal would. P starts at 10^45; below 10^36 it is multiplied
+// by 10^9 and the scale grows, which keeps its precision under any number of
+// partial fills and refills. S is kept per scale.
 //
-// A deposit or a withdrawal folds the segment into the product P and the sum S:
-// P becomes P*D/D_s, the part of a deposit the segment's fills left, and S
-// grows by P*(E-E_s)/D_s, the payout per unit of deposit weighted by P. A
-// position with snapshot P_d and S_d holds d*(P/P_d)*(D/D_s) and has earned
-// d*(S-S_d)/P_d plus its part of the current segment. P starts at 10^45; below
-// 10^36 it is multiplied by 10^9 and the scale grows, which keeps its
-// precision under any number of partial fills and refills. S is kept per scale.
+// Rounding. Every value that stands for a provider's share rounds up: a fold
+// rounds P and S up, and a position's inventory and gain round up to a fine
+// unit (10^-18 of a unit) when they are read or recorded. Only the whole units
+// a provider withdraws or is paid round down. A share that is a whole number
+// therefore reads exactly, however other providers' deposits and withdrawals
+// fall between the fills, and a view shows what the action does. The upward
+// rounding adds less than one fine unit per read or snapshot and less than one
+// part in 10^36 of a position per fold, so a provider reads a unit more than
+// its exact share only when that share lies within this margin below a whole
+// unit. Two caps keep the level solvent: a withdrawal takes at most the
+// inventory D, and a payment at most the payout the level holds unpaid. Claims
+// take no snapshot and fold nothing, so when a provider claims never changes
+// what it receives.
 //
 // Invoice carry resets at the beginning of a new cycle (invoice.gno).
-// Rounding. Reading a position rounds down. Folding rounds P and S up, by less
-// than one part in 10^36, so a deposit or a withdrawal never lowers what
-// another position reads. Two caps keep the level solvent despite that: a position
-// withdraws at most the inventory D, and a cycle never credits more payout than
-// its fills paid. Deposits and payouts are kept in fine units (10^18 per unit),
-// so settling a position loses at most one fine unit. Payouts are paid in whole
-// units, and the fraction stays with the position. Claims take no snapshot and
-// fold nothing, so when a provider claims never changes what it receives.
 //
-// Leftovers. A position that withdraws every whole unit leaves its fraction of
-// a unit in the level. When the last position leaves a cycle, the inventory
+// Leftovers. Payouts are paid in whole units, and the fraction of a unit stays
+// with the position. A position that withdraws every whole unit leaves its
+// fraction of a unit in the level. When the last position leaves a cycle, the inventory
 // still in the level and the payout no position was credited become reserved:
 // the realm keeps them, no position takes them, and the level starts a new
 // cycle. The same happens to the uncredited payout of an ended cycle once its
 // last dormant position has settled.
+//
+// Limits. A provider whose exact share lies within the rounding margin below a
+// whole unit reads, withdraws or is paid that unit; the caps keep the level
+// solvent, and the shortfall, at most that unit, falls on whoever acts last. A
+// position more than three scales behind the level reads no inventory and
+// earns nothing more; for a deposit below 2^63 units it holds less than 10^-8
+// of a unit by then. A provider that withdraws every whole unit gives up its
+// fraction of a unit of inventory, and a fraction of a payout unit is paid only
+// once later payouts complete it. A bid level at 1 bps pays at most 10^4
+// shares per unit of collateral, so the sum of one scale stays below 2*10^49
+// and the exact growth of a gain below 2*10^76, within 256 bits.
 
 // maxScaleGap is the largest number of scales a position reads past its own.
-// Past that gap a position holds less than one fine unit of any deposit below
-// 10^54 units, so it reads zero.
-const maxScaleGap = 8
+// P stays within [10^36, 10^45], so past that gap a position holds less than
+// 10^-8 of a unit of any deposit below 2^63 units, and it reads zero. The gap
+// also keeps the exact sum of a gain within 256 bits.
+const maxScaleGap = 3
 
 // fineUnit is the number of fine units per unit of inventory or payout, 10^18.
 func fineUnit() *uint256.Uint {
@@ -88,11 +106,14 @@ func scalePower(k int) *uint256.Uint {
 }
 
 // cycleSums is what the positions of a cycle read their inventory and payout
-// from: the sums per scale and the product at the start of the open segment,
-// the segment's starting depth and payout, and the payout of the cycle so far.
-// The scale is the index of the last sum.
+// from: the sum of each scale and the product at the start of the open
+// segment, the segment's starting depth and payout, and the payout of the
+// cycle so far. Sums holds the sum of each scale that is not zero, keyed by
+// scale, so a read looks up the few scales it needs and a rescale stores
+// nothing.
 type cycleSums struct {
-	Sums          []*uint256.Uint
+	Sums          *avl.Tree // padded scale -> *uint256.Uint
+	Scale         int       // the current scale
 	Product       *uint256.Uint
 	SegmentDepth  *uint256.Uint
 	SegmentEarned *uint256.Uint
@@ -139,12 +160,17 @@ func newPosition() *position {
 }
 
 func newCycleSums() *cycleSums {
-	return &cycleSums{Sums: []*uint256.Uint{zero()}, Product: startProduct(),
-		SegmentDepth: zero(), SegmentEarned: zero(), Earned: zero()}
+	return &cycleSums{Sums: avl.NewTree(), Product: startProduct(), SegmentDepth: zero(),
+		SegmentEarned: zero(), Earned: zero()}
 }
 
-func (s *cycleSums) scale() int {
-	return len(s.Sums) - 1
+// sum returns S of scale k at the start of the open segment.
+func (s *cycleSums) sum(k int) *uint256.Uint {
+	v := s.Sums.Get(padded(k))
+	if v == nil {
+		return zero()
+	}
+	return v.(*uint256.Uint)
 }
 
 // open starts a segment at depth.
@@ -153,80 +179,107 @@ func (s *cycleSums) open(depth *uint256.Uint) {
 	s.SegmentEarned = s.Earned.Clone()
 }
 
-// fold closes the open segment into P and S, rounding both up, and opens a new
-// segment at depth, the inventory left by the segment's fills.
+// foldView is what folding the open segment would leave: the sum of the
+// current scale, the product and the scale after the rescalings.
+type foldView struct {
+	last    *uint256.Uint
+	product *uint256.Uint
+	scale   int
+}
+
+// view returns what folding the open segment at depth would leave, without
+// changing the cycle. The segment's payout adds ceil(P*(E-E_s)/D_s) to the sum
+// of the current scale, and P becomes ceil(P*D/D_s), rescaled by 10^9 while it
+// is below 10^36. Every read and every fold goes through it, so what a view
+// shows is what an action does. A depth of zero folds only the sum.
+func (s *cycleSums) view(depth *uint256.Uint) foldView {
+	last := s.sum(s.Scale)
+	if s.Earned.Eq(s.SegmentEarned) {
+		return foldView{last: last, product: s.Product, scale: s.Scale}
+	}
+	last = math.Add(last, math.MulDivUp(s.Product, math.Sub(s.Earned, s.SegmentEarned),
+		s.SegmentDepth))
+	if depth.IsZero() {
+		return foldView{last: last, product: zero(), scale: s.Scale}
+	}
+	num := math.Mul(s.Product, depth)
+	next := math.MulDivUp(num, uint256.One(), s.SegmentDepth)
+	scale := s.Scale
+	for next.Lt(minProduct()) {
+		num = math.Mul(num, scaleFactor())
+		next = math.MulDivUp(num, uint256.One(), s.SegmentDepth)
+		scale++
+	}
+	return foldView{last: last, product: next, scale: scale}
+}
+
+// sumAfter returns S of scale k after the fold that v describes. The scales
+// a fold adds start at zero.
+func (s *cycleSums) sumAfter(v foldView, k int) *uint256.Uint {
+	if k == s.Scale {
+		return v.last
+	}
+	if k > s.Scale {
+		return zero()
+	}
+	return s.sum(k)
+}
+
+// fold closes the open segment into P and S and opens a new segment at depth,
+// the inventory left by the segment's fills.
 func (s *cycleSums) fold(depth *uint256.Uint) {
 	if !s.Earned.Eq(s.SegmentEarned) {
-		k := s.scale()
-		s.Sums[k] = math.Add(s.Sums[k], math.MulDivUp(s.Product,
-			math.Sub(s.Earned, s.SegmentEarned), s.SegmentDepth))
-		num := math.Mul(s.Product, depth)
-		next := math.MulDivUp(num, uint256.One(), s.SegmentDepth)
-		for next.Lt(minProduct()) {
-			num = math.Mul(num, scaleFactor())
-			next = math.MulDivUp(num, uint256.One(), s.SegmentDepth)
-			s.Sums = append(s.Sums, zero())
-		}
-		s.Product = next
+		v := s.view(depth)
+		s.Sums.Set(padded(s.Scale), v.last)
+		s.Product = v.product
+		s.Scale = v.scale
 	}
 	s.open(depth)
 }
 
-// weighted returns d*(P/P_d) for the position over its scale gap, before the
-// division by 10^(9*gap), and the gap. ok is false past maxScaleGap.
-func (s *cycleSums) weighted(u *position) (*uint256.Uint, int, bool) {
-	gap := s.scale() - u.Scale
-	if gap > maxScaleGap {
-		return zero(), gap, false
-	}
-	return math.MulDiv(u.Amount, s.Product, u.Product), gap, true
-}
-
-// holding returns the inventory the position holds at depth, in fine units.
+// holding returns the inventory the position holds at depth, in fine units:
+// ceil(d*P/(P_d*10^(9*gap))) after the fold, zero past maxScaleGap.
 func (s *cycleSums) holding(u *position, depth *uint256.Uint) *uint256.Uint {
-	w, gap, ok := s.weighted(u)
-	if !ok || s.SegmentDepth.IsZero() {
+	v := s.view(depth)
+	gap := v.scale - u.Scale
+	if gap > maxScaleGap {
 		return zero()
 	}
-	return math.Div(math.MulDiv(w, depth, s.SegmentDepth), scalePower(gap))
+	return math.MulDivUp(u.Amount, v.product, math.Mul(u.Product, scalePower(gap)))
 }
 
 // gain returns the payout the position earned since its snapshot, in fine
-// units: the folded sums over the scales it can still hold, then its part of
-// the open segment. A position of the current scale reads the open segment
-// with one rounding. A position of an earlier scale reads it as the sum it
-// will be folded into, rounded the same way, so a fold never lowers its gain.
-func (s *cycleSums) gain(u *position) *uint256.Uint {
+// units: ceil(d*G/P_d), where G is the growth of the folded sums since the
+// snapshot over the scales it reads, each later scale divided by 10^9 per step.
+// G is summed exactly in units of 10^-9k, so the gain rounds once. It reads at
+// most maxScaleGap+1 sums.
+func (s *cycleSums) gain(u *position, depth *uint256.Uint) *uint256.Uint {
 	if u.Amount.IsZero() {
 		return zero()
 	}
-	k := s.scale()
-	gap := k - u.Scale
-	g := math.Sub(s.Sums[u.Scale], u.Sum)
-	for j := 1; j <= maxScaleGap && u.Scale+j <= k; j++ {
-		g = math.Add(g, math.Div(s.Sums[u.Scale+j], scalePower(j)))
+	v := s.view(depth)
+	gap := v.scale - u.Scale
+	if gap > maxScaleGap {
+		gap = maxScaleGap
 	}
-	open := math.Sub(s.Earned, s.SegmentEarned)
-	if gap == 0 {
-		total := math.MulDiv(u.Amount, g, u.Product)
-		if s.SegmentDepth.IsZero() {
-			return total
-		}
-		w := math.MulDiv(u.Amount, s.Product, u.Product)
-		return math.Add(total, math.MulDiv(w, open, s.SegmentDepth))
+	growth := math.Mul(math.Sub(s.sumAfter(v, u.Scale), u.Sum), scalePower(gap))
+	for j := 1; j <= gap; j++ {
+		growth = math.Add(growth, math.Mul(s.sumAfter(v, u.Scale+j), scalePower(gap-j)))
 	}
-	if gap <= maxScaleGap && !s.SegmentDepth.IsZero() {
-		g = math.Add(g, math.Div(math.MulDiv(s.Product, open, s.SegmentDepth), scalePower(gap)))
-	}
-	return math.MulDiv(u.Amount, g, u.Product)
+	return math.MulDivUp(u.Amount, growth, math.Mul(u.Product, scalePower(gap)))
 }
 
-func cycleKey(poolId string, cycle int) string {
-	s := strconv.Itoa(cycle)
+// padded writes n with ten digits, so keys sort in numeric order.
+func padded(n int) string {
+	s := strconv.Itoa(n)
 	for len(s) < 10 {
 		s = "0" + s
 	}
-	return poolId + "/" + s
+	return s
+}
+
+func cycleKey(poolId string, cycle int) string {
+	return poolId + "/" + padded(cycle)
 }
 
 func newLevelAccount(poolId string) *levelAccount {
@@ -258,7 +311,7 @@ func (a *levelAccount) endCycle() {
 func (a *levelAccount) close() {
 	a.ReservedInventory = math.Add(a.ReservedInventory, a.Inventory)
 	a.ReservedPayout = math.Add(a.ReservedPayout,
-		math.Sub(math.Mul(a.Live.Earned, fineUnit()), a.Credited))
+		math.SubOrZero(math.Mul(a.Live.Earned, fineUnit()), a.Credited))
 	a.Inventory = zero()
 	a.startCycle()
 }
@@ -309,26 +362,24 @@ func (a *levelAccount) withdrawable(u *position) *uint256.Uint {
 	return math.Min(math.Div(a.remaining(u), fineUnit()), a.Inventory)
 }
 
-// newGain returns the position's gain since its last credit, capped at the
-// payout of its cycle that no position was credited yet, and the uncapped
-// gain since its snapshot.
+// newGain returns the position's gain since its last credit and its gain
+// since its snapshot. A dormant position reads its cycle's record, folded at a
+// depth of zero.
 func (a *levelAccount) newGain(u *position) (*uint256.Uint, *uint256.Uint) {
 	if u.Amount.IsZero() {
 		return zero(), u.Taken
 	}
-	sums, credited := a.Live, a.Credited
-	if u.Cycle != a.Cycle {
-		rec := a.endedOf(u)
-		sums, credited = rec.Final, rec.Credited
+	total := zero()
+	if u.Cycle == a.Cycle {
+		total = a.Live.gain(u, a.Inventory)
+	} else {
+		total = a.endedOf(u).Final.gain(u, zero())
 	}
-	total := sums.gain(u)
-	free := math.Sub(math.Mul(sums.Earned, fineUnit()), credited)
-	return math.Min(math.Sub(total, u.Taken), free), total
+	return math.Sub(total, u.Taken), total
 }
 
 // credit moves the gain since the position's last credit to its accrued payout
-// and counts it against the position's cycle. A gain above what the cycle has
-// left to credit is forfeited.
+// and counts it against the position's cycle.
 func (a *levelAccount) credit(u *position) {
 	g, total := a.newGain(u)
 	u.Taken = total
@@ -353,7 +404,7 @@ func (a *levelAccount) settleEnded(u *position) {
 	rec.Open--
 	if rec.Open == 0 {
 		a.ReservedPayout = math.Add(a.ReservedPayout,
-			math.Sub(math.Mul(rec.Final.Earned, fineUnit()), rec.Credited))
+			math.SubOrZero(math.Mul(rec.Final.Earned, fineUnit()), rec.Credited))
 		ended.Remove(cycleKey(a.Id, u.Cycle))
 	}
 	u.Amount = zero()
@@ -365,8 +416,8 @@ func (a *levelAccount) settleEnded(u *position) {
 func (a *levelAccount) snapshot(u *position, amount *uint256.Uint) {
 	u.Amount = amount
 	u.Product = a.Live.Product.Clone()
-	u.Sum = a.Live.Sums[a.Live.scale()].Clone()
-	u.Scale = a.Live.scale()
+	u.Sum = a.Live.sum(a.Live.Scale).Clone()
+	u.Scale = a.Live.Scale
 	u.Cycle = a.Cycle
 	u.Taken = zero()
 }
@@ -477,9 +528,16 @@ func (a *levelAccount) exit(u *position, label string) *uint256.Uint {
 	return a.pay(u)
 }
 
-// pay moves the whole units of the position's accrued payout out of the level.
+// payable returns the whole units of an accrued payout, at most the payout the
+// level holds unpaid.
+func (a *levelAccount) payable(accrued *uint256.Uint) *uint256.Uint {
+	return math.Min(math.Div(accrued, fineUnit()), math.Sub(a.Earned, a.Claimed))
+}
+
+// pay moves the payable whole units of the position's accrued payout out of
+// the level.
 func (a *levelAccount) pay(u *position) *uint256.Uint {
-	out := math.Div(u.Accrued, fineUnit())
+	out := a.payable(u.Accrued)
 	if out.IsZero() {
 		return out
 	}
@@ -492,7 +550,7 @@ func (a *levelAccount) pay(u *position) *uint256.Uint {
 // pending returns the whole units of payout a claim of the position would pay.
 func (a *levelAccount) pending(u *position) *uint256.Uint {
 	g, _ := a.newGain(u)
-	return math.Div(math.Add(u.Accrued, g), fineUnit())
+	return a.payable(math.Add(u.Accrued, g))
 }
 
 // levelUnits returns the liquidity units of the current cycle: the inventory
@@ -505,7 +563,7 @@ func (a *levelAccount) levelUnits() *uint256.Uint {
 // positionUnits returns the liquidity units of a position of the current
 // cycle: its deposit measured like levelUnits.
 func (a *levelAccount) positionUnits(u *position) *uint256.Uint {
-	gap := a.Live.scale() - u.Scale
+	gap := a.Live.Scale - u.Scale
 	if !a.current(u) || gap > maxScaleGap {
 		return zero()
 	}
