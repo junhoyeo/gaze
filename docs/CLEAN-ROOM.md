@@ -104,6 +104,33 @@ and the hashes above are the reworded ones.
 A machine restart on 2026-12-13 deleted the reviewers' report files, which were kept outside the
 repository. Their findings are recorded in the spec amendments and in the commit messages above.
 
+## Vault proof branch, 2026-12-13
+
+After PR #13 the specification author defined a new set of rules in `efdb119`
+before implementation, then clarified time and rounding terminology in `01f5792`.
+The new branch is a proposal rather than a deployment. Its implementation did
+not use an earlier review's scratch files. The following sessions shared this
+branch, with separate ownership of the files:
+
+| Work | Commits |
+| --- | --- |
+| AMM price and depth history, compared with a slow history scan | `c4ddb25`, `9d085d6` |
+| Deposit share-time, incentive accounting and finalization | `43ac555`, `552239f` |
+| Buy and sell routing, cooldown and integration tests | `520b911`, `ddfcbab`, `f23e555` |
+| Independent arithmetic model and generated comparison | `5d02807` |
+| Local-node transactions and explicit check count | `d143066`, `48a416f` |
+
+The permitted inputs for these sessions were the repository and specification,
+the Gno toolchain for language and test questions, and the same paper and v1
+reference as above. The arithmetic session used the repository's previous
+model and checked the integer implementation against a per-owner rational
+reference. The node session reported an inconsistent score preview for a
+nonzero time snapshot; the accounting session corrected it and added a
+regression test. The specification author maintained the written rules and
+ran the checks, without writing vault implementation code. Two additional
+read-only arithmetic review attempts produced no report, code or commits;
+they are not counted as verification.
+
 ## Credit
 
 The vault code credits the paper and Liquity v1 (MIT). The parameters (10^36 precision for P,
