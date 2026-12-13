@@ -34,6 +34,10 @@
 #      gaspm.CreateMarketAndBuy. After the last call the market realm's free
 #      reserve is zero.
 #
+# Before the steps it checks that every realm names the deployer as its
+# administrator: gnodev deploys the packages with the same key that signs these
+# transactions, and each realm records the account that deployed it.
+#
 # The script exits non-zero on any mismatch.
 #
 # Requirements: gnodev and gnokey on PATH, python3, and GNOROOT pointing at a
@@ -231,6 +235,12 @@ RESOLVER="$(pkgaddr gno.land/r/gauge/resolver)"
 GASPM="$(pkgaddr gno.land/r/gauge/gaspm)"
 echo "   router address: $ROUTER"
 echo "   caller address: $DEPLOYER"
+
+echo
+echo "== administrators recorded at deployment"
+for getter in resolver.Owner stateoracle.Owner gaspm.Owner pamm.FeeAdmin router.Treasury pmrouter.Admin; do
+	compare "$getter" "$DEPLOYER" "$(qeval "gno.land/r/gauge/$getter()" | sed -n 's/^("\([^"]*\)" .*/\1/p')"
+done
 
 # paidcall LABEL AMOUNT PKG FUNC ARGS... sends a MsgCall of gno.land/r/gauge/PKG
 # with -send AMOUNT that must succeed.
