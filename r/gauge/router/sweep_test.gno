@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/orderbook"
 	"gno.land/r/gauge/shares"
@@ -23,7 +24,7 @@ func fundBook(amount int64) {
 }
 
 func carol() address {
-	return address("g1carol0000000000000000000000000000000000")
+	return testutils.TestAddress("carol")
 }
 
 func bookBalance() int64 {

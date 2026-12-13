@@ -9,6 +9,7 @@ import (
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
+	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
@@ -38,19 +39,19 @@ func collateralAddr() address {
 }
 
 func alice() address {
-	return address("g1alice0000000000000000000000000000000000")
+	return testutils.TestAddress("alice")
 }
 
 func bob() address {
-	return address("g1bob000000000000000000000000000000000000")
+	return testutils.TestAddress("bob")
 }
 
 func carol() address {
-	return address("g1carol0000000000000000000000000000000000")
+	return testutils.TestAddress("carol")
 }
 
 func dave() address {
-	return address("g1dave00000000000000000000000000000000000")
+	return testutils.TestAddress("dave")
 }
 
 // fundBook credits the orderbook with the collateral of a message, which is how
