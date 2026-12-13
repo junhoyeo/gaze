@@ -394,27 +394,25 @@ func SwapExactOut(
 	return amountIn
 }
 
-// TwapBps returns the time weighted probability of token0.
+// TwapBps returns the time weighted YES probability of a pool in basis points
+// since an observation of its YES accumulator.
 func TwapBps(poolId string, fromCumulative *uint256.Uint, fromTimestamp, now int64) int64 {
 	return getPool(poolId).TwapBps(fromCumulative, fromTimestamp, now)
 }
 
-// Cumulative0 exposes the price accumulator for TWAP observers.
-func Cumulative0(poolId string) *uint256.Uint {
-	return getPool(poolId).Price0Cumulative.Clone()
+// CumulativeAt returns the YES accumulator of a pool at now: the YES
+// probability with 10^18 precision times the seconds it held, added up. It
+// includes the elapsed time since the last pool update without changing the
+// stored reserves or accumulator.
+func CumulativeAt(poolId string, now int64) *uint256.Uint {
+	return getPool(poolId).CumulativeAt(now)
 }
 
-// CumulativeAt includes the elapsed time since the last pool update without
-// changing the stored reserves or accumulator.
-func CumulativeAt(poolId string, now int64, token0 bool) *uint256.Uint {
-	return getPool(poolId).CurrentCumulative(now, token0)
-}
-
-// CumulativeAtClose returns a pool's price accumulator at its market close,
-// for a market that has closed. It stays exact when liquidity moves after the
-// close: the first update after the close keeps the value.
-func CumulativeAtClose(poolId string, token0 bool) *uint256.Uint {
-	return getPool(poolId).CumulativeAtClose(token0)
+// CumulativeAtClose returns a pool's YES accumulator at its market close, for a
+// market that has closed. It stays exact when liquidity moves after the close:
+// the first update after the close keeps the value.
+func CumulativeAtClose(poolId string) *uint256.Uint {
+	return getPool(poolId).CumulativeAtClose()
 }
 
 // TimestampLast exposes the last pool update time.

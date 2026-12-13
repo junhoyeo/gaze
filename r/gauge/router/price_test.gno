@@ -14,7 +14,7 @@ import (
 )
 
 // Tests of the vault's price source (VAULT-SPEC D7, section 7 items 20 to 23).
-// p is the average of the pool's YES accumulator over a window of
+// p is the average of the pool's YES probability accumulator over a window of
 // MinTwapInterval to 2 * MinTwapInterval seconds that starts at a checkpoint.
 // A swap adds to the accumulator only for the seconds it lasts, so a swap that
 // is undone in the transaction that reads p moves nothing.
@@ -56,20 +56,20 @@ func yesSpot(market string) int64 {
 // yesCumulative returns the YES accumulator of a market's pool at the block
 // time, as the AMM computes it.
 func yesCumulative(market string) *uint256.Uint {
-	poolId, yesIs0 := poolFor(market)
-	return amm.CumulativeAt(poolId, nowUnix(), yesIs0)
+	poolId, _ := poolFor(market)
+	return amm.CumulativeAt(poolId, nowUnix())
 }
 
 // yesRate returns what the YES accumulator of a market's pool adds per second
-// at its current reserves: the NO reserve over the YES reserve, scaled by
-// 2^128.
+// at its current reserves: the YES probability, the NO reserve over both
+// reserves, with 10^18 precision.
 func yesRate(market string) *uint256.Uint {
 	poolId, yesIs0 := poolFor(market)
 	yes, no := amm.Reserves(poolId)
 	if !yesIs0 {
 		yes, no = no, yes
 	}
-	return math.Div(new(uint256.Uint).Lsh(no, poolmath.TwapScale), yes)
+	return math.MulDiv(no, math.I64(poolmath.ProbabilityScale), math.Add(yes, no))
 }
 
 // priceTwins bootstraps two markets in one block with the same pool, deposits

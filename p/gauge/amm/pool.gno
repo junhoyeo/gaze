@@ -1,10 +1,11 @@
 // Package amm is the constant product pool engine at the center of Gauge.
 //
 // It ports the ZAMM singleton AMM core to Gno. A pool holds two share ids of a
-// prediction market, keeps a geometric mean liquidity token, and accumulates
-// time weighted prices exactly like the Uniswap V2 derivative that ZAMM uses.
-// The dynamic fee policy of package feehook is evaluated inside the pool, which
-// replaces the EVM hook callback with a deterministic function call.
+// prediction market and keeps a geometric mean liquidity token. Where ZAMM
+// accumulates the reserve ratio like Uniswap V2, the pool accumulates the YES
+// probability, which is bounded (docs/PORTING.md). The dynamic fee policy of
+// package feehook is evaluated inside the pool, which replaces the EVM hook
+// callback with a deterministic function call.
 //
 // Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
 // https://github.com/z-fi/pm). The economic design is theirs; the Gno
@@ -23,8 +24,9 @@ func MinimumLiquidity() *uint256.Uint {
 	return uint256.NewUint(1000)
 }
 
-// TwapScale is the fixed point shift used for cumulative prices.
-const TwapScale = 128
+// ProbabilityScale is the precision of the YES probability that the pool
+// accumulates: a probability of one is 10^18.
+const ProbabilityScale int64 = 1_000_000_000_000_000_000
 
 // Hook is the per pool prediction market policy record. It replaces the EVM
 // transient storage caches: values live with the pool and the pool realm resets
@@ -49,16 +51,17 @@ type Pool struct {
 	Reserve0           *uint256.Uint
 	Reserve1           *uint256.Uint
 	BlockTimestampLast int64
-	Price0Cumulative   *uint256.Uint
-	Price1Cumulative   *uint256.Uint
-	KLast              *uint256.Uint
-	Supply             *uint256.Uint
+	// YesCumulative adds up the YES probability, with ProbabilityScale
+	// precision, times the seconds it held. It advances only while both
+	// reserves are non zero.
+	YesCumulative *uint256.Uint
+	KLast         *uint256.Uint
+	Supply        *uint256.Uint
 
-	// Price0CumulativeAtClose and Price1CumulativeAtClose are the accumulators at
-	// the market close. The first update after the close sets them, because it
-	// moves the stored accumulators past the close.
-	Price0CumulativeAtClose *uint256.Uint
-	Price1CumulativeAtClose *uint256.Uint
+	// YesCumulativeAtClose is the accumulator at the market close. The first
+	// update after the close sets it, because that update moves the stored
+	// accumulator past the close.
+	YesCumulativeAtClose *uint256.Uint
 
 	Hook Hook
 }
@@ -66,18 +69,16 @@ type Pool struct {
 // NewPool creates an empty pool for the ordered id pair.
 func NewPool(id0, id1, feeId string) *Pool {
 	return &Pool{
-		Id0:              id0,
-		Id1:              id1,
-		FeeId:            feeId,
-		Reserve0:         uint256.Zero(),
-		Reserve1:         uint256.Zero(),
-		Price0Cumulative: uint256.Zero(),
-		Price1Cumulative: uint256.Zero(),
-		KLast:            uint256.Zero(),
-		Supply:           uint256.Zero(),
+		Id0:           id0,
+		Id1:           id1,
+		FeeId:         feeId,
+		Reserve0:      uint256.Zero(),
+		Reserve1:      uint256.Zero(),
+		YesCumulative: uint256.Zero(),
+		KLast:         uint256.Zero(),
+		Supply:        uint256.Zero(),
 
-		Price0CumulativeAtClose: uint256.Zero(),
-		Price1CumulativeAtClose: uint256.Zero(),
+		YesCumulativeAtClose: uint256.Zero(),
 	}
 }
 
@@ -87,10 +88,8 @@ func (p *Pool) Clone() *Pool {
 	c := *p
 	c.Reserve0 = p.Reserve0.Clone()
 	c.Reserve1 = p.Reserve1.Clone()
-	c.Price0Cumulative = p.Price0Cumulative.Clone()
-	c.Price1Cumulative = p.Price1Cumulative.Clone()
-	c.Price0CumulativeAtClose = p.Price0CumulativeAtClose.Clone()
-	c.Price1CumulativeAtClose = p.Price1CumulativeAtClose.Clone()
+	c.YesCumulative = p.YesCumulative.Clone()
+	c.YesCumulativeAtClose = p.YesCumulativeAtClose.Clone()
 	c.KLast = p.KLast.Clone()
 	c.Supply = p.Supply.Clone()
 	return &c
@@ -133,22 +132,32 @@ func (p *Pool) CurrentFeeBps(now int64) int64 {
 	}, p.Hook.State, p.Reserve0, p.Reserve1, &p.Hook.History, now)
 }
 
-// CurrentCumulative extends the selected token's price through idle time
-// without writing a checkpoint. Timestamps wrap at 32 bits as in ZAMM.
-func (p *Pool) CurrentCumulative(now int64, token0 bool) *uint256.Uint {
-	stored, base, quote := p.Price0Cumulative, p.Reserve0, p.Reserve1
-	if !token0 {
-		stored, base, quote = p.Price1Cumulative, p.Reserve1, p.Reserve0
-	}
-	elapsed := (now - p.BlockTimestampLast) & 0xffffffff
-	if elapsed == 0 || base.IsZero() || quote.IsZero() {
-		return stored.Clone()
-	}
-	price := math.Div(new(uint256.Uint).Lsh(quote, TwapScale), base)
-	return math.Add(stored, math.Mul(price, math.I64(elapsed)))
+// yesIsToken0 reports whether token0 is the YES share. A pool without a market
+// treats token0 as YES, as its price impact limit does.
+func (p *Pool) yesIsToken0() bool {
+	return !p.Hook.Active || p.Hook.YesIsToken0
 }
 
-// Update closes the previous price interval before replacing the reserves.
+// YesProbability returns the probability of YES at the current reserves, the NO
+// reserve over both reserves, with ProbabilityScale precision. The pool must
+// hold liquidity.
+func (p *Pool) YesProbability() *uint256.Uint {
+	yes, no := feehook.Reserves(p.yesIsToken0(), p.Reserve0, p.Reserve1)
+	return math.MulDiv(no, math.I64(ProbabilityScale), math.Add(yes, no))
+}
+
+// CumulativeAt extends the YES accumulator through idle time at the current
+// probability without writing it. Timestamps wrap at 32 bits as in ZAMM.
+func (p *Pool) CumulativeAt(now int64) *uint256.Uint {
+	elapsed := (now - p.BlockTimestampLast) & 0xffffffff
+	if elapsed == 0 || p.Reserve0.IsZero() || p.Reserve1.IsZero() {
+		return p.YesCumulative.Clone()
+	}
+	return math.Add(p.YesCumulative, math.Mul(p.YesProbability(), math.I64(elapsed)))
+}
+
+// Update adds the probability of the previous interval to the accumulator
+// before replacing the reserves.
 func (p *Pool) Update(balance0, balance1 *uint256.Uint, now int64) {
 	if balance0.Gt(uint256.NewUint(uint64(math.MaxUint112))) ||
 		balance1.Gt(uint256.NewUint(uint64(math.MaxUint112))) {
@@ -156,57 +165,44 @@ func (p *Pool) Update(balance0, balance1 *uint256.Uint, now int64) {
 	}
 	closeAt := p.Hook.State.Close
 	if closeAt != 0 && p.BlockTimestampLast <= closeAt && closeAt < now {
-		p.Price0CumulativeAtClose = p.CurrentCumulative(closeAt, true)
-		p.Price1CumulativeAtClose = p.CurrentCumulative(closeAt, false)
+		p.YesCumulativeAtClose = p.CumulativeAt(closeAt)
 	}
-	p.Price0Cumulative = p.CurrentCumulative(now, true)
-	p.Price1Cumulative = p.CurrentCumulative(now, false)
+	p.YesCumulative = p.CumulativeAt(now)
 	p.BlockTimestampLast = now & 0xffffffff
 	p.Reserve0 = balance0.Clone()
 	p.Reserve1 = balance1.Clone()
 }
 
-// CumulativeAtClose returns the selected token's accumulator at the market
-// close, for a pool whose market has closed. Swaps stop at the close, but
-// liquidity can still be added and removed, and each of those updates moves the
-// stored accumulator past the close and changes the reserves by rounding. Until
-// the first such update the value extends the stored accumulator at the current
-// reserves; after it, it is the value that update kept.
-func (p *Pool) CumulativeAtClose(token0 bool) *uint256.Uint {
+// CumulativeAtClose returns the YES accumulator at the market close, for a pool
+// whose market has closed. Swaps stop at the close, but liquidity can still be
+// added and removed, and each of those updates moves the stored accumulator
+// past the close and changes the reserves by rounding. Until the first such
+// update the value extends the stored accumulator at the current reserves;
+// after it, it is the value that update kept.
+func (p *Pool) CumulativeAtClose() *uint256.Uint {
 	closeAt := p.Hook.State.Close
 	if p.BlockTimestampLast <= closeAt {
-		return p.CurrentCumulative(closeAt, token0)
+		return p.CumulativeAt(closeAt)
 	}
-	if token0 {
-		return p.Price0CumulativeAtClose.Clone()
-	}
-	return p.Price1CumulativeAtClose.Clone()
+	return p.YesCumulativeAtClose.Clone()
 }
 
-// TwapBps returns the time weighted probability of id0 over the elapsed period
-// since the supplied checkpoint.
-func (p *Pool) TwapBps(cumulative0 *uint256.Uint, lastTimestamp int64, now int64) int64 {
-	return TwapBetween(cumulative0, p.CurrentCumulative(now, true), lastTimestamp, now)
+// TwapBps returns the time weighted YES probability over the elapsed period
+// since the supplied observation of the accumulator.
+func (p *Pool) TwapBps(cumulative *uint256.Uint, lastTimestamp int64, now int64) int64 {
+	return TwapBetween(cumulative, p.CumulativeAt(now), lastTimestamp, now)
 }
 
-// TwapBetween converts two observations of the same token's odds to basis points.
+// TwapBetween converts two observations of the YES accumulator to the average
+// YES probability between them, in basis points rounded down. The probability
+// lies in [0, 1], so a second at any price moves the average by at most one
+// second's share of the period.
 func TwapBetween(start, end *uint256.Uint, lastTimestamp, now int64) int64 {
 	if now <= lastTimestamp {
 		return 0
 	}
-	delta := math.Sub(end, start)
-	elapsed := math.I64(now - lastTimestamp)
-	average := math.Div(delta, elapsed)
-	// average is (r1 << 128) / r0, so the probability of token0 is
-	// average / (2^128 + average) in basis points. The ratio is kept at full
-	// precision: shifting it down first would truncate every price below even
-	// odds to zero.
-	unit := new(uint256.Uint).Lsh(uint256.One(), uint(TwapScale))
-	denominator := math.Add(unit, average)
-	if denominator.IsZero() {
-		return 0
-	}
-	return math.ToInt64(math.MulDiv(average, math.I64(math.BPS), denominator))
+	elapsed := math.Mul(math.I64(now-lastTimestamp), math.I64(ProbabilityScale))
+	return math.ToInt64(math.MulDiv(math.Sub(end, start), math.I64(math.BPS), elapsed))
 }
 
 // AmountOut computes the exact input quote without mutating the pool.
@@ -402,9 +398,5 @@ func (p *Pool) PriceImpactBps(amountIn *uint256.Uint, zeroForOne bool, feeBps in
 		r0After = math.Sub(r0, after)
 		r1After = math.Add(r1, amountIn)
 	}
-	yesIsToken0 := true
-	if p.Hook.Active {
-		yesIsToken0 = p.Hook.YesIsToken0
-	}
-	return feehook.PriceImpactBps(yesIsToken0, r0, r1, r0After, r1After)
+	return feehook.PriceImpactBps(p.yesIsToken0(), r0, r1, r0After, r1After)
 }

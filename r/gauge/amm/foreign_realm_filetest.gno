@@ -42,11 +42,11 @@ func main(cur realm) {
 	held := amm.GetPool(poolId)
 	for _, v := range []*uint256.Uint{
 		used0, used1, liquidity, out, in, a0, a1,
-		r0, r1, s0, s1, supply, amm.LpSupply(poolId), amm.Cumulative0(poolId),
-		amm.CumulativeAt(poolId, now, true), amm.CumulativeAt(poolId, now, false),
+		r0, r1, s0, s1, supply, amm.LpSupply(poolId),
+		amm.CumulativeAt(poolId, now), amm.CumulativeAtClose(poolId),
 		amm.QuoteExactIn(poolId, math.I64(1_000), true, now),
 		amm.QuoteExactOut(poolId, math.I64(1_000), true, now),
-		held.Reserve0, held.Reserve1, held.Price0Cumulative, held.Price1Cumulative, held.KLast, held.Supply,
+		held.Reserve0, held.Reserve1, held.YesCumulative, held.YesCumulativeAtClose, held.KLast, held.Supply,
 	} {
 		v.SetUint64(7)
 	}
@@ -69,11 +69,11 @@ func main(cur realm) {
 func state(poolId string) string {
 	p := amm.GetPool(poolId)
 	return p.Reserve0.String() + " " + p.Reserve1.String() + " " + p.Supply.String() + " " +
-		p.KLast.String() + " " + p.Price0Cumulative.String() + " " + p.Price1Cumulative.String() + " " +
+		p.KLast.String() + " " + p.YesCumulative.String() + " " + p.YesCumulativeAtClose.String() + " " +
 		strconv.FormatInt(p.BlockTimestampLast, 10) + " " + strconv.Itoa(p.Hook.History.Index) + " " +
 		strconv.FormatInt(p.Hook.History.LastBlock, 10)
 }
 
 // Output:
-// 499000 499016 499000 250000000000 1701411834604692317316873037158841057280 1701411834604692317316873037158841057280 1234567895 1 124
-// 499000 499016 499000 250000000000 1701411834604692317316873037158841057280 1701411834604692317316873037158841057280 1234567895 1 124
+// 499000 499016 499000 250000000000 2500000000000000000 0 1234567895 1 124
+// 499000 499016 499000 250000000000 2500000000000000000 0 1234567895 1 124
