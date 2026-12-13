@@ -154,11 +154,13 @@ func SetResolverFeeBps(cur realm, bps int64) {
 }
 
 // CreateMarket opens a market. Any caller may create one for itself as the
-// resolver.
+// resolver. The resolver must be a valid address: a MsgCall passes an address
+// argument as a string that nothing checks, and no account could resolve a
+// market for any other string.
 func CreateMarket(
 	cur realm, description string, resolver address, collateral string, close int64, canClose bool,
 ) (string, string) {
-	if resolver == (address("")) {
+	if !resolver.IsValid() {
 		errors.Fail(errors.Validation, "invalid resolver")
 	}
 	if close <= nowUnix() {
