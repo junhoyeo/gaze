@@ -33,10 +33,12 @@ const Denom = "ugnot"
 // MaxResolverFeeBps is the ceiling a resolver may charge.
 const MaxResolverFeeBps int64 = 1000
 
-// Market is one parimutuel market.
+// Market is one parimutuel market. Creator is the account that opened it and
+// has no right over it: only the resolver closes and resolves the market.
 type Market struct {
 	Id             string
 	NoId           string
+	Creator        address
 	Description    string
 	Resolver       address
 	Close          int64
@@ -79,12 +81,13 @@ func Q() *uint256.Uint {
 	return math.Q()
 }
 
-// GetMarketId derives the YES share id from the description and resolver. The
-// hash covers the package path of this realm and each field with its length, so
-// no other pm market, and no market of another realm that mints into the share
-// ledger, has the same id.
-func GetMarketId(description string, resolver address) string {
-	return ledger.DeriveId(shares.PmPath, "YES", description, resolver.String())
+// GetMarketId derives the YES share id of the market that creator opens with a
+// description and resolver. The hash covers the package path of this realm and
+// each field with its length, so no other pm market, and no market of another
+// realm that mints into the share ledger, has the same id. Two creators that
+// open markets with the same fields get two markets, and one creator gets one.
+func GetMarketId(creator address, description string, resolver address) string {
+	return ledger.DeriveId(shares.PmPath, "YES", creator.String(), description, resolver.String())
 }
 
 // GetNoId derives the NO share id from the YES id.
@@ -111,16 +114,17 @@ func getMarket(marketId string) *Market {
 	return v.(*Market)
 }
 
-// CreateMarket opens a parimutuel market. The resolver must be a canonical
-// address (errors.RequireAddress): a MsgCall passes an address argument as a
-// string that nothing checks, and no account could resolve a market for any
-// other string.
+// CreateMarket opens a parimutuel market whose creator is the caller. The
+// resolver must be a canonical address (errors.RequireAddress): a MsgCall
+// passes an address argument as a string that nothing checks, and no account
+// could resolve a market for any other string.
 func CreateMarket(cur realm, description string, resolver address, close int64, canClose bool) (string, string) {
 	if close <= nowUnix() {
 		errors.Fail(errors.Validation, "invalid close time")
 	}
 	errors.RequireAddress("resolver", resolver)
-	marketId := GetMarketId(description, resolver)
+	creator := cur.Previous().Address()
+	marketId := GetMarketId(creator, description, resolver)
 	if markets.Has(marketId) {
 		errors.Fail(errors.State, "market exists")
 	}
@@ -128,6 +132,7 @@ func CreateMarket(cur realm, description string, resolver address, close int64, 
 	m := &Market{
 		Id:             marketId,
 		NoId:           noId,
+		Creator:        creator,
 		Description:    description,
 		Resolver:       resolver,
 		Close:          close,
@@ -140,7 +145,8 @@ func CreateMarket(cur realm, description string, resolver address, close int64, 
 	markets.Set(marketId, m)
 	marketIndex.Set(indexKey(marketCount), marketId)
 	marketCount++
-	chain.Emit("Created", "marketId", marketId, "noId", noId, "resolver", resolver.String())
+	chain.Emit("Created", "marketId", marketId, "noId", noId, "creator", creator.String(),
+		"resolver", resolver.String())
 	return marketId, noId
 }
 
@@ -477,6 +483,7 @@ func ImpliedYesOdds(marketId string) int64 {
 type MarketInfo struct {
 	Id             string
 	NoId           string
+	Creator        address
 	Description    string
 	Resolver       address
 	Close          int64
@@ -495,6 +502,7 @@ func Info(marketId string) MarketInfo {
 	return MarketInfo{
 		Id:             m.Id,
 		NoId:           m.NoId,
+		Creator:        m.Creator,
 		Description:    m.Description,
 		Resolver:       m.Resolver,
 		Close:          m.Close,
@@ -523,6 +531,7 @@ func Render(path string) string {
 			}
 			b.WriteString("- " + m.Description + "\n")
 			b.WriteString("  id: " + id + "\n")
+			b.WriteString("  creator: " + m.Creator.String() + "\n")
 			b.WriteString("  status: " + status + "\n")
 			b.WriteString("  pot: " + m.Pot.String() + "\n")
 			b.WriteString("  yes supply: " + shares.TotalSupply(m.Id).String() + "\n")
@@ -534,6 +543,7 @@ func Render(path string) string {
 	b.WriteString("# " + m.Description + "\n\n")
 	b.WriteString("- id: " + m.Id + "\n")
 	b.WriteString("- no id: " + m.NoId + "\n")
+	b.WriteString("- creator: " + m.Creator.String() + "\n")
 	b.WriteString("- resolver: " + m.Resolver.String() + "\n")
 	b.WriteString("- close: " + strconv.FormatInt(m.Close, 10) + "\n")
 	b.WriteString("- resolved: " + boolString(m.Resolved) + "\n")
@@ -546,6 +556,7 @@ func Render(path string) string {
 type MarketView struct {
 	Id             string
 	NoId           string
+	Creator        address
 	Description    string
 	Resolver       address
 	Close          int64
@@ -604,6 +615,7 @@ func marketViewOf(marketId string) MarketView {
 	return MarketView{
 		Id:             m.Id,
 		NoId:           m.NoId,
+		Creator:        m.Creator,
 		Description:    m.Description,
 		Resolver:       m.Resolver,
 		Close:          m.Close,

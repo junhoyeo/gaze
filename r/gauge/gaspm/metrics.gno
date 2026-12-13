@@ -53,7 +53,8 @@ func canCloseOnHit(kind Kind) bool {
 }
 
 // createMetric opens a metric market through the shared path of every
-// constructor.
+// constructor. Each constructor calls it in its own frame, so the caller of the
+// constructor is the creator of the market (pamm.CreateMarketFor).
 func createMetric(
 	cur realm, description string, kind Kind, threshold, upper *uint256.Uint, window int,
 	close int64, windowed bool,
@@ -67,7 +68,8 @@ func createMetric(
 	if window <= 0 || window > WindowSize {
 		errors.Fail(errors.Validation, "invalid window")
 	}
-	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, canCloseOnHit(kind))
+	marketId, noId := pamm.CreateMarketFor(cross(cur), cur.Previous().Address(), description, thisAddr(), Denom,
+		close, canCloseOnHit(kind))
 	m := &Market{
 		MarketId:    marketId,
 		Kind:        kind,

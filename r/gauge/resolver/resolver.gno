@@ -178,7 +178,10 @@ func IsRelayer(relayer address) bool {
 	return relayers.Has(relayer.String())
 }
 
-// CreateMarket opens a conditional market and the matching collateral market.
+// CreateMarket opens a conditional market and the matching collateral market
+// for its caller, who is the creator of the market (pamm.CreateMarketFor). The
+// other constructors of this realm call it in their own frame, so their caller
+// is the creator.
 func CreateMarket(
 	cur realm, description string, kind Kind, op Op, threshold, upper *uint256.Uint,
 	close int64, dispute int64, canClose bool,
@@ -190,7 +193,8 @@ func CreateMarket(
 	if dispute < 0 {
 		errors.Fail(errors.Timing, "invalid dispute window")
 	}
-	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), pamm.CollateralUgnot, close, canClose)
+	marketId, noId := pamm.CreateMarketFor(cross(cur), cur.Previous().Address(), description, thisAddr(),
+		pamm.CollateralUgnot, close, canClose)
 	m := &Market{
 		MarketId:  marketId,
 		Kind:      kind,

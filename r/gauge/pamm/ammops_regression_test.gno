@@ -99,7 +99,7 @@ func createOrderedMarket(cur realm, t *testing.T, yesFirst bool, label string) s
 	t.Helper()
 	for i := int64(0); i < 128; i++ {
 		description := label + " " + math.FormatI64(i)
-		id := GetMarketId(description, alice(), CollateralUgnot)
+		id := GetMarketId(alice(), description, alice(), CollateralUgnot)
 		if (id < GetNoId(id)) == yesFirst {
 			marketId, _ := CreateMarket(cross(cur), description, alice(), CollateralUgnot, nowUnix()+86400, true)
 			return marketId
