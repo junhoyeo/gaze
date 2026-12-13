@@ -121,13 +121,19 @@ func CreatePayoutMarket(cur realm, description string, chainId uint64, contractA
 	return marketId, noId
 }
 
-// PayoutConditionOf returns the payout binding of a market.
+// PayoutConditionOf returns a copy of the payout binding of a market. The copy
+// shares no pointer with the stored binding.
 func PayoutConditionOf(marketId string) (PayoutCondition, bool) {
 	v := payoutConditions.Get(marketId)
 	if v == nil {
 		return PayoutCondition{}, false
 	}
-	return *v.(*PayoutCondition), true
+	stored := v.(*PayoutCondition)
+	condition := *stored
+	condition.Threshold = stored.Threshold.Clone()
+	condition.Numerator = stored.Numerator.Clone()
+	condition.Denominator = stored.Denominator.Clone()
+	return condition, true
 }
 
 // PayoutMarketCount returns the number of payout bound markets.

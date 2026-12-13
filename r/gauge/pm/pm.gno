@@ -96,8 +96,18 @@ func GetNoId(marketId string) string {
 	return hexOf(h)
 }
 
-// GetMarket returns a market or panics.
-func GetMarket(marketId string) *Market {
+// GetMarket returns a copy of a market or panics. The copy shares no pointer with
+// the stored record, so a caller in another realm cannot write the market through
+// it.
+func GetMarket(marketId string) Market {
+	m := *getMarket(marketId)
+	m.Pot = m.Pot.Clone()
+	m.PayoutPerShare = m.PayoutPerShare.Clone()
+	return m
+}
+
+// getMarket returns the stored market or panics.
+func getMarket(marketId string) *Market {
 	v := markets.Get(marketId)
 	if v == nil {
 		errors.Fail(errors.NotFound, "market not found")
@@ -147,7 +157,7 @@ func indexKey(i int) string {
 
 // CloseMarket lets a resolver end trading early.
 func CloseMarket(cur realm, marketId string) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if callerAddr() != m.Resolver {
 		errors.Fail(errors.Unauthorized, "only the resolver may close")
 	}
@@ -166,7 +176,7 @@ func CloseMarket(cur realm, marketId string) {
 
 // TradingOpen reports whether positions may be opened.
 func TradingOpen(marketId string) bool {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	return !m.Resolved && nowUnix() < m.Close
 }
 
@@ -257,7 +267,7 @@ func requireOpen(m *Market) {
 // BuyYes buys YES shares at par with the collateral sent with the call.
 func BuyYes(cur realm, marketId string, collateral int64, to address) *uint256.Uint {
 	amount := math.Amount("amount", collateral)
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
@@ -275,7 +285,7 @@ func BuyYes(cur realm, marketId string, collateral int64, to address) *uint256.U
 // BuyNo buys NO shares at par.
 func BuyNo(cur realm, marketId string, collateral int64, to address) *uint256.Uint {
 	amount := math.Amount("amount", collateral)
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
@@ -295,7 +305,7 @@ func SellYes(cur realm, marketId string, amount *uint256.Uint, to address) {
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	requireOpen(m)
 	shares.Burn(cross(cur), callerAddr(), m.Id, amount)
 	m.Pot = math.Sub(m.Pot, amount)
@@ -308,7 +318,7 @@ func SellNo(cur realm, marketId string, amount *uint256.Uint, to address) {
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	requireOpen(m)
 	shares.Burn(cross(cur), callerAddr(), m.NoId, amount)
 	m.Pot = math.Sub(m.Pot, amount)
@@ -336,7 +346,7 @@ func ResolverFeeBps(resolver address) int64 {
 
 // Resolve sets the winning side and prices the winning share.
 func Resolve(cur realm, marketId string, outcome bool) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if callerAddr() != m.Resolver {
 		errors.Fail(errors.Unauthorized, "only the resolver may resolve")
 	}
@@ -388,7 +398,7 @@ func boolString(v bool) string {
 // Claim pays the caller winning shares. When the market refunded at par the
 // caller is paid for whichever side it holds.
 func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if !m.Resolved {
 		errors.Fail(errors.State, "market not resolved")
 	}
@@ -448,7 +458,7 @@ func MarketAt(i int) (string, bool) {
 
 // WinningId returns the winning share id.
 func WinningId(marketId string) string {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Outcome {
 		return m.Id
 	}
@@ -457,7 +467,7 @@ func WinningId(marketId string) string {
 
 // ImpliedYesOdds returns the NO share of total supply in basis points.
 func ImpliedYesOdds(marketId string) int64 {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	total := math.Add(shares.TotalSupply(m.Id), shares.TotalSupply(m.NoId))
 	if total.IsZero() {
 		return 5000
@@ -483,7 +493,7 @@ type MarketInfo struct {
 
 // Info returns a view of one market.
 func Info(marketId string) MarketInfo {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	return MarketInfo{
 		Id:             m.Id,
 		NoId:           m.NoId,
@@ -508,7 +518,7 @@ func Render(path string) string {
 		b.WriteString("markets: " + strconv.Itoa(marketCount) + "\n\n")
 		for i := 0; i < marketCount; i++ {
 			id, _ := MarketAt(i)
-			m := GetMarket(id)
+			m := getMarket(id)
 			status := "open"
 			if m.Resolved {
 				status = "resolved " + boolString(m.Outcome)
@@ -522,7 +532,7 @@ func Render(path string) string {
 		}
 		return b.String()
 	}
-	m := GetMarket(path)
+	m := getMarket(path)
 	b.WriteString("# " + m.Description + "\n\n")
 	b.WriteString("- id: " + m.Id + "\n")
 	b.WriteString("- no id: " + m.NoId + "\n")
@@ -592,7 +602,7 @@ func GetUserMarkets(user address, start, count int) []MarketView {
 }
 
 func marketViewOf(marketId string) MarketView {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	return MarketView{
 		Id:             m.Id,
 		NoId:           m.NoId,

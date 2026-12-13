@@ -151,9 +151,11 @@ func Register(cur realm, marketId, feeId string) {
 	chain.Emit("MarketRegistered", "marketId", marketId, "feeId", feeId)
 }
 
-// GetMarketOrPanic reports a market that cannot be served.
-func GetMarketOrPanic(marketId string) *pamm.Market {
-	return pamm.GetMarket(marketId)
+// GetMarketOrPanic returns a market that orders can serve and panics when the
+// market realm does not know it. It returns the market realm's copy of the
+// record, which shares no pointer with that realm's storage.
+func GetMarketOrPanic(marketId string) pamm.MarketView {
+	return pamm.MarketInfo(marketId)
 }
 
 // FeeIdOf returns the registered fee tier of a market.

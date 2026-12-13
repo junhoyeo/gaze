@@ -160,8 +160,24 @@ func CreateMarket(
 	return marketId, noId
 }
 
-// GetMarket returns the oracle record of a market.
-func GetMarket(marketId string) *Market {
+// GetMarket returns a copy of the oracle record of a market. The copy shares no
+// pointer with the stored record, so a caller in another realm cannot write the
+// condition or the report through it.
+func GetMarket(marketId string) Market {
+	m := *getMarket(marketId)
+	m.Threshold = m.Threshold.Clone()
+	m.Upper = m.Upper.Clone()
+	if m.Report != nil {
+		report := *m.Report
+		report.Value = report.Value.Clone()
+		report.ValueB = report.ValueB.Clone()
+		m.Report = &report
+	}
+	return m
+}
+
+// getMarket returns the stored oracle record of a market.
+func getMarket(marketId string) *Market {
 	v := markets.Get(marketId)
 	if v == nil {
 		errors.Fail(errors.NotFound, "unknown market")
@@ -173,7 +189,7 @@ func GetMarket(marketId string) *Market {
 // caller must present a signature from a registered relayer over the report
 // payload.
 func SubmitReport(cur realm, marketId string, value, valueB *uint256.Uint, signature string) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Finalized {
 		errors.Fail(errors.State, "market already settled")
 	}
@@ -220,7 +236,7 @@ func reportReady(m *Market, info pamm.MarketView, outcome bool, now int64) bool 
 
 // Finalize settles the report after the dispute window and resolves the market.
 func Finalize(cur realm, marketId string) bool {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Finalized {
 		errors.Fail(errors.State, "market already settled")
 	}
@@ -298,7 +314,7 @@ func IsResolved(marketId string) bool {
 
 // OutcomeOf returns the finalized outcome.
 func OutcomeOf(marketId string) bool {
-	return GetMarket(marketId).Outcome
+	return getMarket(marketId).Outcome
 }
 
 // MarketCount returns the number of oracle markets.
@@ -317,7 +333,7 @@ func MarketAt(i int) (string, bool) {
 
 // ReportOf returns the report of a market.
 func ReportOf(marketId string) (bool, int64, *uint256.Uint) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Report == nil {
 		return false, 0, uint256.Zero()
 	}
@@ -334,7 +350,7 @@ func Render(path string) string {
 	if path == "" {
 		for i := 0; i < marketCount; i++ {
 			id, _ := MarketAt(i)
-			m := GetMarket(id)
+			m := getMarket(id)
 			b.WriteString("\n## " + id + "\n")
 			b.WriteString("- kind: " + strconv.Itoa(int(m.Kind)) + "\n")
 			b.WriteString("- threshold: " + m.Threshold.String() + "\n")
@@ -348,7 +364,7 @@ func Render(path string) string {
 		b.WriteString(renderPayout())
 		return b.String()
 	}
-	m := GetMarket(path)
+	m := getMarket(path)
 	b.WriteString("\nmarket " + path + "\n")
 	b.WriteString("- kind: " + strconv.Itoa(int(m.Kind)) + "\n")
 	b.WriteString("- op: " + strconv.Itoa(int(m.Op)) + "\n")

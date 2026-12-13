@@ -258,7 +258,7 @@ func RegisterRatioConditionForExistingMarket(cur realm, marketId string, op Op,
 // exists, whether the condition holds, the reported value, and whether the
 // market is ready to settle.
 func Preview(marketId string) (bool, bool, *uint256.Uint, bool) {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Report == nil {
 		return false, false, uint256.Zero(), false
 	}
@@ -273,7 +273,7 @@ func Preview(marketId string) (bool, bool, *uint256.Uint, bool) {
 // report, so it is refused here and stays pending after its close until a proof
 // settles it.
 func ResolveExpiredFalse(cur realm, marketId string) bool {
-	m := GetMarket(marketId)
+	m := getMarket(marketId)
 	if m.Finalized {
 		errors.Fail(errors.State, "market already settled")
 	}

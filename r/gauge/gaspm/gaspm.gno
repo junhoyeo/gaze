@@ -368,9 +368,15 @@ func getMarket(marketId string) *Market {
 	return v.(*Market)
 }
 
-// Info returns the factory record of a market.
-func Info(marketId string) *Market {
-	return getMarket(marketId)
+// Info returns a copy of the factory record of a market. The copy shares no
+// pointer with the stored record, so a caller in another realm cannot write the
+// condition through it.
+func Info(marketId string) Market {
+	m := *getMarket(marketId)
+	m.Threshold = m.Threshold.Clone()
+	m.Upper = m.Upper.Clone()
+	m.StartValue = m.StartValue.Clone()
+	return m
 }
 
 // MarketCount returns the number of markets.
