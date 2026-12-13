@@ -521,9 +521,14 @@ public Polygon node.
 | `TwapPrice(average, decimals)` | any | decodes Q112.112 into a 1e18 price |
 | `Render(path)` | any | renders the registry |
 
-The proof arguments are `[]string` lists of hexadecimal nodes, one entry per node
-in the answer of `eth_getProof`. The account proof is passed separately from the
-storage proof so that a caller can reuse one account proof for several slots.
+The read only `VerifySlot` and `VerifyHex` take each proof as a `[]string` list of
+hexadecimal nodes, one entry per node in the answer of `eth_getProof`. A MsgCall
+cannot pass a list, so `VerifyAndStoreSlot`, `VerifyAndComputeTwap`, and the proof
+entries of the resolver in 6.2 take each proof as one string: the same nodes in
+the same order joined by commas, and the empty string for a proof with no nodes
+([PROOF-MESSAGES.md](PROOF-MESSAGES.md)). The account proof is passed separately
+from the storage proof so that a caller can reuse one account proof for several
+slots.
 
 ### 6.2 The market side
 
