@@ -26,7 +26,7 @@ var placeAsk = func(cur realm, t *testing.T, marketId string, who address, amoun
 // buyAsk buys NO shares at one level for dave and returns the cost.
 var buyAsk = func(cur realm, t *testing.T, marketId string, shareCount, priceBps int64) *uint256.Uint {
 	t.Helper()
-	cost := math.MulDivUp(math.I64(shareCount), math.I64(priceBps), math.I64(Bps))
+	cost := QuoteFillAsk(marketId, false, priceBps, shareCount)
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	fundBook(math.ToInt64(cost))
 	_, paid := FillAsk(cross(cur), marketId, false, priceBps, shareCount, 0, dave(), 0)
@@ -219,7 +219,8 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 	marketId := newMarket(cur, t, "Orderbook repeated partial fills")
 	placeAsk(cur, t, marketId, alice(), 1000, 5000)
 	for round := 0; round < 12; round++ {
-		eqUint(t, "round cost", buyAsk(cur, t, marketId, 999, 5000), 500)
+		// The price is 499.5. The carry makes the invoices alternate 500, 499.
+		eqUint(t, "round cost", buyAsk(cur, t, marketId, 999, 5000), 500-int64(round%2))
 		eqUint(t, "alice withdrawable after the fill", askWithdrawable(marketId, alice(), 5000), 1)
 		placeAsk(cur, t, marketId, alice(), 999, 5000)
 		depth, units, _ := AskInfo(marketId, false, 5000)
@@ -232,13 +233,13 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 	if live.scale() != 3 || !live.Product.Eq(minProduct()) {
 		t.Fatalf("scale %d, product %s", live.scale(), live.Product.String())
 	}
-	eqUint(t, "alice pending after twelve rounds", askPending(marketId, alice(), 5000), 6000)
+	eqUint(t, "alice pending after twelve rounds", askPending(marketId, alice(), 5000), 5994)
 
 	placeAsk(cur, t, marketId, carol(), 1000, 5000)
 	eqUint(t, "shared fill cost", buyAsk(cur, t, marketId, 1000, 5000), 500)
 	eqUint(t, "alice withdrawable", askWithdrawable(marketId, alice(), 5000), 500)
 	eqUint(t, "carol withdrawable", askWithdrawable(marketId, carol(), 5000), 500)
-	eqUint(t, "alice pending", askPending(marketId, alice(), 5000), 6250)
+	eqUint(t, "alice pending", askPending(marketId, alice(), 5000), 6244)
 	eqUint(t, "carol pending", askPending(marketId, carol(), 5000), 250)
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
@@ -252,7 +253,7 @@ func TestRepeatedPartialFillsKeepPrecision(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	withdrawn, claimed = WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), alice())
 	eqUint(t, "alice withdrawn", withdrawn, 500)
-	eqUint(t, "alice claimed", claimed, 6250)
+	eqUint(t, "alice claimed", claimed, 6244)
 	eqUint(t, "depth at the end", AskDepth(marketId, false, 5000), 0)
 	eqUint(t, "owed at the end", OwedOf(marketId), 0)
 	checkInvariants(t, marketId)
@@ -332,18 +333,18 @@ func TestLastExitReservesTheLeftovers(cur realm, t *testing.T) {
 	marketId := newMarket(cur, t, "Orderbook last exit")
 	providers := []address{alice(), bob(), carol()}
 	for _, who := range providers {
-		placeBid(cur, t, marketId, who, 1, 3333)
+		placeBid(cur, t, marketId, who, 1, 5000)
 	}
-	eqUint(t, "collateral for four shares", sellBid(cur, t, marketId, 4, 3333), 2)
+	eqUint(t, "collateral for four shares", sellBid(cur, t, marketId, 4, 5000), 2)
 	for _, who := range providers {
-		eqUint(t, "withdrawable", bidWithdrawable(marketId, who, 3333), 0)
-		eqUint(t, "pending", bidPending(marketId, who, 3333), 1)
+		eqUint(t, "withdrawable", bidWithdrawable(marketId, who, 5000), 0)
+		eqUint(t, "pending", bidPending(marketId, who, 5000), 1)
 		testing.SetRealm(testing.NewUserRealm(who))
-		eqUint(t, "exit", ExitDepletedBidPool(cross(cur), marketId, true, 3333, who), 1)
+		eqUint(t, "exit", ExitDepletedBidPool(cross(cur), marketId, true, 5000, who), 1)
 		checkInvariants(t, marketId)
 	}
-	a := existingBidPool(marketId, true, 3333).Account
-	eqUint(t, "depth", BidDepth(marketId, true, 3333), 0)
+	a := existingBidPool(marketId, true, 5000).Account
+	eqUint(t, "depth", BidDepth(marketId, true, 5000), 0)
 	eqUint(t, "reserved collateral", a.ReservedInventory, 1)
 	eqUint(t, "reserved shares", a.ReservedPayout, 1)
 	eqUint(t, "owed", OwedOf(marketId), 1)
@@ -480,8 +481,8 @@ func TestClaimTimingDoesNotChangePayouts(cur realm, t *testing.T) {
 				i, often[i].String(), once[i].String())
 		}
 	}
-	// The exact shares are 2.70, 3.39 and 1.90; the fractions stay with the
-	// positions as carry.
+	// The invoices are 2, 3, 1 and 1. The exact payouts are 253/108, 2351/756
+	// and 65/42. The fractions stay with the positions as carry.
 	eqUint(t, "alice total", once[0], 2)
 	eqUint(t, "bob total", once[1], 3)
 	eqUint(t, "carol total", once[2], 1)
@@ -509,11 +510,11 @@ func TestIntegralSharesReadExactly(cur realm, t *testing.T) {
 	eqUint(t, "bob withdrawable after a deposit", askWithdrawable(marketId, bob(), 4000), 2)
 	eqUint(t, "carol withdrawable after a deposit", askWithdrawable(marketId, carol(), 4000), 4)
 
-	// The other seven shares sell for three units in proportion to two, four
-	// and one shares, so bob, carol and erin earn 1.52, 3.05 and 0.43 in all.
-	eqUint(t, "rest of the level", buyAsk(cur, t, marketId, 7, 4000), 3)
+	// Ten shares at 4000 bps cost four in total, including the first two.
+	// The last two go to bob, carol and erin in proportion to 2, 4 and 1.
+	eqUint(t, "rest of the level", buyAsk(cur, t, marketId, 7, 4000), 2)
 	eqUint(t, "bob claim", claimAskAs(cur, marketId, bob(), 4000), 1)
-	eqUint(t, "carol claim", claimAskAs(cur, marketId, carol(), 4000), 3)
+	eqUint(t, "carol claim", claimAskAs(cur, marketId, carol(), 4000), 2)
 	eqUint(t, "erin claim", claimAskAs(cur, marketId, erin(), 4000), 0)
 	checkInvariants(t, marketId)
 }
