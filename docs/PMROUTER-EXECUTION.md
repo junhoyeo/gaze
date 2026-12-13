@@ -181,9 +181,11 @@ unchanged.
 
 Measured with `gno test` on books of up to 100 orders and no other history.
 The numbers are the gas of that test environment, not a fee estimate on a
-network. "Before" is the parent commit of this change.
+network. The measurements compare the previous order scanner with the live
+index prototype at `6519628`, before the shared AMM solver and cumulative
+bid accounting were integrated.
 
-| Operation | Before | Now |
+| Operation | Previous scanner | Index prototype |
 | --- | ---: | ---: |
 | `MakeOrder` of a sell order, per order | 3.4 million | 4.2 million |
 | Route fill, per order | 2.4 million | 2.8 million |
@@ -199,9 +201,9 @@ network. "Before" is the parent commit of this change.
 
 The block gas limit that `gnoland start` sets is 3 billion. Before this change
 a route read every order the market had ever received and sorted the live
-ones, so its gas grew with the history. Now the history adds nothing: the
-bounds above cap the worst route near 170 million on books of this size, and a
-larger index adds only the logarithmic cost of its lookups.
+ones. The index avoids this scan. The largest measurement above, 170 million,
+is an example, not a gas bound. It excludes any AMM fallback. Larger trees
+increase lookup costs even when the same number of orders is visited.
 
 ## Not covered
 

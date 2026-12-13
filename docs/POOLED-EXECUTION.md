@@ -8,17 +8,18 @@ and bid pools of the orderbook realm. The escrowed peer to peer orders of
 ## The level index
 
 Each side of a market keeps an ordered index of its active price levels, keyed
-by the price padded to four digits. The index holds exactly the levels that have
-depth: a level enters it when a deposit gives it inventory or collateral, and it
-leaves as soon as a fill, a withdrawal or a migration takes its depth to zero.
+by the price padded to four digits. A level leaves when it runs out of depth.
+An ask also leaves when the previous payment covers its entire remaining lot:
+no positive price can be charged for it. Its providers may still withdraw or
+add inventory. A deposit that makes a trade payable puts it back in the index.
 Every read below takes the index in book order:
 
 - asks from the cheapest price up, because a buyer wants the lowest price;
 - bids from the highest price down, because a seller wants the highest price.
 
 The bounds apply inside the iteration of the tree. The walk stops after a fixed
-number of entries and does not read deeper levels, so the cost of a read or a
-sweep depends on its bound and not on the depth of the book.
+number of entries. This bounds the number of levels visited, not the cost of
+finding a key in a growing tree. A page can read one extra entry to set `More`.
 
 ## Bounds
 
@@ -55,15 +56,21 @@ current state, and the sweeps iterate over it.
 5. The level count that a sweep returns is the number of levels it filled, at
    most `MaxSweepLevels`.
 
-The fill arithmetic is the one described in [PORTING.md](PORTING.md#the-orderbook).
-For one level at price `p` in basis points:
+The [running invoice](ORDERBOOK-INVOICES.md) determines how much a sweep can
+fill. For price `p` in basis points and remaining level depth `D`:
 
-- an ask level that the collateral can empty costs `ceil(depth * p / 10000)`;
-- otherwise the buyer gets `floor(rest * 10000 / p)` shares for
-  `ceil(shares * p / 10000)`, which uses the whole rest of the collateral;
-- a bid level that the sale empties pays its whole depth for
-  `floor(depth * 10000 / p)` shares;
-- otherwise the seller gets `ceil(shares * p / 10000)` for the shares left.
+- With budget `b` and ask credit `c`, buy up to
+  `min(D, floor((10000*b + c)/p))` shares. The payment for `q` shares is
+  `ceil((q*p - c)/10000)`.
+- With `s` shares and unpaid bid remainder `u`, sell up to
+  `min(s, ceil((10000*D - u)/p))` shares. The payment is
+  `floor((q*p + u)/10000)`. The upper bound ends the fill at the first
+  share that exhausts the collateral.
+- Both remainders are in ten-thousandths of a coin. A lot with zero payment
+  does not execute. It still counts toward the traversal limit if the level
+  was in the prefix, so the sweep can fill fewer than 16 levels even when it
+  leaves shares or collateral unspent. A later price may have a different
+  remainder. The walk continues within the prefix.
 
 ## Reads
 
@@ -103,7 +110,7 @@ lists, as before.
 `router.QuoteBuyWithSweep` and `router.QuoteSellWithSweep` quote the book part of
 `BuyWithSweep` and `SellWithSweep`. The book runs before any other venue, so this
 is the first part of the route. The quotes read `SweepAskLevels` and
-`SweepBidLevels` and apply the fill arithmetic above. On the same state, a quote
+`SweepBidLevels` and use `QuoteAskLevel` and `QuoteBidLevel` for each invoice. On the same state, a quote
 therefore matches the fill:
 
 - `QuoteBuyWithSweep` returns the shares the book delivers and the collateral it
@@ -120,12 +127,13 @@ the fill; `minSharesOut` and `minOut` protect the order.
 ## Choice of the bounds
 
 Sixteen levels cover a wide range of a book: with levels 100 basis points apart,
-one sweep spans 16 percentage points of price. A query returns twice as many
+the first and sixteenth levels are 15 percentage points apart. A query returns twice as many
 levels, so a client can show the levels a sweep would take and the next ones in
 one read.
 
 The cost grows with each level read. `gno test -v` reported the following VM
-gas on books with 100 shares per level. Each figure is the difference from a
+gas on the traversal prototype (`301c83b`), before cumulative invoices were
+integrated, on books with 100 shares per level. Each figure is the difference from a
 test that only built the same book, and each test ran in its own `gno test`
 call. These are test VM measurements, not on-chain fees, and differences below
 about one million gas are within the noise of the method.
@@ -139,8 +147,8 @@ about one million gas are within the noise of the method.
 | `GetOrderbook` on 64 ask levels | about 9 million |
 | both pages of 64 levels | about 22 million |
 
-Each level a sweep fills added about 1.75 million gas, and each level a read
-returns about 0.3 million.
+These measurements informed the limits. They do not estimate gas for the
+integrated accounting code or establish a worst-case fee.
 
 ## Tests
 
