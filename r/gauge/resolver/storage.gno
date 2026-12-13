@@ -78,7 +78,7 @@ func init() {
 func CreateStorageMarket(cur realm, description string, chainId uint64, contractAddr, storageSlot string,
 	blockNumberMin uint64, op Op, threshold, upper *uint256.Uint,
 	close int64, dispute int64, canClose bool) (string, string) {
-	marketId, noId := CreateMarket(cross(cur), description, Scalar, op, threshold, upper, close, dispute, canClose)
+	marketId, noId := CreateMarket(cur, description, Scalar, op, threshold, upper, close, dispute, canClose)
 	registerStorage(marketId, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper)
 	chain.Emit("StorageMarketCreated", "marketId", marketId, "chainId", strconv.FormatUint(chainId, 10),
 		"contract", contractAddr, "slot", storageSlot)
@@ -250,7 +250,7 @@ func CreateTwapMarket(cur realm, description string, chainId uint64, contractAdd
 	if decimals < 0 || decimals > 36 {
 		errors.Fail(errors.Validation, "decimals outside the supported range")
 	}
-	marketId, noId := CreateMarket(cross(cur), description, Scalar, op, threshold, upper, close, dispute, canClose)
+	marketId, noId := CreateMarket(cur, description, Scalar, op, threshold, upper, close, dispute, canClose)
 	condition := &TwapCondition{
 		MarketId:       marketId,
 		ChainId:        chainId,

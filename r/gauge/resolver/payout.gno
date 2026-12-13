@@ -101,7 +101,7 @@ func CreatePayoutMarket(cur realm, description string, chainId uint64, contractA
 		errors.Fail(errors.Validation, "threshold must be above zero and at most 1e18")
 	}
 	numeratorSlot, denominatorSlot := PayoutSlots(conditionId)
-	marketId, noId := CreateMarket(cross(cur), description, Scalar, GTE, threshold, uint256.Zero(), close, dispute, canClose)
+	marketId, noId := CreateMarket(cur, description, Scalar, GTE, threshold, uint256.Zero(), close, dispute, canClose)
 	condition := &PayoutCondition{
 		MarketId:        marketId,
 		ChainId:         chainId,
