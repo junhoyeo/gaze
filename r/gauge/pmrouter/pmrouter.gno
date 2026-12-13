@@ -704,12 +704,14 @@ func Render(path string) string {
 }
 
 // SwapShares swaps one side of a market for the other through the AMM.
-func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint256.Uint,
+func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut int64,
 	to address) *uint256.Uint {
+	shareAmount := math.Amount("amount", amount)
+	minimum := math.Amount("minOut", minOut)
 	if to == (address("")) {
 		to = callerAddr()
 	}
-	if amount.IsZero() {
+	if shareAmount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 	requireOpen(marketId)
@@ -721,7 +723,7 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint25
 		inId = m.NoId
 	}
 	zeroForOne := id1 != inId
-	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, amount, minOut, zeroForOne, to)
+	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, shareAmount, minimum, zeroForOne, to)
 }
 
 // FillOrdersThenSwap fills the orders of one side of a market first and swaps the
