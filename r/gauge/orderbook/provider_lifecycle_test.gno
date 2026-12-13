@@ -552,3 +552,110 @@ func TestBidRefillByMigrationAndCancels(cur realm, t *testing.T) {
 	requireBidSharesMatch(t, marketId, levels, 175)
 	checkInvariants(t, marketId)
 }
+
+// TestAskPayoutsAgreeAcrossFillPathsAndClaimTimings replays one history twice
+// with FillAsk and twice with sweeps. In one replay of each pair the providers
+// claim after every fill, which includes the moment before the refill; in the
+// other they claim once at the end. Every replay pays each provider the same.
+func TestAskPayoutsAgreeAcrossFillPathsAndClaimTimings(cur realm, t *testing.T) {
+	resetRealm()
+	providers := []address{alice(), bob(), carol()}
+	names := []string{"alice", "bob", "carol"}
+	replay := func(label string, sweep, claimEachFill bool) {
+		marketId := newMarket(cur, t, "Provider lifecycle ask replay, "+label)
+		before := []int64{}
+		for _, who := range providers {
+			before = append(before, coinOf(who))
+		}
+		claim := func() {
+			for _, who := range providers {
+				lifecycleClaimAsk(cur, t, marketId, who, 4000)
+			}
+		}
+		lifecycleAsk(cur, marketId, alice(), 30, 4000)
+		lifecycleAsk(cur, marketId, bob(), 10, 4000)
+		lifecycleBuy(cur, t, marketId, 4000, 20, 8, sweep)
+		if claimEachFill {
+			claim()
+		}
+		lifecycleAsk(cur, marketId, carol(), 20, 4000)
+		lifecycleBuy(cur, t, marketId, 4000, 40, 16, sweep)
+		if claimEachFill {
+			claim()
+		}
+		// The level is sold out, and bob and alice refill it.
+		lifecycleAsk(cur, marketId, bob(), 20, 4000)
+		lifecycleAsk(cur, marketId, alice(), 20, 4000)
+		lifecycleBuy(cur, t, marketId, 4000, 20, 8, sweep)
+		if claimEachFill {
+			claim()
+		}
+		lifecycleAsk(cur, marketId, carol(), 20, 4000)
+		lifecycleBuy(cur, t, marketId, 4000, 40, 16, sweep)
+		claim()
+
+		want := []int64{20, 12, 16}
+		for i, who := range providers {
+			eqAmount(t, label+": "+names[i]+" proceeds", coinOf(who)-before[i], want[i])
+		}
+		eqUint(t, label+": dave NO shares", shares.BalanceOf(dave(), sideId(marketId, false)), 120)
+		eqAmount(t, label+": book collateral", bookBalance(), 0)
+		checkInvariants(t, marketId)
+	}
+	replay("fills, claims at the end", false, false)
+	replay("fills, claims after every fill", false, true)
+	replay("sweeps, claims at the end", true, false)
+	replay("sweeps, claims after every fill", true, true)
+}
+
+// TestBidPayoutsAgreeAcrossFillPathsAndClaimTimings is the bid side of the
+// replays above, with SellToBid and SweepBids.
+func TestBidPayoutsAgreeAcrossFillPathsAndClaimTimings(cur realm, t *testing.T) {
+	resetRealm()
+	providers := []address{alice(), bob(), carol()}
+	names := []string{"alice", "bob", "carol"}
+	replay := func(label string, sweep, claimEachFill bool) {
+		marketId := newMarket(cur, t, "Provider lifecycle bid replay, "+label)
+		testing.SetRealm(testing.NewUserRealm(dave()))
+		splitTo(cross(cur), t, marketId, 480, dave())
+		daveBefore := coinOf(dave())
+		claim := func() {
+			for _, who := range providers {
+				lifecycleClaimBid(cur, t, marketId, who, 2500)
+			}
+		}
+		lifecycleBid(cur, marketId, alice(), 30, 2500)
+		lifecycleBid(cur, marketId, bob(), 10, 2500)
+		lifecycleSell(cur, t, marketId, 2500, 80, 20, sweep)
+		if claimEachFill {
+			claim()
+		}
+		lifecycleBid(cur, marketId, carol(), 20, 2500)
+		lifecycleSell(cur, t, marketId, 2500, 160, 40, sweep)
+		if claimEachFill {
+			claim()
+		}
+		// The level is spent, and bob and alice refill it.
+		lifecycleBid(cur, marketId, bob(), 20, 2500)
+		lifecycleBid(cur, marketId, alice(), 20, 2500)
+		lifecycleSell(cur, t, marketId, 2500, 80, 20, sweep)
+		if claimEachFill {
+			claim()
+		}
+		lifecycleBid(cur, marketId, carol(), 20, 2500)
+		lifecycleSell(cur, t, marketId, 2500, 160, 40, sweep)
+		claim()
+
+		want := []int64{200, 120, 160}
+		for i, who := range providers {
+			eqUint(t, label+": "+names[i]+" shares", shares.BalanceOf(who, marketId), want[i])
+		}
+		eqAmount(t, label+": dave proceeds", coinOf(dave())-daveBefore, 120)
+		eqAmount(t, label+": book collateral", bookBalance(), 0)
+		checkInvariants(t, marketId)
+	}
+	replay("fills, claims at the end", false, false)
+	replay("fills, claims after every fill", false, true)
+	replay("sweeps, claims at the end", true, false)
+	replay("sweeps, claims after every fill", true, true)
+}
