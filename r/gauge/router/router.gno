@@ -863,15 +863,18 @@ func VaultState(marketId string) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 
 // PositionOf returns a user's compounded deposits on the YES and the NO side,
 // in whole shares, and the collateral the user can claim: sale proceeds and,
-// once the budget is frozen at the close, the user's incentive reward.
+// from the close on, the user's incentive reward, also before a transaction
+// has frozen the budget (awards). A withdrawal cooldown can postpone the claim
+// but does not change the amount.
 func PositionOf(marketId string, user address) (*uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	p := getPositionIfAny(marketId, user)
 	if p == nil {
 		return zero(), zero(), zero()
 	}
 	v := getVault(marketId)
+	yes, no := awards(marketId, v)
 	return v.yes.compounded(p.yes), v.no.compounded(p.no),
-		math.Add(v.yes.claimable(p.yes), v.no.claimable(p.no))
+		math.Add(v.yes.claimable(p.yes, yes), v.no.claimable(p.no, no))
 }
 
 // HasYesDeposit reports whether the user has a deposit recorded on the YES

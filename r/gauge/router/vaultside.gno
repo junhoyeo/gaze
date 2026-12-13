@@ -231,14 +231,42 @@ func (v *vaultSide) award(amount *uint256.Uint) {
 	v.awarded = true
 }
 
-// reward returns the stake's part of the pot that is not yet in its pending
-// collateral: floor(pot * score / L) once the side has its award, and zero
-// before the award and after the realization.
-func (v *vaultSide) reward(st *sideStake) *uint256.Uint {
-	if !v.awarded || st.realized || v.pot.IsZero() || v.ownedTime.IsZero() {
+// sideAward is what the rewards of a side are divided by: its pot and its L,
+// and the seconds of the side's present state that a freeze would still add
+// to L and to the stakes' scores before fixing them (awards, budget.gno).
+type sideAward struct {
+	pot      *uint256.Uint
+	exposure *uint256.Uint
+	dt       int64
+}
+
+// exposureAfter returns L as it would read after dt more seconds of the side's
+// present state, without changing the side.
+func (v *vaultSide) exposureAfter(dt int64) *uint256.Uint {
+	if dt <= 0 {
+		return v.ownedTime.Clone()
+	}
+	return math.Add(v.ownedTime, math.Mul(v.owned(), math.I64(dt)))
+}
+
+// rewardIn returns the stake's part of the award a that is not yet in its
+// pending collateral: floor(pot * score / L), with the score the stake has
+// after the award's seconds. A realized stake has no part left.
+func (v *vaultSide) rewardIn(st *sideStake, a sideAward) *uint256.Uint {
+	if st.realized || a.pot.IsZero() || a.exposure.IsZero() {
 		return zero()
 	}
-	return math.MulDiv(v.pot, v.score(st), v.ownedTime)
+	return math.MulDiv(a.pot, v.scoreAfter(st, a.dt), a.exposure)
+}
+
+// reward returns the stake's part of the side's pot that is not yet in its
+// pending collateral: floor(pot * score / L) once the side has its award, and
+// zero before the award and after the realization.
+func (v *vaultSide) reward(st *sideStake) *uint256.Uint {
+	if !v.awarded {
+		return zero()
+	}
+	return v.rewardIn(st, sideAward{pot: v.pot, exposure: v.ownedTime})
 }
 
 // budgetRemaining returns the part of the pot the side still holds: awarded,
@@ -265,17 +293,18 @@ func (st *sideStake) participates() bool {
 }
 
 // holds reports whether the stake holds anything for its owner: a deposit,
-// pending collateral, or a part of the pot it can still receive. Before the
-// award that is any share-time while a budget is possible; after it, a nonzero
-// part not yet realized.
-func (v *vaultSide) holds(st *sideStake, budgetPossible bool) bool {
+// pending collateral, or a part of the pot it can still receive. While the
+// market trades that is any share-time, which a budget funded later can
+// reward; from the close on, a nonzero part of the side's award a that is not
+// yet realized.
+func (v *vaultSide) holds(st *sideStake, trading bool, a sideAward) bool {
 	if !st.amount.IsZero() || !st.pending.IsZero() {
 		return true
 	}
-	if v.awarded {
-		return !v.reward(st).IsZero()
+	if trading {
+		return st.participates()
 	}
-	return budgetPossible && st.participates()
+	return !v.rewardIn(st, a).IsZero()
 }
 
 // count updates the participant count after a change of the stake, given

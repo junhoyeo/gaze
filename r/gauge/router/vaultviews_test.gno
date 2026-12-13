@@ -70,11 +70,13 @@ func TestHasYesDepositTracksFractionalStake(cur realm, t *testing.T) {
 	}
 }
 
-// The position views include a provider's reward once the budget is frozen,
-// also for a provider that already withdrew; before that they show none, and
-// IncentiveState reports that the budget still waits for its freeze. Reading
-// the views advances nothing (VAULT-SPEC D6.3, 6).
-func TestViewsShowRewardsOnceTheBudgetIsFrozen(cur realm, t *testing.T) {
+// The position views show no reward while the market trades, even with the
+// budget funded. From the close on they show each provider's reward, also for
+// a provider that already withdrew and before any transaction has frozen the
+// budget, while IncentiveState still reports the unfrozen budget. Reading the
+// views advances nothing, the settlement changes no shown amount, and a claim
+// takes the reward out of the views (VAULT-SPEC 6, D6.3).
+func TestViewsShowRewardsFromTheClose(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrapClosable(cur, t, "Reward views", 0)
 	depositSide(cur, bob(), market, true, 1_000)
@@ -85,44 +87,59 @@ func TestViewsShowRewardsOnceTheBudgetIsFrozen(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
 	WithdrawFromVault(cross(cur), market, true, math.I64(1_000), bob())
-	passTime(600)
-	closeEarly(cur, market)
-
-	v := getVault(market)
-	last := v.budgetClock.last
-	frozen, _, _, _, unallocated := IncentiveState(market)
+	passTime(300)
 	_, _, claimable := PositionOf(market, bob())
 	yesReward, _ := RewardOf(market, bob())
-	if frozen || !unallocated.Eq(math.I64(6_000)) || !claimable.IsZero() || !yesReward.IsZero() {
-		t.Fatal("a reward showed before the budget froze")
+	if !claimable.IsZero() || !yesReward.IsZero() {
+		t.Fatal("a reward showed while the market trades")
 	}
 	if active := GetUserActivePositions(bob(), 10); len(active) != 1 || active[0] != market {
 		t.Fatal("the exited provider's market is not listed")
 	}
+	passTime(300)
+	closeEarly(cur, market)
+
+	// At 5000 YES averages 3,500 shares over the 1,200 s and NO 2,000:
+	// YES gets 6,000 * 3,500 / 5,500 = 3,818. Bob holds 600,000 of the
+	// 4,200,000 YES share-seconds, Carol the rest, and Carol all of NO.
+	v := getVault(market)
+	last := v.budgetClock.last
+	frozen, _, _, _, unallocated := IncentiveState(market)
+	if frozen || !unallocated.Eq(math.I64(6_000)) || !BudgetOf(market).Eq(math.I64(6_000)) {
+		t.Fatal("IncentiveState or BudgetOf showed a preview as the allocation")
+	}
+	_, _, claimable = PositionOf(market, bob())
+	yesReward, _ = RewardOf(market, bob())
+	full := GetUserFullPosition(market, bob())
+	if !claimable.Eq(math.I64(545)) || !yesReward.Eq(math.I64(545)) || !full.PendingYes.Eq(math.I64(545)) {
+		t.Fatalf("Bob is shown %s before the freeze", claimable.String())
+	}
+	_, _, claimable = PositionOf(market, carol())
+	eqUint(t, "Carol's claimable before the freeze", claimable, 3_272+2_182)
+	if active := GetUserActivePositions(bob(), 10); len(active) != 1 || active[0] != market {
+		t.Fatal("the exited provider's market is not listed after the close")
+	}
 	yesScore, _ := ScoreOf(market, bob())
 	yesL, noL := ExposureOf(market)
 	if !yesScore.Eq(shareSeconds(1_000, 600)) || !yesL.Eq(math.Add(shareSeconds(4_000, 600), shareSeconds(3_000, 600))) ||
-		!noL.Eq(shareSeconds(2_000, 1_200)) || v.budgetClock.last != last || v.budgetClock.frozen {
-		t.Fatal("the views read the wrong share-time or advanced the vault")
+		!noL.Eq(shareSeconds(2_000, 1_200)) || v.budgetClock.last != last || v.budgetClock.frozen ||
+		v.yes.awarded || v.no.awarded {
+		t.Fatal("the views read the wrong share-time or changed the vault")
 	}
 
 	SettleRebalanceBudget(cross(cur), market)
-	// At 5000 YES averages 3,500 shares over the 1,200 s and NO 2,000:
-	// YES gets 6,000 * 3,500 / 5,500.
 	_, _, yesPot, noPot, _ := IncentiveState(market)
 	eqUint(t, "YES pot", yesPot, 3_818)
 	eqUint(t, "NO pot", noPot, 2_182)
-	// Bob holds 600,000 of the 4,200,000 YES share-seconds, Carol the rest.
 	_, _, claimable = PositionOf(market, bob())
-	eqUint(t, "Bob's claimable", claimable, 545)
-	full := GetUserFullPosition(market, bob())
-	eqUint(t, "Bob's YES claimable", full.PendingYes, 545)
+	eqUint(t, "Bob's claimable after the freeze", claimable, 545)
 	_, _, claimable = PositionOf(market, carol())
-	eqUint(t, "Carol's claimable", claimable, 3_272+2_182)
+	eqUint(t, "Carol's claimable after the freeze", claimable, 3_272+2_182)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	eqUint(t, "Bob's claim", ClaimProceeds(cross(cur), market, bob()), 545)
-	if active := GetUserActivePositions(bob(), 10); len(active) != 0 {
-		t.Fatal("a provider with nothing left is listed")
+	_, _, claimable = PositionOf(market, bob())
+	if active := GetUserActivePositions(bob(), 10); len(active) != 0 || !claimable.IsZero() {
+		t.Fatal("a collected reward is still shown")
 	}
 }
 

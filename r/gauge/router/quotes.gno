@@ -317,7 +317,10 @@ type UserPositionView struct {
 }
 
 // GetUserFullPosition returns the share balances, the vault units (compounded
-// deposits, in shares), and the claimable collateral of a user in one market.
+// deposits, in shares), and the claimable collateral of a user in one market:
+// per side the pending collateral, the unclaimed sale gain and, from the close
+// on, the reward not yet realized, also before a transaction has frozen the
+// budget (awards).
 func GetUserFullPosition(marketId string, user address) UserPositionView {
 	m := pamm.GetMarket(marketId)
 	p := getPositionIfAny(marketId, user)
@@ -333,10 +336,11 @@ func GetUserFullPosition(marketId string, user address) UserPositionView {
 	}
 	if p != nil {
 		v := getVault(marketId)
+		yes, no := awards(marketId, v)
 		out.YesVaultUnits = v.yes.compounded(p.yes)
 		out.NoVaultUnits = v.no.compounded(p.no)
-		out.PendingYes = v.yes.claimable(p.yes)
-		out.PendingNo = v.no.claimable(p.no)
+		out.PendingYes = v.yes.claimable(p.yes, yes)
+		out.PendingNo = v.no.claimable(p.no, no)
 		out.Claimable = math.Add(out.PendingYes, out.PendingNo)
 	}
 	return out

@@ -10,7 +10,8 @@
 // freezes L and divides the budget into one pot per side. Each provider may
 // then collect floor(pot * score / L) of its side's pot, also after a full
 // withdrawal. Views read the same totals up to the block time without
-// advancing anything.
+// advancing anything, and from the close on they show each provider's reward
+// as the freeze will fix it, before any transaction has frozen the budget.
 package router
 
 import (
@@ -76,21 +77,53 @@ func syncBudget(marketId string) {
 	}
 }
 
-// freezeBudget fixes L of both sides and divides the budget between them by
-// their average owned inventory and the lifetime price (splitBudget). The part
-// no side qualifies for stays in the budget, which FinalizeMarket sends to the
-// treasury.
+// freezeBudget fixes L of both sides and divides the budget between them
+// (closeSplit). The part no side qualifies for stays in the budget, which
+// FinalizeMarket sends to the treasury.
 func freezeBudget(marketId string, v *Vault, closeAt int64) {
 	c := &v.budgetClock
 	c.frozen = true
-	c.priceBps = lifetimePrice(marketId, c, closeAt)
-	yesPot, noPot := splitBudget(v.Budget, v.yes.ownedTime, v.no.ownedTime, closeAt-c.start, c.priceBps)
+	price, yesPot, noPot := closeSplit(marketId, v, closeAt, v.yes.ownedTime, v.no.ownedTime)
+	c.priceBps = price
 	v.yes.award(yesPot)
 	v.no.award(noPot)
 	c.allocated = math.Add(yesPot, noPot)
 	v.Budget = math.Sub(v.Budget, c.allocated)
-	chain.Emit("BudgetFrozen", "marketId", marketId, "priceBps", strconv.FormatInt(c.priceBps, 10),
+	chain.Emit("BudgetFrozen", "marketId", marketId, "priceBps", strconv.FormatInt(price, 10),
 		"yesPot", yesPot.String(), "noPot", noPot.String(), "unallocated", v.Budget.String())
+}
+
+// closeSplit returns the lifetime price and the pots of the YES and the NO
+// side that a freeze at the close gives, with yesL and noL the sides' L at the
+// close: the budget divided by the sides' average owned inventory and the
+// lifetime price (splitBudget).
+func closeSplit(marketId string, v *Vault, closeAt int64, yesL, noL *uint256.Uint) (int64, *uint256.Uint, *uint256.Uint) {
+	c := &v.budgetClock
+	price := lifetimePrice(marketId, c, closeAt)
+	yesPot, noPot := splitBudget(v.Budget, yesL, noL, closeAt-c.start, price)
+	return price, yesPot, noPot
+}
+
+// awards returns the awards of the YES and the NO side of a market
+// (sideAward): the stored ones once the budget is frozen, and from the close to
+// the first freeze the ones a freeze at the block time would store, from the
+// same split, L and scores. Nothing changes between the close and that freeze,
+// since every change of the vault after the close freezes the budget first. It
+// writes nothing. While the market trades no reward is earned yet, so both
+// awards are empty.
+func awards(marketId string, v *Vault) (sideAward, sideAward) {
+	if v.budgetClock.frozen {
+		return sideAward{pot: v.yes.pot, exposure: v.yes.ownedTime}, sideAward{pot: v.no.pot, exposure: v.no.ownedTime}
+	}
+	closeAt := pamm.GetMarket(marketId).Close
+	if nowUnix() < closeAt {
+		empty := sideAward{pot: zero(), exposure: zero()}
+		return empty, empty
+	}
+	dt := previewSeconds(marketId, v)
+	yesL, noL := v.yes.exposureAfter(dt), v.no.exposureAfter(dt)
+	_, yesPot, noPot := closeSplit(marketId, v, closeAt, yesL, noL)
+	return sideAward{pot: yesPot, exposure: yesL, dt: dt}, sideAward{pot: noPot, exposure: noL, dt: dt}
 }
 
 // lifetimePrice returns the lifetime YES price p of a market in basis points:
@@ -151,14 +184,15 @@ func previewSeconds(marketId string, v *Vault) int64 {
 	return end - c.last
 }
 
-// IncentiveState returns the incentive budget of a market: whether it is
-// frozen, the lifetime YES price of the split in basis points (0 before the
-// freeze), the pots of the YES and the NO side, and the budget allocated to
-// neither side. Before the freeze that is the whole budget; after it, the part
-// no side qualified for, which FinalizeMarket sends to the treasury. Until the
-// budget is frozen the position views include no reward. After the close the
-// first SettleRebalanceBudget, withdrawal, claim, redemption or finalization
-// freezes it.
+// IncentiveState returns the stored allocation of a market's incentive
+// budget: whether it is frozen, the lifetime YES price of the split in basis
+// points (0 before the freeze), the pots of the YES and the NO side, and the
+// budget allocated to neither side. Before the freeze that is the whole budget;
+// after it, the part no side qualified for, which FinalizeMarket sends to the
+// treasury. After the close the first SettleRebalanceBudget, withdrawal, claim,
+// redemption or finalization freezes the budget. Until then this view keeps
+// showing the unfrozen budget, while RewardOf and the position views already
+// show each provider's reward as that freeze will fix it.
 func IncentiveState(marketId string) (bool, int64, *uint256.Uint, *uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	v := getVault(marketId)
@@ -173,9 +207,8 @@ func IncentiveState(marketId string) (bool, int64, *uint256.Uint, *uint256.Uint,
 func ExposureOf(marketId string) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	v := getVault(marketId)
-	dt := math.I64(previewSeconds(marketId, v))
-	return math.Add(v.yes.ownedTime, math.Mul(v.yes.owned(), dt)),
-		math.Add(v.no.ownedTime, math.Mul(v.no.owned(), dt))
+	dt := previewSeconds(marketId, v)
+	return v.yes.exposureAfter(dt), v.no.exposureAfter(dt)
 }
 
 // ScoreOf returns a provider's share-time on the YES and the NO side over the
@@ -194,8 +227,10 @@ func ScoreOf(marketId string, user address) (*uint256.Uint, *uint256.Uint) {
 }
 
 // RewardOf returns a provider's part of the YES and the NO pot that is not yet
-// in its pending collateral. It is zero until the budget is frozen
-// (IncentiveState), and zero again once the part is realized.
+// in its pending collateral. It is zero while the market trades. From the
+// close on it is the part the budget's freeze fixes, also before any
+// transaction has frozen it (awards), and it is zero again once the part is
+// realized into pending collateral.
 func RewardOf(marketId string, user address) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	p := getPositionIfAny(marketId, user)
@@ -203,5 +238,6 @@ func RewardOf(marketId string, user address) (*uint256.Uint, *uint256.Uint) {
 		return zero(), zero()
 	}
 	v := getVault(marketId)
-	return v.yes.reward(p.yes), v.no.reward(p.no)
+	yes, no := awards(marketId, v)
+	return v.yes.rewardIn(p.yes, yes), v.no.rewardIn(p.no, no)
 }

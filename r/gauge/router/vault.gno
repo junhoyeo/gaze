@@ -28,20 +28,23 @@ func (p *Position) stake(isYes bool) *sideStake {
 // hasPosition reports whether the position holds anything in the market's
 // vault: a deposit or pending collateral on either side, or share-time that can
 // still earn a part of the incentive pot, including that of a deposit already
-// withdrawn. Share-time counts while the budget can still be nonzero: until the
-// close, and after it while the budget is nonzero and not frozen. Once the
-// budget is frozen only a nonzero part that is not yet realized counts.
+// withdrawn. While the market trades any share-time counts, since a budget
+// funded later rewards it. From the close on only a nonzero reward that is not
+// yet realized counts, whether or not a transaction has frozen the budget yet
+// (awards).
 func (p *Position) hasPosition(marketId string) bool {
 	v := getVault(marketId)
-	possible := pamm.TradingOpen(marketId) || !v.Budget.IsZero()
-	return v.yes.holds(p.yes, possible) || v.no.holds(p.no, possible)
+	yes, no := awards(marketId, v)
+	trading := pamm.TradingOpen(marketId)
+	return v.yes.holds(p.yes, trading, yes) || v.no.holds(p.no, trading, no)
 }
 
 // claimable returns the stake's pending collateral, the gain since its snapshot
-// that it has not claimed yet, and its part of the incentive pot that is not
-// yet realized, which is zero until the budget is frozen at the close.
-func (v *vaultSide) claimable(st *sideStake) *uint256.Uint {
-	return math.Add(math.Add(st.pending, v.gain(st)), v.reward(st))
+// that it has not claimed yet, and its part of the side's award a that is not
+// yet realized (awards), which is zero while the market trades. A realized
+// reward is in the pending collateral and counts once.
+func (v *vaultSide) claimable(st *sideStake, a sideAward) *uint256.Uint {
+	return math.Add(math.Add(st.pending, v.gain(st)), v.rewardIn(st, a))
 }
 
 // PreviewVaultWithdrawal returns the YES and NO tokens a provider would

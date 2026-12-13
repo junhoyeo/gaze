@@ -866,3 +866,41 @@ func TestVaultSideScorePreviewWithASnapshot(t *testing.T) {
 		t.Fatalf("preview %s, advanced %s", preview.String(), v.score(c).String())
 	}
 }
+
+// A reward read before the freeze, with the seconds a freeze would still add
+// to the side, equals the reward after advancing those seconds and awarding
+// the same pot, for a stake that left and one that stays across a scale
+// change. A realized reward reads zero (VAULT-SPEC D6.5, 6).
+func TestVaultSideRewardPreviewMatchesTheAward(t *testing.T) {
+	v := newVaultSide()
+	a, b := newSideStake(), newSideStake()
+	v.deposit(a, math.I64(1_000_000_000_000))
+	v.advance(100)
+	v.deposit(b, math.I64(2_000_000_000_000))
+	v.sale(math.I64(3_000_000_000_000-1_200), math.I64(77))
+	v.advance(50)
+	eqUint(t, "a withdrawn", v.withdraw(a, math.I64(1<<62)), 400)
+	if v.scale != 1 || b.scale != 0 {
+		t.Fatalf("scale %d, b's snapshot scale %d", v.scale, b.scale)
+	}
+	pot := math.I64(1_000_000_000_000_000)
+	exposure := v.exposure()
+	preview := sideAward{pot: pot, exposure: v.exposureAfter(60), dt: 60}
+	aPreview, bPreview := v.rewardIn(a, preview), v.rewardIn(b, preview)
+	if !v.exposure().Eq(exposure) || v.awarded || !v.reward(a).IsZero() {
+		t.Fatal("a preview changed the side")
+	}
+	v.advance(60)
+	v.award(pot)
+	eqUint(t, "a's reward", v.reward(a), 999_999_999_120_000)
+	eqUint(t, "b's reward", v.reward(b), 879_999)
+	if !v.reward(a).Eq(aPreview) || !v.reward(b).Eq(bPreview) {
+		t.Fatalf("previews %s and %s", aPreview.String(), bPreview.String())
+	}
+	before := a.pending.Clone()
+	v.claim(a)
+	if !math.Sub(a.pending, before).Eq(aPreview) || !v.reward(a).IsZero() ||
+		!v.rewardIn(a, sideAward{pot: v.pot, exposure: v.ownedTime}).IsZero() {
+		t.Fatal("a realized reward is read again")
+	}
+}

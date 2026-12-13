@@ -347,8 +347,10 @@ func TestExitedProviderCollectsTheBudgetAfterTheClose(cur realm, t *testing.T) {
 	}
 	passTime(600)
 	closeEarly(cur, market)
-	if _, _, c := PositionOf(market, bob()); !c.IsZero() || !p.hasPosition(market) {
-		t.Fatal("the reward showed before the budget froze")
+	// From the close on the views show Bob's reward on both sides, before any
+	// transaction freezes the budget.
+	if _, _, c := PositionOf(market, bob()); !c.Eq(math.I64(2_307)) || !p.hasPosition(market) {
+		t.Fatal("the reward is not shown at the close")
 	}
 	// Carol's withdrawal after the close freezes the budget. Over the 1,200 s
 	// YES averages 1,500 shares (2,000 for 600 s, then 1,000) and NO 1,750
