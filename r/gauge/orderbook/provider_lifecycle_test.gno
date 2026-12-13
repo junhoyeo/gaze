@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
+	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -274,5 +275,142 @@ func TestDepletedBidLevelRefillsBeforeProvidersClaim(cur realm, t *testing.T) {
 	}
 	eqAmount(t, "dave proceeds", coinOf(dave()), 60)
 	requireBidSharesMatch(t, marketId, levels, 120)
+	checkInvariants(t, marketId)
+}
+
+// TestAskLevelCyclesWithTurnoverAndReentry sells one ask level out three times.
+// Providers leave through a cancel, a claim or the depleted exit, join between
+// partial fills, and come back while they still hold proceeds from an earlier
+// cycle. Each provider ends with forty percent of every share it sold.
+func TestAskLevelCyclesWithTurnoverAndReentry(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Provider lifecycle ask cycles")
+	levels := []int64{4000}
+
+	// Cycle 1: twenty of forty shares sell for 8, so alice earns 6 and bob 2.
+	// Bob cancels his other 5 shares, carol joins with 25, and the level sells
+	// out: alice earns 6 more and carol 10.
+	lifecycleAsk(cur, marketId, alice(), 30, 4000)
+	lifecycleAsk(cur, marketId, bob(), 10, 4000)
+	lifecycleBuy(cur, t, marketId, 4000, 20, 8, false)
+	requireAskPosition(t, "alice after the first fill", marketId, 4000, alice(), 15, 6)
+	requireAskPosition(t, "bob after the first fill", marketId, 4000, bob(), 5, 2)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	withdrawn, claimed := WithdrawFromPool(cross(cur), marketId, false, 4000, uint256.Zero(), bob())
+	eqUint(t, "bob cancel", withdrawn, 5)
+	eqUint(t, "bob proceeds at the cancel", claimed, 2)
+	lifecycleAsk(cur, marketId, carol(), 25, 4000)
+	lifecycleBuy(cur, t, marketId, 4000, 40, 16, false)
+	requireAskProceedsMatch(t, marketId, levels, 24)
+
+	// Cycle 2: alice comes back with 10 while she still holds 12, and bob with
+	// 30. Alice claims between the two fills.
+	lifecycleAsk(cur, marketId, alice(), 10, 4000)
+	lifecycleAsk(cur, marketId, bob(), 30, 4000)
+	requireAskPosition(t, "alice back", marketId, 4000, alice(), 10, 12)
+	requireAskPosition(t, "bob back", marketId, 4000, bob(), 30, 0)
+	requireAskPosition(t, "carol out", marketId, 4000, carol(), 0, 10)
+	lifecycleBuy(cur, t, marketId, 4000, 20, 8, false)
+	eqAmount(t, "alice claim", lifecycleClaimAsk(cur, t, marketId, alice(), 4000), 14)
+	lifecycleBuy(cur, t, marketId, 4000, 20, 8, false)
+	requireAskProceedsMatch(t, marketId, levels, 40)
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	eqUint(t, "bob exit", ExitDepletedAskPool(cross(cur), marketId, false, 4000, bob()), 12)
+
+	// Cycle 3: carol comes back with 20 shares she already holds while her 10
+	// from cycle 1 are unclaimed, and cancels 5 after the first fill.
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	splitTo(cross(cur), t, marketId, 20, carol())
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	DepositShares(cross(cur), marketId, false, math.I64(20), 4000, carol())
+	requireAskPosition(t, "carol back", marketId, 4000, carol(), 20, 10)
+	lifecycleBuy(cur, t, marketId, 4000, 10, 4, false)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	before := coinOf(carol())
+	withdrawn, claimed = WithdrawFromPool(cross(cur), marketId, false, 4000, math.I64(5), carol())
+	eqUint(t, "carol cancel", withdrawn, 5)
+	eqUint(t, "carol proceeds at the cancel", claimed, coinOf(carol())-before)
+	lifecycleBuy(cur, t, marketId, 4000, 5, 2, false)
+	requireAskProceedsMatch(t, marketId, levels, 46)
+
+	for _, who := range []address{alice(), bob(), carol()} {
+		lifecycleClaimAsk(cur, t, marketId, who, 4000)
+	}
+	eqAmount(t, "alice proceeds", coinOf(alice()), 16)
+	eqAmount(t, "bob proceeds", coinOf(bob()), 14)
+	eqAmount(t, "carol proceeds", coinOf(carol()), 16)
+	eqUint(t, "bob NO shares", shares.BalanceOf(bob(), sideId(marketId, false)), 5)
+	eqUint(t, "carol NO shares", shares.BalanceOf(carol(), sideId(marketId, false)), 5)
+	eqUint(t, "dave NO shares", shares.BalanceOf(dave(), sideId(marketId, false)), 115)
+	requireAskProceedsMatch(t, marketId, levels, 46)
+	checkInvariants(t, marketId)
+}
+
+// TestBidLevelCyclesWithTurnoverAndReentry is the bid side of the cycles above.
+// Each bidder ends with four shares for every unit of its collateral that the
+// level spent.
+func TestBidLevelCyclesWithTurnoverAndReentry(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Provider lifecycle bid cycles")
+	levels := []int64{2500}
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	splitTo(cross(cur), t, marketId, 460, dave())
+
+	// Cycle 1: eighty shares spend 20 of 40, so alice acquires 60 and bob 20.
+	// Bob cancels his other 5, carol joins with 25, and the level is spent:
+	// alice acquires 60 more and carol 100.
+	lifecycleBid(cur, marketId, alice(), 30, 2500)
+	lifecycleBid(cur, marketId, bob(), 10, 2500)
+	lifecycleSell(cur, t, marketId, 2500, 80, 20, false)
+	requireBidPosition(t, "alice after the first fill", marketId, 2500, alice(), 15, 60)
+	requireBidPosition(t, "bob after the first fill", marketId, 2500, bob(), 5, 20)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	withdrawn, claimed := WithdrawFromBidPool(cross(cur), marketId, true, 2500, uint256.Zero(), bob())
+	eqUint(t, "bob cancel", withdrawn, 5)
+	eqUint(t, "bob shares at the cancel", claimed, 20)
+	lifecycleBid(cur, marketId, carol(), 25, 2500)
+	lifecycleSell(cur, t, marketId, 2500, 160, 40, false)
+	requireBidSharesMatch(t, marketId, levels, 240)
+
+	// Cycle 2: alice comes back with 10 while she still holds 120 shares, and
+	// bob with 30. Alice claims between the two fills.
+	lifecycleBid(cur, marketId, alice(), 10, 2500)
+	lifecycleBid(cur, marketId, bob(), 30, 2500)
+	requireBidPosition(t, "alice back", marketId, 2500, alice(), 10, 120)
+	requireBidPosition(t, "bob back", marketId, 2500, bob(), 30, 0)
+	requireBidPosition(t, "carol out", marketId, 2500, carol(), 0, 100)
+	lifecycleSell(cur, t, marketId, 2500, 80, 20, false)
+	eqAmount(t, "alice claim", lifecycleClaimBid(cur, t, marketId, alice(), 2500), 140)
+	lifecycleSell(cur, t, marketId, 2500, 80, 20, false)
+	requireBidSharesMatch(t, marketId, levels, 400)
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	eqUint(t, "bob exit", ExitDepletedBidPool(cross(cur), marketId, true, 2500, bob()), 120)
+
+	// Cycle 3: carol comes back with 20 while her 100 shares from cycle 1 are
+	// unclaimed, and cancels 5 after the first fill.
+	lifecycleBid(cur, marketId, carol(), 20, 2500)
+	requireBidPosition(t, "carol back", marketId, 2500, carol(), 20, 100)
+	lifecycleSell(cur, t, marketId, 2500, 40, 10, false)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	before := math.ToInt64(shares.BalanceOf(carol(), marketId))
+	withdrawn, claimed = WithdrawFromBidPool(cross(cur), marketId, true, 2500, math.I64(5), carol())
+	eqUint(t, "carol cancel", withdrawn, 5)
+	eqUint(t, "carol shares at the cancel", claimed,
+		math.ToInt64(shares.BalanceOf(carol(), marketId))-before)
+	lifecycleSell(cur, t, marketId, 2500, 20, 5, false)
+	requireBidSharesMatch(t, marketId, levels, 460)
+
+	for _, who := range []address{alice(), bob(), carol()} {
+		lifecycleClaimBid(cur, t, marketId, who, 2500)
+	}
+	eqUint(t, "alice shares", shares.BalanceOf(alice(), marketId), 160)
+	eqUint(t, "bob shares", shares.BalanceOf(bob(), marketId), 140)
+	eqUint(t, "carol shares", shares.BalanceOf(carol(), marketId), 160)
+	eqAmount(t, "bob collateral back", coinOf(bob()), 5)
+	eqAmount(t, "carol collateral back", coinOf(carol()), 5)
+	eqAmount(t, "dave proceeds", coinOf(dave()), 115)
+	requireBidSharesMatch(t, marketId, levels, 460)
 	checkInvariants(t, marketId)
 }
