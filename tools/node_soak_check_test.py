@@ -10,6 +10,7 @@ tests start no node, send no transaction and do not wait:
 import argparse
 import collections
 import json
+import socket
 import sys
 import tempfile
 import time
@@ -342,6 +343,45 @@ class EventsTest(SoakTest):
                 self.assertEqual((s.checks, s.failures), (1, 1))
                 receipt = self.receipts("tx")[-1]
                 self.assertEqual((receipt["events"], receipt["events_line"]), (None, events))
+
+
+class StartTest(SoakTest):
+    def start(self, port):
+        """cmd_start for DIR/run, as a process that exits afterwards and so releases its lock."""
+        locks = []
+        real_lock = soak.Soak.lock
+
+        def lock(s):
+            real_lock(s)
+            locks.append(s.lock_file)
+
+        try:
+            with mock.patch.object(soak.Soak, "lock", lock), mock.patch.object(soak.Soak, "say", lambda s, text: None), \
+                    mock.patch.object(soak.shutil, "which", lambda name: "/usr/bin/" + name), \
+                    mock.patch.dict(soak.os.environ, {"GNOROOT": str(self.dir)}):
+                soak.cmd_start(argparse.Namespace(dir=str(self.dir / "run"), port=port))
+        finally:
+            for f in locks:
+                f.close()
+
+    def test_start_retries_after_its_port_was_in_use(self):
+        busy = socket.socket()
+        self.addCleanup(busy.close)
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        for _ in range(2):
+            with self.assertRaisesRegex(SystemExit, "port %d is already in use" % port):
+                self.start(port)
+        self.assertEqual([p.name for p in (self.dir / "run").iterdir()], ["runner.lock"])
+
+    def test_start_refuses_a_directory_that_holds_a_run(self):
+        run = self.dir / "run"
+        run.mkdir()
+        (run / "runner.lock").touch()
+        (run / "state.json").write_text("{}")
+        with self.assertRaisesRegex(SystemExit, "already holds a run"):
+            self.start(1)
 
 
 if __name__ == "__main__":

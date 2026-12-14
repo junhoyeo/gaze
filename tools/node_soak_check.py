@@ -1182,7 +1182,8 @@ def print_gates(s):
 
 def cmd_start(args):
     s = Soak(args.dir)
-    if s.state_path.exists() or (s.dir.exists() and any(s.dir.iterdir())):
+    # A start that found its port in use leaves only its empty lock file, which a retry may reuse.
+    if s.dir.exists() and any(p.name != "runner.lock" or p.stat().st_size for p in s.dir.iterdir()):
         raise SystemExit("%s already holds a run; choose a new directory" % s.dir)
     for tool in ["gnodev", "gnokey"]:
         if not shutil.which(tool):
