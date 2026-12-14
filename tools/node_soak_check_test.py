@@ -209,7 +209,7 @@ class SoakTest(unittest.TestCase):
         s.answers["WithdrawCooldownRemaining"] = lambda t: ["(%d int64)" % left(MARKET["cooldown_end"] - t)]
         s.on_read["cooldown at its end"] = lambda n: Halt()
         with self.assertRaises(Halt):
-            soak.run_phase(s, "payout", soak.phase_payout, 32)
+            soak.run_phase(s, "payout", soak.phase_payout, 34)
         return s, [(r["label"], r["ok"]) for r in self.receipts("check")]
 
 
