@@ -445,12 +445,13 @@ func TestBidForNoSide(cur realm, t *testing.T) {
 	checkInvariants(t, marketId)
 }
 
-// TestExitDepletedBidPool covers the escape hatch of a bid level that spent all
-// of its collateral.
+// TestExitDepletedBidPool covers a bid level that a sale emptied: it takes a
+// new bid at once, and the exit of the old bidder still hands over exactly the
+// shares its cycle acquired.
 func TestExitDepletedBidPool(cur realm, t *testing.T) {
 	resetRealm()
 
-	// Market A holds the abort cases, which revive cannot roll back.
+	// Market A holds the abort case, which revive cannot roll back.
 	marketA := newMarket(cur, t, "Orderbook depleted bid abort")
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, marketA, 100, bob())
@@ -461,16 +462,11 @@ func TestExitDepletedBidPool(cur realm, t *testing.T) {
 	SellToBid(cross(cur), marketA, true, 5000, math.I64(100), uint256.Zero(), bob(), 0)
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	mustAbort(t, "withdraw from a depleted bid level", func() {
+	mustAbortWith(t, "withdraw from a depleted bid level", "no collateral to withdraw", func() {
 		WithdrawFromBidPool(cross(cur), marketA, true, 5000, uint256.Zero(), alice())
 	})
-	testing.SetRealm(testing.NewUserRealm(carol()))
-	fundBook(10)
-	mustAbort(t, "join a depleted bid level", func() {
-		CreateBidPool(cross(cur), marketA, 10, true, 5000, carol())
-	})
 
-	// Market B verifies the exit and the reuse of the level.
+	// Market B verifies the refill and the exit.
 	marketB := newMarket(cur, t, "Orderbook depleted bid exit")
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, marketB, 100, bob())
@@ -480,15 +476,20 @@ func TestExitDepletedBidPool(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	SellToBid(cross(cur), marketB, true, 5000, math.I64(100), uint256.Zero(), bob(), 0)
 
-	testing.SetRealm(testing.NewUserRealm(alice()))
-	eqUint(t, "exit claimed", ExitDepletedBidPool(cross(cur), marketB, true, 5000, alice()), 100)
-	_, scaled, _ := BidInfo(marketB, true, 5000)
-	eqUint(t, "scaled after exit", scaled, 0)
-
+	// A new bidder joins before the old one exits.
 	testing.SetRealm(testing.NewUserRealm(carol()))
 	fundBook(10)
 	CreateBidPool(cross(cur), marketB, 10, true, 5000, carol())
 	eqUint(t, "new level depth", BidDepth(marketB, true, 5000), 10)
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	eqUint(t, "exit claimed", ExitDepletedBidPool(cross(cur), marketB, true, 5000, alice()), 100)
+	eqUint(t, "alice yes shares", shares.BalanceOf(alice(), marketB), 100)
+	_, units, _ := BidInfo(marketB, true, 5000)
+	eqUint(t, "units of the new cycle", units, 10)
+	_, withdrawable, pending, _ := BidPositionOf(marketB, true, 5000, carol())
+	eqUint(t, "new bidder withdrawable", withdrawable, 10)
+	eqUint(t, "new bidder pending", pending, 0)
 	checkInvariants(t, marketB)
 }
 
