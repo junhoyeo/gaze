@@ -376,6 +376,11 @@ gnokey sign -tx-path tx.json -chainid dev -account-number <n> -account-sequence 
 gnokey broadcast tx.json
 ```
 
+Read the account number and sequence from `gnokey query auth/accounts/<address>`
+on the same node. Step 14 of the node check uses this workflow for a paid buy
+followed by an unpaid sale. It verifies that the sale can spend the shares
+just bought and that a sale above the balance rolls back the entire purchase.
+
 Use native messages for unpaid calls, including `router.DepositToVault`,
 `router.WithdrawFromVault` and `router.Sell`. Omit `-send` for these calls.
 The [wallet guide](docs/WALLET-MESSAGES.md) maps former batch operations to

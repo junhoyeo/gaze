@@ -439,6 +439,12 @@ What one run proves:
     An immediate withdrawal fails with
     `WITHDRAWAL_TOO_SOON` and leaves the deposit intact. `CreatorOf` identifies
     the signer on markets opened through each of the three factories.
+14. Two messages in one signed transaction buy 500 NO for 500 ugnot on the
+    par market in step 8 and sell 200 of them. The signer holds 300 NO. A
+    second transaction repeats the buy, then tries to sell 801, one share
+    more than the signer would hold. The sale fails. The buy rolls back with
+    it: the signer still has 300 NO, the pot, NO supply and realm balance are
+    unchanged, and the signer has paid only the fee.
 
 The script uses measured chain times. Pot splits can differ across runs.
 These transactions exercise earned rights, not the later withdrawal or
@@ -469,8 +475,8 @@ Both deposits and both rewards remained on the books after finalization;
 repeating it paid zero and emitted no second terminal event.
 
 Selected output from the earlier 192-check run (amounts in base units).
-The current script also requires 46 checks in step 8b and 24 in step 13,
-for 262 total:
+The current script also requires 46 checks in step 8b, 24 in step 13 and 11
+in step 14, for 273 total:
 
 ```text
 == 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot
