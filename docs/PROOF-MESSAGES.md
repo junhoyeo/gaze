@@ -32,12 +32,13 @@ joined by commas:
   without storage is empty.
 - Nothing else is added: no spaces, brackets, or quotes. Every comma separates
   two nodes, so a leading comma or two commas in a row add an empty node.
-- `VerifyAndStoreSlot` splits each string where the verifier needs the nodes, and
-  the verifier decodes and checks every node as it checked an entry of a list. A
-  string that does not hold a valid proof aborts with `gauge: PROOF storage proof
-  does not verify against the header` and caches nothing.
-- The verifier stops at the end of the path of the key. Nodes after it, such as
-  the empty node of a trailing comma, are not read, as with a list.
+- `VerifyAndStoreSlot` splits each proof into nodes before verification.
+  `DecodeProof` hex-decodes all entries. A non-hex entry fails even if the
+  path would not reach that node. Path verification itself stops at the end
+  of the key. As with a list, an extra decodable node (including the empty
+  node from a trailing comma) is not part of that walk.
+- A failed proof aborts with `gauge: PROOF storage proof does not verify
+  against the header` and caches nothing.
 
 From the JSON of an `eth_getProof` answer:
 
@@ -76,5 +77,7 @@ bytes and used 142,590,267 gas. The six proof average is about 31,000 bytes.
 
 The split costs about 700 gas per character, which adds about 9 million gas to a
 storage settlement and about 32 million to a six proof average, 7 to 8 percent of
-each. It is one range loop, because `strings.Split` scans the string twice by
-index and costs about twelve times as much in the Gno VM.
+each. The average uses each of its two account proofs twice, once per slot,
+so those strings are split twice. The splitter uses one range loop because
+`strings.Split` scans the string twice by index and costs about twelve times
+as much in the Gno VM.

@@ -16,9 +16,8 @@ type opened struct {
 }
 
 // Every constructor opens its market for its immediate caller, which the market
-// realm records as the creator. The constructors call CreateMarket, and the seed
-// constructors call the numeric and ratio constructors, in their own frame, so
-// the creator is the caller of the outer constructor rather than this realm.
+// realm records as the creator. Each constructor calls createMarket in its
+// own frame, so its caller is the creator rather than this realm.
 func TestConstructorsOpenMarketsForTheCaller(cur realm, t *testing.T) {
 	resetBoth()
 	testing.SetRealm(testing.NewUserRealm(bob()))
@@ -67,8 +66,8 @@ func TestConstructorsOpenMarketsForTheCaller(cur realm, t *testing.T) {
 	checkFreeReserve(t, "constructors")
 }
 
-// Two creators open oracle created with the same description and condition and
-// get two created, each with its own condition record and the ids that
+// Two creators open oracle markets with the same description and condition and
+// get two markets, each with its own condition record and the ids that
 // pamm.GetMarketId derives for its creator with this realm as the resolver. A
 // creator that opens the same description again aborts, through any
 // constructor.
@@ -84,10 +83,10 @@ func TestCreatorsOpenEquivalentOracleMarkets(cur realm, t *testing.T) {
 	second, _ := CreateNumericMarketAndSeed(cross(cur), desc, GTE, "1", closeAt, 0, true, 10_000, "30")
 	if first == second || first != pamm.GetMarketId(alice(), desc, resolverAddr(), Denom) ||
 		second != pamm.GetMarketId(bob(), desc, resolverAddr(), Denom) {
-		t.Fatalf("the created of alice and bob have the ids %s and %s", first, second)
+		t.Fatalf("the markets of alice and bob have the ids %s and %s", first, second)
 	}
 	if GetMarket(first).MarketId != first || GetMarket(second).MarketId != second || MarketCount() != 2 {
-		t.Fatal("the two created do not have condition records of their own")
+		t.Fatal("the two markets do not have condition records of their own")
 	}
 
 	testing.SetOriginSend(chain.NewCoins())
@@ -100,7 +99,7 @@ func TestCreatorsOpenEquivalentOracleMarkets(cur realm, t *testing.T) {
 			snapshot.BlockNumber, GTE, "1", "2", closeAt, 0, true)
 	})
 	if MarketCount() != 2 || StorageMarketCount() != 0 {
-		t.Fatalf("refused created were recorded: %d created, %d storage bindings", MarketCount(),
+		t.Fatalf("refused markets were recorded: %d markets, %d storage bindings", MarketCount(),
 			StorageMarketCount())
 	}
 }
