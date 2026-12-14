@@ -513,9 +513,9 @@ PASS: 192 checks. Every paid MsgCall moved exactly its send, every failed transa
 
 The node rollback check finishes within minutes, so it cannot reach the vault's
 1,800-second price window or the six-hour withdrawal cooldown.
-`tools/node_soak_check.py` waits for both on a real node. Its gnodev makes an
-empty block every second without transactions, so chain time follows the
-machine's clock. Nothing else advances it.
+`tools/node_soak_check.py` waits for both on a real node. It requests empty blocks
+at one-second intervals so chain time follows the machine's clock even when
+there are no transactions. It does not advance the clock itself.
 
 ```
 export GNOROOT=/path/to/gnolang/gno
@@ -589,3 +589,92 @@ the right recipient when they are different accounts.
 
 The runner's offline unit tests replace the node, gnokey and the clock with
 fakes: `python3 tools/node_soak_check_test.py`.
+
+### Observed withdrawal and claim, December 13–14, 2026 UTC
+
+**The runner stopped in the payout phase.** The withdrawal and claim below
+were then executed and checked in a separate follow-up on the same chain.
+The first three phases passed 37, 51 and 9 checks. We did not get an
+uninterrupted 129-check pass.
+
+The deposit landed at 21:47:47 UTC. Although the resolver closed the market
+early, the withdrawal cooldown ran until 03:47:47 UTC the next day. No vault
+offer appeared in 60 observations before the window opened. At 1,804 seconds
+the runner observed 99,999 YES offered at 5,302 bps. The vault sold 50,000
+YES for 26,510 ugnot. The owner supplied all qualifying share-time, so it
+also earned the 90,000 ugnot incentive budget. The final early claim and
+withdrawal landed 298 and 297 seconds before expiry. The countdown matched
+chain time in all 60 pre-expiry reads in the last phase.
+
+Once the cooldown read zero, the preview showed 50,000 YES and the position
+showed 116,510 ugnot to claim. The client's first withdrawal simulation needed
+103,604,462 gas, above its 100,000,000 limit. It reported height zero and no
+transaction hash. Its event and storage output were provisional. The old
+parser even took the word `Enter` on the next line for the empty hash. No
+transaction landed. We checked the original node identity, deposit, shares,
+claim, signer and router balances before sending anything else. None of those
+balances had changed.
+
+The follow-up requested 200,000,000 gas, below this node's 10,000,000,000
+block limit. The same withdrawal script passed simulation, then the signed
+withdrawal and claim both landed. The elapsed time includes the investigation
+and the follow-up, not an extra delay imposed by the vault. The follow-up
+sent both repeat calls and checked the router balance. An omitted fee constant
+in the separate driver interrupted its last checks. We checked the signer's
+balance for both fees and sent only the remaining finalization in a second
+step. No successful withdrawal or claim was resent for that step.
+
+Here are all 18 included transactions. Seconds are block timestamps relative
+to the deposit, in whole seconds. Gas measures computation. Net storage is the
+storage charge minus the release. The flat fee was 1,000,000 ugnot per
+included transaction, including each of the six expected refusals.
+
+| Local block | Seconds | Operation | Return or status | Gas | Net storage (ugnot) |
+| ---: | ---: | --- | --- | ---: | ---: |
+| 4 | 0 | Seed the market | included | 54,111,526 | 9,125,600 |
+| 6 | 0 | Deposit YES | included | 44,984,333 | 2,926,900 |
+| 8 | 0 | Fund the incentive | included | 15,821,870 | 0 |
+| 10 | 1 | Buy before the window | 97278 amm | 63,394,008 | 516,500 |
+| 1,647 | 1,806 | Buy from the vault | 50000 otc | 45,909,867 | 169,200 |
+| 1,649 | 1,806 | Close early | included | 14,259,673 | 500 |
+| 1,651 | 1,807 | Resolve YES | included | 13,450,988 | 0 |
+| 1,653 | 1,808 | Finalize | 0 | 31,158,098 | 0 |
+| 1,655 | 1,808 | Repeat finalization | 0 | 19,757,224 | 0 |
+| 1,657 | 1,808 | Early claim | refused | 11,095,138 | 0 |
+| 1,659 | 1,809 | Early withdrawal | refused | 21,253,350 | 0 |
+| 19,321 | 21,302 | Claim near expiry | refused | 11,095,138 | 0 |
+| 19,323 | 21,303 | Withdraw near expiry | refused | 21,253,350 | 0 |
+| 19,803 | 21,831 | Withdraw YES | 50000 116510 | 103,604,462 | -337,500 |
+| 19,805 | 21,832 | Claim proceeds | 116510 | 21,440,958 | 1,200 |
+| 19,807 | 21,832 | Repeat claim | refused | 16,268,444 | 0 |
+| 19,809 | 21,832 | Repeat withdrawal | refused | 22,358,589 | 0 |
+| 19,860 | 21,887 | Finalize after collection | 0 | 20,607,588 | 0 |
+
+The withdrawal increased the signer's YES balance from 147,278 to 197,278
+and left 116,510 ugnot pending. Only the claim transferred that collateral.
+The router balance fell from 116,510 to zero. The signer received the transfer
+but its balance fell by 884,690 ugnot: 116,510 minus the fee and 1,200 for
+storage. The final check found no shares or collateral in the router. A zero
+balance does not prove that a position record was removed.
+
+We compared all 18 signed transaction hashes, heights, timestamps, execution
+results, gas, net storage and events with the node's blocks and execution
+results. The cumulative counts in those blocks went from 1 to 18 without a
+gap. The original attempt at height zero is not one of these 18 transactions.
+This was one local development account in all roles.
+
+The 144 captured files (`p/`, `r/` and `gnowork.toml`) matched `c68d0c9`
+and `0568a0e`. The Gno checkout was `a9d308e`. Setup used the runner at `c68d0c9`. Monitoring began at
+`c0791d6` and restarted twice with `42964ec` before the first observation
+period. The node, market and deposit stayed in place. The follow-up used the
+payout checks from `1f8a0b3` with the higher gas request. The withdrawal used
+MsgRun and the claim used MsgCall. This is not a six-hour run of the revised
+runner or later realm interfaces.
+
+For the revision that introduced this check, the captured router's
+`vault.gno`, `vaultside.gno`, `settlement.gno`, `budget.gno`, `price.gno` and
+`liquidity.gno` were byte-for-byte the same. The entry points for withdrawal,
+claim and finalization also matched. Other code changed in the meantime,
+including how an AMM buy reads the pool's effective price impact ceiling.
+Identical vault files alone cannot establish identical transaction results
+or gas costs on a different build.
