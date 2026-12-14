@@ -255,10 +255,11 @@ func selfCoin() int64 {
 // BootstrapMarket creates a market for its caller through the market realm,
 // seeds the pool, and registers the vault of the market, its first price
 // checkpoint and the start of its budget clock. The caller is the creator of
-// the market (pamm.CreateMarketFor). A market seeded with no collateral has an
-// empty pool and gets its first checkpoint once the pool has liquidity. The
-// vault sells nothing until the pool has held liquidity for a full price window
-// (price.gno).
+// the market (pamm.CreateMarketFor). The LP tokens of a seed go to the
+// receiver to, which must then be a canonical address (errors.RequireAddress).
+// A market seeded with no collateral has an empty pool and gets its first
+// checkpoint once the pool has liquidity. The vault sells nothing until the
+// pool has held liquidity for a full price window (price.gno).
 func BootstrapMarket(
 	cur realm, description string, resolver address, close int64, canClose bool,
 	feeId string, collateralForLP int64, to address,
@@ -266,6 +267,7 @@ func BootstrapMarket(
 	seed := math.Amount("collateralForLP", collateralForLP)
 	if !seed.IsZero() {
 		requirePayment(cur, seed)
+		errors.RequireAddress("receiver", to)
 	}
 	marketId, noId := pamm.CreateMarketFor(cross(cur), cur.Previous().Address(), description, resolver, Denom,
 		close, canClose)

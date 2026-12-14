@@ -16,7 +16,8 @@ import (
 // A MsgCall passes every address argument as a string that nothing checks. An
 // entry that pays, refunds, moves shares to or records a position for an
 // address argument checks it before anything moves. Where an empty destination
-// is the caller, any other must be canonical (errors.ReceiverOrCaller).
+// is the caller, any other must be canonical (errors.ReceiverOrCaller), and a
+// required destination must be canonical (errors.RequireAddress).
 
 // invalidReceivers returns a typo and the upper case and bech32m spellings of
 // Dave's address, which address.IsValid accepts. No call comes from any of
@@ -144,4 +145,37 @@ func TestEntriesRefuseAnInvalidDestinationBeforeAnythingMoves(cur realm, t *test
 		}
 	}
 	testing.SetOriginSend(chain.NewCoins())
+}
+
+// TestSeededBootstrapNeedsACanonicalDestination covers BootstrapMarket, which
+// mints the LP tokens of its seed to its destination. A seeded bootstrap
+// refuses an empty destination and each invalid spelling before it creates the
+// market or moves the seed, and pays a canonical one. A bootstrap without a
+// seed moves nothing, so it does not read the destination.
+func TestSeededBootstrapNeedsACanonicalDestination(cur realm, t *testing.T) {
+	resetRealm()
+	const desc = "Seed destinations"
+	market := pamm.GetMarketId(alice(), desc, alice(), Denom)
+	for _, bad := range append([]address{""}, invalidReceivers(t)...) {
+		pay(cur, alice(), 100_000)
+		before := routerBalance()
+		mustAbortWith(t, "seeded bootstrap to "+bad.String(), "VALIDATION invalid receiver address", func() {
+			BootstrapMarket(cross(cur), desc, alice(), nowUnix()+86400, false, "30", 100_000, bad)
+		})
+		if pamm.MarketById(market) || routerBalance() != before {
+			t.Fatalf("the bootstrap to %q created the market or moved its seed", bad.String())
+		}
+	}
+	to := testutils.TestAddress("seed destination")
+	pay(cur, alice(), 100_000)
+	BootstrapMarket(cross(cur), desc, alice(), nowUnix()+86400, false, "30", 100_000, to)
+	if shares.BalanceOf(to, amm.LpId(poolOf(market))).IsZero() {
+		t.Fatal("the LP tokens of the seed did not reach the destination")
+	}
+	testing.SetOriginSend(chain.NewCoins())
+	id, _ := BootstrapMarket(cross(cur), "Unseeded destination", alice(), nowUnix()+86400, false, "30", 0,
+		address(""))
+	if !IsBootstrapped(id) {
+		t.Fatal("a bootstrap without a seed was refused")
+	}
 }
