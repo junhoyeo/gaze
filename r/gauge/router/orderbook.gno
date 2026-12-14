@@ -44,9 +44,7 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "deadline passed")
 	}
@@ -112,9 +110,7 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut in
 	if shareAmount.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "deadline passed")
 	}

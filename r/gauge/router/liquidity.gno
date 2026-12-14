@@ -45,9 +45,7 @@ func ProvideLiquidity(cur realm, marketId string, collateral int64, vaultYesShar
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
@@ -125,9 +123,7 @@ func MintAndVault(cur realm, marketId string, collateralIn int64, keepYes bool,
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireDepositReceiver(marketId, callerAddr(), to)
 	fundPamm(cur, collateral)
 	pamm.Split(cross(cur), marketId, math.ToInt64(collateral), thisAddr())
@@ -161,9 +157,7 @@ func MintAndSellOther(cur realm, marketId string, collateralIn int64, keepYes bo
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	fundPamm(cur, collateral)
 	pamm.Split(cross(cur), marketId, math.ToInt64(collateral), thisAddr())
 	keepId := marketId

@@ -376,9 +376,7 @@ func depositFrom(cur realm, marketId string, isYes bool, shareAmount *uint256.Ui
 	if shareAmount.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}
-	if receiver == (address("")) {
-		receiver = owner
-	}
+	receiver = errors.ReceiverOrCaller(receiver, owner)
 	requireDepositReceiver(marketId, owner, receiver)
 	pullShares(cur, owner, marketId, isYes, shareAmount)
 	return depositHeld(marketId, isYes, shareAmount, receiver)
@@ -451,6 +449,7 @@ func WithdrawFromVaultWithDeadline(cur realm, marketId string, isYes bool, vault
 func withdrawFor(cur realm, marketId string, isYes bool, vaultShares *uint256.Uint,
 	owner, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
+	to = errors.ReceiverOrCaller(to, owner)
 	recordCheckpoint(marketId)
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
@@ -458,9 +457,6 @@ func withdrawFor(cur realm, marketId string, isYes bool, vaultShares *uint256.Ui
 	requireWithdrawCooldown(marketId, owner)
 	if vaultShares.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
-	}
-	if to == (address("")) {
-		to = owner
 	}
 	p := getPositionIfAny(marketId, owner)
 	if p == nil {
@@ -508,12 +504,10 @@ func moveOut(cur realm, marketId string, to address, yesOut, noOut *uint256.Uint
 // allocated by.
 func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	requireBootstrapped(marketId)
-	recordCheckpoint(marketId)
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
+	recordCheckpoint(marketId)
 	requireWithdrawCooldown(marketId, caller)
-	if to == (address("")) {
-		to = caller
-	}
 	p := getPositionIfAny(marketId, caller)
 	if p == nil {
 		errors.Fail(errors.State, "nothing to claim")
@@ -598,9 +592,7 @@ func buyFor(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut 
 	if collateralIn.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
-	if to == (address("")) {
-		to = payer
-	}
+	to = errors.ReceiverOrCaller(to, payer)
 	return buyWithCollateral(cur, marketId, buyYes, collateralIn, minSharesOut, payer, to)
 }
 
@@ -710,9 +702,7 @@ func sellFrom(cur realm, marketId string, sellYes bool, sharesIn, minOut *uint25
 	if sharesIn.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}
-	if to == (address("")) {
-		to = seller
-	}
+	to = errors.ReceiverOrCaller(to, seller)
 	requireSellRoute(marketId, sellYes, sharesIn)
 	pullShares(cur, seller, marketId, sellYes, sharesIn)
 	return sellHeld(cur, marketId, sellYes, sharesIn, minOut, seller, to)
