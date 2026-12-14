@@ -24,11 +24,40 @@ FEE_RAW = '1000000'
 GAS_WANTED = '1000000000'
 MAX_DEPOSIT = '100000000'
 
+def live_action_budgets():
+    """Local policy ceilings, not estimates; the browser measures each request.
+
+    Keep enough room for first-use storage (pooled book creation is substantially
+    larger than an AMM trade). A successful single-call simulation tightens its
+    requested storage cap before the exact second simulation and wallet review.
+    """
+    budgets = {}
+    def add(names, gas, deposit):
+        for name in names:
+            budgets[name] = {'wanted': str(gas), 'feeRaw': str(gas // 1000), 'maxDepositRaw': str(deposit)}
+    add(['router.BuyWithPolicy', 'router.SellWithSweep', 'router.MintAndVaultWithDeadline'], 500_000_000, 10_000_000)
+    add(['router.DepositToVaultWithDeadline', 'pamm.Split'], 250_000_000, 5_000_000)
+    add(['router.WithdrawFromVaultWithDeadline', 'router.ClaimProceeds', 'router.FinalizeMarket', 'pamm.Merge'], 250_000_000, 500_000)
+    add(['router.SettleRebalanceBudget'], 500_000_000, 1_000_000)
+    add(['router.FundBudget', 'pamm.Claim', 'pamm.ClaimAmount'], 125_000_000, 500_000)
+    add(['orderbook.DepositShares', 'orderbook.CreateBidPool', 'orderbook.MigrateAskPosition', 'orderbook.MigrateBidPosition'], 250_000_000, 10_000_000)
+    add(['orderbook.ClaimProceeds', 'orderbook.ClaimBidShares', 'orderbook.WithdrawFromPool',
+         'orderbook.WithdrawFromBidPool', 'orderbook.ExitDepletedAskPool', 'orderbook.ExitDepletedBidPool'], 125_000_000, 500_000)
+    return budgets
+
+def history_url(value):
+    url = urlparse(value)
+    local = url.hostname in ('localhost', '127.0.0.1', '::1')
+    if not url.hostname or url.username or url.password or url.query or url.fragment or (url.scheme != 'https' and not (local and url.scheme == 'http')):
+        raise argparse.ArgumentTypeError('history URL must use HTTPS, or loopback HTTP, without credentials or query parameters')
+    return value.rstrip('/')
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--rpc', default='http://127.0.0.1:26657')
     parser.add_argument('--round-trip', action='store_true')
     parser.add_argument('--output', type=Path, default=BUILD/'evidence')
+    parser.add_argument('--history-url', type=history_url, help='optional read-only history service, e.g. http://127.0.0.1:8788')
     args = parser.parse_args()
     if urlparse(args.rpc).hostname not in ('127.0.0.1','localhost','::1'):
         raise ValueError('the public fixture key is restricted to a local node')
@@ -143,8 +172,10 @@ def main():
     manifest = {'schemaVersion':1,'deploymentId':'gaze-local-'+fingerprint[:24],'chainId':'gaze-local','rpcUrl':args.rpc,
                 'protocolRevision':revision,'gnoRevision':data['gnoRevision'],'sourceDigest':digest.hexdigest(),
                 'realms':{name:'gno.land/r/gauge/'+name for name in ('router','pamm','shares','orderbook')},
-                'coinDenom':'ugnot','shareDecimals':6,'gas':{'feeRaw':FEE_RAW,'wanted':GAS_WANTED,'maxDepositRaw':MAX_DEPOSIT},
+                'coinDenom':'ugnot','shareDecimals':6,'gas':{'feeRaw':FEE_RAW,'wanted':GAS_WANTED,'maxDepositRaw':MAX_DEPOSIT,'actions':live_action_budgets()},
                 'capabilities':{'qevalJson':True,'simulation':True},'anchor':anchor,'fixtureMarkets':[market]}
+    if args.history_url:
+        manifest['historyUrl'] = args.history_url
     (BUILD/'deployment.json').write_text(json.dumps(manifest,indent=2)+'\n')
     print('Market:',market)
     print('Manifest:',BUILD/'deployment.json')

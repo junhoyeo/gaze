@@ -87,15 +87,19 @@ type vaultSide struct {
 
 // sideStake is one depositor's position on a side.
 type sideStake struct {
-	amount   *uint256.Uint // d, the deposit when the snapshots were taken, in fine units
-	product  *uint256.Uint // P_t
-	sum      *uint256.Uint // S_t, S[scale_t] at the snapshot
-	time     *uint256.Uint // T_t, T[scale_t] at the snapshot
-	scale    uint64        // scale_t
-	pending  *uint256.Uint // collateral moved out of the side and not yet paid out
-	claimed  *uint256.Uint // collateral already claimed out of the gain since the snapshot
-	score    *uint256.Uint // share-time up to the snapshot, in fine-unit seconds
-	realized bool          // the stake's part of the pot has been moved to pending
+	amount  *uint256.Uint // d, the deposit when the snapshots were taken, in fine units
+	product *uint256.Uint // P_t
+	sum     *uint256.Uint // S_t, S[scale_t] at the snapshot
+	time    *uint256.Uint // T_t, T[scale_t] at the snapshot
+	scale   uint64        // scale_t
+	pending *uint256.Uint // collateral moved out of the side and not yet paid out
+	// pendingRewards is the incentive component of pending. A nil value with
+	// nonzero pending denotes an unattributed position from an older deployment;
+	// a view must not invent a split for it. Fresh stakes start at zero.
+	pendingRewards *uint256.Uint
+	claimed        *uint256.Uint // collateral already claimed out of the gain since the snapshot
+	score          *uint256.Uint // share-time up to the snapshot, in fine-unit seconds
+	realized       bool          // the stake's part of the pot has been moved to pending
 }
 
 func newVaultSide() *vaultSide {
@@ -106,7 +110,7 @@ func newVaultSide() *vaultSide {
 
 func newSideStake() *sideStake {
 	return &sideStake{amount: zero(), product: sidePrecision(), sum: zero(), time: zero(),
-		pending: zero(), claimed: zero(), score: zero()}
+		pending: zero(), pendingRewards: zero(), claimed: zero(), score: zero()}
 }
 
 // indexAt returns the entry of a per-scale index for scale k, zero for a scale
@@ -327,7 +331,7 @@ func (v *vaultSide) realize(st *sideStake) bool {
 		return false
 	}
 	r := v.reward(st)
-	st.pending = math.Add(st.pending, r)
+	st.creditPending(r, true)
 	v.credited = math.Add(v.credited, r)
 	st.realized = true
 	v.count(st, true)
@@ -375,7 +379,7 @@ func (v *vaultSide) gain(st *sideStake) *uint256.Uint {
 func (v *vaultSide) settle(st *sideStake) {
 	was := st.participates()
 	g := v.gain(st)
-	st.pending = math.Add(st.pending, g)
+	st.creditPending(g, false)
 	v.collateral = math.Sub(v.collateral, g)
 	st.score = v.score(st)
 	st.amount = v.compoundedFine(st)
@@ -397,7 +401,7 @@ func (v *vaultSide) settle(st *sideStake) {
 // its score.
 func (v *vaultSide) claim(st *sideStake) bool {
 	g := v.gain(st)
-	st.pending = math.Add(st.pending, g)
+	st.creditPending(g, false)
 	st.claimed = math.Add(st.claimed, g)
 	v.collateral = math.Sub(v.collateral, g)
 	return v.realize(st)

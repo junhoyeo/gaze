@@ -1,9 +1,8 @@
 package pamm
 
 import (
-	"gno.land/p/gauge/errors"
-	"chain"
 	"chain/runtime"
+	"gno.land/p/gauge/errors"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
@@ -30,7 +29,7 @@ func Split(cur realm, marketId string, collateralIn int64, to address) (*uint256
 	shares.Mint(cross(cur), to, m.Id, collateral)
 	shares.Mint(cross(cur), to, m.NoId, collateral)
 	recordUser(to, m.Id)
-	chain.Emit("Split", "to", to.String(), "marketId", marketId,
+	emitPammEvent("Split", to, "to", to.String(), "marketId", marketId,
 		"shares", collateral.String(), "used", collateral.String())
 	if userPaid {
 		runtime.AssertOriginCall()
@@ -79,7 +78,7 @@ func Merge(cur realm, marketId string, sharesIn int64, to address) (*uint256.Uin
 	shares.Burn(cross(cur), caller, m.NoId, merged)
 	m.CollateralLocked = math.Sub(m.CollateralLocked, merged)
 	sendCoins(cur, to, m.Collateral, merged)
-	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
+	emitPammEvent("Merged", to, "to", to.String(), "marketId", marketId,
 		"merged", merged.String(), "collateralOut", merged.String())
 	return merged, merged.Clone()
 }
@@ -159,8 +158,9 @@ func claimCore(cur realm, m *Market, amount *uint256.Uint, to address) (*uint256
 		sendCoins(cur, m.Resolver, m.Collateral, fee)
 	}
 	sendCoins(cur, to, m.Collateral, payout)
-	chain.Emit("Claimed", "to", to.String(), "marketId", m.Id,
-		"shares", userShares.String(), "payout", payout.String())
+	emitPammEvent("Claimed", to, "to", to.String(), "marketId", m.Id,
+		"shares", userShares.String(), "payout", payout.String(),
+		"isYes", boolString(m.Outcome), "tokenId", winId, "grossRaw", gross.String(), "feeRaw", fee.String())
 	return userShares, payout
 }
 

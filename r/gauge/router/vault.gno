@@ -88,9 +88,14 @@ func sideOk(marketId string, s *vaultSide, isYes bool) bool {
 	}
 	sum, scores, rewards := zero(), zero(), zero()
 	n, participants := 0, 0
+	accountingOK := true
 	// Position keys are "marketId/user", and '0' follows '/'.
 	positions.Iterate(marketId+"/", marketId+"0", func(_ string, value any) bool {
 		st := value.(*Position).stake(isYes)
+		if st.pendingRewards != nil && st.pendingRewards.Gt(st.pending) {
+			accountingOK = false
+			return true
+		}
 		if !st.amount.IsZero() {
 			n++
 		}
@@ -102,7 +107,7 @@ func sideOk(marketId string, s *vaultSide, isYes bool) bool {
 		rewards = math.Add(rewards, s.reward(st))
 		return false
 	})
-	return n == s.deposits && participants == s.participants &&
+	return accountingOK && n == s.deposits && participants == s.participants &&
 		s.unowned.Lte(math.Mul(s.total, sideFine())) && sum.Lte(s.owned()) &&
 		scores.Lte(s.ownedTime) && rewards.Lte(s.budgetRemaining())
 }

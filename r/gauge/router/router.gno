@@ -396,7 +396,7 @@ func depositFrom(cur realm, marketId string, isYes bool, shareAmount *uint256.Ui
 	receiver = errors.ReceiverOrCaller(receiver, owner)
 	requireDepositReceiver(marketId, owner, receiver)
 	pullShares(cur, owner, marketId, isYes, shareAmount)
-	return depositHeld(marketId, isYes, shareAmount, receiver)
+	return depositHeld(marketId, isYes, shareAmount, owner, receiver, "wallet")
 }
 
 // pullShares moves shares of the owner into the router.
@@ -433,7 +433,7 @@ func requireDepositReceiver(marketId string, payer, receiver address) {
 // (docs/DESIGN.md, Known limits). The budget clock accrues the share-time up to
 // now before the side changes (syncBudget), and the deposit starts the
 // receiver's withdrawal cooldown. Callers check requireDepositReceiver first.
-func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, receiver address) *uint256.Uint {
+func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, owner, receiver address, source string) *uint256.Uint {
 	errors.RequireAddress("receiver", receiver)
 	v := getVault(marketId)
 	p := getPosition(marketId, receiver)
@@ -442,7 +442,10 @@ func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, receive
 	p.startCooldown(depositCooldown(marketId))
 	v.LastActivity = nowUnix()
 	chain.Emit("VaultDeposit", "marketId", marketId, "user", receiver.String(),
-		"isYes", boolString(isYes), "shares", shareAmount.String())
+		"isYes", boolString(isYes), "shares", shareAmount.String(), "schemaVersion", "1",
+		"caller", owner.String(), "recipient", receiver.String(), "source", source)
+	emitVaultSnapshot(marketId)
+	emitVaultPositionSnapshot(marketId, receiver)
 	return shareAmount.Clone()
 }
 
@@ -499,8 +502,11 @@ func withdrawFor(cur realm, marketId string, isYes bool, vaultShares *uint256.Ui
 		moveOut(cur, marketId, to, zero(), out)
 	}
 	chain.Emit("VaultWithdraw", "marketId", marketId, "user", owner.String(),
-		"isYes", boolString(isYes), "vaultShares", vaultShares.String(), "shares", out.String())
+		"isYes", boolString(isYes), "vaultShares", vaultShares.String(), "shares", out.String(),
+		"schemaVersion", "1", "caller", owner.String(), "recipient", to.String())
 	removeCollected(marketId, owner, p)
+	emitVaultSnapshot(marketId)
+	emitVaultPositionSnapshot(marketId, owner)
 	return out, earned
 }
 
@@ -543,11 +549,14 @@ func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	if total.IsZero() && !yesRealized && !noRealized {
 		errors.Fail(errors.State, "nothing to claim")
 	}
-	p.yes.pending = zero()
-	p.no.pending = zero()
+	accounting := VaultAccountingOf(marketId, caller)
+	p.yes.takePending()
+	p.no.takePending()
 	sendCoins(cur, to, total)
-	chain.Emit("ProceedsClaimed", "marketId", marketId, "user", caller.String(), "amount", total.String())
+	emitVaultClaim(marketId, caller, to, total, accounting)
 	removeCollected(marketId, caller, p)
+	emitVaultSnapshot(marketId)
+	emitVaultPositionSnapshot(marketId, caller)
 	return total
 }
 
@@ -585,9 +594,11 @@ func sellToVault(cur realm, marketId string, buyYes bool, collateralIn *uint256.
 	if buyYes {
 		id = marketId
 	}
+	oldYesScale, oldNoScale := v.yes.scale, v.no.scale
 	v.side(buyYes).sale(fillShares, cost)
 	v.LastActivity = nowUnix()
 	shares.Move(cross(cur), thisAddr(), to, id, fillShares)
+	emitVaultSnapshotAt(marketId, oldYesScale, oldNoScale)
 	return fillShares, cost
 }
 
@@ -655,9 +666,10 @@ func mintDirect(cur realm, marketId string, buyYes bool, collateral *uint256.Uin
 	shares.Move(cross(cur), thisAddr(), to, desiredId, collateral)
 	// The opposite side is deposited into the vault for the buyer, which keeps
 	// the vault inventory backed and lets the buyer earn the spread later.
-	depositHeld(marketId, !buyYes, collateral, to)
+	depositHeld(marketId, !buyYes, collateral, payer, to, "mint")
 	chain.Emit("MintAndVault", "marketId", marketId, "user", to.String(),
-		"isYes", boolString(buyYes), "shares", collateral.String())
+		"isYes", boolString(buyYes), "shares", collateral.String(),
+		"schemaVersion", "1", "caller", payer.String(), "recipient", to.String())
 	return collateral
 }
 
@@ -776,6 +788,7 @@ func FundBudget(cur realm, marketId string, amount int64) {
 	v.Budget = math.Add(v.Budget, budget)
 	v.LastActivity = nowUnix()
 	chain.Emit("BudgetFunded", "marketId", marketId, "amount", budget.String())
+	emitVaultSnapshot(marketId)
 	runtime.AssertOriginCall()
 }
 

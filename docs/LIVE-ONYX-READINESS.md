@@ -22,6 +22,12 @@ The node advertised **`v1.8.1-rc.1`**. Its [official release tag](https://github
 
 The [raw preflight record](./evidence/2026-12-14-onyx-preflight.json) retains the responses, CORS headers, runtime tag mapping and explicit limits.
 
+## Repeatable capability check
+
+The frontend companion now includes a read-only deployment preflight. After the package set is deployed, run it with the generated manifest, a known successful native transaction, a fresh native simulation request and the intended browser origin. It checks the anchor and ABI, bounded market/position/vault/maker views, gas constraints, included transaction bytes, native simulation, RPC CORS and any configured history service. Missing representative inputs are recorded as `not_checked`; they cannot yield a full pass. The tool never requests wallet access, signs, publishes or broadcasts.
+
+Historical accounting must use the new bounded execution events. The locally pinned runtime's unversioned VM base store does not establish historical contract state merely because a query specifies an old block height. Run the history service against retained blocks/results, verify its coverage, and reconcile its current positions before advertising full history or cost basis on a public deployment. Source/runtime-specific limitations are documented in [vault accounting](./LIVE-ACCOUNTING.md) and the frontend's history guide.
+
 ## Next deployment steps
 
 1. Run compatibility checks against the exact source revision advertised by the intended deployment, then retain that version alongside the local pinned acceptance result.

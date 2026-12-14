@@ -381,7 +381,7 @@ func TestVaultSideRandomSums(t *testing.T) {
 			} else {
 				v.claim(st)
 				paid = math.Add(paid, st.pending)
-				st.pending = zero()
+				st.takePending()
 			}
 		}
 		if !v.total.Eq(modelD) {
@@ -782,7 +782,7 @@ func claimRun(claims bool) []int64 {
 		for i, st := range stakes {
 			v.claim(st)
 			paid[i] += math.ToInt64(st.pending)
-			st.pending = zero()
+			st.takePending()
 		}
 	}
 	v.deposit(stakes[0], math.I64(700_001))

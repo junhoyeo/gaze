@@ -150,6 +150,9 @@ that every requested share was extinguished.
 | `FrontendMarketsJSON(offset,count)` | Nonnegative offset, count 1–20, actual count and total |
 | `FrontendMarketJSON(id)` | Market identity/state, router availability, reserves, prices, fees, vault inventory, five book levels per side |
 | `FrontendPositionJSON(id,account)` | Both wallet balances, both vault sides, combined claims, cooldown, ownership flags, redemption estimate and maker positions |
+| `FrontendVaultAccountingJSON(id,account)` | Exact combined/per-side sale proceeds and funded rewards, plus explicit legacy attribution status |
+| `FrontendVaultAccountingAtJSON(id,account,blockTime)` | Read-only reward/proceeds accounting at an explicitly supplied historical block time |
+| `FrontendBookPositionsJSON(account,after,count)` | Full maker ownership discovery through opaque cursor pages, count 1–100 |
 
 The portfolio includes ordinary token holders even when they never deposited
 to a vault. Initial clients should paginate all markets and query account
@@ -157,16 +160,22 @@ balances. The vault-only position index is not a complete ownership index.
 
 The position's book list uses up to the first 100 global maker positions and
 sets `bookTruncated=true` when more exist. A client must expose that limitation
-instead of presenting the truncated list as complete. For asks, `remainingRaw`
+and use `FrontendBookPositionsJSON` to obtain the complete list at one requested
+state height. The new frontend provides that separate pagination. For asks, `remainingRaw`
 is shares and `claimableRaw` is collateral. For bids those assets reverse.
 `unitsRaw` is the current pooled position's liquidity units, not an individual
 simulated order ID. No unsupported cycle ID is invented.
 
-Claimable sale proceeds and incentives remain combined, across both sides.
-`saleProceedsRaw`, `rewardsRaw` and `costBasisRaw` are null when the accounting
-does not expose an exact breakdown/history. The UI should offer the existing
-combined “Claim proceeds and rewards” action. Deposit ownership flags remain
-meaningful even when rounded whole-share inventory is zero.
+The claim action still combines sale proceeds and incentives across both sides.
+New accounting tracks the reward component of pending collateral exactly and
+exposes `saleProceedsRaw` and `rewardsRaw` with `accountingComplete=true` when
+their sum is attributable. Legacy pending collateral without a recorded split
+keeps both categories null, an explicit reason, and its exact combined claim.
+`costBasisRaw` remains unavailable from this state-only API; the frontend's
+independent history index calculates its documented accounting policy.
+Deposit ownership flags remain meaningful even when whole-share inventory is zero.
+See [LIVE-ACCOUNTING.md](LIVE-ACCOUNTING.md) for historical-time views, events,
+maker cursors and the real-time maturity/cooldown acceptance runner.
 
 Vault claims and withdrawals share the stored cooldown: normally six hours,
 or 24 hours for a deposit less than twelve hours before scheduled close.

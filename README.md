@@ -1145,6 +1145,7 @@ gates.
 | [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md) | Protocol specification of the header registry, the proof verifier, the average, the realm API, and the mirroring policy |
 | [docs/DEMO.md](docs/DEMO.md) | How to run the live demonstration and a full recorded run with the numbers it printed |
 | [docs/LIVE-NATIVE-LIFECYCLE.md](docs/LIVE-NATIVE-LIFECYCLE.md) | Verified two-account native maker, recipient, vault and settlement scenarios |
+| [docs/LIVE-ACCOUNTING.md](docs/LIVE-ACCOUNTING.md) | Exact proceeds/rewards attribution, complete maker pagination, bounded history events and real elapsed-time acceptance |
 | [docs/LIVE-ONYX-READINESS.md](docs/LIVE-ONYX-READINESS.md) | Read-only Onyx runtime, RPC/CORS and deployment preflight |
 | [docs/WALLET-MESSAGES.md](docs/WALLET-MESSAGES.md) | Direct calls, integer arguments, atomic transactions and the remaining typed interfaces |
 | [docs/MARKET-IDENTITY.md](docs/MARKET-IDENTITY.md) | Creator-derived ids, factory forwarding and authority |

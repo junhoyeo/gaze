@@ -83,19 +83,23 @@ func liveBookJSON(marketId string, isYes bool) string {
 }
 
 // FrontendPositionJSON includes ordinary token holders, not only depositors.
-// Sale proceeds and rewards remain a combined claimable amount because the
-// existing accounting exposes no exact historical split between those causes.
+// Current sale proceeds and rewards are attributed by the vault accounting.
+// Cost basis remains a historical-index calculation, not a current-state read.
 func FrontendPositionJSON(marketId string, account address) string {
 	errors.RequireAddress("account", account)
 	p := GetUserFullPosition(marketId, account)
 	bootstrapped := IsBootstrapped(marketId)
 	remaining, unlockAt := int64(0), int64(0)
 	hasYes, hasNo, hasReward := false, false, false
+	accountingComplete := true
+	saleProceeds, rewards := zero(), zero()
 	if bootstrapped {
 		remaining = WithdrawCooldownRemaining(marketId, account)
 		unlockAt = liveUnlockAt(marketId, account)
 		hasYes, hasNo = HasYesDeposit(marketId, account), HasNoDeposit(marketId, account)
 		hasReward = HasUnrealizedReward(marketId, account)
+		a := VaultAccountingOf(marketId, account)
+		accountingComplete, saleProceeds, rewards = a.Complete, a.SaleProceeds, a.Rewards
 	}
 	book := []string{}
 	all := orderbook.PositionsOf(account, FrontendMaxBookPositions+1)
@@ -106,9 +110,7 @@ func FrontendPositionJSON(marketId string, account address) string {
 		if position.MarketId != marketId {
 			continue
 		}
-		book = append(book, liveObject(liveText("marketId", marketId), liveBool("isYes", position.IsYes), liveBool("isBid", position.IsBid),
-			liveNumber("priceBps", position.PriceBps), liveText("poolId", position.PoolId), liveText("unitsRaw", position.Scaled.String()),
-			liveText("remainingRaw", position.Withdrawable.String()), liveText("claimableRaw", position.Pending.String())))
+		book = append(book, liveBookPositionJSON(position))
 	}
 	resolved, outcome := pamm.ResolvedOf(marketId)
 	gross := zero()
@@ -123,12 +125,39 @@ func FrontendPositionJSON(marketId string, account address) string {
 		liveText("walletYesRaw", p.YesBalance.String()), liveText("walletNoRaw", p.NoBalance.String()),
 		liveText("vaultYesRaw", p.YesVaultUnits.String()), liveText("vaultNoRaw", p.NoVaultUnits.String()),
 		liveText("claimableRaw", p.Claimable.String()), liveText("pendingYesRaw", p.PendingYes.String()), liveText("pendingNoRaw", p.PendingNo.String()),
-		"\"saleProceedsRaw\":null", "\"rewardsRaw\":null", "\"costBasisRaw\":null",
+		liveBool("accountingComplete", accountingComplete), vaultAccountingReason(accountingComplete),
+		vaultAccountingAmount("saleProceedsRaw", accountingComplete, saleProceeds),
+		vaultAccountingAmount("rewardsRaw", accountingComplete, rewards), "\"costBasisRaw\":null",
 		liveText("cooldownRemaining", strconv.FormatInt(remaining, 10)), liveText("unlockAt", strconv.FormatInt(unlockAt, 10)),
 		liveBool("hasYesDeposit", hasYes), liveBool("hasNoDeposit", hasNo), liveBool("hasUnrealizedReward", hasReward),
 		liveText("redeemableGrossRaw", gross.String()), liveText("redeemableNetRaw", net.String()),
 		"\"book\":"+liveArray(book), liveBool("bookTruncated", len(all) > FrontendMaxBookPositions),
 		liveText("observedHeight", strconv.FormatInt(runtime.ChainHeight(), 10)), liveText("observedAt", strconv.FormatInt(nowUnix(), 10)))
+}
+
+func liveBookPositionJSON(position orderbook.UserAskView) string {
+	return liveObject(liveText("marketId", position.MarketId), liveBool("isYes", position.IsYes), liveBool("isBid", position.IsBid),
+		liveNumber("priceBps", position.PriceBps), liveText("poolId", position.PoolId), liveText("unitsRaw", position.Scaled.String()),
+		liveText("remainingRaw", position.Withdrawable.String()), liveText("claimableRaw", position.Pending.String()))
+}
+
+// FrontendBookPositionsJSON pages every maker position, including positions
+// beyond the first hundred global entries in FrontendPositionJSON. Cursors
+// are opaque. Query every page at the same height for an exact snapshot.
+func FrontendBookPositionsJSON(account address, after string, count int) string {
+	page := orderbook.PositionsPageOf(account, after, count)
+	items := []string{}
+	for _, position := range page.Positions {
+		items = append(items, liveBookPositionJSON(position))
+	}
+	cursor := "\"nextCursor\":null"
+	if page.HasMore {
+		cursor = liveText("nextCursor", page.NextCursor)
+	}
+	return liveObject(liveNumber("schemaVersion", FrontendSchemaVersion), liveText("account", account.String()),
+		"\"positions\":"+liveArray(items), cursor, liveBool("hasMore", page.HasMore),
+		liveText("observedHeight", strconv.FormatInt(runtime.ChainHeight(), 10)),
+		liveText("observedAt", strconv.FormatInt(nowUnix(), 10)))
 }
 
 func liveObject(fields ...string) string     { return "{" + strings.Join(fields, ",") + "}" }

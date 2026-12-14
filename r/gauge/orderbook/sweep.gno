@@ -1,9 +1,8 @@
 package orderbook
 
 import (
-	"gno.land/p/gauge/errors"
-	"chain"
 	"chain/runtime"
+	"gno.land/p/gauge/errors"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -58,7 +57,8 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
 			sharesOut = math.Add(sharesOut, toBuy)
 			remaining = math.Sub(remaining, cost)
 			levelsFilled++
-			chain.Emit("AskFilled", "marketId", marketId, "priceBps",
+			emitBookEvent("AskFilled", isYes, false, AskPoolId(marketId, isYes, level.PriceBps), to,
+				"marketId", marketId, "user", callerAddr().String(), "priceBps",
 				math.FormatI64(level.PriceBps), "shares", toBuy.String(), "collateral", cost.String())
 		}
 	}
@@ -120,7 +120,8 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn int64,
 			collateralOut = math.Add(collateralOut, toReceive)
 			remaining = math.Sub(remaining, toSell)
 			levelsFilled++
-			chain.Emit("BidFilled", "marketId", marketId, "priceBps",
+			emitBookEvent("BidFilled", isYes, true, BidPoolId(marketId, isYes, level.PriceBps), to,
+				"marketId", marketId, "user", callerAddr().String(), "priceBps",
 				math.FormatI64(level.PriceBps), "shares", toSell.String(),
 				"collateral", toReceive.String())
 		}

@@ -13,9 +13,9 @@
 package router
 
 import (
-	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/runtime/unsafe"
+	"gno.land/p/gauge/errors"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -102,6 +102,7 @@ func redeemOwnerless(cur realm, marketId string) *uint256.Uint {
 	win.unowned = math.Sub(win.unowned, math.Mul(burned, sideFine()))
 	chain.Emit("VaultWinningSharesRedeemed", "marketId", marketId, "outcome", boolString(m.Outcome),
 		"shares", burned.String(), "payout", payout.String())
+	emitVaultSnapshot(marketId)
 	return payout
 }
 
@@ -165,6 +166,7 @@ func FinalizeMarket(cur realm, marketId string) *uint256.Uint {
 			"rewardResidual", residual.String())
 	}
 	v.LastActivity = nowUnix()
+	emitVaultSnapshot(marketId)
 	return total
 }
 

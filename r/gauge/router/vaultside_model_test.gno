@@ -320,6 +320,7 @@ var vaultSideModelCases = map[string]struct {
 		"claim 1 0 0 1000000000000000000000000000000000000 0 0 0 0 0 0 0 180000000000000000000000000000000000000 1 0 0 0 0 60000000000000000000000000000000000000 0 0 0 0 120000000000000000000000000000000000000",
 	}},
 }
+
 func modelU(s string) *uint256.Uint { return math.ParseDecimal(s) }
 
 func modelEq(t *testing.T, ctx, label string, got *uint256.Uint, want string) {
@@ -360,7 +361,7 @@ func modelApply(v *vaultSide, st []*sideStake, f []string, claims bool) (out *ui
 		if claims {
 			v.claim(st[idx])
 			out = st[idx].pending
-			st[idx].pending = zero()
+			st[idx].takePending()
 		}
 	case "sale":
 		v.sale(modelU(f[1]), modelU(f[2]))

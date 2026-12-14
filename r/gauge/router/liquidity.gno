@@ -45,7 +45,8 @@ func ProvideLiquidity(cur realm, marketId string, collateral int64, vaultYesShar
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "TIMING deadline passed")
 	}
-	to = errors.ReceiverOrCaller(to, callerAddr())
+	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
@@ -63,10 +64,10 @@ func ProvideLiquidity(cur realm, marketId string, collateral int64, vaultYesShar
 	vaultYesMinted := zero()
 	vaultNoMinted := zero()
 	if !vaultYes.IsZero() {
-		vaultYesMinted = depositHeld(marketId, true, vaultYes, to)
+		vaultYesMinted = depositHeld(marketId, true, vaultYes, caller, to, "mint")
 	}
 	if !vaultNo.IsZero() {
-		vaultNoMinted = depositHeld(marketId, false, vaultNo, to)
+		vaultNoMinted = depositHeld(marketId, false, vaultNo, caller, to, "mint")
 	}
 
 	// Offer the same cap on both sides. A skewed pool may use less of either.
@@ -105,7 +106,7 @@ func ProvideLiquidity(cur realm, marketId string, collateral int64, vaultYesShar
 	recordCheckpoint(marketId)
 	chain.Emit("LiquidityProvided", "marketId", marketId, "user", to.String(),
 		"yesVault", vaultYesMinted.String(), "noVault", vaultNoMinted.String(),
-		"ammLiquidity", ammLiquidity.String())
+		"ammLiquidity", ammLiquidity.String(), "schemaVersion", "1", "caller", caller.String(), "recipient", to.String(), "collateral", amount.String())
 	runtime.AssertOriginCall()
 	return vaultYesMinted, vaultNoMinted, ammLiquidity
 }
@@ -140,10 +141,10 @@ func mintAndVaultFor(cur realm, marketId string, collateral *uint256.Uint, keepY
 		keepId = pamm.GetMarket(marketId).NoId
 	}
 	shares.Move(cross(cur), thisAddr(), to, keepId, collateral)
-	vaultShares := depositHeld(marketId, !keepYes, collateral, to)
+	vaultShares := depositHeld(marketId, !keepYes, collateral, payer, to, "mint")
 	chain.Emit("MintAndVault", "marketId", marketId, "user", to.String(),
 		"keepYes", boolString(keepYes), "shares", collateral.String(),
-		"vaultShares", vaultShares.String())
+		"vaultShares", vaultShares.String(), "schemaVersion", "1", "caller", payer.String(), "recipient", to.String())
 	return collateral, vaultShares
 }
 
@@ -190,7 +191,7 @@ func MintAndSellOther(cur realm, marketId string, collateralIn int64, keepYes bo
 	}
 	chain.Emit("MintAndSellOther", "marketId", marketId, "user", to.String(),
 		"keepYes", boolString(keepYes), "collateralIn", collateral.String(),
-		"collateralRecovered", recovered.String())
+		"collateralRecovered", recovered.String(), "schemaVersion", "1", "caller", callerAddr().String(), "recipient", to.String())
 	runtime.AssertOriginCall()
 	return collateral, recovered
 }
