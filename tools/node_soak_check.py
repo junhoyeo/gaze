@@ -72,7 +72,12 @@ The run directory holds:
                   when it was written. A view adds the chain time that its
                   query read: the time of the node's latest block when it
                   ran. A transaction adds the wall time it was sent, the
-                  height that included it and that block's time. A
+                  height that included it and that block's time. When
+                  gnokey's output has no height or no hash, as when its
+                  simulation fails, the runner cannot verify inclusion: the
+                  line is tx-not-included instead, unverified rather than a
+                  proof that no block holds it, with gnokey's output and no
+                  height, hash or cost. A
                   heartbeat or a gate adds the latest height and its chain
                   time. A check holds its label and its expected and
                   actual values, but no height or chain time of its own.
@@ -373,7 +378,12 @@ class Soak:
     def tx(self, label, want, args, send=0):
         """Broadcast one transaction of the signer. want is "ok" or a text that
         the failure must contain. A failing transaction skips simulation, so it
-        is included in a block and pays its fee."""
+        is included in a block and pays its fee. Without a height and a hash in
+        gnokey's output, as when its simulation fails, the runner cannot verify
+        inclusion: the attempt fails and is recorded as tx-not-included with
+        that output, and the gas, storage and events it shows are not read as
+        the chain's. A truncated output may hide a block, so the record means
+        unverified, not proof that no block holds the transaction."""
         if self.state["phases"][self.phase]["status"] != "sending":
             self.mark("sending")
         kind, rest = args[0], args[1:]
@@ -392,16 +402,31 @@ class Soak:
         out = proc.stdout + proc.stderr
         lines = out.splitlines()
         succeeded = "OK!" in [line.strip() for line in lines]
+        command = " ".join("<temporary key home>" if a == self.keys else a for a in cmd)
 
         def field(pattern):
-            m = re.search(pattern, out, re.M)
-            return m.group(1) if m else None
+            # Line by line: gnokey leaves TX HASH empty when it reports no block, and the
+            # next line, stderr's "Enter password.", is not its value.
+            for line in lines:
+                m = re.match(pattern, line)
+                if m:
+                    return m.group(1)
+            return None
 
         height = int(field(r"^HEIGHT:\s*(\d+)") or 0)
+        tx_hash = field(r"^TX HASH:\s*(\S+)")
+        if not height or not tx_hash:
+            self.record("tx-not-included", label=label, want=want, sent_unix=round(sent, 3), command=command, output=out)
+            self.checks += 1
+            self.failures += 1
+            self.say("   MISMATCH %s: cannot verify inclusion (height %d, %s)" % (
+                label, height, "hash " + tx_hash if tx_hash else "no hash"))
+            self.say("\n".join("     " + line for line in lines[:40] if not line.startswith("    ")))
+            raise Stop(label)
         # gnokey prints the events of every included transaction; a line that does not parse
         # fails the transaction instead of reading as no events.
         events_line = field(r"^EVENTS:\s*(.*)$")
-        events = parse_events(events_line) if height else []
+        events = parse_events(events_line)
         results = []
         if succeeded:
             for line in lines:
@@ -413,24 +438,22 @@ class Soak:
                     results.append(line.strip())
         receipt = {
             "label": label, "want": want, "succeeded": succeeded, "height": height,
-            "hash": field(r"^TX HASH:\s*(\S+)"), "gas_used": int(field(r"^GAS USED:\s*(\d+)") or 0),
+            "hash": tx_hash, "gas_used": int(field(r"^GAS USED:\s*(\d+)") or 0),
             "storage_fee": int(field(r"^STORAGE FEE:\s*(\d+)ugnot") or 0),
             "storage_refund": int(field(r"^STORAGE REFUND:\s*(\d+)ugnot") or 0),
             "results": results, "error": field(r"^Data: (.*)$"), "sent_unix": round(sent, 3),
-            "events": events,
-            "command": " ".join("<temporary key home>" if a == self.keys else a for a in cmd),
+            "events": events, "command": command,
         }
         receipt["cost"] = FEE + receipt["storage_fee"] - receipt["storage_refund"]
         if events is None:
             receipt["events_line"] = events_line
-        if height:
-            receipt["block_time"], receipt["block_time_rfc3339"] = self.block_time(height)
+        receipt["block_time"], receipt["block_time_rfc3339"] = self.block_time(height)
         self.record("tx", **receipt)
         self.checks += 1
         if events is not None and want == "ok" and succeeded:
             self.say("   %s: included at height %d, chain time %d, succeeded" % (label, height, receipt["block_time"]))
             return receipt
-        if events is not None and want != "ok" and not succeeded and height and want in out:
+        if events is not None and want != "ok" and not succeeded and want in out:
             self.say("   %s: included at height %d, chain time %d, failed with \"%s\"" % (
                 label, height, receipt["block_time"], want))
             return receipt
