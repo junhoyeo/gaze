@@ -428,8 +428,9 @@ func isDeploymentRealm(path string) bool {
 
 // requireReceiver checks a destination before anything moves. A MsgCall passes
 // it as a string that nothing checks, so it must be a canonical address
-// (errors.RequireAddress). A deployment realm passes its own address, a role it
-// stores or a destination it checked, so only an empty one aborts.
+// (errors.RequireAddress). A deployment realm passes its own address, its
+// runtime caller, a stored role or a checked destination. Here we only
+// reject an empty address on those calls.
 func requireReceiver(cur realm, to address) {
 	if !isDeploymentRealm(cur.Previous().PkgPath()) {
 		errors.RequireAddress("receiver", to)
