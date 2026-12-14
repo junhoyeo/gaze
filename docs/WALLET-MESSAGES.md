@@ -10,14 +10,16 @@ the realm name below. Use a local development node for these examples.
 - Coin and share amounts in individual operations, slippage bounds and spending
   ceilings are signed `int64` values, from 0 through 9,223,372,036,854,775,807.
   Send integers in base units without commas, fractions or a denomination in
-  the argument. A negative amount is rejected, not converted into an unsigned
+  the argument. Integer arguments use no leading zeroes or plus sign.
+  A negative amount is rejected, not converted into an unsigned
   value. A value outside the range does not fit a message argument.
 - A paid call has a separate coin send. For example, a `250000` buy budget
   requires `-send 250000ugnot`, even when part of that budget may be refunded.
   See the [payment table](../README.md#25-trust-boundaries). Omit `-send`
-  entirely for an unpaid operation. Do not expect an unrelated coin send to be
-  refused or refunded. An amount of shares does not call for a matching send
-  of coins.
+  entirely for an unpaid operation. The VM rejects a `MsgCall` whose coin
+  send is never read. In the node check, sending 1 ugnot with `shares.Approve`
+  rolls back both the allowance change and the credit. The signer still pays
+  the transaction fee.
 - Market thresholds, bounds, metric observations, report values and the
   allowance in `shares.Approve` are decimal strings for unsigned 256-bit
   integers. Use the digit sequence itself, without a type suffix or quotes
@@ -42,9 +44,9 @@ The [transaction example](../README.md#paying-by-msgcall) shows the format.
 | --- | --- | --- |
 | `sell` | `router.Sell` | Set `minOut` on the sale. |
 | `deposit` | `router.DepositToVault` | Use shares the caller holds. A further deposit can extend the cooldown. |
-| `withdraw` | `router.WithdrawFromVault` | Request a positive upper bound. The caller receives up to that many shares. Collect settled collateral via `router.ClaimProceeds`. |
-| `merge` | `pamm.Merge` | Merges up to the requested amount and the available YES and NO balances. The old batch required enough of each for the full amount. |
-| `claim` | `pamm.Claim` or `pamm.ClaimAmount` | Redeem the whole winning balance or a specific positive amount, respectively. This is distinct from claiming vault proceeds. |
+| `withdraw` | `router.WithdrawFromVault` | Request a positive upper bound. The receiver gets up to that many of the caller's shares. An empty receiver means the caller. Collect settled collateral via `router.ClaimProceeds`. |
+| `merge` | `pamm.Merge` | Merges up to the requested amount and the available YES and NO balances. The old batch required enough of each for the full amount. Pass an explicit receiver. |
+| `claim` | `pamm.Claim` or `pamm.ClaimAmount` | Redeem the whole winning balance or a specific positive amount, respectively. Pass an explicit receiver. This is distinct from claiming vault proceeds. |
 | `ask` | `orderbook.DepositShares` | List shares the caller already owns. |
 | `sellBid` | `orderbook.SellToBid` | The sale must fit the level and reach the specified minimum. |
 
@@ -64,6 +66,11 @@ zero selects every whole unit; a zero vault withdrawal is invalid. A zero
 price limit skips the pooled book but imposes no price constraint on an
 individual order route. A zero minimum output sets no minimum. A caller that
 needs a deadline must use an entry point that takes one.
+
+For `pamm.SellYes` and `SellNo`, a zero `swapAmount` requests a half split.
+For `pamm.SellYesForExactCollateral` and `SellNoForExactCollateral`, a zero
+input maximum means no maximum. In contrast, `amm.SwapExactOut` requires a
+positive `amountInMax`. Do not reuse a zero sentinel across venues.
 
 Derive a market id with the **creator** as the first argument to `GetMarketId`.
 The creator is the immediate caller, including the caller of a supported

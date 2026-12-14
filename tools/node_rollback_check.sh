@@ -93,6 +93,11 @@
 #      signer) receives exactly the budget, and a repeated FinalizeMarket sends
 #      nothing.
 #
+#  13. A wallet sells par shares, reports and records a large threshold,
+#      sets and clears an allowance, deposits and attempts early withdrawal.
+#      Factory-created markets record the wallet as creator. The VM rejects
+#      an extra coin send on an unpaid approval.
+#
 # Before the steps it checks that every realm names the deployer as its
 # administrator: gnodev deploys the packages with the same key that signs these
 # transactions, and each realm records the account that deployed it.
@@ -106,10 +111,6 @@
 #
 #   export GNOROOT=/path/to/gnolang/gno
 #   tools/node_rollback_check.sh
-#
-#  13. A wallet sells par shares, reports and records a large threshold,
-#      sets and clears an allowance, deposits and attempts early withdrawal.
-#      Factory-created markets record the wallet as creator.
 #
 # Environment overrides: NODE_PORT (default 26657).
 
@@ -307,6 +308,7 @@ PMROUTER="$(pkgaddr gno.land/r/gauge/pmrouter)"
 PM="$(pkgaddr gno.land/r/gauge/pm)"
 RESOLVER="$(pkgaddr gno.land/r/gauge/resolver)"
 GASPM="$(pkgaddr gno.land/r/gauge/gaspm)"
+SHARES="$(pkgaddr gno.land/r/gauge/shares)"
 echo "   router address: $ROUTER"
 echo "   caller address: $DEPLOYER"
 
@@ -1065,6 +1067,17 @@ compare "allowance" 100 "$(values shares "Allowance(address(\"$DEPLOYER\"), addr
 unpaidcall "shares.Approve revoke" shares Approve "$PMROUTER" "$MARKET" 0
 compare "allowance after revoke" 0 "$(values shares "Allowance(address(\"$DEPLOYER\"), address(\"$PMROUTER\"), \"$MARKET\")")"
 
+# Approve does not accept coins. The VM rejects a send the call never read,
+# rolling back both the allowance and the coin credit, but not the flat fee.
+shares_before="$(balance "$SHARES")"
+before="$(balance "$DEPLOYER")"
+tx "unpaid approval with a send" "never read the send-envelope" call \
+	-pkgpath gno.land/r/gauge/shares -func Approve -args "$PMROUTER" -args "$MARKET" -args 10 \
+	-send 1ugnot -simulate skip "${TX_FLAGS[@]}" deployer
+compare "allowance after refused send" 0 "$(values shares "Allowance(address(\"$DEPLOYER\"), address(\"$PMROUTER\"), \"$MARKET\")")"
+compare "shares realm after refused send" "$shares_before" "$(balance "$SHARES")"
+compare "caller after refused send" "$((before - FEE))" "$(balance "$DEPLOYER")"
+
 yes_before="$(shares_of "$MARKET")"
 held_before="$(held "$MARKET")"
 unpaidcall "router.DepositToVault" router DepositToVault "$MARKET" true 100 "$DEPLOYER"
@@ -1078,7 +1091,7 @@ compare "router YES after refusal" "$((held_before + 100))" "$(held "$MARKET")"
 echo
 # Every check above runs unconditionally, so a run with another count skipped or
 # repeated some of them.
-EXPECTED_CHECKS=258
+EXPECTED_CHECKS=262
 if [ "$FAILURES" -ne 0 ] || [ "$CHECKS" -ne "$EXPECTED_CHECKS" ]; then
 	echo "FAIL: $FAILURES mismatches; $CHECKS checks ran, expected $EXPECTED_CHECKS" >&2
 	exit 1
