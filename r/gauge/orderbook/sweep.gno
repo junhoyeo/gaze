@@ -24,12 +24,8 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
 	deadline int64) (*uint256.Uint, *uint256.Uint, int) {
 	collateral := math.Amount("collateralIn", collateralIn)
 	minShares := math.Amount("minSharesOut", minSharesOut)
-	if to == (address("")) {
-		to = callerAddr()
-	}
-	if refundTo == (address("")) {
-		refundTo = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
+	refundTo = errors.ReceiverOrCaller(refundTo, callerAddr())
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if collateral.IsZero() {
@@ -92,9 +88,7 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn int64,
 	deadline int64) (*uint256.Uint, *uint256.Uint, int) {
 	amount := math.Amount("sharesIn", sharesIn)
 	minCollateral := math.Amount("minCollateralOut", minCollateralOut)
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if amount.IsZero() {
