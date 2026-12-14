@@ -70,6 +70,16 @@ func RequireAddress(name string, addr address) {
 	}
 }
 
+// ReceiverOrCaller is for entries where an empty destination means the caller.
+// The caller comes from the runtime. Any other destination is a wallet input.
+func ReceiverOrCaller(receiver, caller address) address {
+	if receiver == (address("")) || receiver == caller {
+		return caller
+	}
+	RequireAddress("receiver", receiver)
+	return receiver
+}
+
 // isCanonical reports whether a bech32 string is the encoding of the data it
 // decodes to.
 func isCanonical(s string) bool {

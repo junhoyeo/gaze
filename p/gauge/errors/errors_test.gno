@@ -61,6 +61,20 @@ func TestCodesAreDistinct(cur realm, t *testing.T) {
 	}
 }
 
+func TestReceiverOrCaller(cur realm, t *testing.T) {
+	alice, bob := testutils.TestAddress("alice"), testutils.TestAddress("bob")
+	if ReceiverOrCaller("", alice) != alice || ReceiverOrCaller(alice, alice) != alice ||
+		ReceiverOrCaller(bob, alice) != bob {
+		t.Fatal("receiver selection changed the destination")
+	}
+	defer func() {
+		if msg := panicMessage(recover()); msg != "gauge: VALIDATION invalid receiver address" {
+			t.Fatalf("noncanonical receiver: %s", msg)
+		}
+	}()
+	ReceiverOrCaller(address(strings.ToUpper(bob.String())), alice)
+}
+
 // RequireAddress accepts an address only in the form the chain writes it.
 // address.IsValid also accepts the upper case spelling and the bech32m checksum
 // of an account, and no address of a call ever equals either.
