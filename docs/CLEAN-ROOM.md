@@ -178,6 +178,32 @@ specification author operated the run, completed collection on the same
 node, and compared its receipts with the blocks and source revisions. The
 reviewers of the replay and runner did not implement vault code.
 
+## Wallet interfaces and calls into the router
+
+The following sessions used separate checkouts of the repository, their own
+history and the Gno toolchain. They did not receive Liquity v2 source or the
+earlier translation. Changes touching the router concerned argument types,
+caller identity, destinations and tests, not the vault arithmetic.
+
+| Session | Scope and commits |
+| --- | --- |
+| Router wallet entries | Checked amounts and individual operations in place of the batch, `132e772`, `28998cb`, `8c885de`; test clarifications `ea05199`, `f22ddfd` |
+| Creator identity | Creator forwarding and market id call sites, including `7b56a0e` and `f33909e` |
+| Venue and book entries | Checked AMM and redemption calls (`215e9f9` through `14d894b`), and book calls (`c933576` through `d294dfa`) |
+| Integration tests | Updated the route and pool tests to the wallet signatures in `fb1f95f` |
+| Router recipients | Destination selection and tests, `7f8629b`, `2de8893` |
+
+Separate sessions worked on proof arguments, order and venue recipients,
+and two-message transaction checks. The specification author integrated
+the work, changed non-vault entry points and documentation, and adapted the
+node checks. Wallet interface reviews were independent of implementation.
+
+A separate session ran direct proof submissions against the recorded public
+fixtures on `79af81d`. To recover the assignment it read the task description
+and nearby status text in the coordinator's transcript. That session did not
+write repository code. Its node receipts support `PROOF-MESSAGES.md` only;
+they are not inputs to the vault design, implementation or arithmetic checks.
+
 ## Credit
 
 The vault code credits the paper and Liquity v1 (MIT). The parameters (10^36 precision for P,

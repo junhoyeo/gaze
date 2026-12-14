@@ -616,6 +616,12 @@ the right recipient when they are different accounts.
 The runner's offline unit tests replace the node, gnokey and the clock with
 fakes: `python3 tools/node_soak_check_test.py`.
 
+The runner now sends `WithdrawFromVault` as a direct MsgCall with the
+share quantity in base units and the development signer as recipient.
+It reads the two returned values separately. The earlier withdrawal below
+used a MsgRun because the amount was then a pointer argument. Its gas cost
+is not an estimate for the direct call.
+
 ### Observed withdrawal and claim, December 13–14, 2026 UTC
 
 **The runner stopped in the payout phase.** The withdrawal and claim below
