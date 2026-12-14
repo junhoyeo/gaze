@@ -349,6 +349,10 @@ specified in `docs/VAULT-SPEC.md` and explained in `docs/DESIGN.md`. The changes
   true while a holder can still withdraw, claim sale proceeds or collect an
   earned incentive. Only proven dust or unallocated funding can be swept.
   `RedeemVaultWinningShares` never redeems a holder's share for the treasury.
+- After both sides are fully collected the owner's claim or withdrawal emits
+  `VaultPositionClosed` and removes the position. The event retains the
+  scores. Neither finalization nor inactivity removes any claim. See the
+  [record lifetime and comparison](STORAGE-LIFECYCLE.md).
 - A deposit credited to another account (`DepositToVault` with a receiver,
   `MintAndVault`, `ProvideLiquidity`, the mint fallback of `Buy` or
   `BuyWithSweep`) is allowed only if the receiver has no existing position or
@@ -789,6 +793,7 @@ realm as well as the event name, since several realms emit `ProceedsClaimed`.
 | `ProceedsClaimed` | `router` | `marketId`, `user`, `amount` |
 | `VaultDeposit` | `router` | `marketId`, `user`, `isYes`, `shares` |
 | `VaultWithdraw` | `router` | `marketId`, `user`, `isYes`, `vaultShares`, `shares` |
+| `VaultPositionClosed` | `router` | `marketId`, `user`, `yesScore`, `noScore` (final scores in 10^-36 share-seconds, no payout) |
 | `BudgetFrozen` | `router` | `marketId`, `priceBps`, `yesPot`, `noPot`, `unallocated` |
 | `BudgetSettled` | `router` | `marketId`, `distributed`, `sharesMerged` (always zero) |
 | `MarketFinalized` | `router` | `marketId`, `toDAO` (one terminal transition) |
@@ -844,7 +849,7 @@ realm as well as the event name, since several realms emit `ProceedsClaimed`.
 
 Two levels of verification were run.
 
-1. `gno test ./...` compiles every package and realm and runs 656 test functions
+1. `gno test ./...` compiles every package and realm and runs 662 test functions
    across seventeen packages. The suite exercises crossing realm calls, the banker,
    blocked realm panics, and state persistence, which is the same execution
    engine a live chain uses.

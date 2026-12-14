@@ -554,12 +554,12 @@ and the same `RUN` can be retried. It then sends the setup:
 - a 90,000 ugnot budget;
 - a Buy before the price window is ready, which only the AMM fills.
 
-`resume` has to start before the price window is ready, 30 minutes after the
-bootstrap, because the first and the last phase each need at least one read in
-the five minutes before their gate. It first checks that the node is the run's
-chain, reads every view it uses later, and simulates the claim and the
-withdrawal without sending them. Then it runs three phases, each from a
-chain-time gate:
+`resume` has to start early enough to observe the vault before the price
+window opens, 30 minutes after bootstrap. The runner needs at least one
+successful observation in the five minutes before that gate, and another
+in the five minutes before the cooldown expires. `resume` checks that the
+node belongs to this run, reads the views it needs and simulates the claim
+and withdrawal without sending them. It then runs three phases on chain time:
 
 1. The reads in the five minutes before the window is ready show no vault
    offer. 1,800 seconds after the bootstrap, the vault offers all but one share
@@ -587,6 +587,10 @@ not a verified receipt. It stops the phase. If the output was incomplete,
 this alone cannot prove the transaction did not land. Check the blocks and
 balances before taking any further action. Do not treat an event or storage
 amount from a simulation as an executed change.
+
+A timeout during submission or a failed block lookup can leave the phase in
+`sending` without a receipt line. This is also an unknown outcome. Do not
+start a second submission on the assumption that the first one failed.
 
 `RUN/receipts.jsonl` has one line per check, view, transaction, heartbeat, gate
 and other event. Each line has the machine's wall time when it was written. A
@@ -621,6 +625,12 @@ share quantity in base units and the development signer as recipient.
 It reads the two returned values separately. The earlier withdrawal below
 used a MsgRun because the amount was then a pointer argument. Its gas cost
 is not an estimate for the direct call.
+
+With position removal, the claim in this scenario is the last collection.
+The runner also checks the `VaultPositionClosed` event with both final scores
+and checks that `ScoreOf` then reads zero. Repeating the withdrawal must
+report no position. These two additional checks make 131 in a complete run
+of the current script. The historical run below predates this behavior.
 
 ### Observed withdrawal and claim, December 13–14, 2026 UTC
 
@@ -703,10 +713,13 @@ payout checks from `1f8a0b3` with the higher gas request. The withdrawal used
 MsgRun and the claim used MsgCall. This is not a six-hour run of the revised
 runner or later realm interfaces.
 
-In the revision with the 200,000,000 gas request, the captured router files
+At `fdc1431`, the reviewed head of the gas change, these router files
 `vault.gno`, `vaultside.gno`, `settlement.gno`, `budget.gno`, `price.gno` and
 `liquidity.gno` were byte-for-byte the same. The entry points for withdrawal,
 claim and finalization also matched. Other code changed in the meantime,
 including how an AMM buy reads the pool's effective price impact ceiling.
 Identical vault files alone cannot establish identical transaction results
-or gas costs on a different build.
+or gas costs on a different build. The later wallet interface changed
+`WithdrawFromVault` to take an `int64`, added checks for explicit recipients
+and updated calls across realm boundaries. The position cleanup change also
+postdates this measurement.

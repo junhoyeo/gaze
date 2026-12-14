@@ -214,7 +214,9 @@ func ExposureOf(marketId string) (*uint256.Uint, *uint256.Uint) {
 // ScoreOf returns a provider's share-time on the YES and the NO side over the
 // market's life, up to the block time or to the close once it has passed, in
 // fine-unit seconds. It includes deposits already withdrawn, and it reads the
-// vault without advancing it.
+// vault without advancing it. Once the owner's last withdrawal or claim has
+// removed the position (removeCollected) it reads zero; the removal event
+// carries the final scores.
 func ScoreOf(marketId string, user address) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	p := getPositionIfAny(marketId, user)
@@ -240,4 +242,22 @@ func RewardOf(marketId string, user address) (*uint256.Uint, *uint256.Uint) {
 	v := getVault(marketId)
 	yes, no := awards(marketId, v)
 	return v.yes.rewardIn(p.yes, yes), v.no.rewardIn(p.no, no)
+}
+
+// HasUnrealizedReward reports whether a provider still has a part of the
+// market's incentive pot to account for once trading has ended: a stake on
+// either side with a deposit or share-time whose part is not realized yet,
+// also when that part is zero (VAULT-SPEC D8). A claim realizes it, and so
+// does a withdrawal on that side. It works from the close on, also before any
+// transaction has frozen the budget, and it is false while the market trades,
+// for an account without a position and once both parts are realized. It says
+// nothing about the amount or the cooldown, leaves GetUserActivePositions and
+// the claimable amounts as they are, and writes nothing.
+func HasUnrealizedReward(marketId string, user address) bool {
+	requireBootstrapped(marketId)
+	if pamm.TradingOpen(marketId) {
+		return false
+	}
+	p := getPositionIfAny(marketId, user)
+	return p != nil && (p.yes.participates() || p.no.participates())
 }

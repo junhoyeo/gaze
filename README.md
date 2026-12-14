@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 656 test functions across 17 packages, all passing |
+| Test suite | 662 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -87,6 +87,13 @@ providers still on the books. It releases only amounts demonstrably unowned.
 Providers can still withdraw their shares and claim their earnings. A later
 call can collect new rounding dust, not the same funds twice.
 
+**What stays after collection.** Only the owner's withdrawal or claim can
+retire a vault position, and only after both sides have no deposit, pending
+collateral or unresolved incentive share. `HasUnrealizedReward` distinguishes
+an outstanding accounting step from a positive payment. The
+[storage study](docs/STORAGE-LIFECYCLE.md) compares records and payouts
+across growing market histories, including a 400-day simulated absence.
+
 #### Known limits
 
 A pool records local trades, not external information. The window cannot
@@ -127,7 +134,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 656 test functions
+1. `gno test ./...` compiles every package and realm and runs 662 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -495,7 +502,7 @@ request. A client branches on the code and a person still reads the detail.
 Events follow one schema. The name is a CamelCase verb phrase, the first argument
 names the subject, and every value is a string, so a client indexes the emitted
 attributes without a decoder. A monitor can follow the vault through
-`VaultDeposit`, `VaultWithdraw`, `BudgetFunded`, `BudgetFrozen`,
+`VaultDeposit`, `VaultWithdraw`, `VaultPositionClosed`, `BudgetFunded`, `BudgetFrozen`,
 `ProceedsClaimed`, `MarketFinalized` and `FinalizeSwept`. Identify the emitting
 realm as well as the event name. Selected events are listed in
 [docs/PORTING.md](docs/PORTING.md#failure-codes-and-events), and the oracle events
@@ -1096,7 +1103,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 656 test functions is:
+The distribution of the 662 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -1111,13 +1118,13 @@ The distribution of the 656 test functions is:
 | `r/gauge/amm` | 29 |
 | `r/gauge/pamm` | 62 |
 | `r/gauge/pm` | 21 |
-| `r/gauge/router` | 165 |
+| `r/gauge/router` | 171 |
 | `r/gauge/orderbook` | 115 |
 | `r/gauge/pmrouter` | 42 |
 | `r/gauge/resolver` | 51 |
 | `r/gauge/gaspm` | 36 |
 | `r/gauge/stateoracle` | 22 |
-| Total | 656 |
+| Total | 662 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
@@ -1138,6 +1145,7 @@ not change.
 | [docs/PORTING.md](docs/PORTING.md) | Mapping from each Solidity contract and test file to Gno, and the behaviors that the port deliberately omits |
 | [docs/ORDERBOOK-INVOICES.md](docs/ORDERBOOK-INVOICES.md) | Pooled asks and bids, cumulative rounding and how to quote the next executable lot |
 | [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) | Specification of the vault accounting: the product-sum method, its integer rules, and the required tests |
+| [docs/STORAGE-LIFECYCLE.md](docs/STORAGE-LIFECYCLE.md) | Collected and dormant positions, retained scale history and a two-revision balance comparison |
 | [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md) | Record of how the vault accounting was written and which sources each party saw |
 | [docs/POOLED-EXECUTION.md](docs/POOLED-EXECUTION.md) | Level bounds of the orderbook sweeps and reads, the cursor and truncation contract, and the agreement of the book quotes with the sweeps |
 | [docs/PMROUTER-EXECUTION.md](docs/PMROUTER-EXECUTION.md) | Escrowed orders: the price and time index, cumulative fills, routing limits, views and expiry |

@@ -187,6 +187,21 @@ func getPositionIfAny(marketId string, user address) *Position {
 	return v.(*Position)
 }
 
+// removeCollected removes the position of an owner whose stakes on both sides
+// hold nothing more (sideStake.collected, VAULT-SPEC D8). Only the owner's
+// withdrawal and claim call it, as their last step, so no age, finalization or
+// other account's operation removes a position. The event carries the final
+// scores, which are not a payout, and no other record of them is kept. From
+// then on every view reads the account as one that never deposited.
+func removeCollected(marketId string, owner address, p *Position) {
+	if !p.yes.collected() || !p.no.collected() {
+		return
+	}
+	positions.Remove(marketId + "/" + owner.String())
+	chain.Emit("VaultPositionClosed", "marketId", marketId, "user", owner.String(),
+		"yesScore", p.yes.score.String(), "noScore", p.no.score.String())
+}
+
 // FeeIdOf returns the fee tier of a bootstrapped market.
 func FeeIdOf(marketId string) string {
 	v := feeIds.Get(marketId)
@@ -434,7 +449,8 @@ func depositHeld(marketId string, isYes bool, shareAmount *uint256.Uint, receive
 // WithdrawFromVault takes up to vaultShares of the caller's compounded deposit
 // on one side, in that side's token. It returns the shares delivered and the
 // collateral newly settled by the withdrawal, which stays available via
-// ClaimProceeds.
+// ClaimProceeds. A withdrawal after which the position holds nothing more on
+// either side removes it (removeCollected).
 func WithdrawFromVault(cur realm, marketId string, isYes bool, vaultShares int64, to address) (*uint256.Uint, *uint256.Uint) {
 	return WithdrawFromVaultWithDeadline(cur, marketId, isYes, vaultShares, to, 0)
 }
@@ -484,6 +500,7 @@ func withdrawFor(cur realm, marketId string, isYes bool, vaultShares *uint256.Ui
 	}
 	chain.Emit("VaultWithdraw", "marketId", marketId, "user", owner.String(),
 		"isYes", boolString(isYes), "vaultShares", vaultShares.String(), "shares", out.String())
+	removeCollected(marketId, owner, p)
 	return out, earned
 }
 
@@ -501,9 +518,10 @@ func moveOut(cur realm, marketId string, to address, yesOut, noOut *uint256.Uint
 // proceeds and its incentive reward, which a provider keeps after it withdraws.
 // It does not settle: the deposits, their snapshots and the vault sides stay as
 // they are, so the time of a claim does not change what any provider earns
-// later, and a claim never removes a deposit. The budget clock accrues first
-// (syncBudget), which after the close freezes the share-time the budget is
-// allocated by.
+// later, and a claim never removes a deposit. A claim after which the position
+// holds nothing more removes the position record (removeCollected). The budget
+// clock accrues first (syncBudget), which after the close freezes the
+// share-time the budget is allocated by.
 func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	requireBootstrapped(marketId)
 	caller := callerAddr()
@@ -529,6 +547,7 @@ func ClaimProceeds(cur realm, marketId string, to address) *uint256.Uint {
 	p.no.pending = zero()
 	sendCoins(cur, to, total)
 	chain.Emit("ProceedsClaimed", "marketId", marketId, "user", caller.String(), "amount", total.String())
+	removeCollected(marketId, caller, p)
 	return total
 }
 

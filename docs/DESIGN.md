@@ -264,6 +264,27 @@ include it once, so do not add the reward again. A cooldown can delay payment
 without changing that amount. `IsFinalized` can be true while a holder still
 has a recorded deposit.
 
+### When the router removes a position
+
+`HasUnrealizedReward(marketId, user)` is false while trading. After the close
+it reports whether either stake still needs to account for its incentive,
+even if its share of the budget rounds to zero and the budget has not yet
+been frozen. Check it for the provider's known markets. `GetUserActivePositions`
+reports economic balances and can omit a zero-paying claim. Neither view
+changes the cooldown, realizes a reward or writes the budget.
+
+Only a successful withdrawal or claim by the owner can remove a position.
+Both stakes must have no deposit (even a fraction), no pending collateral
+and no participation left to realize. In particular, a pre-close exit may
+still earn a later budget payment. Age and finalization never authorize
+removal. The router emits `VaultPositionClosed` with both final scores and
+then treats the position as absent. `ScoreOf` reads zero from then on.
+Side totals are unchanged. There is no second score map or provider scan.
+
+The [storage measurement](STORAGE-LIFECYCLE.md) compares the same histories
+with and without removal. It counts entries and occupied slots, not bytes,
+storage fees or the cost of a migration.
+
 ### The vault's price
 
 There are three different questions behind a price query:
