@@ -22,9 +22,10 @@ One market runs through these phases:
             quotes show no vault shares, and a paid router.Buy is filled by
             the AMM alone while the vault keeps its shares.
 
-  maturity  From 1800 chain seconds after the bootstrap. When `resume` starts
-            earlier, reads of the offer in the last five minutes before then
-            show nothing. The first read after it shows the price that the
+  maturity  From 1800 chain seconds after the bootstrap, so `resume` must
+            start before then: the reads of the offer in the last five
+            minutes before it must include at least one, and all show
+            nothing. The first read after it shows the price that the
             setup's reserves give and all but one deposited share. A paid router.Buy for exactly 50,000
             shares is filled by the vault alone, at the quote, and the sale
             proceeds become the signer's. The resolver closes the market
@@ -39,8 +40,9 @@ One market runs through these phases:
             refused again, and both land before it ends.
 
   payout    From the end of the cooldown, six hours after the deposit. The
-            reads before it show the cooldown counting down to it, and the
-            read after it shows none left. The withdrawal pays the shares
+            reads in the last five minutes before it must include at least
+            one, and all show the cooldown counting down to it; the read
+            after it shows none left. The withdrawal pays the shares
             that PreviewVaultWithdrawal shows, and the claim pays the
             collateral that PositionOf shows: the sale proceeds plus the
             budget. A repeated claim and withdrawal are refused, a repeated
@@ -800,8 +802,8 @@ def phase_maturity(s):
                 s.mark("checking")
 
     wait_until(s, gate, "the pool's 1800 second window", watch)
-    s.check("vault offers seen in %d reads within %d s before chain time %d" % (len(early), WATCH, gate), 0,
-            len([o for o in early if o != "0 0"]))
+    s.check("the vault offers nothing in %d reads, at least one, within %d s before chain time %d"
+            % (len(early), WATCH, gate), "true", str(bool(early) and all(o == "0 0" for o in early)).lower())
     t, offer = s.offer("vault offer once the window is ready")
     s.check("vault offer price and shares at chain time %d, %d s after the bootstrap" % (t, t - m["t_boot"]),
             "%d %d" % (m["expected_offer_bps"], DEPOSIT - 1), offer)
@@ -946,8 +948,8 @@ def phase_payout(s):
 
     wait_until(s, gate, "the end of the six hour cooldown", watch)
     before = [(t, left) for t, left in seen if t < gate]
-    s.check("cooldown left equals the seconds to chain time %d in %d reads before it" % (gate, len(before)), "true",
-            str(all(left == gate - t for t, left in before)).lower())
+    s.check("cooldown left equals the seconds to chain time %d in %d reads, at least one, before it"
+            % (gate, len(before)), "true", str(bool(before) and all(left == gate - t for t, left in before)).lower())
     t, left = s.view("cooldown at its end", "router",
                      'WithdrawCooldownRemaining("%s", address("%s"))' % (m["id"], DEPLOYER), "i")
     s.check("cooldown left at chain time %d" % t, 0, left)

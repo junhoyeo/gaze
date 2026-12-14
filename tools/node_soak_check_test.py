@@ -234,5 +234,50 @@ class ResumeTest(SoakTest):
         self.assertLess(kinds.index("gate"), kinds.index("tx"))
 
 
+class ObservationTest(SoakTest):
+    def maturity(self, start):
+        """The maturity phase from start up to the read after its check of the reads before the gate."""
+        s = self.make(start)
+        s.answers["GetLiquidityBreakdown"] = lambda t: NO_OFFER
+        s.on_read["vault offer once the window is ready"] = lambda n: Halt()
+        with self.assertRaises(Halt):
+            soak.run_phase(s, "maturity", soak.phase_maturity, 51)
+        return [(r["label"], r["ok"]) for r in self.receipts("check")]
+
+    def payout(self, start, left):
+        """The payout phase from start up to the read after its check of the countdown."""
+        s = self.make(start)
+        s.answers["WithdrawCooldownRemaining"] = lambda t: ["(%d int64)" % left(MARKET["cooldown_end"] - t)]
+        s.on_read["cooldown at its end"] = lambda n: Halt()
+        with self.assertRaises(Halt):
+            soak.run_phase(s, "payout", soak.phase_payout, 32)
+        return s, [(r["label"], r["ok"]) for r in self.receipts("check")]
+
+    def test_offer_reads_before_the_gate_pass(self):
+        [(label, ok)] = self.maturity(MARKET["window_ready_at"] - 400)
+        self.assertTrue(ok, label)
+
+    def test_offer_check_fails_without_a_read_before_the_gate(self):
+        [(label, ok)] = self.maturity(MARKET["window_ready_at"] + 10)
+        self.assertIn(" in 0 reads", label)
+        self.assertFalse(ok)
+
+    def test_countdown_reads_before_the_gate_pass(self):
+        s, [(label, ok)] = self.payout(MARKET["cooldown_end"] - 400, lambda seconds: max(seconds, 0))
+        self.assertTrue(ok, label)
+        self.assertEqual(s.marks, ["checking"])
+
+    def test_countdown_check_fails_without_a_read_before_the_gate(self):
+        _, [(label, ok)] = self.payout(MARKET["cooldown_end"] + 10, lambda seconds: max(seconds, 0))
+        self.assertIn(" in 0 reads", label)
+        self.assertFalse(ok)
+
+    def test_wrong_countdown_before_the_gate_fails(self):
+        s, [(label, ok)] = self.payout(MARKET["cooldown_end"] - 400,
+                                       lambda seconds: seconds + 1 if seconds == 100 else max(seconds, 0))
+        self.assertFalse(ok)
+        self.assertEqual(s.marks, ["checking", "checking"])
+
+
 if __name__ == "__main__":
     unittest.main()
