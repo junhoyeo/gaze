@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 661 test functions across 17 packages, all passing |
+| Test suite | 662 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -134,7 +134,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 661 test functions
+1. `gno test ./...` compiles every package and realm and runs 662 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -1103,7 +1103,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 661 test functions is:
+The distribution of the 662 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -1118,13 +1118,13 @@ The distribution of the 661 test functions is:
 | `r/gauge/amm` | 29 |
 | `r/gauge/pamm` | 62 |
 | `r/gauge/pm` | 21 |
-| `r/gauge/router` | 170 |
+| `r/gauge/router` | 171 |
 | `r/gauge/orderbook` | 115 |
 | `r/gauge/pmrouter` | 42 |
 | `r/gauge/resolver` | 51 |
 | `r/gauge/gaspm` | 36 |
 | `r/gauge/stateoracle` | 22 |
-| Total | 661 |
+| Total | 662 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
