@@ -1039,10 +1039,18 @@ def phase_payout(s):
     s.check("signer ugnot after the claim", signer1 + total - r["cost"], s.balance(DEPLOYER))
     s.check("signer's position after the claim", "0 0 0", s.position("position after the claim"))
     s.check("signer's reward after the claim", "0 0", s.reward("reward after the claim"))
+    # The withdrawal left all proceeds pending. The claim, not the withdrawal,
+    # closes this sole provider's position. The event retains both final scores.
+    closed = [{a["key"]: a["value"] for a in ev["attrs"]} for ev in s.events(r, "VaultPositionClosed")]
+    expected = {"marketId": m["id"], "user": DEPLOYER, "yesScore": m["l_yes"], "noScore": "0"}
+    s.check("VaultPositionClosed after the claim", json.dumps([expected], sort_keys=True),
+            json.dumps(closed, sort_keys=True))
+    s.check("no stored score after collection", "0 0",
+            s.view("score after the claim", "router", 'ScoreOf("%s", address("%s"))' % (m["id"], DEPLOYER), "uu")[1])
 
     router2, signer2 = s.balance(ROUTER), s.balance(DEPLOYER)
     s.call("repeated ClaimProceeds", "router", "ClaimProceeds", [m["id"], DEPLOYER], want="nothing to claim")
-    s.tx("repeated WithdrawFromVault", "no vault deposit on this side", withdrawal_args(m))
+    s.tx("repeated WithdrawFromVault", "no vault position", withdrawal_args(m))
     s.check("router ugnot after the repeated calls", router2, s.balance(ROUTER))
     s.check("signer ugnot after the repeated calls: two flat fees", signer2 - 2 * FEE, s.balance(DEPLOYER))
     r = s.call("FinalizeMarket after the payout", "router", "FinalizeMarket", [m["id"]])
@@ -1060,7 +1068,7 @@ PHASES = [
     ("setup", phase_setup, 37),
     ("maturity", phase_maturity, 51),
     ("before-cooldown-end", phase_before_cooldown_end, 9),
-    ("payout", phase_payout, 32),
+    ("payout", phase_payout, 34),
 ]
 
 
@@ -1129,7 +1137,7 @@ def preflight(s):
                         ("withdrawal", withdrawal_args(m))]:
         out = s.simulate(args)
         if not any(text in out for text in ["OK!", "WITHDRAWAL_TOO_SOON", "nothing to claim",
-                                            "no vault deposit on this side"]):
+                                            "no vault position"]):
             raise Stop("the simulated %s did not run: %s" % (label, out[-600:]))
         s.say("   simulated %s: %s" % (label, "succeeds" if "OK!" in out else out.split("Data: ")[-1].splitlines()[0]))
 
