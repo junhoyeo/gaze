@@ -50,13 +50,14 @@ class Clock:
         self.now += seconds
 
 
-def output(height, events="[]", error=None):
-    """What gnokey prints for an included transaction, failed when error is set."""
+def output(height, events="[]", error=None, tx_hash="dHg="):
+    """What the runner reads from gnokey for a transaction, failed when error is
+    set: its stdout, then its stderr, which starts with the password prompt."""
     lines = [] if error else ['("0" string)', "OK!"]
-    lines += ["GAS WANTED: 100000000", "GAS USED:   1000", "HEIGHT:     %d" % height]
+    lines += ["GAS WANTED: %d" % soak.GAS_WANTED, "GAS USED:   1000", "HEIGHT:     %d" % height]
     if events is not None:
         lines.append("EVENTS:     " + events)
-    lines += ["INFO:       ", "TX HASH:    dHg="]
+    lines += ["INFO:       ", "TX HASH:    " + tx_hash, "Enter password."]
     if error:
         lines += ["--= Error =--", "Data: " + error]
     return "\n".join(lines) + "\n"
@@ -343,6 +344,20 @@ class EventsTest(SoakTest):
                 self.assertEqual((s.checks, s.failures), (1, 1))
                 receipt = self.receipts("tx")[-1]
                 self.assertEqual((receipt["events"], receipt["events_line"]), (None, events))
+
+
+class TransactionTest(SoakTest):
+    def test_transactions_and_the_simulation_want_the_same_gas(self):
+        s = self.make(T0 + 100)
+        s.phase = "payout"
+        s.state["phases"]["payout"] = {"status": "checking"}
+        s.outputs = [output, lambda h: output(h, error="router: nothing to claim"), lambda h: output(0, tx_hash="")]
+        with mock.patch.object(soak.subprocess, "run", s.gnokey):
+            s.tx("withdrawal", "ok", ["run", "withdraw.gno"])
+            s.call("claim", "router", "ClaimProceeds", ["m1", soak.DEPLOYER], want="nothing to claim")
+            s.simulate(["run", "withdraw.gno"])
+        commands = [r["command"].split() for r in self.receipts("tx") + self.receipts("simulation")]
+        self.assertEqual([c[c.index("-gas-wanted") + 1] for c in commands], ["200000000"] * 3)
 
 
 class StartTest(SoakTest):

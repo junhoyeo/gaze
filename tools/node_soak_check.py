@@ -137,6 +137,11 @@ MNEMONIC = ("source bonus chronic canvas draft south burst lottery vacant surfac
 EMPTY_BLOCK_SECONDS = 1
 
 FEE = 1_000_000
+# Gas wanted by every transaction and simulation. gnokey's simulation of the
+# payout's withdrawal script used 103,604,462 gas. A gnodev block allows
+# 10,000,000,000 gas. At this limit FEE pays 5 ugnot per 1000 gas, above the
+# chain's starting gas price of 1 ugnot per 1000 gas.
+GAS_WANTED = 200_000_000
 SEED = 1_000_000
 DEPOSIT = 100_000
 BUDGET = 90_000
@@ -375,7 +380,7 @@ class Soak:
         if send:
             rest = rest + ["-send", "%dugnot" % send]
         flags = ["-home", self.keys, "-remote", "127.0.0.1:%d" % self.state["port"], "-chainid", CHAIN_ID,
-                 "-gas-fee", "%dugnot" % FEE, "-gas-wanted", "100000000", "-broadcast", "-insecure-password-stdin"]
+                 "-gas-fee", "%dugnot" % FEE, "-gas-wanted", str(GAS_WANTED), "-broadcast", "-insecure-password-stdin"]
         if want != "ok":
             flags += ["-simulate", "skip"]
         if kind == "run":
@@ -439,7 +444,7 @@ class Soak:
         """Simulate a transaction of the signer without broadcasting it, and
         return gnokey's output."""
         flags = ["-home", self.keys, "-remote", "127.0.0.1:%d" % self.state["port"], "-chainid", CHAIN_ID,
-                 "-gas-fee", "%dugnot" % FEE, "-gas-wanted", "100000000", "-broadcast", "-insecure-password-stdin",
+                 "-gas-fee", "%dugnot" % FEE, "-gas-wanted", str(GAS_WANTED), "-broadcast", "-insecure-password-stdin",
                  "-simulate", "only"]
         if args[0] == "run":
             cmd = ["gnokey", "maketx", "run"] + flags + ["deployer"] + args[1:]
