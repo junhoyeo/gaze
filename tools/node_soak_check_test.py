@@ -50,16 +50,40 @@ class Clock:
         self.now += seconds
 
 
-def output(height, events="[]", error=None):
-    """What gnokey prints for an included transaction, failed when error is set."""
+def output(height, events="[]", error=None, tx_hash="dHg="):
+    """What the runner reads from gnokey for a transaction, failed when error is
+    set: its stdout, then its stderr, which starts with the password prompt."""
     lines = [] if error else ['("0" string)', "OK!"]
-    lines += ["GAS WANTED: 100000000", "GAS USED:   1000", "HEIGHT:     %d" % height]
+    lines += ["GAS WANTED: %d" % soak.GAS_WANTED, "GAS USED:   1000", "HEIGHT:     %d" % height]
     if events is not None:
         lines.append("EVENTS:     " + events)
-    lines += ["INFO:       ", "TX HASH:    dHg="]
+    lines += ["INFO:       ", "TX HASH:    " + tx_hash, "Enter password."]
     if error:
         lines += ["--= Error =--", "Data: " + error]
     return "\n".join(lines) + "\n"
+
+
+# The shape of gnokey's output when its simulation of the payout's withdrawal ran out
+# of gas: height 0, the simulation's storage and events, a suggested gas and an empty
+# hash on stdout, then stderr. The storage and event values are placeholders.
+OUT_OF_GAS = "\n".join([
+    "GAS WANTED: 100000000",
+    "GAS USED:   103604462",
+    "HEIGHT:     0",
+    "STORAGE DELTA:  1500 bytes",
+    "STORAGE FEE:    150000ugnot",
+    "TOTAL TX COST:  1150000ugnot",
+    'EVENTS:     [{"type":"VaultWithdraw","attrs":[],"pkg_path":"gno.land/r/gauge/router"}]',
+    "INFO:       suggested gas-wanted (gas used + 5%): 108784686",
+    "TX HASH:    ",
+    "Enter password.",
+    "--= Error =--",
+    "Data: out of gas error",
+    "Msg Traces:",
+    "    0  maketx.go:387 - deliver transaction failed: log:gas used (103604462) exceeds tx's gas wanted "
+    "(100000000) during operation: simulation",
+    "--= /Error =--",
+]) + "\n"
 
 
 class FakeSoak(soak.Soak):
@@ -343,6 +367,61 @@ class EventsTest(SoakTest):
                 self.assertEqual((s.checks, s.failures), (1, 1))
                 receipt = self.receipts("tx")[-1]
                 self.assertEqual((receipt["events"], receipt["events_line"]), (None, events))
+
+
+class TransactionTest(SoakTest):
+    def attempt(self, printed, want="ok", args=("run", "withdraw.gno"), send=0):
+        """One transaction that gnokey reports with printed(height): the receipt, or
+        None when the transaction stopped the phase."""
+        s = self.make(T0 + 100)
+        s.phase = "payout"
+        s.state["phases"]["payout"] = {"status": "checking"}
+        s.outputs.append(printed)
+        with mock.patch.object(soak.subprocess, "run", s.gnokey):
+            try:
+                return s, s.tx("withdrawal", want, list(args), send=send)
+            except soak.Stop:
+                return s, None
+
+    def test_transactions_and_the_simulation_want_the_same_gas(self):
+        s = self.make(T0 + 100)
+        s.phase = "payout"
+        s.state["phases"]["payout"] = {"status": "checking"}
+        s.outputs = [output, lambda h: output(h, error="router: nothing to claim"), lambda h: output(0, tx_hash="")]
+        with mock.patch.object(soak.subprocess, "run", s.gnokey):
+            s.tx("withdrawal", "ok", ["run", "withdraw.gno"])
+            s.call("claim", "router", "ClaimProceeds", ["m1", soak.DEPLOYER], want="nothing to claim")
+            s.simulate(["run", "withdraw.gno"])
+        commands = [r["command"].split() for r in self.receipts("tx") + self.receipts("simulation")]
+        self.assertEqual([c[c.index("-gas-wanted") + 1] for c in commands], ["200000000"] * 3)
+
+    def test_out_of_gas_simulation_cannot_verify_inclusion(self):
+        s, r = self.attempt(lambda h: OUT_OF_GAS)
+        self.assertIsNone(r)
+        self.assertEqual((s.checks, s.failures), (1, 1))
+        self.assertEqual(self.receipts("tx"), [])
+        [attempt] = self.receipts("tx-not-included")
+        self.assertEqual(attempt["output"], OUT_OF_GAS)
+        self.assertFalse({"height", "hash", "cost", "gas_used", "storage_fee", "events"} & attempt.keys())
+        self.assertIn("   MISMATCH withdrawal: cannot verify inclusion (height 0, no hash)", s.lines)
+
+    def test_height_zero_or_no_hash_never_counts(self):
+        _, r = self.attempt(output)
+        self.assertEqual(r["hash"], "dHg=")
+        paid_call = ("call", "-pkgpath", "gno.land/r/gauge/router", "-func", "WithdrawFromVault", "-args", "m1")
+        for want, printed, args in [
+                ("ok", lambda h: output(0, tx_hash=""), ("run", "withdraw.gno")),
+                # The old pattern read "Enter password." on the next line as the hash.
+                ("ok", lambda h: output(h, tx_hash=""), paid_call),
+                ("ok", lambda h: output(0), ("run", "withdraw.gno")),
+                ("WITHDRAWAL_TOO_SOON", lambda h: output(0, error="router: WITHDRAWAL_TOO_SOON", tx_hash=""),
+                 ("run", "withdraw.gno"))]:
+            with self.subTest(want=want, output=printed(7)):
+                s, r = self.attempt(printed, want, args, send=1000)
+                self.assertIsNone(r)
+                self.assertEqual((s.checks, s.failures), (1, 1))
+        self.assertEqual(len(self.receipts("tx")), 1)
+        self.assertEqual(len(self.receipts("tx-not-included")), 4)
 
 
 class StartTest(SoakTest):
