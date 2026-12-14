@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Offline unit tests of tools/node_soak_check.py.
+
+A fake node, a fake gnokey and a fake clock stand in for gnodev, so these
+tests start no node, send no transaction and do not wait:
+
+  python3 tools/node_soak_check_test.py
+"""
+
+import argparse
+import collections
+import json
+import sys
+import tempfile
+import time
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True  # leave no __pycache__ in the checkout
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import node_soak_check as soak  # noqa: E402
+
+T0 = 1_800_000_000  # the chain time of block 1
+MARKET = {
+    "id": "m1", "no_id": "m1-no", "t_boot": T0 + 10, "window_ready_at": T0 + 10 + soak.WINDOW,
+    "expected_offer_bps": 6100, "t_deposit": T0 + 12, "cooldown_end": T0 + 12 + soak.COOLDOWN,
+    "claim_total": 30_500 + soak.BUDGET,
+}
+NO_OFFER = ["(0 int64)", '("0" string)']
+
+
+class Halt(Exception):
+    """Ends a phase at a chosen read, after the part a test checks."""
+
+
+class Clock:
+    """Wall time that moves only while the runner sleeps or a transaction is included."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def output(height, events="[]", error=None):
+    """What gnokey prints for an included transaction, failed when error is set."""
+    lines = [] if error else ['("0" string)', "OK!"]
+    lines += ["GAS WANTED: 100000000", "GAS USED:   1000", "HEIGHT:     %d" % height]
+    if events is not None:
+        lines.append("EVENTS:     " + events)
+    lines += ["INFO:       ", "TX HASH:    dHg="]
+    if error:
+        lines += ["--= Error =--", "Data: " + error]
+    return "\n".join(lines) + "\n"
+
+
+class FakeSoak(soak.Soak):
+    """A Soak whose node makes a block every second of the fake clock.
+
+    answers maps a text of a query to a function of the chain time that
+    returns the printed results. on_read maps a view label to a function of
+    the read count that returns an exception to raise instead, or None.
+    outputs holds what gnokey prints for each transaction, as functions of
+    the height that includes it."""
+
+    def __init__(self, run_dir, clock):
+        super().__init__(run_dir)
+        self.clock = clock
+        self.answers, self.on_read, self.on_status, self.outputs = {}, {}, None, []
+        self.reads = collections.Counter()
+        self.marks, self.lines = [], []
+        self.balances = {soak.ROUTER: 140_500, soak.DEPLOYER: 10**12}
+        self.keys = str(Path(run_dir) / "keys")
+
+    def say(self, text):
+        self.lines.append(text)
+
+    def mark(self, status):
+        self.marks.append(status)
+        super().mark(status)
+
+    def node_alive(self):
+        return True
+
+    def node_rss_kb(self):
+        return 1
+
+    def status(self):
+        t = int(self.clock.now)
+        if self.on_status:
+            self.on_status(t)
+        return t - T0 + 1, t
+
+    def block_time(self, height):
+        t = T0 + height - 1
+        return t, soak.now_iso(t)
+
+    def view(self, label, pkg, call, kinds):
+        self.reads[label] += 1
+        error = self.on_read.get(label, lambda n: None)(self.reads[label])
+        if error:
+            raise error
+        return super().view(label, pkg, call, kinds)
+
+    def abci(self, path, data=""):
+        if path.startswith("bank/balances/"):
+            return '"%dugnot"' % self.balances[path[len("bank/balances/"):]]
+        t = int(self.clock.now)
+        for text, answer in self.answers.items():
+            if text in data:
+                return "\n".join((["(%d int64)" % t] if "nowUnix()" in data else []) + answer(t))
+        raise AssertionError("unexpected query " + data)
+
+    def gnokey(self, cmd, **kwargs):
+        assert cmd[:2] == ["gnokey", "maketx"], cmd
+        self.clock.sleep(1)
+        self.balances[soak.DEPLOYER] -= soak.FEE
+        return types.SimpleNamespace(stdout=self.outputs.pop(0)(int(self.clock.now) - T0 + 1), stderr="")
+
+
+class SoakTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.clock = Clock()
+        fake_time = types.SimpleNamespace(time=self.clock.time, sleep=self.clock.sleep, strftime=time.strftime,
+                                          gmtime=time.gmtime, strptime=time.strptime)
+        patcher = mock.patch.object(soak, "time", fake_time)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make(self, start):
+        """A run whose setup passed, with the fake clock at start."""
+        self.clock.now = float(start)
+        (self.dir / "state.json").write_text(json.dumps({
+            "port": 1, "node": {"pid": 1, "lstart": "", "block1_hash": "h"}, "market": dict(MARKET),
+            "phases": {"setup": {"status": "passed", "checks": 37, "failures": 0}}}))
+        return FakeSoak(self.dir, self.clock)
+
+    def receipts(self, kind):
+        lines = (self.dir / "receipts.jsonl").read_text().splitlines()
+        return [r for r in map(json.loads, lines) if r["kind"] == kind]
+
+    def checks(self, prefix):
+        return [r["ok"] for r in self.receipts("check") if r["label"].startswith(prefix)]
+
+    def saved(self, phase):
+        return json.loads((self.dir / "state.json").read_text())["phases"][phase]
+
+    def resume(self):
+        """cmd_resume up to its node check, which it reaches only when every phase may run."""
+        real_lock = soak.Soak.lock
+
+        def lock(s):
+            real_lock(s)
+            self.addCleanup(s.lock_file.close)
+
+        with mock.patch.object(soak.Soak, "lock", lock), \
+                mock.patch.object(soak.Soak, "require_node", side_effect=Halt("resumable")):
+            soak.cmd_resume(argparse.Namespace(dir=str(self.dir)))
+
+
+class ResumeTest(SoakTest):
+    def test_wait_without_a_mismatch_stays_resumable(self):
+        gate = MARKET["window_ready_at"]
+        s = self.make(gate - 1000)
+        s.answers["GetLiquidityBreakdown"] = lambda t: NO_OFFER
+
+        def interrupt(t):
+            if t >= gate - 60:
+                raise KeyboardInterrupt
+
+        s.on_status = interrupt
+        with self.assertRaises(KeyboardInterrupt):
+            soak.run_phase(s, "maturity", soak.phase_maturity, 51)
+        self.assertGreater(s.reads["vault offer near the window"], 0)
+        self.assertEqual((self.saved("maturity")["status"], s.marks), ("waiting", []))
+        with self.assertRaisesRegex(Halt, "resumable"):
+            self.resume()
+
+    def test_offer_before_the_gate_ends_the_run(self):
+        gate = MARKET["window_ready_at"]
+        s = self.make(gate - 100)
+        s.answers["GetLiquidityBreakdown"] = lambda t: ["(6100 int64)", '("1" string)'] if t < gate - 50 else NO_OFFER
+
+        def interrupt(t):
+            if t >= gate - 20:
+                raise KeyboardInterrupt
+
+        s.on_status = interrupt
+        with self.assertRaises(KeyboardInterrupt):
+            soak.run_phase(s, "maturity", soak.phase_maturity, 51)
+        self.assertEqual(self.saved("maturity")["status"], "checking")
+        with self.assertRaisesRegex(SystemExit, "phase maturity is checking"):
+            self.resume()
+
+    def test_mismatch_after_the_gate_ends_the_run(self):
+        # The offer is missing at the gate, and the runner is interrupted while it reads the
+        # offer again, before its first transaction: a resume must not run the checks again.
+        s = self.make(MARKET["window_ready_at"] - 100)
+        s.answers["GetLiquidityBreakdown"] = lambda t: NO_OFFER
+        s.on_read["vault offer read again after the window"] = lambda n: KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            soak.run_phase(s, "maturity", soak.phase_maturity, 51)
+        self.assertEqual(self.checks("vault offer price and shares"), [False])
+        self.assertEqual((self.saved("maturity")["status"], s.marks), ("checking", ["checking"]))
+        self.assertFalse(self.receipts("tx"))
+        with self.assertRaisesRegex(SystemExit, "phase maturity is checking"):
+            self.resume()
+
+    def test_refusals_before_the_cooldown_end_pass(self):
+        m = MARKET
+        s = self.make(m["cooldown_end"] - soak.PRE_GATE - 30)
+        left = soak.DEPOSIT - soak.VAULT_FILL
+        s.answers.update({
+            "WithdrawCooldownRemaining": lambda t: ["(%d int64)" % max(m["cooldown_end"] - t, 0)],
+            "PositionOf": lambda t: ['("%d" string)' % left, '("0" string)', '("%d" string)' % m["claim_total"]],
+            "shares.BalanceOf": lambda t: ['("%d" string)' % left],
+        })
+        s.outputs = [lambda h: output(h, error="router: WITHDRAWAL_TOO_SOON")] * 2
+        with mock.patch.object(soak.subprocess, "run", s.gnokey):
+            self.assertTrue(soak.run_phase(s, "before-cooldown-end", soak.phase_before_cooldown_end, 9))
+        entry = self.saved("before-cooldown-end")
+        self.assertEqual((entry["status"], entry["checks"], entry["failures"]), ("passed", 9, 0))
+        self.assertEqual(s.marks, ["checking", "sending"])
+        kinds = [r["kind"] for r in map(json.loads, (self.dir / "receipts.jsonl").read_text().splitlines())]
+        self.assertLess(kinds.index("gate"), kinds.index("tx"))
+
+
+if __name__ == "__main__":
+    unittest.main()

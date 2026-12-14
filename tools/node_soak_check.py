@@ -81,11 +81,12 @@ and exits; a failed setup stops the node. `resume` first reads every view the
 later phases use and simulates the claim and the withdrawal without sending
 them, then runs the remaining phases, waiting for each gate, and stops the
 node at the end. It exits 0 only when every phase passed with its exact
-number of checks. A phase interrupted while it waits can be resumed; one
-interrupted after it began sending transactions, or stopped by a transaction
-that did not end as required, ends the run and leaves the node running for
-inspection. `status` shows the node, the chain time, the phases and the
-gates. `stop` stops the node.
+number of checks. A phase interrupted while it waits can be resumed. Once it
+has reached its gate, or a read before the gate has shown a mismatch, an
+interruption ends the run, so that a restart cannot drop what the phase saw.
+A transaction that did not end as required also ends it. Such a run leaves
+the node running for inspection. `status` shows the node, the chain time,
+the phases and the gates. `stop` stops the node.
 """
 
 import argparse
@@ -717,7 +718,10 @@ def wait_until(s, gate, what, watch=None):
     last WATCH seconds before it, call watch() on every poll. Record a
     heartbeat every HEARTBEAT seconds. Stop when the node exits, makes no
     block for STALL seconds while this machine is awake, or is still before
-    the gate 15 minutes after this machine's clock passed it."""
+    the gate 15 minutes after this machine's clock passed it. At the gate,
+    mark the phase checking before returning: the reads it made and the
+    checks that follow exist only in this process, so `resume` must not run
+    the phase again."""
     s.say("== waiting for chain time %d (%s): %s" % (gate, now_iso(gate), what))
     last_height, last_change, last_wall, last_beat, late_since = None, time.time(), time.time(), 0.0, None
     errors = 0
@@ -751,6 +755,7 @@ def wait_until(s, gate, what, watch=None):
         if watch and t >= gate - WATCH:
             watch()
         if t >= gate:
+            s.mark("checking")
             s.record("gate", gate=gate, what=what, height=height, chain_time=t)
             return t
         if wall > gate + 900:
@@ -790,6 +795,9 @@ def phase_maturity(s):
         t, offer = s.offer("vault offer near the window")
         if t < gate:
             early.append(offer)
+            if offer != "0 0":
+                # A resumed phase would not see this read, so it must not resume.
+                s.mark("checking")
 
     wait_until(s, gate, "the pool's 1800 second window", watch)
     s.check("vault offers seen in %d reads within %d s before chain time %d" % (len(early), WATCH, gate), 0,
@@ -932,6 +940,9 @@ def phase_payout(s):
         t, left = s.view("cooldown near its end", "router",
                          'WithdrawCooldownRemaining("%s", address("%s"))' % (m["id"], DEPLOYER), "i")
         seen.append((t, int(left)))
+        if t < gate and int(left) != gate - t:
+            # A resumed phase would not see this read, so it must not resume.
+            s.mark("checking")
 
     wait_until(s, gate, "the end of the six hour cooldown", watch)
     before = [(t, left) for t, left in seen if t < gate]
@@ -1111,7 +1122,7 @@ def cmd_resume(args):
     pending = []
     for name, fn, expected in PHASES:
         status = s.state["phases"].get(name, {}).get("status")
-        if status in ("sending", "stopped"):
+        if status not in (None, "waiting", "passed", "failed"):
             raise SystemExit("phase %s is %s, so the run cannot continue; see %s" % (name, status, s.receipts_path))
         if status not in ("passed", "failed"):
             pending.append((name, fn, expected))
