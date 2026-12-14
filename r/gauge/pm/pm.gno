@@ -319,7 +319,7 @@ func sell(cur realm, marketId string, yes bool, amount *uint256.Uint, to address
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
-	errors.RequireAddress("to", to)
+	errors.RequireAddress("receiver", to)
 	m := getMarket(marketId)
 	requireOpen(m)
 	id := m.NoId

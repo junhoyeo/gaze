@@ -10,14 +10,10 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
-// TestBuysAndClaimsCheckTheReceiver covers the destination of BuyYes, BuyNo and
-// Claim: a buy mints shares to it and records its position, and a claim pays it
-// from the pot. A MsgCall passes it as a string that nothing checks, so each
-// aborts for an empty destination, a typo, and the upper case and bech32m
-// spellings of Bob's address, which address.IsValid accepts, before the
-// payment, a mint or a payout. Bob's canonical address then receives the shares
-// and the payout.
-func TestBuysAndClaimsCheckTheReceiver(cur realm, t *testing.T) {
+// Buy, sell and claim must check the destination before any shares or coins
+// move. IsValid also accepts uppercase and bech32m representations of Bob's
+// address, but neither is the spelling used for his account.
+func TestTradesAndClaimsCheckTheReceiver(cur realm, t *testing.T) {
 	resetRealm()
 	settled := resolvedPot(cur, t, "Receiver of a claim")
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -38,6 +34,10 @@ func TestBuysAndClaimsCheckTheReceiver(cur realm, t *testing.T) {
 		testing.SetRealm(testing.NewUserRealm(alice()))
 		mustAbortWith(t, "BuyNo"+label, "VALIDATION invalid receiver address", func() {
 			BuyNo(cross(cur), open, 1_000, bad)
+		})
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		mustAbortWith(t, "SellYes"+label, "VALIDATION invalid receiver address", func() {
+			SellYes(cross(cur), open, 1_000, bad)
 		})
 		testing.SetRealm(testing.NewUserRealm(alice()))
 		mustAbortWith(t, "Claim"+label, "VALIDATION invalid receiver address", func() {

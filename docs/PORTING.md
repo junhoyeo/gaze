@@ -201,8 +201,12 @@ An explicit wallet destination is checked before it receives coins, shares
 or a position. Where the receiver defaults to the caller, `ReceiverOrCaller`
 keeps the default. It accepts the runtime caller directly and applies
 `RequireAddress` to a different destination. `SweepAsks` handles `to` and
-`refundTo` separately. The order routers check the destination once per
-route, not once per fill. An inactive receiver retains its own rights after finalization. The canonical
+`refundTo` separately. Each order venue checks destinations at its entry,
+not once per fill. The router can check a recipient that the book also checks
+when the router forwards a sweep. A deposit for another account also goes
+through the deposit helper's check.
+
+An inactive receiver retains its rights after finalization. The canonical
 address check guarantees the spelling, not that somebody still has the key.
 
 ## The hook

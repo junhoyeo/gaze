@@ -76,8 +76,9 @@ bytes and used 142,590,267 gas. The six proof average is about 31,000 bytes.
 1,048,576 bytes for all arguments and the environment (`getconf ARG_MAX`).
 
 The split costs about 700 gas per character, which adds about 9 million gas to a
-storage settlement and about 32 million to a six proof average, 7 to 8 percent of
-each. The average uses each of its two account proofs twice, once per slot,
+storage settlement and about 32 million to a six-proof average. In the two
+average settlement tests this increased gas by 7.74 and 7.83 percent over
+list arguments. The average uses each of its two account proofs twice, once per slot,
 so those strings are split twice. The splitter uses one range loop because
 `strings.Split` scans the string twice by index and costs about twelve times
 as much in the Gno VM.
