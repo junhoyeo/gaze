@@ -163,6 +163,21 @@ level invoice helpers, the bid price carry in the individual order book,
 related tests and documentation, and integrated the changes. None of this
 work used the author to implement or resolve a conflict in vault code.
 
+## Price replay and wall-clock checks
+
+Two separate verification efforts exercised the rules without changing the
+vault. The replay session used the repository, the Gno toolchain and public
+market data (requests and model assumptions in `VAULT-ECONOMICS.md`). Its
+pool and buyers are modeled. The wall-clock session used the repository and
+Gno tooling to implement the local transactions (`c68d0c9` through `62bc53c`).
+Another session added offline tests for the runner and tightened phase and
+receipt handling (`42825da` through `1f8a0b3`). A separate test-tool session
+set the gas request from the observed withdrawal and distinguished
+unverified submissions from receipts (`adb5192` and `4ce7533`). The
+specification author operated the run, completed collection on the same
+node, and compared its receipts with the blocks and source revisions. The
+reviewers of the replay and runner did not implement vault code.
+
 ## Credit
 
 The vault code credits the paper and Liquity v1 (MIT). The parameters (10^36 precision for P,
