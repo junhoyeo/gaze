@@ -58,13 +58,27 @@ Every transaction is a real transaction of gnodev's documented default
 deployer, a public test identity whose mnemonic gnodev itself prints. The
 runner recovers it into a temporary key home that it deletes on exit, and
 writes no key into the run directory. It talks only to its own node on
-127.0.0.1.
+127.0.0.1. This one identity is the signer, the buyer, the liquidity
+provider, the resolver and the router's treasury, and every recipient
+argument names it or defaults to it. The balance checks cannot tell these
+roles apart, and the run does not check that the router pays the right
+recipient when they are different accounts.
 
 The run directory holds:
 
   state.json      the phases, the market and every value a later phase needs
-  receipts.jsonl  one timestamped JSON line per check, transaction and
-                  observation, with the height and the chain time it read
+  receipts.jsonl  one JSON line per check, view, transaction, heartbeat,
+                  gate and other event, each with this machine's wall time
+                  when it was written. A view adds the chain time that its
+                  query read: the time of the node's latest block when it
+                  ran. A transaction adds the wall time it was sent, the
+                  height that included it and that block's time. A
+                  heartbeat or a gate adds the latest height and its chain
+                  time. A check holds its label and its expected and
+                  actual values, but no height or chain time of its own.
+                  Share reads carry no height or chain time, and ugnot
+                  balance reads are not recorded on their own: they appear
+                  only as the values of the checks that compare them.
   gnodev.log      the node's output
   src/            the copy of p/, r/ and gnowork.toml that the node loaded,
                   fingerprinted in state.json
@@ -78,18 +92,19 @@ on PATH:
   python3 tools/node_soak_check.py status --dir DIR
   python3 tools/node_soak_check.py stop   --dir DIR
 
-`start` refuses a directory that holds a run and a port in use. It starts
-gnodev in its own session, so the node outlives the runner, runs the setup
-and exits; a failed setup stops the node. `resume` first reads every view the
-later phases use and simulates the claim and the withdrawal without sending
-them, then runs the remaining phases, waiting for each gate, and stops the
-node at the end. It exits 0 only when every phase passed with its exact
-number of checks. A phase interrupted while it waits can be resumed. Once it
-has reached its gate, or a read before the gate has shown a mismatch, an
-interruption ends the run, so that a restart cannot drop what the phase saw.
-A transaction that did not end as required also ends it. Such a run leaves
-the node running for inspection. `status` shows the node, the chain time,
-the phases and the gates. `stop` stops the node.
+`start` refuses a directory that holds a run and a port in use. A start
+refused for its port leaves only the empty lock, so a retry can use the same
+directory. It starts gnodev in its own session, so the node outlives the
+runner, runs the setup and exits; a failed setup stops the node. `resume`
+first reads every view the later phases use and simulates the claim and the
+withdrawal without sending them, then runs the remaining phases, waiting for
+each gate, and stops the node at the end. It exits 0 only when every phase
+passed with its exact number of checks. A phase interrupted while it waits
+can be resumed. Once it has reached its gate, or a read before the gate has
+shown a mismatch, an interruption ends the run, so that a restart cannot drop
+what the phase saw. A transaction that did not end as required also ends it.
+Such a run leaves the node running for inspection. `status` shows the node,
+the chain time, the phases and the gates. `stop` stops the node.
 """
 
 import argparse
