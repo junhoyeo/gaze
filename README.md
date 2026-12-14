@@ -57,7 +57,7 @@ Gauge keeps two economic primitives and one market making layer.
    at resolution the pot refunds at par, and the resolver may take a fee of at
    most ten percent of the pot.
 3. The market making layer makes those shares tradable. `r/gauge/router` runs a
-   vault and a typed multicast, `r/gauge/amm` runs the constant product pools,
+   vault and routes trades, `r/gauge/amm` runs the constant product pools,
    `r/gauge/orderbook` runs ask and bid pools at fixed price levels, and
    `r/gauge/pmrouter` runs peer to peer orders with escrow.
 
@@ -146,7 +146,7 @@ section 4.
 
     user or client
          |
-         +--> r/gauge/router      vault, typed multicast, quotes
+         +--> r/gauge/router      vault, trade routing, quotes
          +--> r/gauge/pamm        collateralized market entry
          +--> r/gauge/pm          parimutuel market entry
          +--> r/gauge/pmrouter    escrowed peer to peer orders
@@ -1069,7 +1069,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 4. Vault conservation, claim timing, time-weighted budget allocation, late
    withdrawals, nonblocking finalization and order routing.
 5. Bounded pool history, two-sided pricing and depth, quote and execution
-   agreement, full-second timestamps beyond 2^32, unpaid multicast operations
+   agreement, full-second timestamps beyond 2^32, direct unpaid operations
    and MsgCall arguments.
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
