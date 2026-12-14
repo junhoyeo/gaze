@@ -15,6 +15,7 @@ import tempfile
 import time
 import types
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -166,6 +167,26 @@ class SoakTest(unittest.TestCase):
                 mock.patch.object(soak.Soak, "require_node", side_effect=Halt("resumable")):
             soak.cmd_resume(argparse.Namespace(dir=str(self.dir)))
 
+    def maturity(self, start, near=lambda n: None):
+        """The maturity phase from start up to the read after its check of the reads before the
+        gate. near(n) may return an exception that the n-th read near the gate raises."""
+        s = self.make(start)
+        s.answers["GetLiquidityBreakdown"] = lambda t: NO_OFFER
+        s.on_read["vault offer near the window"] = near
+        s.on_read["vault offer once the window is ready"] = lambda n: Halt()
+        with self.assertRaises(Halt):
+            soak.run_phase(s, "maturity", soak.phase_maturity, 51)
+        return [(r["label"], r["ok"]) for r in self.receipts("check")]
+
+    def payout(self, start, left):
+        """The payout phase from start up to the read after its check of the countdown."""
+        s = self.make(start)
+        s.answers["WithdrawCooldownRemaining"] = lambda t: ["(%d int64)" % left(MARKET["cooldown_end"] - t)]
+        s.on_read["cooldown at its end"] = lambda n: Halt()
+        with self.assertRaises(Halt):
+            soak.run_phase(s, "payout", soak.phase_payout, 32)
+        return s, [(r["label"], r["ok"]) for r in self.receipts("check")]
+
 
 class ResumeTest(SoakTest):
     def test_wait_without_a_mismatch_stays_resumable(self):
@@ -235,24 +256,6 @@ class ResumeTest(SoakTest):
 
 
 class ObservationTest(SoakTest):
-    def maturity(self, start):
-        """The maturity phase from start up to the read after its check of the reads before the gate."""
-        s = self.make(start)
-        s.answers["GetLiquidityBreakdown"] = lambda t: NO_OFFER
-        s.on_read["vault offer once the window is ready"] = lambda n: Halt()
-        with self.assertRaises(Halt):
-            soak.run_phase(s, "maturity", soak.phase_maturity, 51)
-        return [(r["label"], r["ok"]) for r in self.receipts("check")]
-
-    def payout(self, start, left):
-        """The payout phase from start up to the read after its check of the countdown."""
-        s = self.make(start)
-        s.answers["WithdrawCooldownRemaining"] = lambda t: ["(%d int64)" % left(MARKET["cooldown_end"] - t)]
-        s.on_read["cooldown at its end"] = lambda n: Halt()
-        with self.assertRaises(Halt):
-            soak.run_phase(s, "payout", soak.phase_payout, 32)
-        return s, [(r["label"], r["ok"]) for r in self.receipts("check")]
-
     def test_offer_reads_before_the_gate_pass(self):
         [(label, ok)] = self.maturity(MARKET["window_ready_at"] - 400)
         self.assertTrue(ok, label)
@@ -277,6 +280,33 @@ class ObservationTest(SoakTest):
                                        lambda seconds: seconds + 1 if seconds == 100 else max(seconds, 0))
         self.assertFalse(ok)
         self.assertEqual(s.marks, ["checking", "checking"])
+
+
+class ReadErrorTest(SoakTest):
+    def test_read_that_does_not_reach_the_node_is_recorded_and_not_counted(self):
+        refused = urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+        [(label, ok)] = self.maturity(MARKET["window_ready_at"] - 400, lambda n: refused if n == 1 else None)
+        self.assertTrue(ok, label)
+        self.assertIn(" in 59 reads", label)
+        [failed] = self.receipts("read-error")
+        self.assertIn("URLError", failed["error"])
+        self.assertEqual(self.receipts("gate")[0]["failed_reads"], 1)
+
+    def test_check_fails_when_no_read_reaches_the_node(self):
+        [(label, ok)] = self.maturity(MARKET["window_ready_at"] - 400, lambda n: ConnectionResetError(54, "reset"))
+        self.assertIn(" in 0 reads", label)
+        self.assertFalse(ok)
+        self.assertEqual(self.receipts("gate")[0]["failed_reads"], len(self.receipts("read-error")))
+
+    def test_unreadable_value_ends_the_run(self):
+        s = self.make(MARKET["window_ready_at"] - 100)
+        s.answers["GetLiquidityBreakdown"] = lambda t: ["(6100 int64)", "(garbage"]
+        with self.assertRaisesRegex(ValueError, "cannot read value"):
+            soak.run_phase(s, "maturity", soak.phase_maturity, 51)
+        self.assertEqual(self.receipts("read-error"), [])
+        self.assertEqual(self.saved("maturity")["status"], "checking")
+        with self.assertRaisesRegex(SystemExit, "phase maturity is checking"):
+            self.resume()
 
 
 if __name__ == "__main__":

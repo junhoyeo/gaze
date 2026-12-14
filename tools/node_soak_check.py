@@ -51,7 +51,8 @@ One market runs through these phases:
 
 Each phase starts only when the chain time of the node's latest block has
 reached its gate. While waiting, the runner records a heartbeat every ten
-minutes and stops when the node exits or makes no blocks.
+minutes and stops when the node exits or makes no blocks. A read near a gate
+that does not reach the node is recorded as a read error and is not counted.
 
 Every transaction is a real transaction of gnodev's documented default
 deployer, a public test identity whose mnemonic gnodev itself prints. The
@@ -723,10 +724,12 @@ def wait_until(s, gate, what, watch=None):
     the gate 15 minutes after this machine's clock passed it. At the gate,
     mark the phase checking before returning: the reads it made and the
     checks that follow exist only in this process, so `resume` must not run
-    the phase again."""
+    the phase again. A watch() read that does not reach the node is
+    recorded and counts as no read; any other error in watch() marks the
+    phase checking and ends the wait."""
     s.say("== waiting for chain time %d (%s): %s" % (gate, now_iso(gate), what))
     last_height, last_change, last_wall, last_beat, late_since = None, time.time(), time.time(), 0.0, None
-    errors = 0
+    errors = failed_reads = 0
     while True:
         if not s.node_alive():
             raise Stop("the node exited while waiting for %s" % what)
@@ -755,10 +758,18 @@ def wait_until(s, gate, what, watch=None):
             s.say("   %s height %d, chain time %d, %d s before the gate, node rss %s KB" % (
                 now_iso(wall), height, t, gate - t, rss))
         if watch and t >= gate - WATCH:
-            watch()
+            try:
+                watch()
+            except OSError as e:
+                failed_reads += 1
+                s.record("read-error", gate=gate, height=height, chain_time=t, error="%s: %s" % (type(e).__name__, e))
+                s.say("   a read near the gate failed at chain time %d: %s" % (t, e))
+            except Exception:
+                s.mark("checking")
+                raise
         if t >= gate:
             s.mark("checking")
-            s.record("gate", gate=gate, what=what, height=height, chain_time=t)
+            s.record("gate", gate=gate, what=what, height=height, chain_time=t, failed_reads=failed_reads)
             return t
         if wall > gate + 900:
             if late_since is not None and wall - late_since > 60:
