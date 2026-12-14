@@ -41,6 +41,21 @@
 #      pm.BuyYes, resolver.CreateNumericMarketAndSeed and
 #      gaspm.CreateMarketAndBuy. After the last call the market realm's free
 #      reserve is zero.
+#  8b. Orders fill at their exact prices on both books. The signer is the
+#      maker and the taker. A pmrouter.MakeOrder bid of 12 coins for 20 YES
+#      shares heads the live index. pmrouter.QuoteOrderFills prices a sale of 3
+#      shares at 1 coin with limitPriceBps 6000 and stops at the bid for 6001.
+#      pmrouter.FillOrdersThenSwap with the quoted arguments pays exactly that,
+#      with nothing from the AMM. One more share, which pays nothing on a fresh
+#      bid, then pays 1 through pmrouter.FillOrder, because the bid carries the
+#      part of a coin it still owes. The maker claims the 4 shares, and
+#      CancelOrder returns the other 10 coins and removes the bid from the
+#      index. On the pooled book, orderbook.MintAndPool offers 5 YES shares at
+#      4000 bps, and orderbook.FillAsk buys 1 of them for 1 coin, which leaves
+#      a credit: orderbook.QuoteFillAsk prices one more share at 0 and four at
+#      1, and orderbook.SweepAsks buys the four for 1 and refunds the other
+#      coin it was sent. The empty level leaves the index, and its provider
+#      claims 2 coins, the price of all five shares.
 #   9. A MsgCall of pm.CreateMarket whose resolver argument is "ugnot" fails:
 #      the chain passes an address argument as a string that nothing checks, so
 #      the realm must refuse it.
@@ -648,6 +663,154 @@ compare "caller gaspm YES shares" "$(result 1)" "$(shares_of "$GAS_MARKET")"
 compare "pamm free reserve" 0 "$(uqeval 'gno.land/r/gauge/pamm.FreeReserve("ugnot")')"
 
 echo
+echo "== 8b. orders fill at their exact prices on both books"
+# The signer places these orders and also takes them. A fill moves the taker's
+# coins and shares, and the maker's side stays in the order or the level until
+# the maker claims or cancels.
+
+# fields PKG EXPR evaluates EXPR in gno.land/r/gauge/PKG and prints the fields
+# of the structs it returns, in order and separated by spaces: strings,
+# addresses, integers, booleans, and *uint256.Uint values as decimals. A failed
+# query prints nothing to stdout and its error to stderr.
+fields() {
+	python3 - "$(gnokey query vm/qeval -remote "$NODE_ADDR" -data "gno.land/r/gauge/$1.$2" 2>&1 || true)" <<'PY'
+import re, sys
+
+lines = sys.argv[1].splitlines()
+start = next((i for i, l in enumerate(lines) if l.startswith("data: ")), None)
+if start is None:
+    print("\n".join(lines[:3]), file=sys.stderr)
+    sys.exit(0)
+token = re.compile(r'\[\((\d+) uint64\),\((\d+) uint64\),\((\d+) uint64\),\((\d+) uint64\)\]'
+                   r'|\("([^"]*)" (?:string|\.uverse\.address)\)|\((-?\d+) int(?:64)?\)|\((true|false) bool\)')
+out = []
+for m in token.finditer("\n".join(lines[start:])):
+    if m.group(1) is None:
+        out.append(next(g for g in m.groups()[4:] if g is not None))
+    else:
+        out.append(str(sum(int(m.group(i + 1)) << (64 * i) for i in range(4))))
+print(" ".join(out))
+PY
+}
+
+# emitted PKG TYPE KEY... prints the KEY attributes of each TYPE event that
+# gno.land/r/gauge/PKG emitted in the last transaction, events separated by
+# commas.
+emitted() {
+	python3 - "$WORK/last.out" "$@" <<'PY'
+import json, sys
+
+path, pkg, kind, keys = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+line = next(l for l in open(path) if l.startswith("EVENTS:"))
+found = []
+for e in json.loads(line[len("EVENTS:"):]):
+    if e.get("type") == kind and e.get("pkg_path") == "gno.land/r/gauge/" + pkg:
+        attrs = {a["key"]: a["value"] for a in e["attrs"]}
+        found.append(" ".join(attrs[k] for k in keys))
+print(", ".join(found))
+PY
+}
+
+# quote AMOUNT FLOOR prints the plan of pmrouter.QuoteOrderFills for a sale of
+# AMOUNT YES shares to the buy orders with limitPriceBps FLOOR: the shares and
+# the collateral the resting orders trade, the shares left for the AMM, the
+# fills, the expired orders, the entries read and the stop reason.
+quote() { fields pmrouter "QuoteOrderFills(\"$MARKET\", true, false, $1, 0, $2)"; }
+# order HASH prints the filled shares and collateral, the active flag, the
+# escrowed collateral and the claimable shares of a buy order.
+order() { fields pmrouter "GetOrder(\"$1\")" | cut -d' ' -f9,10,13,15,16; }
+# Views of the YES side of the market of step 1: the buy orders that pmrouter
+# lists, the exact send for N shares of the 4000 bps ask level, and the best ask.
+listed() { values pmrouter "GetListedOrderCount(\"$MARKET\", true, true)"; }
+ask_cost() { values orderbook "QuoteFillAsk(\"$MARKET\", true, 4000, $1)"; }
+best_ask() { values orderbook "BestAsk(\"$MARKET\", true)"; }
+
+pm_before="$(balance "$PMROUTER")"
+# A bid of 12 coins for 20 YES shares, 6000 bps, outbids the order of step 8 at
+# 4000 bps and heads the live index of YES buy orders.
+paidcall "pmrouter.MakeOrder of a bid of 12 for 20 YES shares" 12 pmrouter MakeOrder "$MARKET" true true 20 12 \
+	$((CLOSE - 1)) true "$DEPLOYER"
+BID_ORDER="$(result 0)"
+compare "listed YES buy orders" 2 "$(listed)"
+compare "YES bid levels: price, shares, collateral and orders" "6000 0 12 1 4000 0 $ORDER 1" \
+	"$(fields pmrouter "GetOrderbook(\"$MARKET\", true, 0)")"
+# One share of the fresh bid pays floor(12 / 20) = 0, so the walk skips the bid
+# and stops at the order of step 8, below a floor of 6000 bps. A floor of 6001
+# bps stops at the bid itself.
+compare "quote of 1 share at a floor of 6000 bps" "0 0 1 0 0 2 price" "$(quote 1 6000)"
+compare "quote of 3 shares at a floor of 6001 bps" "0 0 3 0 0 1 price" "$(quote 3 6001)"
+compare "quote of 3 shares at a floor of 6000 bps" "3 1 0 1 0 1 amount" "$(quote 3 6000)"
+
+caller_before="$(balance "$DEPLOYER")"
+yes_before="$(shares_of "$MARKET")"
+pamm_before="$(balance "$PAMM")"
+unpaidcall "FillOrdersThenSwap selling 3 shares at a floor of 6000 bps" pmrouter FillOrdersThenSwap \
+	"$MARKET" true false 3 0 6000 1 "$DEPLOYER" 0
+compare "proceeds and shares sold to the book" "1 3" "$(result 0) $(result 1)"
+compare "OrdersRouted fills, entries read and stop" "1 1 amount" \
+	"$(emitted pmrouter OrdersRouted fills scanned stop)"
+compare "caller ugnot" "$((caller_before + 1 - $(cost)))" "$(balance "$DEPLOYER")"
+compare "caller YES shares" "$((yes_before - 3))" "$(shares_of "$MARKET")"
+# A sale to the AMM merges pairs in pamm, which pays out their collateral.
+compare "pamm ugnot" "$pamm_before" "$(balance "$PAMM")"
+compare "bid: filled shares and collateral, active, escrow, claimable shares" "3 1 true 11 3" \
+	"$(order "$BID_ORDER")"
+
+# The 3 shares were worth 1.8 coins and were paid 1, so the bid still owes 0.8
+# of a coin. One more share pays floor(4 * 12 / 20) - 1 = 1, through a direct fill
+# as through the route.
+compare "quote of 1 share after the first fill" "1 1 0 1 0 1 amount" "$(quote 1 6000)"
+caller_before="$(balance "$DEPLOYER")"
+unpaidcall "pmrouter.FillOrder of 1 share" pmrouter FillOrder "$BID_ORDER" 1 "$DEPLOYER"
+compare "shares and collateral of the fill" "1 1" "$(result 0) $(result 1)"
+compare "caller ugnot" "$((caller_before + 1 - $(cost)))" "$(balance "$DEPLOYER")"
+compare "bid after the second fill" "4 2 true 10 4" "$(order "$BID_ORDER")"
+
+unpaidcall "pmrouter.ClaimProceeds of the bid" pmrouter ClaimProceeds "$BID_ORDER" "$DEPLOYER"
+compare "claimed shares and collateral" "4 0" "$(result 0) $(result 1)"
+compare "caller YES shares after the claim" "$yes_before" "$(shares_of "$MARKET")"
+caller_before="$(balance "$DEPLOYER")"
+unpaidcall "pmrouter.CancelOrder of the bid" pmrouter CancelOrder "$BID_ORDER" "$DEPLOYER"
+compare "refunded shares and collateral" "0 10" "$(result 0) $(result 1)"
+compare "caller ugnot" "$((caller_before + 10 - $(cost)))" "$(balance "$DEPLOYER")"
+compare "bid after the cancel" "4 2 false 0 0" "$(order "$BID_ORDER")"
+compare "listed YES buy orders after the cancel" 1 "$(listed)"
+compare "pmrouter ugnot after the bid" "$pm_before" "$(balance "$PMROUTER")"
+
+# An ask level carries the credit that rounding up leaves. Five YES shares at
+# 4000 bps cost ceil(5 * 4000 / 10000) = 2 together. One share pays 1, which
+# leaves a credit of 0.6 of a coin: one more share then costs nothing, and four
+# cost 1.
+ob_before="$(balance "$ORDERBOOK")"
+paidcall "orderbook.MintAndPool offering 5 YES shares at 4000 bps" 5 orderbook MintAndPool "$MARKET" 5 false \
+	4000 "$DEPLOYER"
+compare "best YES ask" "4000 5" "$(best_ask)"
+compare "QuoteFillAsk of 1 and of 5 shares" "1 2" "$(ask_cost 1) $(ask_cost 5)"
+yes_before="$(shares_of "$MARKET")"
+paidcall "orderbook.FillAsk of 1 share" 1 orderbook FillAsk "$MARKET" true 4000 1 1 "$DEPLOYER" 0
+compare "shares and collateral of the fill" "1 1" "$(result 0) $(result 1)"
+compare "QuoteFillAsk of 1 and of 4 shares after the fill" "0 1" "$(ask_cost 1) $(ask_cost 4)"
+compare "best YES ask after the fill" "4000 4" "$(best_ask)"
+caller_before="$(balance "$DEPLOYER")"
+paidcall "orderbook.SweepAsks with 2 coins up to 4000 bps" 2 orderbook SweepAsks "$MARKET" true 2 4000 4 \
+	"$DEPLOYER" "$DEPLOYER" 0
+compare "shares, collateral and levels of the sweep" "4 1 1" "$(result 0) $(result 1) $(result 2)"
+compare "AskFilled price, shares and collateral" "4000 4 1" \
+	"$(emitted orderbook AskFilled priceBps shares collateral)"
+compare "caller ugnot after the refund of 1 coin" "$((caller_before - 1 - $(cost)))" "$(balance "$DEPLOYER")"
+compare "caller YES shares" "$((yes_before + 5))" "$(shares_of "$MARKET")"
+compare "orderbook ugnot" "$((ob_before + 2))" "$(balance "$ORDERBOOK")"
+# The empty level leaves the index. It has earned 2 coins, the price of all five
+# shares.
+compare "best YES ask after the sweep" "0 0" "$(best_ask)"
+compare "ask level inventory, units and proceeds" "0 0 2" "$(values orderbook "AskInfo(\"$MARKET\", true, 4000)")"
+caller_before="$(balance "$DEPLOYER")"
+unpaidcall "orderbook.ClaimProceeds of the ask level" orderbook ClaimProceeds "$MARKET" true 4000 "$DEPLOYER"
+compare "claimed collateral" 2 "$(result 0)"
+compare "caller ugnot" "$((caller_before + 2 - $(cost)))" "$(balance "$DEPLOYER")"
+compare "orderbook ugnot after the claim" "$ob_before" "$(balance "$ORDERBOOK")"
+
+echo
 echo "== 9. MsgCall of pm.CreateMarket whose resolver argument is not an address"
 # The share id collision between pm and pamm used the resolver "ugnot".
 pm_markets="$(uqeval 'gno.land/r/gauge/pm.MarketCount()')"
@@ -876,7 +1039,7 @@ compare "vault of the market of step 1" "$first_vault" "$(vault "$MARKET")"
 echo
 # Every check above runs unconditionally, so a run with another count skipped or
 # repeated some of them.
-EXPECTED_CHECKS=192
+EXPECTED_CHECKS=238
 if [ "$FAILURES" -ne 0 ] || [ "$CHECKS" -ne "$EXPECTED_CHECKS" ]; then
 	echo "FAIL: $FAILURES mismatches; $CHECKS checks ran, expected $EXPECTED_CHECKS" >&2
 	exit 1

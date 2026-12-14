@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 575 test functions across 17 packages, all passing |
+| Test suite | 614 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -127,7 +127,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 575 test functions
+1. `gno test ./...` compiles every package and realm and runs 614 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -203,8 +203,8 @@ of each realm follows the custody of the assets it accounts for.
 | `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
 | `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
 | `r/gauge/router` | Vault positions and incentives, order routing, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps`, `SettleRebalanceBudget`, `IsFinalized` |
-| `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskDepths` |
-| `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `GetOrderbook`, `FillOrdersThenSwap` |
+| `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskPage`, `BidPage` |
+| `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `QuoteOrderFills`, `FillOrdersThenSwap`, `GetActiveOrdersPage`, `PruneExpiredOrders` |
 | `r/gauge/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
 | `r/gauge/gaspm` | Metric market factory of `GasPM.sol`: 32-sample rolling views and indexed history, statistics, market kinds, window variants, rewards, cooldown, and ownership | `Update`, `CreateMarket`, `CreateWindowMarket`, `AverageSince`, `InRange`, `SetObservationReward` |
 | `r/gauge/stateoracle` | Cross chain header registry, verified slot cache, and TWAP records that settlement reads | `SubmitHeader`, `SubmitHeaderBundle`, `VerifyAndStoreSlot`, `VerifyAndComputeTwap`, `ReadSlot`, `TwapOf`, `HeaderOf` |
@@ -221,7 +221,7 @@ realm stores and calls, so it can be tested without a chain.
 | `p/gauge/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id, plus `DeriveId`, the length prefixed hash behind every share id |
 | `p/gauge/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the accumulator of the YES probability |
 | `p/gauge/feehook` | The dynamic fee policy that replaces `PMFeeHook.sol`: bootstrap decay on four curves, skew protection, asymmetric imbalance, volatility, the four close window modes, fee cap, and the price impact limit |
-| `p/gauge/router` | Pure routing math: the quadratic merge solver `CalcSwapAmountForMerge` with its seven overflow guards, `OptimalSplit`, `CollateralFromMerge`, and `VaultQuote` |
+| `p/gauge/router` | Routing math: `MergeSwap` plans integer sales for both routers using the pool quote and the enabled impact ceiling. `CalcSwapAmountForMerge` supplies a starting estimate. Other helpers: `OptimalSplit`, `CollateralFromMerge`, `VaultQuote` |
 | `p/gauge/mpt` | RLP decoding and encoding, the hex prefix path encoding, the branch, extension, leaf, and exclusion walk, and the Ethereum account and storage proof helpers that consume the answer of `eth_getProof` |
 | `p/gauge/mpt/proofs` | Data only package of captures taken from live chains, so the verifier is tested against bytes that a real chain produced without a network connection |
 
@@ -1064,16 +1064,17 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
 8. The price level orderbook: placement, partial and full fills, cancel and claim,
-   dormant payouts, refill cycles, migration, cumulative invoices, views and sweeps.
+   dormant payouts, refill cycles, migration, cumulative invoices, cursor pages
+   and sweeps of at most 16 levels.
 9. The escrowed peer to peer layer: placement on both sides, fills, the all or
    nothing flag, exact escrow on the last fill, cancel and claim, discovery views,
-   fill then swap, and the escrow guards.
+   price and time priority, bounded routes, expiry pruning and the escrow guards.
 10. The cross chain state oracle: RLP round trips and canonical form rejection, the
     hex prefix encoding, branch, extension, leaf, and inline node proofs, tampered
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 575 test functions is:
+The distribution of the 614 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -1082,19 +1083,19 @@ The distribution of the 575 test functions is:
 | `p/gauge/ledger` | 10 |
 | `p/gauge/amm` | 19 |
 | `p/gauge/feehook` | 13 |
-| `p/gauge/router` | 22 |
+| `p/gauge/router` | 26 |
 | `p/gauge/mpt` | 19 |
 | `r/gauge/shares` | 7 |
-| `r/gauge/amm` | 25 |
+| `r/gauge/amm` | 26 |
 | `r/gauge/pamm` | 53 |
 | `r/gauge/pm` | 17 |
-| `r/gauge/router` | 146 |
-| `r/gauge/orderbook` | 101 |
-| `r/gauge/pmrouter` | 29 |
+| `r/gauge/router` | 159 |
+| `r/gauge/orderbook` | 111 |
+| `r/gauge/pmrouter` | 40 |
 | `r/gauge/resolver` | 48 |
 | `r/gauge/gaspm` | 32 |
 | `r/gauge/stateoracle` | 18 |
-| Total | 575 |
+| Total | 614 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
@@ -1113,6 +1114,8 @@ not change.
 | [docs/ORDERBOOK-INVOICES.md](docs/ORDERBOOK-INVOICES.md) | Pooled asks and bids, cumulative rounding and how to quote the next executable lot |
 | [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) | Specification of the vault accounting: the product-sum method, its integer rules, and the required tests |
 | [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md) | Record of how the vault accounting was written and which sources each party saw |
+| [docs/POOLED-EXECUTION.md](docs/POOLED-EXECUTION.md) | Level bounds of the orderbook sweeps and reads, the cursor and truncation contract, and the agreement of the book quotes with the sweeps |
+| [docs/PMROUTER-EXECUTION.md](docs/PMROUTER-EXECUTION.md) | Escrowed orders: the price and time index, cumulative fills, routing limits, views and expiry |
 
 ## 8. Credit
 

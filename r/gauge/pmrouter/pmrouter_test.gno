@@ -25,6 +25,7 @@ func resetRealm() {
 	feeIds = avl.NewTree()
 	nonces = avl.NewTree()
 	tradeTotal = avl.NewTree()
+	books = avl.NewTree()
 }
 
 func orderLayerAddr() address {
@@ -431,7 +432,7 @@ func TestFillOrdersThenSwap(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	fundLayer(100)
 	total, fromBook := FillOrdersThenSwap(cross(cur), marketId, true, true, 100,
-		0, 0, bob(), nowUnix()+60)
+		0, 0, 0, bob(), nowUnix()+60)
 	if fromBook.IsZero() {
 		t.Fatal("the book did not fill")
 	}
