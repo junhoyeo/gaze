@@ -426,6 +426,18 @@ func isDeploymentRealm(path string) bool {
 	return false
 }
 
+// requireReceiver checks a destination before anything moves. A MsgCall passes
+// it as a string that nothing checks, so it must be a canonical address
+// (errors.RequireAddress). A deployment realm passes its own address, a role it
+// stores or a destination it checked, so only an empty one aborts.
+func requireReceiver(cur realm, to address) {
+	if !isDeploymentRealm(cur.Previous().PkgPath()) {
+		errors.RequireAddress("receiver", to)
+	} else if to == (address("")) {
+		errors.Fail(errors.Validation, "invalid receiver address")
+	}
+}
+
 // isMarketFactory reports whether a package path is one of the deployment
 // realms that open markets for their callers with CreateMarketFor.
 func isMarketFactory(path string) bool {
