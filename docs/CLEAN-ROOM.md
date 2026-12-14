@@ -204,6 +204,32 @@ and nearby status text in the coordinator's transcript. That session did not
 write repository code. Its node receipts support `PROOF-MESSAGES.md` only;
 they are not inputs to the vault design, implementation or arithmetic checks.
 
+## Removing collected vault positions
+
+The specification author added D8 in `0ca25d3` and specified the distinction
+between unrealized participation and a positive reward in `e6eb4f3`.
+The storage session used this repository, the specification, its own record
+lifetime analysis and the Gno checkout for language and storage behavior.
+It did not use Liquity source or a prior implementation outside the repository.
+
+That session implemented owner-only removal and its event (`ee8a650`),
+the tests (`1c104bc`, `f0e37b1`), storage measurements (`1df5b9c`) and the
+read-only participation view (`59e9bfe`). The same session checked both
+scores and the creator in the event test and added the two-revision balance
+comparison (`eb3616d`, `6089066`, `70ba106`, `c6a9fb0`). A separate session
+reviewed the behavior and the measurements, including payouts on identical
+histories. The specification author updated the measurement script, checked
+its results and integrated the reviewed code without writing vault logic.
+
+A separate test session added `cd3b54b` using only the repository, its
+history, the specification and Gno. With the Gno test clock it followed
+six distinct roles through a vault fill, early close, withdrawal and claim.
+This complements the single-signer node exercise and is not a second live run.
+
+The specification author updated the wall-clock runner for the closure
+checks (`8fde78d`). A test-only session added offline collection
+regressions through `5a9f3b0`. Neither changed the vault implementation.
+
 ## Credit
 
 The vault code credits the paper and Liquity v1 (MIT). The parameters (10^36 precision for P,
