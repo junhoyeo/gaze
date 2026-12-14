@@ -464,9 +464,7 @@ func fillBid(p *BidPool, sharesIn, collateralOut *uint256.Uint, unpaid int64) {
 func MintAndPool(cur realm, marketId string, collateralIn int64, keepYes bool,
 	priceBps int64, to address) string {
 	collateral := math.Amount("collateralIn", collateralIn)
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireOpen(marketId)
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
@@ -499,14 +497,13 @@ func MintAndPool(cur realm, marketId string, collateralIn int64, keepYes bool,
 
 // DepositShares places shares that the caller already owns on sale at a price
 // level.
-func DepositShares(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
+func DepositShares(cur realm, marketId string, isYes bool, sharesIn int64,
 	priceBps int64, to address) string {
+	amount := math.Amount("sharesIn", sharesIn)
 	caller := callerAddr()
-	if to == (address("")) {
-		to = caller
-	}
+	to = errors.ReceiverOrCaller(to, caller)
 	requireOpen(marketId)
-	if sharesIn.IsZero() {
+	if amount.IsZero() {
 		errors.Fail(errors.Validation, "shares are zero")
 	}
 	requirePrice(priceBps)
@@ -514,18 +511,18 @@ func DepositShares(cur realm, marketId string, isYes bool, sharesIn *uint256.Uin
 	// The orderbook is a deployment realm, so it moves the position of the
 	// calling account in the same message, as the source contract does with
 	// transferFrom.
-	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), sharesIn)
+	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), amount)
 
 	poolId := AskPoolId(marketId, isYes, priceBps)
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil {
 		p = newAskPool(marketId, isYes, priceBps)
 	}
-	p.Account.deposit(positionFor(askPositions, poolId, to), sharesIn)
+	p.Account.deposit(positionFor(askPositions, poolId, to), amount)
 	trackAsk(to, poolId)
 	p.index()
 	chain.Emit("SharesDeposited", "marketId", marketId, "user", caller.String(),
-		"poolId", poolId, "shares", sharesIn.String(), "priceBps", math.FormatI64(priceBps))
+		"poolId", poolId, "shares", amount.String(), "priceBps", math.FormatI64(priceBps))
 	return poolId
 }
 
@@ -535,9 +532,7 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	maxCollateral int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	wanted := math.Amount("sharesWanted", sharesWanted)
 	ceiling := math.Amount("maxCollateral", maxCollateral)
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if wanted.IsZero() {
@@ -572,10 +567,8 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 
 // ClaimProceeds pays the collateral an ask position earned from fills.
 func ClaimProceeds(cur realm, marketId string, isYes bool, priceBps int64, to address) *uint256.Uint {
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingAskPool(marketId, isYes, priceBps)
 	pos := existingPosition(askPositions, AskPoolId(marketId, isYes, priceBps), caller)
 	if p == nil || pos == nil {
@@ -596,18 +589,17 @@ func ClaimProceeds(cur realm, marketId string, isYes bool, priceBps int64, to ad
 // WithdrawFromPool cancels the unfilled part of an ask position and pays the
 // pending proceeds in the same call. A zero amount withdraws every whole share.
 func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
-	sharesToWithdraw *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	sharesToWithdraw int64, to address) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("sharesToWithdraw", sharesToWithdraw)
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil {
 		errors.Fail(errors.Liquidity, "ask level has no liquidity")
 	}
 	pos := positionFor(askPositions, AskPoolId(marketId, isYes, priceBps), caller)
 
-	withdrawn := p.Account.withdraw(pos, sharesToWithdraw, "shares")
+	withdrawn := p.Account.withdraw(pos, amount, "shares")
 	claimed := p.Account.claim(pos)
 	adjustOwed(marketId, claimed, true)
 	p.index()
@@ -628,10 +620,8 @@ func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 // and pays its proceeds. A filled level takes new deposits without it.
 func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 	to address) *uint256.Uint {
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil {
 		errors.Fail(errors.Liquidity, "ask level has no liquidity")
@@ -657,11 +647,10 @@ func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 // MigrateAskPosition moves an ask position to another price level without
 // withdrawing the shares from the realm.
 func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, newPriceBps int64,
-	sharesToMigrate *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	sharesToMigrate int64, to address) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("sharesToMigrate", sharesToMigrate)
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	requirePrice(newPriceBps)
 	if oldPriceBps == newPriceBps {
 		errors.Fail(errors.Validation, "the two price levels are the same")
@@ -673,7 +662,7 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	oldId := AskPoolId(marketId, isYes, oldPriceBps)
 	oldPos := positionFor(askPositions, oldId, caller)
 
-	migrated := old.Account.withdraw(oldPos, sharesToMigrate, "shares")
+	migrated := old.Account.withdraw(oldPos, amount, "shares")
 	claimed := old.Account.claim(oldPos)
 	adjustOwed(marketId, claimed, true)
 	old.index()
@@ -706,9 +695,7 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 func CreateBidPool(cur realm, marketId string, collateralIn int64, buyYes bool,
 	priceBps int64, to address) string {
 	collateral := math.Amount("collateralIn", collateralIn)
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireOpen(marketId)
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
@@ -737,14 +724,14 @@ func CreateBidPool(cur realm, marketId string, collateralIn int64, buyYes bool,
 
 // SellToBid sells shares into one bid level at the price the bidders offered.
 func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWanted,
-	minCollateral *uint256.Uint, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	minCollateral int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
+	wanted := math.Amount("sharesWanted", sharesWanted)
+	minimum := math.Amount("minCollateral", minCollateral)
 	caller := callerAddr()
-	if to == (address("")) {
-		to = caller
-	}
+	to = errors.ReceiverOrCaller(to, caller)
 	requireDeadline(deadline)
 	requireOpen(marketId)
-	if sharesWanted.IsZero() {
+	if wanted.IsZero() {
 		errors.Fail(errors.Validation, "shares are zero")
 	}
 	requirePrice(priceBps)
@@ -753,34 +740,32 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
-	q, collateralReceived, unpaid := bidLot(p.Account.Inventory, sharesWanted, priceBps, p.Account.Remainder)
-	if !q.Eq(sharesWanted) {
+	q, collateralReceived, unpaid := bidLot(p.Account.Inventory, wanted, priceBps, p.Account.Remainder)
+	if !q.Eq(wanted) {
 		if q.IsZero() && !p.Account.Inventory.IsZero() {
 			errors.Fail(errors.Validation, "collateral is zero")
 		}
 		errors.Fail(errors.State, "bid level has insufficient collateral")
 	}
-	if !minCollateral.IsZero() && collateralReceived.Lt(minCollateral) {
+	if !minimum.IsZero() && collateralReceived.Lt(minimum) {
 		errors.Fail(errors.Slippage, "collateral below the slippage limit")
 	}
 
-	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), sharesWanted)
-	fillBid(p, sharesWanted, collateralReceived, unpaid)
+	shares.Move(cross(cur), caller, thisAddr(), tokenId(marketId, isYes), wanted)
+	fillBid(p, wanted, collateralReceived, unpaid)
 	sendCoins(cur, to, collateralReceived)
 	requireBacked(marketId)
 	chain.Emit("BidFilled", "marketId", marketId, "user", caller.String(),
-		"priceBps", math.FormatI64(priceBps), "shares", sharesWanted.String(),
+		"priceBps", math.FormatI64(priceBps), "shares", wanted.String(),
 		"collateral", collateralReceived.String())
-	return sharesWanted, collateralReceived
+	return wanted, collateralReceived
 }
 
 // ClaimBidShares pays the shares a bid position acquired from fills.
 func ClaimBidShares(cur realm, marketId string, isYes bool, priceBps int64,
 	to address) *uint256.Uint {
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingBidPool(marketId, isYes, priceBps)
 	pos := existingPosition(bidPositions, BidPoolId(marketId, isYes, priceBps), caller)
 	if p == nil || pos == nil {
@@ -800,18 +785,17 @@ func ClaimBidShares(cur realm, marketId string, isYes bool, priceBps int64,
 // over the acquired shares in the same call. A zero amount withdraws all of
 // the whole collateral units.
 func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
-	collateralToWithdraw *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	collateralToWithdraw int64, to address) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("collateralToWithdraw", collateralToWithdraw)
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingBidPool(marketId, isYes, priceBps)
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
 	}
 	pos := positionFor(bidPositions, BidPoolId(marketId, isYes, priceBps), caller)
 
-	withdrawn := p.Account.withdraw(pos, collateralToWithdraw, "collateral")
+	withdrawn := p.Account.withdraw(pos, amount, "collateral")
 	claimed := p.Account.claim(pos)
 	adjustOwed(marketId, withdrawn, true)
 	if p.Account.Inventory.IsZero() {
@@ -835,10 +819,8 @@ func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 // new bids without it.
 func ExitDepletedBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	to address) *uint256.Uint {
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingBidPool(marketId, isYes, priceBps)
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
@@ -863,11 +845,10 @@ func ExitDepletedBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 
 // MigrateBidPosition moves a bid position to another price level.
 func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, newPriceBps int64,
-	collateralToMigrate *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	collateralToMigrate int64, to address) (*uint256.Uint, *uint256.Uint) {
+	amount := math.Amount("collateralToMigrate", collateralToMigrate)
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	requirePrice(newPriceBps)
 	if oldPriceBps == newPriceBps {
 		errors.Fail(errors.Validation, "the two price levels are the same")
@@ -879,7 +860,7 @@ func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	oldId := BidPoolId(marketId, isYes, oldPriceBps)
 	oldPos := positionFor(bidPositions, oldId, caller)
 
-	migrated := old.Account.withdraw(oldPos, collateralToMigrate, "collateral")
+	migrated := old.Account.withdraw(oldPos, amount, "collateral")
 	claimed := old.Account.claim(oldPos)
 	adjustOwed(marketId, migrated, true)
 	if old.Account.Inventory.IsZero() {

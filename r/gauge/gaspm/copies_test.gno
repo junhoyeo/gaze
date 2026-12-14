@@ -2,8 +2,6 @@ package gaspm
 
 import (
 	"testing"
-
-	"gno.land/p/gauge/math"
 )
 
 // TestInfoReturnsACopy checks that a caller in another realm cannot change a
@@ -14,8 +12,8 @@ func TestInfoReturnsACopy(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{30})
-	marketId, _ := CreateMarket(cross(cur), "Copied metric market", RangeMarket, math.I64(20),
-		math.I64(40), 3, nowUnix()+3600)
+	marketId, _ := CreateMarket(cross(cur), "Copied metric market", RangeMarket, "20",
+		"40", 3, nowUnix()+3600)
 
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/test/reader"))
 	m := Info(marketId)

@@ -11,10 +11,10 @@ package main
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/resolver"
 	"gno.land/r/gauge/stateoracle"
 )
@@ -29,14 +29,20 @@ func main(cur realm) {
 		"USDC/WETH average at or above 1400 USDC between the pair updates recorded at blocks "+
 			strconv.FormatUint(a.BlockNumber, 10)+" and "+strconv.FormatUint(b.BlockNumber, 10),
 		a.ChainId, a.Account, cumulativeSlot, timestampSlot, a.BlockNumber, b.BlockNumber, 12, resolver.GTE,
-		threshold, uint256.Zero(), time.Now().Unix()+7200, 0, true)
+		threshold.String(), "0", time.Now().Unix()+7200, 0, true)
 	outcome := resolver.ResolveTwapFromStateOracle(cross(cur), marketId,
-		a.AccountProof, a.SlotProof(cumulativeSlot), a.SlotProof(timestampSlot),
-		b.AccountProof, b.SlotProof(cumulativeSlot), b.SlotProof(timestampSlot))
+		proofString(a.AccountProof), proofString(a.SlotProof(cumulativeSlot)), proofString(a.SlotProof(timestampSlot)),
+		proofString(b.AccountProof), proofString(b.SlotProof(cumulativeSlot)), proofString(b.SlotProof(timestampSlot)))
 	price, _ := stateoracle.TwapPriceOf(a.ChainId, a.BlockNumber, b.BlockNumber, a.Account,
 		cumulativeSlot, timestampSlot, 12)
 	if outcome != price.Gte(threshold) {
 		panic("the average market disagrees with the verified price")
 	}
 	println("average market", marketId, "price", price.String(), "outcome", outcome)
+}
+
+// proofString joins the nodes of one captured proof into the single string that
+// the realm entry points take.
+func proofString(nodes []string) string {
+	return strings.Join(nodes, ",")
 }

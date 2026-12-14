@@ -97,7 +97,7 @@ func TestTheVaultSellsNothingUntilThePoolHasAFullWindow(cur realm, t *testing.T)
 	}
 	// A sale goes through the pool, which needs no window.
 	testing.SetRealm(testing.NewUserRealm(dave()))
-	if _, source := Sell(cross(cur), market, true, math.I64(5_000), uint256.Zero(), dave()); source != "amm" {
+	if _, source := Sell(cross(cur), market, true, 5_000, 0, dave()); source != "amm" {
 		t.Fatalf("a sale at bootstrap went to %s", source)
 	}
 
@@ -336,7 +336,7 @@ func TestRemovingPoolLiquidityStopsVaultSalesAtOnce(cur realm, t *testing.T) {
 	}
 	lp := shares.BalanceOf(alice(), amm.LpId(poolId))
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.MulDiv(lp, math.I64(6), math.I64(10)), zero(), zero(), alice())
+	amm.RemoveLiquidity(cross(cur), alice(), poolId, math.ToInt64(math.MulDiv(lp, math.I64(6), math.I64(10))), 0, 0, alice())
 	_, _, low, ready := windowOf(market)
 	if !ready || !low.Lt(math.I64(499_999)) {
 		t.Fatalf("depth %s after the removal", low.String())
@@ -349,7 +349,7 @@ func TestRemovingPoolLiquidityStopsVaultSalesAtOnce(cur realm, t *testing.T) {
 	seen := nowUnix()
 	back := math.Min(shares.BalanceOf(alice(), m.Id), shares.BalanceOf(alice(), m.NoId))
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	amm.AddLiquidity(cross(cur), alice(), m.Id, m.NoId, FeeIdOf(market), back, back, zero(), zero(), alice())
+	amm.AddLiquidity(cross(cur), alice(), m.Id, m.NoId, FeeIdOf(market), math.ToInt64(back), math.ToInt64(back), 0, 0, alice())
 	if _, _, depth, _ := windowOf(market); !depth.Eq(low) {
 		t.Fatalf("depth %s after the liquidity came back, %s before", depth.String(), low.String())
 	}
@@ -360,7 +360,7 @@ func TestRemovingPoolLiquidityStopsVaultSalesAtOnce(cur realm, t *testing.T) {
 	// covered by the low depth.
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	out, _ := WithdrawFromVault(cross(cur), market, true, math.I64(200_000), bob())
+	out, _ := WithdrawFromVault(cross(cur), market, true, 200_000, bob())
 	eqUint(t, "Bob's withdrawal", out, 200_000)
 	if _, offered := vaultOffer(market, true); !offered.Eq(math.I64(299_999)) {
 		t.Fatalf("offer %s after the withdrawal", offered.String())

@@ -60,6 +60,12 @@ func mustAbort(t *testing.T, label string, fn func()) {
 	}
 }
 
+// proofString joins proof nodes into the one string that a crossing entry point
+// takes.
+func proofString(nodes []string) string {
+	return strings.Join(nodes, ",")
+}
+
 // registeredOracle resets the realm and has alice, who deployed it, register bob
 // as a relayer.
 func registeredOracle(cur realm) {
@@ -154,7 +160,7 @@ func TestVerifyAndStoreSlot(cur realm, t *testing.T) {
 	snapshot := proofs.PolygonPool
 	slot := snapshot.SlotKeys[0]
 	value := VerifyAndStoreSlot(cross(cur), 137, snapshot.BlockNumber, snapshot.Account, slot,
-		snapshot.AccountProof, snapshot.SlotProof(slot))
+		proofString(snapshot.AccountProof), proofString(snapshot.SlotProof(slot)))
 	if value.String() != "7411034958572527" {
 		t.Fatalf("the liquidity value is %s", value.String())
 	}
@@ -200,17 +206,17 @@ func TestVerifySlotRejectsTamperedProof(cur realm, t *testing.T) {
 	tampered[len(tampered)-1] = leaf[:len(leaf)-1] + replacement
 	mustAbort(t, "tampered storage proof", func() {
 		VerifyAndStoreSlot(cross(cur), 137, snapshot.BlockNumber, snapshot.Account, slot,
-			snapshot.AccountProof, tampered)
+			proofString(snapshot.AccountProof), proofString(tampered))
 	})
 	// A proof from another block does not verify against this header.
 	mustAbort(t, "proof from another block", func() {
 		VerifyAndStoreSlot(cross(cur), 137, snapshot.BlockNumber, snapshot.Account, slot,
-			snapshot.AccountProof, proofs.EthereumWETH.SlotProof(proofs.EthereumWETH.SlotKeys[0]))
+			proofString(snapshot.AccountProof), proofString(proofs.EthereumWETH.SlotProof(proofs.EthereumWETH.SlotKeys[0])))
 	})
 	// A block without a header cannot be read.
 	mustAbort(t, "unknown header", func() {
 		VerifyAndStoreSlot(cross(cur), 137, snapshot.BlockNumber+1000, snapshot.Account, slot,
-			snapshot.AccountProof, snapshot.SlotProof(slot))
+			proofString(snapshot.AccountProof), proofString(snapshot.SlotProof(slot)))
 	})
 	// The read only entry point reports the same failure without aborting.
 	if _, ok := VerifySlot(137, snapshot.BlockNumber, snapshot.Account, slot, snapshot.AccountProof, tampered); ok {
@@ -227,7 +233,7 @@ func TestExclusionProofStoresZero(cur realm, t *testing.T) {
 	snapshot := proofs.PolygonPool
 	slot := snapshot.SlotKeys[1]
 	value := VerifyAndStoreSlot(cross(cur), 137, snapshot.BlockNumber, snapshot.Account, slot,
-		snapshot.AccountProof, snapshot.SlotProof(slot))
+		proofString(snapshot.AccountProof), proofString(snapshot.SlotProof(slot)))
 	if !value.IsZero() {
 		t.Fatalf("an empty slot returned %s", value.String())
 	}
@@ -298,8 +304,8 @@ func TestTwapAcrossTwoBlocks(cur realm, t *testing.T) {
 
 	average, seconds := VerifyAndComputeTwap(cross(cur), 1, a.BlockNumber, b.BlockNumber, a.Account,
 		cumulativeSlot, timestampSlot,
-		a.AccountProof, a.SlotProof(cumulativeSlot), a.SlotProof(timestampSlot),
-		b.AccountProof, b.SlotProof(cumulativeSlot), b.SlotProof(timestampSlot))
+		proofString(a.AccountProof), proofString(a.SlotProof(cumulativeSlot)), proofString(a.SlotProof(timestampSlot)),
+		proofString(b.AccountProof), proofString(b.SlotProof(cumulativeSlot)), proofString(b.SlotProof(timestampSlot)))
 	if seconds != 180 {
 		t.Fatalf("the sample covers %d seconds", seconds)
 	}
@@ -326,14 +332,14 @@ func TestTwapAcrossTwoBlocks(cur realm, t *testing.T) {
 	// still checks its proofs.
 	again, againSeconds := VerifyAndComputeTwap(cross(cur), 1, a.BlockNumber, b.BlockNumber, a.Account,
 		cumulativeSlot, timestampSlot,
-		a.AccountProof, a.SlotProof(cumulativeSlot), a.SlotProof(timestampSlot),
-		b.AccountProof, b.SlotProof(cumulativeSlot), b.SlotProof(timestampSlot))
+		proofString(a.AccountProof), proofString(a.SlotProof(cumulativeSlot)), proofString(a.SlotProof(timestampSlot)),
+		proofString(b.AccountProof), proofString(b.SlotProof(cumulativeSlot)), proofString(b.SlotProof(timestampSlot)))
 	if againSeconds != 180 || !again.Eq(average) || TwapCount() != 1 {
 		t.Fatal("a repeated computation changed the record")
 	}
 	mustAbort(t, "recorded range without proofs", func() {
 		VerifyAndComputeTwap(cross(cur), 1, a.BlockNumber, b.BlockNumber, a.Account,
-			cumulativeSlot, timestampSlot, nil, nil, nil, nil, nil, nil)
+			cumulativeSlot, timestampSlot, "", "", "", "", "", "")
 	})
 	// A slot reads the same in any spelling of its word, as the proof walk does.
 	if short, seconds, ok := TwapOf(1, a.BlockNumber, b.BlockNumber, a.Account, "0xa", "0x08"); !ok || seconds != 180 || !short.Eq(average) {
@@ -359,14 +365,14 @@ func TestTwapRejectsReversedBlocks(cur realm, t *testing.T) {
 	mustAbort(t, "reversed blocks", func() {
 		VerifyAndComputeTwap(cross(cur), 1, b.BlockNumber, a.BlockNumber, a.Account,
 			a.SlotKeys[2], a.SlotKeys[0],
-			a.AccountProof, a.SlotProof(a.SlotKeys[2]), a.SlotProof(a.SlotKeys[0]),
-			b.AccountProof, b.SlotProof(a.SlotKeys[2]), b.SlotProof(a.SlotKeys[0]))
+			proofString(a.AccountProof), proofString(a.SlotProof(a.SlotKeys[2])), proofString(a.SlotProof(a.SlotKeys[0])),
+			proofString(b.AccountProof), proofString(b.SlotProof(a.SlotKeys[2])), proofString(b.SlotProof(a.SlotKeys[0])))
 	})
 	mustAbort(t, "same slot", func() {
 		VerifyAndComputeTwap(cross(cur), 1, a.BlockNumber, b.BlockNumber, a.Account,
 			a.SlotKeys[2], a.SlotKeys[2],
-			a.AccountProof, a.SlotProof(a.SlotKeys[2]), a.SlotProof(a.SlotKeys[2]),
-			b.AccountProof, b.SlotProof(a.SlotKeys[2]), b.SlotProof(a.SlotKeys[2]))
+			proofString(a.AccountProof), proofString(a.SlotProof(a.SlotKeys[2])), proofString(a.SlotProof(a.SlotKeys[2])),
+			proofString(b.AccountProof), proofString(b.SlotProof(a.SlotKeys[2])), proofString(b.SlotProof(a.SlotKeys[2])))
 	})
 }
 
@@ -427,7 +433,7 @@ func TestRenderShowsTheRegistry(cur realm, t *testing.T) {
 	polygonHeader(cur)
 	snapshot := proofs.PolygonPool
 	VerifyAndStoreSlot(cross(cur), 137, snapshot.BlockNumber, snapshot.Account, snapshot.SlotKeys[0],
-		snapshot.AccountProof, snapshot.SlotProof(snapshot.SlotKeys[0]))
+		proofString(snapshot.AccountProof), proofString(snapshot.SlotProof(snapshot.SlotKeys[0])))
 	out := Render("")
 	wants := []string{"# Gauge state oracle", "headers: 1", "verified slots: 1", "chain 137"}
 	for i := 0; i < len(wants); i++ {

@@ -182,7 +182,7 @@ func TestQuoteSellWithSweepWalksTheBoundedSweep(cur realm, t *testing.T) {
 	held := shares.BalanceOf(bookAddr(), marketId)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true,
-		math.I64(2_000), uint256.Zero(), 1, bob(), 0)
+		2_000, 0, 1, bob(), 0)
 	if !fromBook.Eq(quoted) || levels != orderbook.MaxSweepLevels {
 		t.Fatalf("book fill: %s collateral from %d levels, quoted %s", fromBook.String(), levels,
 			quoted.String())
@@ -203,7 +203,7 @@ func TestQuoteSellWithSweepWalksTheBoundedSweep(cur realm, t *testing.T) {
 	eqUint(t, "next quoted remainder", left, 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	total, fromBook, levels, source = SellWithSweep(cross(cur), marketId, true,
-		math.I64(400), uint256.Zero(), 1, bob(), 0)
+		400, 0, 1, bob(), 0)
 	if !fromBook.Eq(quoted) || !total.Eq(quoted) || levels != 4 || source != "orderbook" {
 		t.Fatalf("next fill: %s of %s collateral from %d levels (%s)", fromBook.String(),
 			total.String(), levels, source)
@@ -232,7 +232,7 @@ func TestQuoteSellWithSweepRoundsAndStopsAtTheFloor(cur realm, t *testing.T) {
 	eqUint(t, "quoted remainder", left, 0)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true,
-		math.I64(30), uint256.Zero(), 3333, bob(), 0)
+		30, 0, 3333, bob(), 0)
 	if !fromBook.Eq(quoted) || !total.Eq(quoted) || levels != 2 || source != "orderbook" {
 		t.Fatalf("fill: %s of %s collateral from %d levels (%s)", fromBook.String(),
 			total.String(), levels, source)
@@ -248,7 +248,7 @@ func TestQuoteSellWithSweepRoundsAndStopsAtTheFloor(cur realm, t *testing.T) {
 	held := shares.BalanceOf(bookAddr(), marketId)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	total, fromBook, levels, source = SellWithSweep(cross(cur), marketId, true,
-		math.I64(20), uint256.Zero(), 3333, bob(), 0)
+		20, 0, 3333, bob(), 0)
 	if !fromBook.Eq(quoted) || levels != 1 || source != "mult" || total.Lte(fromBook) {
 		t.Fatalf("second fill: %s of %s collateral from %d levels (%s)", fromBook.String(),
 			total.String(), levels, source)
@@ -274,7 +274,7 @@ func TestQuoteSellWithSweepSkipsTheBookOutsideTheRange(cur realm, t *testing.T) 
 		}
 		testing.SetRealm(testing.NewUserRealm(bob()))
 		total, fromBook, levels, source := SellWithSweep(cross(cur), marketId, true,
-			math.I64(50), uint256.Zero(), floor, bob(), 0)
+			50, 0, floor, bob(), 0)
 		if !fromBook.IsZero() || levels != 0 || source == "orderbook" || total.IsZero() {
 			t.Fatalf("floor %d: %s collateral from the book, %d levels (%s)", floor,
 				fromBook.String(), levels, source)

@@ -3,11 +3,16 @@ package router
 import (
 	"testing"
 
+	"gno.land/p/gauge/math"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
 )
 
-func TestMulticallClaimPreservesVaultInventory(cur realm, t *testing.T) {
+// A claim at the market realm redeems the caller's winning shares alone: the
+// payout and the resolver fee come from Carol's balance, and the router keeps
+// the vault's winning inventory for its provider, who withdraws and claims it
+// afterwards.
+func TestClaimPreservesVaultInventory(cur realm, t *testing.T) {
 	resetRealm()
 	for _, yesWins := range []bool{true, false} {
 		market := bootstrapClosable(cur, t, "Separate claims "+boolString(yesWins), 0)
@@ -29,7 +34,7 @@ func TestMulticallClaimPreservesVaultInventory(cur realm, t *testing.T) {
 		testing.SetRealm(testing.NewUserRealm(carol()))
 		before := coinBalanceOf(carol())
 		beforeFee := coinBalanceOf(alice())
-		Multicall(cross(cur), []Op{{Kind: "claim", MarketId: market}}, carol())
+		pamm.Claim(cross(cur), market, carol())
 		if coinBalanceOf(carol())-before != 9_750 || coinBalanceOf(alice())-beforeFee != 250 {
 			t.Fatal("the claim and resolver fee must use Carol's balance alone")
 		}
@@ -39,7 +44,7 @@ func TestMulticallClaimPreservesVaultInventory(cur realm, t *testing.T) {
 
 		testing.SetRealm(testing.NewUserRealm(bob()))
 		ageDeposit(market, bob())
-		WithdrawFromVault(cross(cur), market, yesWins, units, bob())
+		WithdrawFromVault(cross(cur), market, yesWins, math.ToInt64(units), bob())
 		claimed, payout := pamm.Claim(cross(cur), market, bob())
 		eqUint(t, "provider shares", claimed, 30_000)
 		eqUint(t, "provider payout", payout, 29_250)

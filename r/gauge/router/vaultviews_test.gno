@@ -86,7 +86,7 @@ func TestViewsShowRewardsFromTheClose(cur realm, t *testing.T) {
 	passTime(600)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	WithdrawFromVault(cross(cur), market, true, math.I64(1_000), bob())
+	WithdrawFromVault(cross(cur), market, true, 1_000, bob())
 	passTime(300)
 	_, _, claimable := PositionOf(market, bob())
 	yesReward, _ := RewardOf(market, bob())
@@ -143,18 +143,20 @@ func TestViewsShowRewardsFromTheClose(cur realm, t *testing.T) {
 	}
 }
 
-// Share-time counts as a position while it can still earn a part of the
-// budget: before the close, and after it while the budget is nonzero. With an
-// empty budget a provider who left holds nothing once the market closes
-// (VAULT-SPEC D5).
-func TestShareTimeCountsAsAPositionWhileABudgetIsPossible(cur realm, t *testing.T) {
+// Share-time counts as a position while its reward can be nonzero: any
+// share-time while the market trades, since a budget funded later rewards it,
+// and from the close on only share-time whose reward is nonzero and not yet
+// realized, as the views preview it before a transaction freezes the budget.
+// With an empty budget that reward is zero, so a provider who left holds
+// nothing once the market closes (VAULT-SPEC D5).
+func TestShareTimeCountsAsAPositionWhileItsRewardCanBeNonzero(cur realm, t *testing.T) {
 	resetRealm()
 	market := bootstrapClosable(cur, t, "Position without a budget", 0)
 	depositSide(cur, dave(), market, false, 500)
 	passTime(300)
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	ageDeposit(market, dave())
-	WithdrawFromVault(cross(cur), market, false, math.I64(500), dave())
+	WithdrawFromVault(cross(cur), market, false, 500, dave())
 	p := getPositionIfAny(market, dave())
 	if !p.hasPosition(market) {
 		t.Fatal("share-time before the close is not a position")

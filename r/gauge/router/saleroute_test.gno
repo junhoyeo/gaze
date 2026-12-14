@@ -44,7 +44,7 @@ var saleMarket = func(cur realm, t *testing.T, prefix string, yesFirst bool, see
 	t.Helper()
 	for i := 0; i < 32; i++ {
 		desc := prefix + " " + strconv.Itoa(i)
-		id := pamm.GetMarketId(desc, alice(), Denom)
+		id := pamm.GetMarketId(alice(), desc, alice(), Denom)
 		if (id < pamm.GetNoId(id)) != yesFirst {
 			continue
 		}
@@ -109,7 +109,7 @@ func TestSellPaysItsQuote(cur realm, t *testing.T) {
 				coins := coinBalanceOf(bob())
 				soldBefore, otherBefore := shares.BalanceOf(bob(), sold), shares.BalanceOf(bob(), other)
 				testing.SetRealm(testing.NewUserRealm(bob()))
-				out, source := Sell(cross(cur), market, sellYes, math.I64(s), merged, bob())
+				out, source := Sell(cross(cur), market, sellYes, s, math.ToInt64(merged), bob())
 				if !out.Eq(merged) || source != "amm" || coinBalanceOf(bob())-coins != math.ToInt64(merged) {
 					t.Fatalf("YES first %v, sell YES %v, sale %d: paid %s, quoted %s", yesFirst, sellYes, s,
 						out.String(), merged.String())
@@ -129,7 +129,7 @@ func TestSellPaysItsQuote(cur realm, t *testing.T) {
 	quoted := QuoteSell(market, true, math.I64(1_000))
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbortWith(t, "a minimum above the quote", "insufficient output", func() {
-		Sell(cross(cur), market, true, math.I64(1_000), math.Add(quoted, uint256.One()), bob())
+		Sell(cross(cur), market, true, 1_000, math.ToInt64(quoted)+1, bob())
 	})
 }
 
@@ -157,7 +157,7 @@ func TestSellWithoutARouteAborts(cur realm, t *testing.T) {
 		}
 		testing.SetRealm(testing.NewUserRealm(bob()))
 		mustAbortWith(t, "a sale without a route", "no route for the sale", func() {
-			Sell(cross(cur), c.market, true, math.I64(c.amount), uint256.Zero(), bob())
+			Sell(cross(cur), c.market, true, c.amount, 0, bob())
 		})
 		eqUint(t, "shares kept", shares.BalanceOf(bob(), c.market), 10)
 	}
@@ -165,8 +165,10 @@ func TestSellWithoutARouteAborts(cur realm, t *testing.T) {
 
 // TestSaleQuotesRefuseSharesAboveTheInt64Range covers sales of more than
 // 2^63 - 1 shares, which have no route: QuoteSell and QuoteSellWithBootstrap
-// report none, also for the largest uint256, and Sell aborts before it takes a
-// share. The largest int64 sale still has a route.
+// report none, also for the largest uint256. Sell takes an int64 amount, so it
+// cannot be asked for such a sale. The largest int64 sale still has a route,
+// and Sell aborts it at the transfer of the shares the seller does not hold,
+// before it takes a share.
 func TestSaleQuotesRefuseSharesAboveTheInt64Range(cur realm, t *testing.T) {
 	resetRealm()
 	market := saleMarket(cur, t, "Sale route oversized", true, 1_000_000, 0)
@@ -184,8 +186,8 @@ func TestSaleQuotesRefuseSharesAboveTheInt64Range(cur realm, t *testing.T) {
 	}
 	splitFor(cur, bob(), market, 10)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	mustAbortWith(t, "a sale above the int64 range", "no route for the sale", func() {
-		Sell(cross(cur), market, true, above, uint256.Zero(), bob())
+	mustAbortWith(t, "a sale of the largest int64", "transfer exceeds balance", func() {
+		Sell(cross(cur), market, true, math.ToInt64(largest), 0, bob())
 	})
 	eqUint(t, "shares kept", shares.BalanceOf(bob(), market), 10)
 }
@@ -234,7 +236,7 @@ func TestSellTakesTheLargestOutputUnderTheCeiling(cur realm, t *testing.T) {
 
 	coins := coinBalanceOf(bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	out, _ := Sell(cross(cur), market, true, math.I64(s), merged, bob())
+	out, _ := Sell(cross(cur), market, true, s, math.ToInt64(merged), bob())
 	if !out.Eq(merged) || coinBalanceOf(bob())-coins != math.ToInt64(merged) {
 		t.Fatalf("paid %s, quoted %s", out.String(), merged.String())
 	}
@@ -281,7 +283,7 @@ func TestSellIgnoresALimitThePoolDoesNotEnforce(cur realm, t *testing.T) {
 
 	coins := coinBalanceOf(bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	out, _ := Sell(cross(cur), market, true, math.I64(s), merged, bob())
+	out, _ := Sell(cross(cur), market, true, s, math.ToInt64(merged), bob())
 	if !out.Eq(merged) || coinBalanceOf(bob())-coins != math.ToInt64(merged) {
 		t.Fatalf("paid %s, quoted %s", out.String(), merged.String())
 	}

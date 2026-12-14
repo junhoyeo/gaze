@@ -19,7 +19,7 @@ var skewedMarket = func(cur realm, t *testing.T, desc string) string {
 	marketId := newMarket(cur, t, desc, 10_000)
 	mintShares(cur, t, marketId, 600, carol())
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	SwapShares(cross(cur), marketId, false, math.I64(600), zero(), carol())
+	SwapShares(cross(cur), marketId, false, 600, 0, carol())
 	return marketId
 }
 

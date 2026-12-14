@@ -14,6 +14,7 @@
 package live
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +22,6 @@ import (
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/nt/testutils/v0"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/resolver"
 	"gno.land/r/gauge/stateoracle"
@@ -37,6 +37,12 @@ func resolverAddress() address {
 
 func nowPlus(seconds int64) int64 {
 	return time.Now().Unix() + seconds
+}
+
+// proofString joins the nodes of one captured proof into the single string that
+// the realm entry points take.
+func proofString(nodes []string) string {
+	return strings.Join(nodes, ",")
 }
 
 func TestLiveStateOracle(cur realm, t *testing.T) {
@@ -59,23 +65,28 @@ func TestLiveStateOracle(cur realm, t *testing.T) {
 	t.Logf("headers: chain %d blocks %d to %d", pairA.ChainId, pairA.BlockNumber, pairB.BlockNumber)
 
 	// 2. One storage slot of a live Polygon contract, and one empty slot that
-	// proves its own absence.
+	// proves its own absence. Each proof enters the realms as one string, the form
+	// that a MsgCall carries.
 	liquiditySlot := poly.SlotKeys[0]
+	polyAccount := proofString(poly.AccountProof)
+	liquidityProof := proofString(poly.SlotProof(liquiditySlot))
 	liquidity := stateoracle.VerifyAndStoreSlot(cross(cur), poly.ChainId, poly.BlockNumber,
-		poly.Account, liquiditySlot, poly.AccountProof, poly.SlotProof(liquiditySlot))
+		poly.Account, liquiditySlot, polyAccount, liquidityProof)
 	t.Logf("slot %s of %s at Polygon block %d = %s", liquiditySlot, poly.Account, poly.BlockNumber, liquidity.String())
 	emptySlot := poly.SlotKeys[1]
 	empty := stateoracle.VerifyAndStoreSlot(cross(cur), poly.ChainId, poly.BlockNumber,
-		poly.Account, emptySlot, poly.AccountProof, poly.SlotProof(emptySlot))
+		poly.Account, emptySlot, polyAccount, proofString(poly.SlotProof(emptySlot)))
 	t.Logf("slot %s of %s is empty, verified value %s", emptySlot, poly.Account, empty.String())
 
 	// 3. The cumulative price average of the Ethereum pair over the two blocks.
 	cumulativeSlot := pairA.SlotKeys[2]
 	timestampSlot := pairA.SlotKeys[0]
+	accountA, accountB := proofString(pairA.AccountProof), proofString(pairB.AccountProof)
+	cumulativeA, cumulativeB := proofString(pairA.SlotProof(cumulativeSlot)), proofString(pairB.SlotProof(cumulativeSlot))
+	timestampA, timestampB := proofString(pairA.SlotProof(timestampSlot)), proofString(pairB.SlotProof(timestampSlot))
 	average, seconds := stateoracle.VerifyAndComputeTwap(cross(cur), pairA.ChainId,
 		pairA.BlockNumber, pairB.BlockNumber, pairA.Account, cumulativeSlot, timestampSlot,
-		pairA.AccountProof, pairA.SlotProof(cumulativeSlot), pairA.SlotProof(timestampSlot),
-		pairB.AccountProof, pairB.SlotProof(cumulativeSlot), pairB.SlotProof(timestampSlot))
+		accountA, cumulativeA, timestampA, accountB, cumulativeB, timestampB)
 	price := stateoracle.TwapPrice(average, 12)
 	t.Logf("TWAP of %s slot %s over %d seconds: Q112 %s", pairA.Account, cumulativeSlot, seconds, average.String())
 	t.Logf("TWAP price: %s (scaled by 1e18)", price.String())
@@ -85,8 +96,8 @@ func TestLiveStateOracle(cur realm, t *testing.T) {
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100_000)))
 	marketId, _ := resolver.CreateStorageMarket(cross(cur),
 		"Live demo: Polygon pool liquidity above one", poly.ChainId, poly.Account, liquiditySlot,
-		poly.BlockNumber, resolver.GTE, math.I64(1), uint256.Zero(), nowPlus(7200), 0, true)
-	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, poly.AccountProof, poly.SlotProof(liquiditySlot))
+		poly.BlockNumber, resolver.GTE, "1", "0", nowPlus(7200), 0, true)
+	outcome := resolver.ResolveFromStateOracle(cross(cur), marketId, polyAccount, liquidityProof)
 	resolved, yes := pamm.ResolvedOf(marketId)
 	t.Logf("storage market %s resolved=%v outcome=%v", marketId, resolved, yes)
 	if !resolved || outcome != liquidity.Gte(math.I64(1)) || yes != outcome {
@@ -100,10 +111,9 @@ func TestLiveStateOracle(cur realm, t *testing.T) {
 	twapMarketId, _ := resolver.CreateTwapMarket(cross(cur),
 		"Live demo: USDC/WETH average above 1400 USDC", pairA.ChainId, pairA.Account,
 		cumulativeSlot, timestampSlot, pairA.BlockNumber, pairB.BlockNumber, 12, resolver.GTE,
-		threshold, uint256.Zero(), nowPlus(7200), 0, true)
+		threshold.String(), "0", nowPlus(7200), 0, true)
 	twapOutcome := resolver.ResolveTwapFromStateOracle(cross(cur), twapMarketId,
-		pairA.AccountProof, pairA.SlotProof(cumulativeSlot), pairA.SlotProof(timestampSlot),
-		pairB.AccountProof, pairB.SlotProof(cumulativeSlot), pairB.SlotProof(timestampSlot))
+		accountA, cumulativeA, timestampA, accountB, cumulativeB, timestampB)
 	resolvedTwap, yesTwap := pamm.ResolvedOf(twapMarketId)
 	t.Logf("average market %s resolved=%v outcome=%v", twapMarketId, resolvedTwap, yesTwap)
 	if !resolvedTwap || twapOutcome != price.Gte(threshold) || yesTwap != twapOutcome {

@@ -21,7 +21,7 @@ import (
 func TestOnlyDeploymentRealmsRegisterFeeTiers(cur realm, t *testing.T) {
 	resetRealm()
 	desc := "Fee tier registry market"
-	marketId := GetMarketId(desc, alice(), CollateralUgnot)
+	marketId := GetMarketId(alice(), desc, alice(), CollateralUgnot)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbortWith(t, "a user registers a tier before the market exists", "UNAUTHORIZED", func() {
 		RegisterFeeId(cross(cur), marketId, "attacker-tier")

@@ -53,7 +53,8 @@ func canCloseOnHit(kind Kind) bool {
 }
 
 // createMetric opens a metric market through the shared path of every
-// constructor.
+// constructor. Each constructor calls it in its own frame, so the caller of the
+// constructor is the creator of the market (pamm.CreateMarketFor).
 func createMetric(
 	cur realm, description string, kind Kind, threshold, upper *uint256.Uint, window int,
 	close int64, windowed bool,
@@ -67,7 +68,15 @@ func createMetric(
 	if window <= 0 || window > WindowSize {
 		errors.Fail(errors.Validation, "invalid window")
 	}
-	marketId, noId := pamm.CreateMarket(cross(cur), description, thisAddr(), Denom, close, canCloseOnHit(kind))
+	// The two declared groups of metric kinds have a gap between them.
+	if !(GTE <= kind && kind <= AverageMarket || Peak <= kind && kind <= ComparisonMarket) {
+		errors.Fail(errors.Validation, "invalid metric kind")
+	}
+	if kind == RangeMarket && threshold.Gt(upper) {
+		errors.Fail(errors.Validation, "invalid range")
+	}
+	marketId, noId := pamm.CreateMarketFor(cross(cur), cur.Previous().Address(), description, thisAddr(), Denom,
+		close, canCloseOnHit(kind))
 	m := &Market{
 		MarketId:    marketId,
 		Kind:        kind,
@@ -114,94 +123,97 @@ func strconvItoa(v int) string {
 }
 
 // CreatePeakMarket opens a market on the peak of the window.
-func CreatePeakMarket(cur realm, description string, threshold *uint256.Uint, window int,
+func CreatePeakMarket(cur realm, description string, threshold string, window int,
 	close int64) (string, string) {
-	return createMetric(cur, description, Peak, threshold, zero(), window, close, false)
+	return createMetric(cur, description, Peak, math.ParseDecimal(threshold), zero(), window, close, false)
 }
 
 // CreateTroughMarket opens a market on the trough of the window.
-func CreateTroughMarket(cur realm, description string, threshold *uint256.Uint, window int,
+func CreateTroughMarket(cur realm, description string, threshold string, window int,
 	close int64) (string, string) {
-	return createMetric(cur, description, Trough, threshold, zero(), window, close, false)
+	return createMetric(cur, description, Trough, math.ParseDecimal(threshold), zero(), window, close, false)
 }
 
 // CreateVolatilityMarket opens a market on the spread of the window.
-func CreateVolatilityMarket(cur realm, description string, threshold *uint256.Uint, window int,
+func CreateVolatilityMarket(cur realm, description string, threshold string, window int,
 	close int64) (string, string) {
-	return createMetric(cur, description, VolatilityMarket, threshold, zero(), window, close, false)
+	return createMetric(cur, description, VolatilityMarket, math.ParseDecimal(threshold), zero(), window, close, false)
 }
 
 // CreateStabilityMarket opens a market on the spread staying inside a band.
-func CreateStabilityMarket(cur realm, description string, threshold *uint256.Uint, window int,
+func CreateStabilityMarket(cur realm, description string, threshold string, window int,
 	close int64) (string, string) {
-	return createMetric(cur, description, StabilityMarket, threshold, zero(), window, close, false)
+	return createMetric(cur, description, StabilityMarket, math.ParseDecimal(threshold), zero(), window, close, false)
 }
 
 // CreateSpotMarket opens a market on the latest value.
-func CreateSpotMarket(cur realm, description string, threshold *uint256.Uint,
+func CreateSpotMarket(cur realm, description string, threshold string,
 	close int64) (string, string) {
-	return createMetric(cur, description, SpotMarket, threshold, zero(), 1, close, false)
+	return createMetric(cur, description, SpotMarket, math.ParseDecimal(threshold), zero(), 1, close, false)
 }
 
 // CreateBreakoutMarket opens a market on a move past an upper band.
-func CreateBreakoutMarket(cur realm, description string, upper *uint256.Uint, window int,
+func CreateBreakoutMarket(cur realm, description string, upper string, window int,
 	close int64) (string, string) {
-	return createMetric(cur, description, BreakoutMarket, upper, upper, window, close, false)
+	bound := math.ParseDecimal(upper)
+	return createMetric(cur, description, BreakoutMarket, bound, bound, window, close, false)
 }
 
 // CreateComparisonMarket opens a market on the move since it was created.
-func CreateComparisonMarket(cur realm, description string, threshold *uint256.Uint, window int,
+func CreateComparisonMarket(cur realm, description string, threshold string, window int,
 	close int64) (string, string) {
-	return createMetric(cur, description, ComparisonMarket, threshold, zero(), window, close, false)
+	return createMetric(cur, description, ComparisonMarket, math.ParseDecimal(threshold), zero(), window, close, false)
 }
 
 // CreateWindowMarket opens a market that counts only the samples recorded after
 // it opened, with a lower bound when op is GTE and an upper bound when op is LTE.
-func CreateWindowMarket(cur realm, description string, op Kind, threshold *uint256.Uint, window int,
+func CreateWindowMarket(cur realm, description string, op Kind, threshold string, window int,
 	close int64) (string, string) {
 	if op != GTE && op != LTE {
 		errors.Fail(errors.State, "a window market takes GTE or LTE")
 	}
-	return createMetric(cur, description, op, threshold, zero(), window, close, true)
+	return createMetric(cur, description, op, math.ParseDecimal(threshold), zero(), window, close, true)
 }
 
 // CreateWindowRangeMarket opens a range market over the window since creation.
-func CreateWindowRangeMarket(cur realm, description string, lower, upper *uint256.Uint,
+func CreateWindowRangeMarket(cur realm, description string, lower, upper string,
 	window int, close int64) (string, string) {
-	return createMetric(cur, description, RangeMarket, lower, upper, window, close, true)
+	return createMetric(cur, description, RangeMarket, math.ParseDecimal(lower),
+		math.ParseDecimal(upper), window, close, true)
 }
 
 // CreateWindowBreakoutMarket opens a breakout market over the window since
 // creation.
-func CreateWindowBreakoutMarket(cur realm, description string, upper *uint256.Uint, window int,
+func CreateWindowBreakoutMarket(cur realm, description string, upper string, window int,
 	close int64) (string, string) {
-	return createMetric(cur, description, BreakoutMarket, upper, upper, window, close, true)
+	bound := math.ParseDecimal(upper)
+	return createMetric(cur, description, BreakoutMarket, bound, bound, window, close, true)
 }
 
 // CreateWindowPeakMarket opens a peak market over the window since creation.
-func CreateWindowPeakMarket(cur realm, description string, threshold *uint256.Uint, window int,
+func CreateWindowPeakMarket(cur realm, description string, threshold string, window int,
 	close int64) (string, string) {
-	return createMetric(cur, description, Peak, threshold, zero(), window, close, true)
+	return createMetric(cur, description, Peak, math.ParseDecimal(threshold), zero(), window, close, true)
 }
 
 // CreateWindowTroughMarket opens a trough market over the window since creation.
-func CreateWindowTroughMarket(cur realm, description string, threshold *uint256.Uint, window int,
+func CreateWindowTroughMarket(cur realm, description string, threshold string, window int,
 	close int64) (string, string) {
-	return createMetric(cur, description, Trough, threshold, zero(), window, close, true)
+	return createMetric(cur, description, Trough, math.ParseDecimal(threshold), zero(), window, close, true)
 }
 
 // CreateWindowVolatilityMarket opens a volatility market over the window since
 // creation.
-func CreateWindowVolatilityMarket(cur realm, description string, threshold *uint256.Uint,
+func CreateWindowVolatilityMarket(cur realm, description string, threshold string,
 	window int, close int64) (string, string) {
-	return createMetric(cur, description, VolatilityMarket, threshold, zero(), window, close, true)
+	return createMetric(cur, description, VolatilityMarket, math.ParseDecimal(threshold), zero(), window, close, true)
 }
 
 // CreateWindowStabilityMarket opens a stability market over the window since
 // creation.
-func CreateWindowStabilityMarket(cur realm, description string, threshold *uint256.Uint,
+func CreateWindowStabilityMarket(cur realm, description string, threshold string,
 	window int, close int64) (string, string) {
-	return createMetric(cur, description, StabilityMarket, threshold, zero(), window, close, true)
+	return createMetric(cur, description, StabilityMarket, math.ParseDecimal(threshold), zero(), window, close, true)
 }
 
 // fundPamm moves collateral into the market realm so that a buy can mint.
@@ -356,10 +368,10 @@ func CreateWindowRangeMarketAndBuy(cur realm, description string, lower, upper s
 // SetObservationReward configures a reward paid to the reporter of every accepted
 // observation, which is how the source factory rewards pokes. A zero amount
 // disables it.
-func SetObservationReward(cur realm, amount *uint256.Uint) {
+func SetObservationReward(cur realm, amount int64) {
 	requireOwner()
-	observationReward = amount.Clone()
-	chain.Emit("ObservationRewardSet", "amount", amount.String())
+	observationReward = math.Amount("amount", amount)
+	chain.Emit("ObservationRewardSet", "amount", observationReward.String())
 }
 
 // ObservationReward returns the reward paid per observation.

@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/shares"
 )
 
@@ -141,7 +140,7 @@ func TestZeroPaymentBidsCountTowardSweepLimit(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, market, 1, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	paid, used, levels := SweepBids(cross(cur), market, true, math.I64(1), 4000, uint256.Zero(), bob(), 0)
+	paid, used, levels := SweepBids(cross(cur), market, true, 1, 4000, 0, bob(), 0)
 	if levels != 0 {
 		t.Fatalf("filled %d levels beyond the zero-payment prefix", levels)
 	}
@@ -171,8 +170,8 @@ func TestSweepBidsStopsAfterMaxSweepLevels(cur realm, t *testing.T) {
 	splitTo(cross(cur), t, marketId, 2000, bob())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, math.I64(2000),
-		1, uint256.Zero(), bob(), 0)
+	collateralOut, sharesUsed, levels := SweepBids(cross(cur), marketId, true, 2000,
+		1, 0, bob(), 0)
 	if levels != MaxSweepLevels {
 		t.Fatalf("levels filled: %d", levels)
 	}
@@ -188,8 +187,8 @@ func TestSweepBidsStopsAfterMaxSweepLevels(cur realm, t *testing.T) {
 	checkInvariants(t, marketId)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	collateralOut, sharesUsed, levels = SweepBids(cross(cur), marketId, true, math.I64(400),
-		1, uint256.Zero(), bob(), 0)
+	collateralOut, sharesUsed, levels = SweepBids(cross(cur), marketId, true, 400,
+		1, 0, bob(), 0)
 	if levels != 4 {
 		t.Fatalf("levels filled by the second sweep: %d", levels)
 	}
@@ -232,8 +231,8 @@ func TestSweepLevelsIncludeTheLimitPrice(cur realm, t *testing.T) {
 	splitTo(cross(cur), t, bids, 150, bob())
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	collateralOut, sharesUsed, levels := SweepBids(cross(cur), bids, true, math.I64(150), 3500,
-		uint256.Zero(), bob(), 0)
+	collateralOut, sharesUsed, levels := SweepBids(cross(cur), bids, true, 150, 3500,
+		0, bob(), 0)
 	// The 35 at 3500 bps buys exactly 100 shares.
 	if levels != 1 {
 		t.Fatalf("bid levels filled: %d", levels)
@@ -272,8 +271,8 @@ func TestSweepLevelsSkipLimitsOutOfRange(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, bids, 10, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	collateralOut, sharesUsed, levels := SweepBids(cross(cur), bids, true, math.I64(10), Bps,
-		uint256.Zero(), bob(), 0)
+	collateralOut, sharesUsed, levels := SweepBids(cross(cur), bids, true, 10, Bps,
+		0, bob(), 0)
 	if !collateralOut.IsZero() || !sharesUsed.IsZero() || levels != 0 {
 		t.Fatalf("a floor of 10000 bps used the book: %s collateral, %s shares, %d levels",
 			collateralOut.String(), sharesUsed.String(), levels)
@@ -405,7 +404,7 @@ func TestPagesFollowFillsAndWithdrawals(cur realm, t *testing.T) {
 	fundBook(5)
 	SweepAsks(cross(cur), marketId, false, 5, 9999, 0, bob(), bob(), 0)
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	WithdrawFromPool(cross(cur), marketId, false, 6000, uint256.Zero(), alice())
+	WithdrawFromPool(cross(cur), marketId, false, 6000, 0, alice())
 
 	page := AskPage(marketId, false, 0, 1)
 	requirePrices(t, "first level", page.Levels, []int64{4000})

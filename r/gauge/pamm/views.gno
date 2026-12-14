@@ -13,6 +13,7 @@ import (
 type MarketView struct {
 	Id               string
 	NoId             string
+	Creator          address
 	Description      string
 	Resolver         address
 	Collateral       string
@@ -31,6 +32,7 @@ func MarketInfo(marketId string) MarketView {
 	return MarketView{
 		Id:               m.Id,
 		NoId:             m.NoId,
+		Creator:          m.Creator,
 		Description:      m.Description,
 		Resolver:         m.Resolver,
 		Collateral:       m.Collateral,
@@ -68,6 +70,11 @@ func CollateralOf(marketId string) string {
 // ResolverOf returns the resolver address.
 func ResolverOf(marketId string) address {
 	return getMarket(marketId).Resolver
+}
+
+// CreatorOf returns the account that opened the market.
+func CreatorOf(marketId string) address {
+	return getMarket(marketId).Creator
 }
 
 // Markets returns up to limit market ids starting at offset.
@@ -108,6 +115,7 @@ func Render(path string) string {
 	b.WriteString("# " + m.Description + "\n\n")
 	b.WriteString("- yes id: " + m.Id + "\n")
 	b.WriteString("- no id: " + m.NoId + "\n")
+	b.WriteString("- creator: " + m.Creator.String() + "\n")
 	b.WriteString("- resolver: " + m.Resolver.String() + "\n")
 	b.WriteString("- collateral: " + m.Collateral + "\n")
 	b.WriteString("- close: " + strconv.FormatInt(m.Close, 10) + "\n")

@@ -24,8 +24,8 @@ var previewMarket = func(cur realm, t *testing.T, desc string) string {
 	buyFromVault(cur, market, true, math.I64(2_500))
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	WithdrawFromVault(cross(cur), market, true, math.I64(1<<62), bob())
-	WithdrawFromVault(cross(cur), market, false, math.I64(1<<62), bob())
+	WithdrawFromVault(cross(cur), market, true, 1<<62, bob())
+	WithdrawFromVault(cross(cur), market, false, 1<<62, bob())
 	passTime(1_800)
 	depositSide(cur, dave(), market, false, 3_000)
 	passTime(600)
@@ -57,7 +57,7 @@ var collect = func(cur realm, t *testing.T, market string, who address, shown in
 	testing.SetRealm(testing.NewUserRealm(who))
 	for _, isYes := range []bool{true, false} {
 		if !stakeOf(market, who, isYes).amount.IsZero() {
-			WithdrawFromVault(cross(cur), market, isYes, math.I64(1<<62), who)
+			WithdrawFromVault(cross(cur), market, isYes, 1<<62, who)
 			if got := shownTo(t, market, who); got != shown {
 				t.Fatalf("shown %d after the withdrawal, %d before", got, shown)
 			}

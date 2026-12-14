@@ -240,14 +240,15 @@ func getOrder(orderHash string) *Order {
 // A buy order escrows collateral and asks for shares. A sell order escrows
 // shares and asks for collateral. The ratio between the two amounts is the
 // price the maker accepts.
+//
+// The caller pays the escrow, and to owns the order: only to can cancel it and
+// claim what its fills pay. An empty to makes the caller the owner.
 func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collateralIn int64,
 	deadline int64, partialFill bool, to address) string {
 	shareAmount := math.Amount("sharesIn", sharesIn)
 	collateral := math.Amount("collateralIn", collateralIn)
 	owner := callerAddr()
-	if to == (address("")) {
-		to = owner
-	}
+	to = errors.ReceiverOrCaller(to, owner)
 	if !IsRegistered(marketId) {
 		errors.Fail(errors.Unauthorized, "market is not registered for orders")
 	}
@@ -332,6 +333,7 @@ func indexOrder(marketId, hash string, owner address) int {
 func FillOrder(cur realm, orderHash string, sharesToFill int64,
 	to address) (*uint256.Uint, *uint256.Uint) {
 	fillShares := math.Amount("sharesToFill", sharesToFill)
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	movedShares, movedCollateral, userPaid := fillOrder(cur, getOrder(orderHash), fillShares, to, true)
 	if userPaid {
 		runtime.AssertOriginCall()
@@ -339,16 +341,15 @@ func FillOrder(cur realm, orderHash string, sharesToFill int64,
 	return movedShares, movedCollateral
 }
 
-// fillOrder fills an order for the caller of the entry point. With
-// checkPayment it checks that the message paid exactly this fill and reports
-// whether a user paid. FillOrdersThenSwap checks its whole budget itself,
-// because one payment covers several fills there.
+// fillOrder fills an order for the caller of the entry point. What the taker
+// receives goes to to, which the entry point resolves with
+// errors.ReceiverOrCaller once for all of its fills. With checkPayment it
+// checks that the message paid exactly this fill and reports whether a user
+// paid. FillOrdersThenSwap checks its whole budget itself, because one payment
+// covers several fills there.
 func fillOrder(cur realm, order *Order, sharesToFill *uint256.Uint,
 	to address, checkPayment bool) (*uint256.Uint, *uint256.Uint, bool) {
 	taker := callerAddr()
-	if to == (address("")) {
-		to = taker
-	}
 	if !order.Active {
 		errors.Fail(errors.State, "order is not active")
 	}
@@ -445,9 +446,7 @@ func fillAmounts(order *Order, fill *uint256.Uint) (*uint256.Uint, *uint256.Uint
 // CancelOrder returns the remaining escrow. Proceeds stay available to ClaimProceeds.
 func CancelOrder(cur realm, orderHash string, to address) (*uint256.Uint, *uint256.Uint) {
 	owner := callerAddr()
-	if to == (address("")) {
-		to = owner
-	}
+	to = errors.ReceiverOrCaller(to, owner)
 	order := getOrder(orderHash)
 	if order.Owner != owner {
 		errors.Fail(errors.Unauthorized, "caller is not the order owner")
@@ -476,9 +475,7 @@ func CancelOrder(cur realm, orderHash string, to address) (*uint256.Uint, *uint2
 // ClaimProceeds pays what the order acquired or earned from its fills.
 func ClaimProceeds(cur realm, orderHash string, to address) (*uint256.Uint, *uint256.Uint) {
 	owner := callerAddr()
-	if to == (address("")) {
-		to = owner
-	}
+	to = errors.ReceiverOrCaller(to, owner)
 	order := getOrder(orderHash)
 	if order.Owner != owner {
 		errors.Fail(errors.Unauthorized, "caller is not the order owner")
@@ -705,12 +702,12 @@ func Render(path string) string {
 }
 
 // SwapShares swaps one side of a market for the other through the AMM.
-func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint256.Uint,
+func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut int64,
 	to address) *uint256.Uint {
-	if to == (address("")) {
-		to = callerAddr()
-	}
-	if amount.IsZero() {
+	shareAmount := math.Amount("amount", amount)
+	minimum := math.Amount("minOut", minOut)
+	to = errors.ReceiverOrCaller(to, callerAddr())
+	if shareAmount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
 	requireOpen(marketId)
@@ -722,7 +719,8 @@ func SwapShares(cur realm, marketId string, fromYes bool, amount, minOut *uint25
 		inId = m.NoId
 	}
 	zeroForOne := id1 != inId
-	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, amount, minOut, zeroForOne, to)
+	return amm.SwapExactIn(cross(cur), callerAddr(), poolId, math.ToInt64(shareAmount), math.ToInt64(minimum),
+		zeroForOne, to)
 }
 
 // FillOrdersThenSwap fills the orders of one side of a market first and swaps the
@@ -751,9 +749,7 @@ func FillOrdersThenSwap(cur realm, marketId string, isYes, isBuy bool, amount, l
 	budget := math.Amount("amount", amount)
 	minimum := math.Amount("minOut", minOut)
 	maxFills := routeFills(limit, limitPriceBps)
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	if deadline != 0 && nowUnix() > deadline {
 		errors.Fail(errors.Timing, "deadline passed")
 	}
@@ -873,11 +869,12 @@ func sellSharesForCollateral(cur realm, marketId string, sellYes bool, amount *u
 		return zero()
 	}
 	seller := callerAddr()
-	swapOut := amm.SwapExactIn(cross(cur), seller, poolId, swapIn, pairs, zeroForOne, thisAddr())
+	swapOut := amm.SwapExactIn(cross(cur), seller, poolId, math.ToInt64(swapIn), math.ToInt64(pairs),
+		zeroForOne, thisAddr())
 	// Pull only as many additional shares as can be paired, leaving any
 	// excess on the seller's account. Return excess swap output as well.
 	shares.Move(cross(cur), seller, thisAddr(), inId, pairs)
-	_, collateral := pamm.Merge(cross(cur), marketId, pairs, to)
+	_, collateral := pamm.Merge(cross(cur), marketId, math.ToInt64(pairs), to)
 	if swapOut.Gt(pairs) {
 		shares.Move(cross(cur), thisAddr(), seller, outId, math.Sub(swapOut, pairs))
 	}

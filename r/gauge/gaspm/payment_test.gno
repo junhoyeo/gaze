@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"gno.land/p/gauge/math"
 )
 
 // mustAbortWith checks that fn aborts with a message that contains want.
@@ -54,10 +52,10 @@ func TestUnpaidCreateAndBuyCannotSpendTheFactory(cur realm, t *testing.T) {
 	}
 	// The owner can still withdraw the reserve, and nobody else can.
 	mustAbortWith(t, "withdraw by Bob", "not the owner", func() {
-		Withdraw(cross(cur), bob(), math.I64(100_000))
+		Withdraw(cross(cur), bob(), 100_000)
 	})
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	Withdraw(cross(cur), alice(), math.I64(100_000))
+	Withdraw(cross(cur), alice(), 100_000)
 	if got := factoryBalance(); got != 0 {
 		t.Fatalf("factory balance after the owner withdrew: %d", got)
 	}
@@ -147,5 +145,25 @@ func TestCreateAndBuyValidatesMsgCallArguments(cur realm, t *testing.T) {
 	})
 	if got := MarketCount(); got != before {
 		t.Fatalf("refused calls created %d markets", got-before)
+	}
+}
+
+func TestUnpaidWalletInputs(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	AddReporter(cross(cur), alice())
+	mustAbortWith(t, "malformed observation", "invalid decimal", func() {
+		Update(cross(cur), "1.5")
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "malformed upper bound", "invalid decimal", func() {
+		CreateWindowRangeMarket(cross(cur), "Bad range", "10", "oops", 2, nowUnix()+3600)
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "negative reward", "negative", func() {
+		SetObservationReward(cross(cur), -1)
+	})
+	if ObservationCount() != 0 || MarketCount() != 0 {
+		t.Fatal("invalid input recorded a market or sample")
 	}
 }

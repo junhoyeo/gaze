@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"gno.land/p/gauge/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
@@ -155,7 +154,7 @@ func TestSellReturnsParCollateral(cur realm, t *testing.T) {
 	fund(100_000)
 	BuyYes(cross(cur), marketId, 100_000, alice())
 	before := realmBalance()
-	SellYes(cross(cur), marketId, math.I64(40_000), alice())
+	SellYes(cross(cur), marketId, 40_000, alice())
 	if before-realmBalance() != 40_000 {
 		t.Fatalf("sale payout: %d", before-realmBalance())
 	}
@@ -164,6 +163,25 @@ func TestSellReturnsParCollateral(cur realm, t *testing.T) {
 	}
 	if shares.BalanceOf(alice(), marketId).String() != "60000" {
 		t.Fatalf("balance: %s", shares.BalanceOf(alice(), marketId).String())
+	}
+}
+
+func TestWalletSellsNoForAnotherRecipient(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	id, noId := CreateMarket(cross(cur), "Wallet NO sale", alice(), nowUnix()+3600, false)
+	fund(200)
+	BuyNo(cross(cur), id, 200, alice())
+	mustAbort(t, "negative sale", func() { SellNo(cross(cur), id, -1, bob()) })
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbort(t, "invalid recipient", func() { SellNo(cross(cur), id, 5, address("")) })
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	bank := banker.NewReadonlyBanker()
+	before := bank.GetCoin(bob(), "ugnot")
+	SellNo(cross(cur), id, 75, bob())
+	if bank.GetCoin(bob(), "ugnot")-before != 75 || GetMarket(id).Pot.String() != "125" ||
+		shares.BalanceOf(alice(), noId).String() != "125" {
+		t.Fatal("the NO sale must burn the caller's shares and pay the named recipient at par")
 	}
 }
 
@@ -305,8 +323,8 @@ func TestMarketIdKeepsTheFieldBoundary(cur realm, t *testing.T) {
 	yes, no := CreateMarket(cross(cur), desc, alice(), nowUnix()+3600, false)
 	a := alice().String()
 	for _, moved := range []string{
-		GetMarketId(desc+a[:1], address(a[1:])),
-		GetMarketId(desc[:len(desc)-1], address(desc[len(desc)-1:]+a)),
+		GetMarketId(alice(), desc+a[:1], address(a[1:])),
+		GetMarketId(alice(), desc[:len(desc)-1], address(desc[len(desc)-1:]+a)),
 	} {
 		if moved == yes || moved == no {
 			t.Fatalf("a moved field boundary gives the id %s of the market", moved)

@@ -41,7 +41,7 @@ func feed(cur realm, t *testing.T, values []int64) {
 	t.Helper()
 	for _, v := range values {
 		testing.SkipHeights(1)
-		Update(cross(cur), math.I64(v))
+		Update(cross(cur), math.FormatI64(v))
 	}
 }
 
@@ -74,7 +74,7 @@ func TestOnlyReporterMayUpdate(cur realm, t *testing.T) {
 	AddReporter(cross(cur), alice())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "update by stranger", func() {
-		Update(cross(cur), math.I64(1))
+		Update(cross(cur), "1")
 	})
 }
 
@@ -82,17 +82,17 @@ func TestOneUpdatePerBlock(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddReporter(cross(cur), alice())
-	Update(cross(cur), math.I64(1))
+	Update(cross(cur), "1")
 	mustAbort(t, "second update in block", func() {
-		Update(cross(cur), math.I64(2))
+		Update(cross(cur), "2")
 	})
 	AddReporter(cross(cur), bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "another reporter in the same block", func() {
-		Update(cross(cur), math.I64(2))
+		Update(cross(cur), "2")
 	})
 	testing.SkipHeights(1)
-	Update(cross(cur), math.I64(3))
+	Update(cross(cur), "3")
 	if Current().String() != "3" {
 		t.Fatalf("current: %s", Current().String())
 	}
@@ -103,7 +103,7 @@ func TestGteMarketResolvesYes(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{5, 15, 25})
-	marketId, _ := CreateMarket(cross(cur), "Gte metric market", GTE, math.I64(20), uint256.Zero(), 3, nowUnix()+3600)
+	marketId, _ := CreateMarket(cross(cur), "Gte metric market", GTE, "20", "0", 3, nowUnix()+3600)
 	if !Resolve(cross(cur), marketId) {
 		t.Fatal("expected YES when max is above the threshold")
 	}
@@ -117,7 +117,7 @@ func TestLteMarketResolvesNo(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{50, 60})
-	marketId, _ := CreateMarket(cross(cur), "Lte metric market", LTE, math.I64(10), uint256.Zero(), 2, nowUnix()+3600)
+	marketId, _ := CreateMarket(cross(cur), "Lte metric market", LTE, "10", "0", 2, nowUnix()+3600)
 	mustAbort(t, "provisional result", func() { Resolve(cross(cur), marketId) })
 	testing.SkipHeights(1201)
 	if Resolve(cross(cur), marketId) {
@@ -130,7 +130,7 @@ func TestSpreadMarket(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{10, 40, 15})
-	marketId, _ := CreateMarket(cross(cur), "Spread metric market", SpreadMarket, math.I64(25), uint256.Zero(), 3, nowUnix()+3600)
+	marketId, _ := CreateMarket(cross(cur), "Spread metric market", SpreadMarket, "25", "0", 3, nowUnix()+3600)
 	if !Resolve(cross(cur), marketId) {
 		t.Fatal("spread of 30 should satisfy a 25 threshold")
 	}
@@ -141,7 +141,7 @@ func TestRangeMarket(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{12, 14, 16})
-	marketId, _ := CreateMarket(cross(cur), "Range metric market", RangeMarket, math.I64(10), math.I64(20), 3, nowUnix()+3600)
+	marketId, _ := CreateMarket(cross(cur), "Range metric market", RangeMarket, "10", "20", 3, nowUnix()+3600)
 	mustAbort(t, "provisional result", func() { Resolve(cross(cur), marketId) })
 	testing.SkipHeights(1201)
 	if !Resolve(cross(cur), marketId) {
@@ -154,7 +154,7 @@ func TestAverageMarket(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	AddReporter(cross(cur), alice())
 	feed(cur, t, []int64{30, 20, 10})
-	marketId, _ := CreateMarket(cross(cur), "Average metric market", AverageMarket, math.I64(25), uint256.Zero(), 3, nowUnix()+3600)
+	marketId, _ := CreateMarket(cross(cur), "Average metric market", AverageMarket, "25", "0", 3, nowUnix()+3600)
 	mustAbort(t, "provisional result", func() { Resolve(cross(cur), marketId) })
 	testing.SkipHeights(1201)
 	if Resolve(cross(cur), marketId) {
@@ -167,13 +167,13 @@ func TestOwnershipGuards(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "reward by stranger", func() {
-		SetReward(cross(cur), math.I64(100), 60)
+		SetReward(cross(cur), 100, 60)
 	})
 	mustAbort(t, "public creation by stranger", func() {
 		SetPublicCreation(cross(cur), false)
 	})
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	SetReward(cross(cur), math.I64(100), 60)
+	SetReward(cross(cur), 100, 60)
 	SetPublicCreation(cross(cur), false)
 	amount, cooldown := RewardConfig()
 	if amount.String() != "100" || cooldown != 60 {
@@ -184,7 +184,7 @@ func TestOwnershipGuards(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbort(t, "create while restricted", func() {
-		CreateMarket(cross(cur), "Restricted market", GTE, math.I64(1), uint256.Zero(), 2, nowUnix()+3600)
+		CreateMarket(cross(cur), "Restricted market", GTE, "1", "0", 2, nowUnix()+3600)
 	})
 }
 

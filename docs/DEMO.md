@@ -431,6 +431,20 @@ What one run proves:
 12. A market without providers sends its 25,000 ugnot budget to the treasury
     once. The router still holds the previous markets' rewards, and the
     first market's two inventories have not changed.
+13. Using direct `MsgCall` messages, the signer sells 70 parimutuel shares,
+    reports a metric and sets a resolver threshold of
+    `123456789012345678901234567890`, sets a 100-share allowance and revokes
+    it, and deposits 100 YES. The VM refuses a second approval with an extra
+    1 ugnot send. The account pays only the fee and the allowance remains zero.
+    An immediate withdrawal fails with
+    `WITHDRAWAL_TOO_SOON` and leaves the deposit intact. `CreatorOf` identifies
+    the signer on markets opened through each of the three factories.
+14. Two messages in one signed transaction buy 500 NO for 500 ugnot on the
+    par market in step 8 and sell 200 of them. The signer holds 300 NO. A
+    second transaction repeats the buy, then tries to sell 801, one share
+    more than the signer would hold. The sale fails. The buy rolls back with
+    it: the signer still has 300 NO, the pot, NO supply and realm balance are
+    unchanged, and the signer has paid only the fee.
 
 The script uses measured chain times. Pot splits can differ across runs.
 These transactions exercise earned rights, not the later withdrawal or
@@ -462,7 +476,8 @@ Both deposits and both rewards remained on the books after finalization;
 repeating it paid zero and emitted no second terminal event.
 
 Selected output from the earlier 192-check run (amounts in base units).
-The current script also requires the 46 checks in step 8b, for 238 total:
+The current script also requires 46 checks in step 8b, 24 in step 13 and 11
+in step 14, for 273 total:
 
 ```text
 == 1. MsgCall of router.BootstrapMarket seeded with 1000000ugnot
@@ -600,6 +615,12 @@ the right recipient when they are different accounts.
 
 The runner's offline unit tests replace the node, gnokey and the clock with
 fakes: `python3 tools/node_soak_check_test.py`.
+
+The runner now sends `WithdrawFromVault` as a direct MsgCall with the
+share quantity in base units and the development signer as recipient.
+It reads the two returned values separately. The earlier withdrawal below
+used a MsgRun because the amount was then a pointer argument. Its gas cost
+is not an estimate for the direct call.
 
 ### Observed withdrawal and claim, December 13–14, 2026 UTC
 

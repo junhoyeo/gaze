@@ -10,6 +10,13 @@ import (
 	"gno.land/r/gauge/shares"
 )
 
+// A wallet sends each operation as its own call to the realm that owns it, and
+// each call acts for its caller alone: a deposit, a withdrawal and a sale at
+// the router, an ask and a sale to a bid at the order book, and a merge at the
+// market realm take the caller's shares or redeem the caller's position. The
+// router holds the vault inventory of its providers, and a call of another
+// account cannot spend it.
+
 func sideOf(market string, isYes bool) string {
 	if isYes {
 		return market
@@ -60,19 +67,19 @@ func providerExits(cur realm, t *testing.T, market string, isYes bool, amount in
 	before := shares.BalanceOf(bob(), id)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	WithdrawFromVault(cross(cur), market, isYes, math.I64(amount), bob())
+	WithdrawFromVault(cross(cur), market, isYes, amount, bob())
 	eqUint(t, "provider withdrawal", math.Sub(shares.BalanceOf(bob(), id), before), amount)
 }
 
-func TestMulticallDepositTakesTheCallersShares(cur realm, t *testing.T) {
+func TestDepositTakesTheCallersShares(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Multicall deposit", 0)
+	market := bootstrap(cur, t, "Caller's deposit", 0)
 	noId := pamm.GetMarket(market).NoId
 	depositSide(cur, bob(), market, false, 100_000)
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "deposit without shares", func() {
-		Multicall(cross(cur), []Op{{Kind: "deposit", MarketId: market, Amount: math.I64(100_000)}}, dave())
+		DepositToVault(cross(cur), market, false, 100_000, dave())
 	})
 	_, daveUnits, _ := PositionOf(market, dave())
 	eqUint(t, "attacker units", daveUnits, 0)
@@ -81,7 +88,7 @@ func TestMulticallDepositTakesTheCallersShares(cur realm, t *testing.T) {
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	Multicall(cross(cur), []Op{{Kind: "deposit", MarketId: market, Amount: math.I64(10_000)}}, carol())
+	DepositToVault(cross(cur), market, false, 10_000, carol())
 	_, carolUnits, _ := PositionOf(market, carol())
 	eqUint(t, "depositor units", carolUnits, 10_000)
 	eqUint(t, "depositor shares", shares.BalanceOf(carol(), noId), 0)
@@ -89,64 +96,67 @@ func TestMulticallDepositTakesTheCallersShares(cur realm, t *testing.T) {
 	providerExits(cur, t, market, false, 100_000)
 }
 
-func TestMulticallWithdrawRedeemsTheCallersPosition(cur realm, t *testing.T) {
+func TestWithdrawRedeemsTheCallersPosition(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Multicall withdraw", 0)
+	market := bootstrap(cur, t, "Caller's withdrawal", 0)
 	noId := pamm.GetMarket(market).NoId
 	depositSide(cur, bob(), market, false, 100_000)
-	withdraw := []Op{{Kind: "withdraw", MarketId: market, Amount: math.I64(100_000)}}
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
-	mustAbort(t, "withdraw without a position", func() { Multicall(cross(cur), withdraw, dave()) })
+	mustAbort(t, "withdraw without a position", func() {
+		WithdrawFromVault(cross(cur), market, false, 100_000, dave())
+	})
 	eqUint(t, "attacker shares", shares.BalanceOf(dave(), noId), 0)
 	checkProvider(t, market, false, 100_000)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	mustAbort(t, "withdraw before the cooldown", func() { Multicall(cross(cur), withdraw, bob()) })
+	mustAbort(t, "withdraw before the cooldown", func() {
+		WithdrawFromVault(cross(cur), market, false, 100_000, bob())
+	})
 	checkProvider(t, market, false, 100_000)
 
 	ageDeposit(market, bob())
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	Multicall(cross(cur), withdraw, bob())
+	WithdrawFromVault(cross(cur), market, false, 100_000, bob())
 	checkProvider(t, market, false, 0)
 	eqUint(t, "provider shares", shares.BalanceOf(bob(), noId), 100_000)
 }
 
-func TestMulticallAskListsTheCallersShares(cur realm, t *testing.T) {
+func TestAskListsTheCallersShares(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Multicall ask", 0)
+	market := bootstrap(cur, t, "Caller's ask", 0)
 	noId := pamm.GetMarket(market).NoId
 	depositSide(cur, bob(), market, false, 100_000)
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "ask without shares", func() {
-		Multicall(cross(cur), []Op{{Kind: "ask", MarketId: market, Amount: math.I64(100_000), PriceBps: 9000}}, dave())
+		orderbook.DepositShares(cross(cur), market, false, 100_000, 9000, dave())
 	})
 	eqUint(t, "ask depth", orderbook.AskDepth(market, false, 9000), 0)
 	checkProvider(t, market, false, 100_000)
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	Multicall(cross(cur), []Op{{Kind: "ask", MarketId: market, Amount: math.I64(10_000), PriceBps: 9000}}, carol())
+	orderbook.DepositShares(cross(cur), market, false, 10_000, 9000, carol())
 	eqUint(t, "ask depth", orderbook.AskDepth(market, false, 9000), 10_000)
 	eqUint(t, "seller shares", shares.BalanceOf(carol(), noId), 0)
 	checkProvider(t, market, false, 100_000)
 
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	orderbook.WithdrawFromPool(cross(cur), market, false, 9000, zero(), carol())
+	orderbook.WithdrawFromPool(cross(cur), market, false, 9000, 0, carol())
 	eqUint(t, "seller shares", shares.BalanceOf(carol(), noId), 10_000)
 	providerExits(cur, t, market, false, 100_000)
 }
 
-func TestMulticallSellTakesTheCallersShares(cur realm, t *testing.T) {
+func TestSellTakesTheCallersShares(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Multicall sell", 1_000_000)
+	market := bootstrap(cur, t, "Caller's sale", 1_000_000)
 	noId := pamm.GetMarket(market).NoId
 	depositSide(cur, bob(), market, false, 100_000)
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "sell without shares", func() {
-		Multicall(cross(cur), []Op{{Kind: "sell", MarketId: market, Amount: math.I64(50_000), MinOut: zero()}}, dave())
+		Sell(cross(cur), market, false, 50_000, 0, dave())
 	})
 	if coinBalanceOf(dave()) != 0 {
 		t.Fatalf("attacker collateral: %d", coinBalanceOf(dave()))
@@ -155,9 +165,7 @@ func TestMulticallSellTakesTheCallersShares(cur realm, t *testing.T) {
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	_, collateralOut := Multicall(cross(cur), []Op{
-		{Kind: "sell", MarketId: market, Amount: math.I64(10_000), MinOut: zero()},
-	}, carol())
+	collateralOut, _ := Sell(cross(cur), market, false, 10_000, 0, carol())
 	if collateralOut.IsZero() || coinBalanceOf(carol()) != math.ToInt64(collateralOut) {
 		t.Fatalf("seller collateral: %d of %s", coinBalanceOf(carol()), collateralOut.String())
 	}
@@ -169,16 +177,16 @@ func TestMulticallSellTakesTheCallersShares(cur realm, t *testing.T) {
 	providerExits(cur, t, market, false, 100_000)
 }
 
-func TestMulticallSellBidTakesTheCallersShares(cur realm, t *testing.T) {
+func TestSaleToABidTakesTheCallersShares(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Multicall sell bid", 0)
+	market := bootstrap(cur, t, "Caller's sale to a bid", 0)
 	depositSide(cur, bob(), market, true, 100_000)
 	placeBid(cur, t, market, alice(), 30_000, 5000)
 	testing.SetOriginSend(chain.NewCoins())
 
 	testing.SetRealm(testing.NewUserRealm(dave()))
 	mustAbort(t, "sell to a bid without shares", func() {
-		Multicall(cross(cur), []Op{{Kind: "sellBid", MarketId: market, BuyYes: true, Amount: math.I64(50_000), PriceBps: 5000}}, dave())
+		orderbook.SellToBid(cross(cur), market, true, 5000, 50_000, 0, dave(), 0)
 	})
 	if coinBalanceOf(dave()) != 0 {
 		t.Fatalf("attacker collateral: %d", coinBalanceOf(dave()))
@@ -188,7 +196,7 @@ func TestMulticallSellBidTakesTheCallersShares(cur realm, t *testing.T) {
 
 	splitFor(cur, carol(), market, 10_000)
 	testing.SetRealm(testing.NewUserRealm(carol()))
-	Multicall(cross(cur), []Op{{Kind: "sellBid", MarketId: market, BuyYes: true, Amount: math.I64(10_000), PriceBps: 5000}}, carol())
+	orderbook.SellToBid(cross(cur), market, true, 5000, 10_000, 0, carol(), 0)
 	if coinBalanceOf(carol()) != 5_000 {
 		t.Fatalf("seller collateral: %d", coinBalanceOf(carol()))
 	}
@@ -198,23 +206,77 @@ func TestMulticallSellBidTakesTheCallersShares(cur realm, t *testing.T) {
 	providerExits(cur, t, market, true, 100_000)
 }
 
-// TestMulticallRefusesPaidOperations checks that Multicall takes no payment:
-// the buy, split, bid, and fillAsk operations abort as unknown operations, even
-// when the message reports coins, and the router keeps its balance.
-func TestMulticallRefusesPaidOperations(cur realm, t *testing.T) {
+// A sweep takes only the shares that its caller holds and the levels consume.
+// A negative amount aborts before any level fills, and the largest int64 is an
+// offer that sells only what the level takes.
+func TestSweepSaleTakesTheCallersShares(cur realm, t *testing.T) {
 	resetRealm()
-	market := bootstrap(cur, t, "Multicall paid kinds", 1_000_000)
-	testing.SetRealm(testing.NewUserRealm(bob()))
-	fundRouter(100_000)
-	before := routerBalance()
-	for _, kind := range []string{"buy", "split", "bid", "fillAsk"} {
-		mustAbortWith(t, "Multicall "+kind, "NOT_FOUND unknown multicast operation", func() {
-			Multicall(cross(cur), []Op{{Kind: kind, MarketId: market, BuyYes: true,
-				Amount: math.I64(10_000), MinOut: zero(), PriceBps: 4000}}, bob())
-		})
-	}
+	market := bootstrap(cur, t, "Caller's sweep sale", 0)
+	depositSide(cur, bob(), market, true, 100_000)
+	placeBid(cur, t, market, alice(), 3_000, 5000)
 	testing.SetOriginSend(chain.NewCoins())
-	if after := routerBalance(); after != before {
-		t.Fatalf("router balance moved from %d to %d", before, after)
+
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	mustAbortWith(t, "negative sweep sale", "VALIDATION sharesIn is negative", func() {
+		orderbook.SweepBids(cross(cur), market, true, -1, 5000, 0, dave(), 0)
+	})
+	mustAbortWith(t, "negative sweep minimum", "VALIDATION minCollateralOut is negative", func() {
+		orderbook.SweepBids(cross(cur), market, true, 6_000, 5000, -1, dave(), 0)
+	})
+	eqUint(t, "bid depth", orderbook.BidDepth(market, true, 5000), 3_000)
+	checkProvider(t, market, true, 100_000)
+
+	splitFor(cur, carol(), market, 10_000)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	got, used, _ := orderbook.SweepBids(cross(cur), market, true, 1<<63-1, 5000, 3_000, carol(), 0)
+	eqUint(t, "sweep proceeds", got, 3_000)
+	eqUint(t, "shares swept", used, 6_000)
+	if coinBalanceOf(carol()) != 3_000 {
+		t.Fatalf("seller collateral: %d", coinBalanceOf(carol()))
 	}
+	eqUint(t, "seller shares", shares.BalanceOf(carol(), market), 4_000)
+	eqUint(t, "bid depth", orderbook.BidDepth(market, true, 5000), 0)
+	checkProvider(t, market, true, 100_000)
+
+	// The level fills before the transfer of the caller's shares aborts, and
+	// revive keeps that fill, so no later step reads the book.
+	placeBid(cur, t, market, alice(), 3_000, 5000)
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	mustAbortWith(t, "sweep sale without shares", "transfer exceeds balance", func() {
+		orderbook.SweepBids(cross(cur), market, true, 6_000, 5000, 0, dave(), 0)
+	})
+	if coinBalanceOf(dave()) != 0 {
+		t.Fatalf("attacker collateral: %d", coinBalanceOf(dave()))
+	}
+	checkProvider(t, market, true, 100_000)
+	providerExits(cur, t, market, true, 100_000)
+}
+
+func TestMergeTakesTheCallersPair(cur realm, t *testing.T) {
+	resetRealm()
+	market := bootstrap(cur, t, "Caller's merge", 0)
+	m := pamm.GetMarket(market)
+	depositSide(cur, bob(), market, true, 100_000)
+
+	testing.SetRealm(testing.NewUserRealm(dave()))
+	mustAbort(t, "merge without a pair", func() {
+		pamm.Merge(cross(cur), market, 10_000, dave())
+	})
+	if coinBalanceOf(dave()) != 0 {
+		t.Fatalf("attacker collateral: %d", coinBalanceOf(dave()))
+	}
+	checkProvider(t, market, true, 100_000)
+
+	splitFor(cur, carol(), market, 10_000)
+	testing.SetRealm(testing.NewUserRealm(carol()))
+	merged, _ := pamm.Merge(cross(cur), market, 4_000, carol())
+	eqUint(t, "pairs merged", merged, 4_000)
+	if coinBalanceOf(carol()) != 4_000 {
+		t.Fatalf("merger collateral: %d", coinBalanceOf(carol()))
+	}
+	eqUint(t, "merger YES", shares.BalanceOf(carol(), m.Id), 6_000)
+	eqUint(t, "merger NO", shares.BalanceOf(carol(), m.NoId), 6_000)
+	checkProvider(t, market, true, 100_000)
+	providerExits(cur, t, market, true, 100_000)
 }

@@ -142,8 +142,8 @@ MNEMONIC = ("source bonus chronic canvas draft south burst lottery vacant surfac
 EMPTY_BLOCK_SECONDS = 1
 
 FEE = 1_000_000
-# Gas wanted by every transaction and simulation. gnokey's simulation of the
-# payout's withdrawal script used 103,604,462 gas. A gnodev block allows
+# Gas wanted by every transaction and simulation. The earlier MsgRun
+# withdrawal used 103,604,462 gas. A gnodev block allows
 # 10,000,000,000 gas. At this limit FEE pays 5 ugnot per 1000 gas, above the
 # chain's starting gas price of 1 ugnot per 1000 gas.
 GAS_WANTED = 200_000_000
@@ -386,17 +386,13 @@ class Soak:
         unverified, not proof that no block holds the transaction."""
         if self.state["phases"][self.phase]["status"] != "sending":
             self.mark("sending")
-        kind, rest = args[0], args[1:]
         if send:
-            rest = rest + ["-send", "%dugnot" % send]
+            args = args + ["-send", "%dugnot" % send]
         flags = ["-home", self.keys, "-remote", "127.0.0.1:%d" % self.state["port"], "-chainid", CHAIN_ID,
                  "-gas-fee", "%dugnot" % FEE, "-gas-wanted", str(GAS_WANTED), "-broadcast", "-insecure-password-stdin"]
         if want != "ok":
             flags += ["-simulate", "skip"]
-        if kind == "run":
-            cmd = ["gnokey", "maketx", "run"] + flags + ["deployer"] + rest
-        else:
-            cmd = ["gnokey", "maketx", kind] + rest + flags + ["deployer"]
+        cmd = ["gnokey", "maketx"] + args + flags + ["deployer"]
         sent = time.time()
         proc = subprocess.run(cmd, input="\n", capture_output=True, text=True, timeout=180)
         out = proc.stdout + proc.stderr
@@ -434,8 +430,6 @@ class Soak:
                     break
                 if line.startswith("("):
                     results.append(parse_value(line))
-                elif kind == "run" and line.strip() and line.strip() != "Enter password.":
-                    results.append(line.strip())
         receipt = {
             "label": label, "want": want, "succeeded": succeeded, "height": height,
             "hash": tx_hash, "gas_used": int(field(r"^GAS USED:\s*(\d+)") or 0),
@@ -469,10 +463,7 @@ class Soak:
         flags = ["-home", self.keys, "-remote", "127.0.0.1:%d" % self.state["port"], "-chainid", CHAIN_ID,
                  "-gas-fee", "%dugnot" % FEE, "-gas-wanted", str(GAS_WANTED), "-broadcast", "-insecure-password-stdin",
                  "-simulate", "only"]
-        if args[0] == "run":
-            cmd = ["gnokey", "maketx", "run"] + flags + ["deployer"] + args[1:]
-        else:
-            cmd = ["gnokey", "maketx"] + args + flags + ["deployer"]
+        cmd = ["gnokey", "maketx"] + args + flags + ["deployer"]
         proc = subprocess.run(cmd, input="\n", capture_output=True, text=True, timeout=180)
         out = proc.stdout + proc.stderr
         self.record("simulation", command=" ".join("<temporary key home>" if a == self.keys else a for a in cmd),
@@ -480,10 +471,7 @@ class Soak:
         return out
 
     def call(self, label, pkg, fn, fargs, send=0, want="ok"):
-        args = ["call", "-pkgpath", "gno.land/r/gauge/" + pkg, "-func", fn]
-        for a in fargs:
-            args += ["-args", str(a)]
-        return self.tx(label, want, args, send=send)
+        return self.tx(label, want, call_args(pkg, fn, fargs), send=send)
 
     @staticmethod
     def events(receipt, kind, pkg="gno.land/r/gauge/router"):
@@ -752,26 +740,15 @@ def phase_setup(s):
     s.check_cooldown("at the end of the setup")
 
 
-def withdraw_script(s):
-    """The MsgRun file that withdraws the signer's YES deposit. The amount is a
-    *uint256.Uint, which a MsgCall cannot pass. The ephemeral realm of a
-    MsgRun has the signer's address, so the router sees the signer as its
-    caller."""
-    path = s.dir / "scripts" / "withdraw" / "withdraw.gno"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("""package main
+def call_args(pkg, fn, values):
+    args = ["call", "-pkgpath", "gno.land/r/gauge/" + pkg, "-func", fn]
+    for value in values:
+        args += ["-args", str(value)]
+    return args
 
-import (
-	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gauge/router"
-)
 
-func main(cur realm) {
-	shares, collateral := router.WithdrawFromVault(cross(cur), "%s", true, uint256.NewUint(%d), address(""))
-	println(shares.String(), collateral.String())
-}
-""" % (s.market["id"], DEPOSIT - VAULT_FILL))
-    return str(path)
+def withdrawal_args(market):
+    return call_args("router", "WithdrawFromVault", [market["id"], "true", DEPOSIT - VAULT_FILL, DEPLOYER])
 
 
 def wait_until(s, gate, what, watch=None):
@@ -844,7 +821,7 @@ def refusals(s, when):
     router0, signer0 = s.balance(ROUTER), s.balance(DEPLOYER)
     claim = s.call("ClaimProceeds " + when, "router", "ClaimProceeds", [m["id"], DEPLOYER],
                    want="WITHDRAWAL_TOO_SOON")
-    withdraw = s.tx("WithdrawFromVault " + when, "WITHDRAWAL_TOO_SOON", ["run", withdraw_script(s)])
+    withdraw = s.tx("WithdrawFromVault " + when, "WITHDRAWAL_TOO_SOON", withdrawal_args(m))
     s.check("router ugnot after the refused calls", router0, s.balance(ROUTER))
     s.check("router YES shares after the refused calls", DEPOSIT - VAULT_FILL, s.shares(ROUTER, m["id"]))
     s.check("signer ugnot after the refused calls: two flat fees", signer0 - 2 * FEE, s.balance(DEPLOYER))
@@ -1035,11 +1012,11 @@ def phase_payout(s):
 
     router0, signer0 = s.balance(ROUTER), s.balance(DEPLOYER)
     yes0 = s.shares(DEPLOYER, m["id"])
-    r = s.tx("WithdrawFromVault of every share after the cooldown", "ok", ["run", withdraw_script(s)])
+    r = s.tx("WithdrawFromVault of every share after the cooldown", "ok", withdrawal_args(m))
     m["t_withdraw"] = r["block_time"]
     s.save()
     s.check("withdrawal output: shares and collateral moved to pending", "%d %d" % (shares_left, total),
-            r["results"][0] if r["results"] else None)
+            " ".join(r["results"]))
     s.check("VaultWithdraw events", 1, len(s.events(r, "VaultWithdraw")))
     s.check("signer YES shares after the withdrawal", yes0 + shares_left, s.shares(DEPLOYER, m["id"]))
     s.check("router YES shares after the withdrawal", 0, s.shares(ROUTER, m["id"]))
@@ -1065,7 +1042,7 @@ def phase_payout(s):
 
     router2, signer2 = s.balance(ROUTER), s.balance(DEPLOYER)
     s.call("repeated ClaimProceeds", "router", "ClaimProceeds", [m["id"], DEPLOYER], want="nothing to claim")
-    s.tx("repeated WithdrawFromVault", "no vault deposit on this side", ["run", withdraw_script(s)])
+    s.tx("repeated WithdrawFromVault", "no vault deposit on this side", withdrawal_args(m))
     s.check("router ugnot after the repeated calls", router2, s.balance(ROUTER))
     s.check("signer ugnot after the repeated calls: two flat fees", signer2 - 2 * FEE, s.balance(DEPLOYER))
     r = s.call("FinalizeMarket after the payout", "router", "FinalizeMarket", [m["id"]])
@@ -1117,7 +1094,7 @@ def run_phase(s, name, fn, expected):
 
 def preflight(s):
     """Read every view the later phases use, and simulate the claim and the
-    withdrawal script without sending them, so that a broken query or script
+    withdrawal message without sending them, so that a broken query or call
     shows at the start of `resume` rather than at a gate hours later."""
     s.phase = "preflight"
     m = s.market
@@ -1148,9 +1125,8 @@ def preflight(s):
                'zero().SetUint64(%d))' % (m["id"], DEPLOYER, DEPOSIT - VAULT_FILL), "uu")
     s.shares(ROUTER, m["id"])
     s.balance(ROUTER)
-    for label, args in [("claim", ["call", "-pkgpath", "gno.land/r/gauge/router", "-func", "ClaimProceeds",
-                                   "-args", m["id"], "-args", DEPLOYER]),
-                        ("withdrawal script", ["run", withdraw_script(s)])]:
+    for label, args in [("claim", call_args("router", "ClaimProceeds", [m["id"], DEPLOYER])),
+                        ("withdrawal", withdrawal_args(m))]:
         out = s.simulate(args)
         if not any(text in out for text in ["OK!", "WITHDRAWAL_TOO_SOON", "nothing to claim",
                                             "no vault deposit on this side"]):

@@ -24,12 +24,8 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
 	deadline int64) (*uint256.Uint, *uint256.Uint, int) {
 	collateral := math.Amount("collateralIn", collateralIn)
 	minShares := math.Amount("minSharesOut", minSharesOut)
-	if to == (address("")) {
-		to = callerAddr()
-	}
-	if refundTo == (address("")) {
-		refundTo = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
+	refundTo = errors.ReceiverOrCaller(refundTo, callerAddr())
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if collateral.IsZero() {
@@ -87,19 +83,19 @@ func SweepAsks(cur realm, marketId string, isYes bool, collateralIn int64,
 // downward, down to the price floor of the caller. The orderbook takes only the
 // shares that the levels consume, so the caller keeps the rest of its position
 // for its other venues.
-func SweepBids(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
-	minPriceBps int64, minCollateralOut *uint256.Uint, to address,
+func SweepBids(cur realm, marketId string, isYes bool, sharesIn int64,
+	minPriceBps int64, minCollateralOut int64, to address,
 	deadline int64) (*uint256.Uint, *uint256.Uint, int) {
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	amount := math.Amount("sharesIn", sharesIn)
+	minCollateral := math.Amount("minCollateralOut", minCollateralOut)
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireDeadline(deadline)
 	requireOpen(marketId)
-	if sharesIn.IsZero() {
+	if amount.IsZero() {
 		errors.Fail(errors.Validation, "shares are zero")
 	}
 
-	remaining := sharesIn.Clone()
+	remaining := amount.Clone()
 	collateralOut := zero()
 	levelsFilled := 0
 	if minPriceBps > 0 && minPriceBps < Bps {
@@ -130,14 +126,14 @@ func SweepBids(cur realm, marketId string, isYes bool, sharesIn *uint256.Uint,
 		}
 	}
 
-	sharesUsed := math.Sub(sharesIn, remaining)
+	sharesUsed := math.Sub(amount, remaining)
 	if !sharesUsed.IsZero() {
 		shares.Move(cross(cur), callerAddr(), thisAddr(), tokenId(marketId, isYes), sharesUsed)
 	}
 	if !collateralOut.IsZero() {
 		sendCoins(cur, to, collateralOut)
 	}
-	if !minCollateralOut.IsZero() && collateralOut.Lt(minCollateralOut) {
+	if !minCollateral.IsZero() && collateralOut.Lt(minCollateral) {
 		errors.Fail(errors.State, "insufficient collateral from the book")
 	}
 	requireBacked(marketId)

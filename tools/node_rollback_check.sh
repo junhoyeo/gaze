@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Node level check of the paid entry points.
+# Node level check of wallet entry points, payments and rollback.
 #
 # Every paid entry point takes only MsgCall arguments: amounts are int64 and
 # market bounds are decimal strings. A user pays with one MsgCall that sends
@@ -92,6 +92,17 @@
 #      finalized. No side qualifies for the budget, so the treasury (the
 #      signer) receives exactly the budget, and a repeated FinalizeMarket sends
 #      nothing.
+#
+#  13. A wallet sells par shares, reports and records a large threshold,
+#      sets and clears an allowance, deposits and attempts early withdrawal.
+#      Factory-created markets record the wallet as creator. The VM rejects
+#      an extra coin send on an unpaid approval.
+#  14. One signed transaction of several MsgCalls replaces router.Multicall.
+#      A paid pm.BuyNo on the par market of step 8 and an unpaid pm.SellNo of
+#      part of the new NO position both commit. A second transaction repeats
+#      the buy and then sells one share more than the position holds: the sale
+#      fails, and the buy reverts with it, shares, pot and coins, so the signer
+#      pays only the fee.
 #
 # Before the steps it checks that every realm names the deployer as its
 # administrator: gnodev deploys the packages with the same key that signs these
@@ -193,23 +204,34 @@ render() {
 	qeval 'gno.land/r/gauge/router.Render("")'
 }
 
-# tx LABEL WANT ARGS... broadcasts a transaction without simulation and checks
-# that it succeeded (WANT=ok) or failed with an error containing WANT.
+# tx LABEL WANT ARGS... checks a committed success (ok), an uncommitted
+# simulation (simulate) or an included failure containing WANT.
 tx() {
 	local label="$1" want="$2"
 	shift 2
+	outcome "$label" "$want" "$(echo '' | gnokey maketx "$@" 2>&1 || true)"
+}
+
+# outcome LABEL WANT OUTPUT checks the gnokey OUTPUT of a broadcast transaction
+# like tx.
+outcome() {
+	local label="$1" want="$2" out="$3"
 	CHECKS=$((CHECKS + 1))
-	local out
-	out="$(echo '' | gnokey maketx "$@" 2>&1 || true)"
 	printf '%s\n' "$out" >"$WORK/last.out"
 	local height
 	height="$(printf '%s\n' "$out" | sed -n 's/^HEIGHT: *//p' | head -1)"
-	if [ "$want" = "ok" ]; then
+	if [ "$want" = "ok" ] || [ "$want" = "simulate" ]; then
 		if printf '%s\n' "$out" | grep -q '^OK!'; then
-			echo "   $label: included at height $height, succeeded"
-			return
+			if [ "$want" = "simulate" ] && [ "$height" = "0" ]; then
+				echo "   $label: simulation succeeded, not broadcast"
+				return
+			fi
+			if [ "$want" = "ok" ] && [ "${height:-0}" -gt 0 ]; then
+				echo "   $label: included at height $height, succeeded"
+				return
+			fi
 		fi
-		echo "   MISMATCH $label: expected success" >&2
+		echo "   MISMATCH $label: expected $want, reported height $height" >&2
 	else
 		if ! printf '%s\n' "$out" | grep -q '^OK!' && printf '%s\n' "$out" | grep -qF "$want"; then
 			if [ -z "$height" ] || [ "$height" = "0" ]; then
@@ -303,6 +325,7 @@ PMROUTER="$(pkgaddr gno.land/r/gauge/pmrouter)"
 PM="$(pkgaddr gno.land/r/gauge/pm)"
 RESOLVER="$(pkgaddr gno.land/r/gauge/resolver)"
 GASPM="$(pkgaddr gno.land/r/gauge/gaspm)"
+SHARES="$(pkgaddr gno.land/r/gauge/shares)"
 echo "   router address: $ROUTER"
 echo "   caller address: $DEPLOYER"
 
@@ -570,7 +593,7 @@ compare "pamm ugnot" "$((pamm_before + 2 * DEPOSIT))" "$(balance "$PAMM")"
 echo
 echo "== 6. paid MsgCall of router.Buy with ${SEND}ugnot and an unreachable minSharesOut"
 # A simulation of the same Buy reports what it delivers without committing it.
-tx "simulated Buy" ok call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" \
+tx "simulated Buy" simulate call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" \
 	-args true -args "$SEND" -args 0 -args "$DEPLOYER" -send "${SEND}ugnot" \
 	-simulate only "${TX_FLAGS[@]}" deployer
 QUOTE="$(result 0)"
@@ -1037,9 +1060,131 @@ compare "router ugnot held for the rewards of steps 10 and 11" \
 compare "vault of the market of step 1" "$first_vault" "$(vault "$MARKET")"
 
 echo
+echo "== 13. ordinary wallet messages use integer amounts and decimal metrics"
+compare "router forwarded the creator" "$DEPLOYER" "$(values pamm "CreatorOf(\"$MARKET\")")"
+compare "metric factory forwarded the creator" "$DEPLOYER" "$(values pamm "CreatorOf(\"$GAS_MARKET\")")"
+
+before="$(balance "$DEPLOYER")"
+unpaidcall "pm.SellYes" pm SellYes "$PM_MARKET" 70 "$DEPLOYER"
+compare "wallet YES at par after sale" "$((PAR - 70))" "$(shares_of "$PM_MARKET")"
+compare "par collateral after sale and fee" "$((before + 70 - $(cost)))" "$(balance "$DEPLOYER")"
+
+# Neither this observation nor this threshold fits in a signed 64-bit integer.
+METRIC=123456789012345678901234567890
+unpaidcall "gaspm.AddReporter" gaspm AddReporter "$DEPLOYER"
+unpaidcall "gaspm.Update" gaspm Update "$METRIC"
+compare "full metric" "$METRIC" "$(values gaspm 'Current()')"
+unpaidcall "resolver.CreateNumericMarket" resolver CreateNumericMarket "Wallet threshold" 3 "$METRIC" "$CLOSE" 0 false
+W_REPORT="$(result 0)"
+compare "resolver forwarded the creator" "$DEPLOYER" "$(values pamm "CreatorOf(\"$W_REPORT\")")"
+compare "full threshold" "$METRIC" "$(values resolver "GetMarket(\"$W_REPORT\").Threshold")"
+
+unpaidcall "shares.Approve" shares Approve "$PMROUTER" "$MARKET" 100
+compare "allowance" 100 "$(values shares "Allowance(address(\"$DEPLOYER\"), address(\"$PMROUTER\"), \"$MARKET\")")"
+unpaidcall "shares.Approve revoke" shares Approve "$PMROUTER" "$MARKET" 0
+compare "allowance after revoke" 0 "$(values shares "Allowance(address(\"$DEPLOYER\"), address(\"$PMROUTER\"), \"$MARKET\")")"
+
+# Approve does not accept coins. The VM rejects a send the call never read,
+# rolling back both the allowance and the coin credit, but not the flat fee.
+shares_before="$(balance "$SHARES")"
+before="$(balance "$DEPLOYER")"
+tx "unpaid approval with a send" "never read the send-envelope" call \
+	-pkgpath gno.land/r/gauge/shares -func Approve -args "$PMROUTER" -args "$MARKET" -args 10 \
+	-send 1ugnot -simulate skip "${TX_FLAGS[@]}" deployer
+compare "allowance after refused send" 0 "$(values shares "Allowance(address(\"$DEPLOYER\"), address(\"$PMROUTER\"), \"$MARKET\")")"
+compare "shares realm after refused send" "$shares_before" "$(balance "$SHARES")"
+compare "caller after refused send" "$((before - FEE))" "$(balance "$DEPLOYER")"
+
+yes_before="$(shares_of "$MARKET")"
+held_before="$(held "$MARKET")"
+unpaidcall "router.DepositToVault" router DepositToVault "$MARKET" true 100 "$DEPLOYER"
+compare "depositor YES" "$((yes_before - 100))" "$(shares_of "$MARKET")"
+compare "router YES" "$((held_before + 100))" "$(held "$MARKET")"
+tx "withdrawal still in cooldown" "WITHDRAWAL_TOO_SOON" call -pkgpath gno.land/r/gauge/router \
+	-func WithdrawFromVault -args "$MARKET" -args true -args 100 -args "$DEPLOYER" \
+	-simulate skip "${TX_FLAGS[@]}" deployer
+compare "router YES after refusal" "$((held_before + 100))" "$(held "$MARKET")"
+
+echo
+echo "== 14. one transaction of two MsgCalls commits both or neither"
+# Several MsgCalls in one signed transaction replace router.Multicall. Each call
+# is built without broadcasting, their messages are joined into one document,
+# and the document is signed and broadcast (README, Paying by MsgCall). The par
+# market of step 8 sells NO shares at par.
+
+# unsigned ARGS... prints a transaction of one MsgCall with the gnokey maketx
+# call flags ARGS, neither signed nor broadcast.
+unsigned() {
+	gnokey maketx call "$@" -home "$KEYS" -gas-fee "${FEE}ugnot" -gas-wanted 100000000 -broadcast=false deployer
+}
+
+# batch LABEL WANT FILE... joins the messages of the unsigned transactions
+# FILE... in order into one transaction, signs it for the deployer's account,
+# broadcasts it without simulation and checks the result like tx.
+batch() {
+	local label="$1" want="$2" number sequence
+	shift 2
+	python3 - "$@" >"$WORK/batch.json" <<'PY'
+import json, sys
+
+docs = [json.load(open(path)) for path in sys.argv[1:]]
+docs[0]["msg"] = [msg for doc in docs for msg in doc["msg"]]
+json.dump(docs[0], sys.stdout)
+PY
+	read -r number sequence <<<"$(gnokey query auth/accounts/"$DEPLOYER" -remote "$NODE_ADDR" |
+		python3 -c 'import json, sys
+account = json.loads(sys.stdin.read().split("data: ", 1)[1])["BaseAccount"]
+print(account["account_number"], account["sequence"])')"
+	echo '' | gnokey sign -home "$KEYS" -quiet -insecure-password-stdin -tx-path "$WORK/batch.json" \
+		-chainid "$CHAIN_ID" -account-number "$number" -account-sequence "$sequence" deployer >/dev/null
+	outcome "$label" "$want" "$(gnokey broadcast -remote "$NODE_ADDR" "$WORK/batch.json" 2>&1 || true)"
+}
+
+# pot_and_no prints the pot and the NO supply of the par market.
+pot_and_no() { echo "$(values pm "Info(\"$PM_MARKET\").Pot") $(values pm "Info(\"$PM_MARKET\").NoSupply")"; }
+
+NO_BUY=500
+NO_SELL=200
+# One share more than the position holds after a second buy.
+OVERSELL=$((2 * NO_BUY - NO_SELL + 1))
+PM_NO="$(values pm "GetNoId(\"$PM_MARKET\")")"
+unsigned -pkgpath gno.land/r/gauge/pm -func BuyNo -args "$PM_MARKET" -args "$NO_BUY" -args "$DEPLOYER" \
+	-send "${NO_BUY}ugnot" >"$WORK/buy.json"
+unsigned -pkgpath gno.land/r/gauge/pm -func SellNo -args "$PM_MARKET" -args "$NO_SELL" -args "$DEPLOYER" \
+	>"$WORK/sell.json"
+unsigned -pkgpath gno.land/r/gauge/pm -func SellNo -args "$PM_MARKET" -args "$OVERSELL" -args "$DEPLOYER" \
+	>"$WORK/oversell.json"
+
+# The signer holds no NO shares of the market yet, so the sale succeeds only
+# because the buy before it in the same transaction minted them.
+read -r pot supply <<<"$(pot_and_no)"
+pm_before="$(balance "$PM")"
+caller_before="$(balance "$DEPLOYER")"
+batch "paid pm.BuyNo of $NO_BUY, then pm.SellNo of $NO_SELL" ok "$WORK/buy.json" "$WORK/sell.json"
+compare "Bought and Sold amounts of the transaction" "$NO_BUY $NO_SELL" \
+	"$(emitted pm Bought amount) $(emitted pm Sold amount)"
+compare "caller NO shares" "$((NO_BUY - NO_SELL))" "$(shares_of "$PM_NO")"
+compare "pot and NO supply" "$((pot + NO_BUY - NO_SELL)) $((supply + NO_BUY - NO_SELL))" "$(pot_and_no)"
+compare "pm ugnot" "$((pm_before + NO_BUY - NO_SELL))" "$(balance "$PM")"
+compare "caller ugnot" "$((caller_before - NO_BUY + NO_SELL - $(cost)))" "$(balance "$DEPLOYER")"
+
+# The same buy followed by a sale it cannot cover: the sale runs only after the
+# buy succeeded, and its failure reverts the buy, the coins it sent included.
+# The signer pays only the fee.
+pot_supply="$(pot_and_no)"
+pm_before="$(balance "$PM")"
+caller_before="$(balance "$DEPLOYER")"
+batch "paid pm.BuyNo of $NO_BUY, then pm.SellNo of $OVERSELL" "burn exceeds balance" \
+	"$WORK/buy.json" "$WORK/oversell.json"
+compare "caller NO shares after the failure" "$((NO_BUY - NO_SELL))" "$(shares_of "$PM_NO")"
+compare "pot and NO supply after the failure" "$pot_supply" "$(pot_and_no)"
+compare "pm ugnot after the failure" "$pm_before" "$(balance "$PM")"
+compare "caller ugnot after the failure" "$((caller_before - FEE))" "$(balance "$DEPLOYER")"
+
+echo
 # Every check above runs unconditionally, so a run with another count skipped or
 # repeated some of them.
-EXPECTED_CHECKS=238
+EXPECTED_CHECKS=273
 if [ "$FAILURES" -ne 0 ] || [ "$CHECKS" -ne "$EXPECTED_CHECKS" ]; then
 	echo "FAIL: $FAILURES mismatches; $CHECKS checks ran, expected $EXPECTED_CHECKS" >&2
 	exit 1

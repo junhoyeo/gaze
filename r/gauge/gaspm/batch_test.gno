@@ -30,7 +30,7 @@ func batchOfOne(cur realm, description string) []string {
 func TestBatchCreateActsForItsCaller(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	SetReward(cross(cur), math.I64(1_000), 3600)
+	SetReward(cross(cur), 1_000, 3600)
 	testing.IssueCoins(factoryAddr(), chain.NewCoins(chain.NewCoin(Denom, 5_000)))
 	testing.SkipHeights(1000)
 
@@ -48,7 +48,7 @@ func TestBatchCreateActsForItsCaller(cur realm, t *testing.T) {
 	// The cooldown that started with that reward holds for the next creator.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	aliceBefore := coinOf(alice())
-	CreateMarket(cross(cur), "Batch reward single", GTE, math.I64(1), uint256.Zero(), 1, nowUnix()+3600)
+	CreateMarket(cross(cur), "Batch reward single", GTE, "1", "0", 1, nowUnix()+3600)
 	if got := coinOf(alice()) - aliceBefore; got != 0 || factoryBalance() != 4_000 {
 		t.Fatalf("a creation inside the cooldown paid %d", got)
 	}

@@ -278,6 +278,11 @@ class ResumeTest(SoakTest):
         self.assertEqual(s.marks, ["checking", "sending"])
         kinds = [r["kind"] for r in map(json.loads, (self.dir / "receipts.jsonl").read_text().splitlines())]
         self.assertLess(kinds.index("gate"), kinds.index("tx"))
+        claim, withdrawal = self.receipts("tx")
+        self.assertIn("-func ClaimProceeds", claim["command"])
+        self.assertIn("maketx call -pkgpath gno.land/r/gauge/router -func WithdrawFromVault "
+                      f"-args {m['id']} -args true -args {left} -args {soak.DEPLOYER}", withdrawal["command"])
+        self.assertNotIn("-send", withdrawal["command"].split())
 
 
 class ObservationTest(SoakTest):
@@ -370,7 +375,7 @@ class EventsTest(SoakTest):
 
 
 class TransactionTest(SoakTest):
-    def attempt(self, printed, want="ok", args=("run", "withdraw.gno"), send=0):
+    def attempt(self, printed, want="ok", args=None, send=0):
         """One transaction that gnokey reports with printed(height): the receipt, or
         None when the transaction stopped the phase."""
         s = self.make(T0 + 100)
@@ -379,7 +384,7 @@ class TransactionTest(SoakTest):
         s.outputs.append(printed)
         with mock.patch.object(soak.subprocess, "run", s.gnokey):
             try:
-                return s, s.tx("withdrawal", want, list(args), send=send)
+                return s, s.tx("test call", want, args or soak.withdrawal_args(s.market), send=send)
             except soak.Stop:
                 return s, None
 
@@ -389,9 +394,9 @@ class TransactionTest(SoakTest):
         s.state["phases"]["payout"] = {"status": "checking"}
         s.outputs = [output, lambda h: output(h, error="router: nothing to claim"), lambda h: output(0, tx_hash="")]
         with mock.patch.object(soak.subprocess, "run", s.gnokey):
-            s.tx("withdrawal", "ok", ["run", "withdraw.gno"])
+            s.tx("withdrawal", "ok", soak.withdrawal_args(s.market))
             s.call("claim", "router", "ClaimProceeds", ["m1", soak.DEPLOYER], want="nothing to claim")
-            s.simulate(["run", "withdraw.gno"])
+            s.simulate(soak.withdrawal_args(s.market))
         commands = [r["command"].split() for r in self.receipts("tx") + self.receipts("simulation")]
         self.assertEqual([c[c.index("-gas-wanted") + 1] for c in commands], ["200000000"] * 3)
 
@@ -403,21 +408,20 @@ class TransactionTest(SoakTest):
         [attempt] = self.receipts("tx-not-included")
         self.assertEqual(attempt["output"], OUT_OF_GAS)
         self.assertFalse({"height", "hash", "cost", "gas_used", "storage_fee", "events"} & attempt.keys())
-        self.assertIn("   MISMATCH withdrawal: cannot verify inclusion (height 0, no hash)", s.lines)
+        self.assertIn("   MISMATCH test call: cannot verify inclusion (height 0, no hash)", s.lines)
 
     def test_height_zero_or_no_hash_never_counts(self):
         _, r = self.attempt(output)
         self.assertEqual(r["hash"], "dHg=")
-        paid_call = ("call", "-pkgpath", "gno.land/r/gauge/router", "-func", "WithdrawFromVault", "-args", "m1")
-        for want, printed, args in [
-                ("ok", lambda h: output(0, tx_hash=""), ("run", "withdraw.gno")),
+        paid = soak.call_args("router", "FundBudget", ["m1", 1000])
+        for want, printed, args, send in [
+                ("ok", lambda h: output(0, tx_hash=""), None, 0),
                 # The old pattern read "Enter password." on the next line as the hash.
-                ("ok", lambda h: output(h, tx_hash=""), paid_call),
-                ("ok", lambda h: output(0), ("run", "withdraw.gno")),
-                ("WITHDRAWAL_TOO_SOON", lambda h: output(0, error="router: WITHDRAWAL_TOO_SOON", tx_hash=""),
-                 ("run", "withdraw.gno"))]:
+                ("ok", lambda h: output(h, tx_hash=""), paid, 1000),
+                ("ok", lambda h: output(0), None, 0),
+                ("WITHDRAWAL_TOO_SOON", lambda h: output(0, error="router: WITHDRAWAL_TOO_SOON", tx_hash=""), None, 0)]:
             with self.subTest(want=want, output=printed(7)):
-                s, r = self.attempt(printed, want, args, send=1000)
+                s, r = self.attempt(printed, want, args, send=send)
                 self.assertIsNone(r)
                 self.assertEqual((s.checks, s.failures), (1, 1))
         self.assertEqual(len(self.receipts("tx")), 1)

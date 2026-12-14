@@ -97,7 +97,7 @@ func redeemOwnerless(cur realm, marketId string) *uint256.Uint {
 	if n.IsZero() {
 		return zero()
 	}
-	burned, payout := pamm.ClaimAmount(cross(cur), marketId, n, requireTreasury())
+	burned, payout := pamm.ClaimAmount(cross(cur), marketId, math.ToInt64(n), requireTreasury())
 	win.total = math.Sub(win.total, burned)
 	win.unowned = math.Sub(win.unowned, math.Mul(burned, sideFine()))
 	chain.Emit("VaultWinningSharesRedeemed", "marketId", marketId, "outcome", boolString(m.Outcome),

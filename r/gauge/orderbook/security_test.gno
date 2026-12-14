@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"gno.land/p/gauge/math"
-	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/gauge/pamm"
 	"gno.land/r/gauge/shares"
 )
@@ -39,10 +38,10 @@ func TestDeadlineEnforced(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, marketId, 10, bob())
 	mustAbort(t, "expired bid fill", func() {
-		SellToBid(cross(cur), marketId, true, 4000, math.I64(2), uint256.Zero(), bob(), expired)
+		SellToBid(cross(cur), marketId, true, 4000, 2, 0, bob(), expired)
 	})
 	mustAbort(t, "expired bid sweep", func() {
-		SweepBids(cross(cur), marketId, true, math.I64(2), 4000, uint256.Zero(), bob(), expired)
+		SweepBids(cross(cur), marketId, true, 2, 4000, 0, bob(), expired)
 	})
 
 	// A zero deadline means no deadline, and a future one is accepted.
@@ -60,10 +59,10 @@ func TestPriceBounds(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, marketId, 10, bob())
 	mustAbort(t, "zero price deposit", func() {
-		DepositShares(cross(cur), marketId, false, math.I64(1), 0, bob())
+		DepositShares(cross(cur), marketId, false, 1, 0, bob())
 	})
 	mustAbort(t, "full price deposit", func() {
-		DepositShares(cross(cur), marketId, false, math.I64(1), 10000, bob())
+		DepositShares(cross(cur), marketId, false, 1, 10000, bob())
 	})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -85,16 +84,16 @@ func TestZeroAmounts(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	splitTo(cross(cur), t, marketId, 10, bob())
 	mustAbort(t, "zero share deposit", func() {
-		DepositShares(cross(cur), marketId, false, uint256.Zero(), 5000, bob())
+		DepositShares(cross(cur), marketId, false, 0, 5000, bob())
 	})
 	mustAbort(t, "zero ask fill", func() {
 		FillAsk(cross(cur), marketId, false, 5000, 0, 0, bob(), 0)
 	})
 	mustAbort(t, "zero bid fill", func() {
-		SellToBid(cross(cur), marketId, true, 5000, uint256.Zero(), uint256.Zero(), bob(), 0)
+		SellToBid(cross(cur), marketId, true, 5000, 0, 0, bob(), 0)
 	})
 	mustAbort(t, "zero bid sweep", func() {
-		SweepBids(cross(cur), marketId, true, uint256.Zero(), 5000, uint256.Zero(), bob(), 0)
+		SweepBids(cross(cur), marketId, true, 0, 5000, 0, bob(), 0)
 	})
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -220,10 +219,10 @@ func TestMissingLiquidity(cur realm, t *testing.T) {
 		FillAsk(cross(cur), marketId, false, 5000, 1, 0, bob(), 0)
 	})
 	mustAbort(t, "sell to a level that has no pool", func() {
-		SellToBid(cross(cur), marketId, true, 5000, math.I64(1), uint256.Zero(), bob(), 0)
+		SellToBid(cross(cur), marketId, true, 5000, 1, 0, bob(), 0)
 	})
 	mustAbort(t, "withdraw from a level that has no pool", func() {
-		WithdrawFromPool(cross(cur), marketId, false, 5000, uint256.Zero(), bob())
+		WithdrawFromPool(cross(cur), marketId, false, 5000, 0, bob())
 	})
 	mustAbort(t, "exit a level that has no pool", func() {
 		ExitDepletedAskPool(cross(cur), marketId, false, 5000, bob())
@@ -285,14 +284,12 @@ func TestInterleavedBookKeepsInvariants(cur realm, t *testing.T) {
 	splitTo(cross(cur), t, marketId, 180, bob())
 	checkInvariants(t, marketId)
 
-	sold, received := SellToBid(cross(cur), marketId, true, 3500, math.I64(100),
-		uint256.Zero(), bob(), 0)
+	sold, received := SellToBid(cross(cur), marketId, true, 3500, 100, 0, bob(), 0)
 	eqUint(t, "shares sold at 3500", sold, 100)
 	eqUint(t, "collateral at 3500", received, 35)
 	checkInvariants(t, marketId)
 
-	_, received = SellToBid(cross(cur), marketId, true, 3000, math.I64(80), uint256.Zero(),
-		bob(), 0)
+	_, received = SellToBid(cross(cur), marketId, true, 3000, 80, 0, bob(), 0)
 	eqUint(t, "collateral at 3000", received, 24)
 	checkInvariants(t, marketId)
 
@@ -327,13 +324,12 @@ func TestInterleavedBookKeepsInvariants(cur realm, t *testing.T) {
 
 	// Alice cancels the rest of her level and Bob moves his to a new price.
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	withdrawn, _ := WithdrawFromPool(cross(cur), marketId, false, 4000, uint256.Zero(), alice())
+	withdrawn, _ := WithdrawFromPool(cross(cur), marketId, false, 4000, 0, alice())
 	eqUint(t, "alice withdrawn", withdrawn, 40)
 	checkInvariants(t, marketId)
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	migrated, _ := MigrateAskPosition(cross(cur), marketId, false, 4500, 5000,
-		math.I64(20), bob())
+	migrated, _ := MigrateAskPosition(cross(cur), marketId, false, 4500, 5000, 20, bob())
 	eqUint(t, "bob migrated", migrated, 20)
 	checkInvariants(t, marketId)
 

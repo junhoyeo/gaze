@@ -36,8 +36,7 @@ var sellMatchesQuote = func(cur realm, t *testing.T, market string, who address,
 	quoted, left := QuoteSellWithSweep(market, true, math.I64(sharesIn), floor)
 	held := orderbook.RecomputeSharesOwed(market, true)
 	testing.SetRealm(testing.NewUserRealm(who))
-	_, fromBook, _, _ := SellWithSweep(cross(cur), market, true, math.I64(sharesIn), uint256.Zero(),
-		floor, who, 0)
+	_, fromBook, _, _ := SellWithSweep(cross(cur), market, true, sharesIn, 0, floor, who, 0)
 	taken := math.Sub(orderbook.RecomputeSharesOwed(market, true), held)
 	if !fromBook.Eq(quoted) || !math.Add(taken, left).Eq(math.I64(sharesIn)) {
 		t.Fatalf("quoted %s collateral leaving %s shares, the book paid %s for %s", quoted.String(),
@@ -88,7 +87,7 @@ func TestSellQuoteFollowsTheBidInvoice(cur realm, t *testing.T) {
 	placeBid(cur, t, market, alice(), 3, 4000)
 	splitFor(cur, bob(), market, 200)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	_, paid := orderbook.SellToBid(cross(cur), market, true, 4000, math.I64(4), math.I64(1), bob(), 0)
+	_, paid := orderbook.SellToBid(cross(cur), market, true, 4000, 4, 1, bob(), 0)
 	eqUint(t, "direct sale of four shares", paid, 1)
 
 	// A floor of zero or of the full price scale skips the book.
@@ -117,7 +116,7 @@ func TestBookQuotesPassOverLotsThatRoundToNothing(cur realm, t *testing.T) {
 	placeBid(cur, t, market, alice(), 5, 3000)
 	splitFor(cur, bob(), market, 20)
 	testing.SetRealm(testing.NewUserRealm(bob()))
-	orderbook.SellToBid(cross(cur), market, true, 3000, math.I64(6), math.I64(1), bob(), 0)
+	orderbook.SellToBid(cross(cur), market, true, 3000, 6, 1, bob(), 0)
 
 	got, left := QuoteSellWithSweep(market, true, math.I64(1), 4000)
 	eqUint(t, "one share at the fresh bid", got, 0)

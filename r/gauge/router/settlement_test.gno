@@ -70,7 +70,7 @@ func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
-	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, math.I64(50_000), bob())
+	yesOut, _ := WithdrawFromVault(cross(cur), marketId, true, 50_000, bob())
 	eqUint(t, "YES withdrawn", yesOut, 50_000)
 	claimed := ClaimProceeds(cross(cur), marketId, bob())
 	eqUint(t, "both pots in one claim", claimed, 50_000)
@@ -80,7 +80,7 @@ func TestSettleRebalanceBudget(cur realm, t *testing.T) {
 		t.Fatal("the claim did not account for both sides")
 	}
 	// The NO deposit keeps its shares and has nothing more to collect.
-	noOut, earned := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
+	noOut, earned := WithdrawFromVault(cross(cur), marketId, false, 100_000, bob())
 	eqUint(t, "NO withdrawn", noOut, 100_000)
 	eqUint(t, "earned at the NO withdrawal", earned, 0)
 	checkVaultBooks(t, marketId, "after both exits")
@@ -203,7 +203,7 @@ func TestRedeemTakesOnlyOwnerlessWinningShares(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(marketId, bob())
-	out, _ := WithdrawFromVault(cross(cur), marketId, false, math.I64(100_000), bob())
+	out, _ := WithdrawFromVault(cross(cur), marketId, false, 100_000, bob())
 	eqUint(t, "withdrawn after the finalization", out, 100_000)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	if total := FinalizeMarket(cross(cur), marketId); !total.IsZero() {
@@ -227,7 +227,7 @@ func TestSettlementAfterAFreezeReturnsZero(cur realm, t *testing.T) {
 	passTime(600)
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	ageDeposit(market, bob())
-	_, earned := WithdrawFromVault(cross(cur), market, true, math.I64(1_000), bob())
+	_, earned := WithdrawFromVault(cross(cur), market, true, 1_000, bob())
 	eqUint(t, "reward realized by the withdrawal", earned, 1_000)
 	frozen, _, yesPot, _, _ := IncentiveState(market)
 	if !frozen || !yesPot.Eq(math.I64(4_000)) {
@@ -268,7 +268,7 @@ func TestEarlyCloseEndsShareTime(cur realm, t *testing.T) {
 		ageDeposit(market, who)
 		for _, isYes := range []bool{true, false} {
 			if HasYesDeposit(market, who) && isYes || HasNoDeposit(market, who) && !isYes {
-				WithdrawFromVault(cross(cur), market, isYes, math.I64(1<<62), who)
+				WithdrawFromVault(cross(cur), market, isYes, 1<<62, who)
 			}
 		}
 	}

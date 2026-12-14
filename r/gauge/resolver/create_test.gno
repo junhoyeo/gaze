@@ -124,7 +124,7 @@ func TestMarketOpenedElsewhereHasNoCondition(cur realm, t *testing.T) {
 	marketId, _ := pamm.CreateMarket(cross(cur), uniqueLabel("Opened in the market realm"), resolverAddr(), Denom,
 		closeAt, true)
 	mustAbortWith(t, "report", "NOT_FOUND", func() {
-		SubmitReport(cross(cur), marketId, math.I64(1), uint256.Zero(), "")
+		SubmitReport(cross(cur), marketId, "1", "0", "")
 	})
 	setTime(closeAt + MinExpiryGrace)
 	testing.SetRealm(testing.NewUserRealm(alice()))
@@ -142,7 +142,7 @@ func TestMarketOpenedElsewhereHasNoCondition(cur realm, t *testing.T) {
 func TestPreview(cur realm, t *testing.T) {
 	resetRealm()
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	marketId, _ := CreateNumericMarket(cross(cur), "Preview market", GTE, math.I64(100),
+	marketId, _ := CreateNumericMarket(cross(cur), "Preview market", GTE, "100",
 		nowUnix()+3600, 0, true)
 
 	hasReport, wouldWin, value, ready := Preview(marketId)
@@ -152,7 +152,7 @@ func TestPreview(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	RegisterRelayer(cross(cur), alice(), pubKeyForTest())
-	SubmitReport(cross(cur), marketId, math.I64(150), uint256.Zero(), "")
+	SubmitReport(cross(cur), marketId, "150", "0", "")
 	hasReport, wouldWin, value, ready = Preview(marketId)
 	if !hasReport || !wouldWin {
 		t.Fatalf("preview: report %v win %v", hasReport, wouldWin)
@@ -184,7 +184,7 @@ func TestResolveExpiredFalse(cur realm, t *testing.T) {
 	resetBoth()
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	closeAt := nowUnix() + 7200
-	marketId, _ := CreateNumericMarket(cross(cur), uniqueLabel("Expired market"), GTE, math.I64(100),
+	marketId, _ := CreateNumericMarket(cross(cur), uniqueLabel("Expired market"), GTE, "100",
 		closeAt, 0, true)
 	for _, at := range []int64{closeAt - 1, closeAt, closeAt + MinExpiryGrace - 1} {
 		setTime(at)
@@ -228,7 +228,7 @@ func TestExpiryGraceFollowsTheDisputeWindow(cur realm, t *testing.T) {
 	for _, c := range cases {
 		testing.SetRealm(testing.NewUserRealm(alice()))
 		closeAt := nowUnix() + 600
-		id, _ := CreateNumericMarket(cross(cur), uniqueLabel("Expiry grace"), GTE, math.I64(1), closeAt,
+		id, _ := CreateNumericMarket(cross(cur), uniqueLabel("Expiry grace"), GTE, "1", closeAt,
 			c.dispute, false)
 		if got := expiryGrace(getMarket(id)); got != c.grace {
 			t.Fatalf("dispute window %d: grace %d, want %d", c.dispute, got, c.grace)
@@ -260,7 +260,7 @@ func TestReportingWindowEndsWhenExpiryStarts(cur realm, t *testing.T) {
 	RegisterRelayer(cross(cur), alice(), pubKeyForTest())
 	closeAt := nowUnix() + 600
 	open := func(label string, dispute int64) string {
-		id, _ := CreateNumericMarket(cross(cur), uniqueLabel(label), GTE, math.I64(100), closeAt, dispute, false)
+		id, _ := CreateNumericMarket(cross(cur), uniqueLabel(label), GTE, "100", closeAt, dispute, false)
 		return id
 	}
 	atClose := open("Report at the close", 0)
@@ -269,7 +269,7 @@ func TestReportingWindowEndsWhenExpiryStarts(cur realm, t *testing.T) {
 	corrected := open("Report corrected after the window", 60)
 	report := func(id string, value int64) {
 		testing.SetRealm(testing.NewUserRealm(alice()))
-		SubmitReport(cross(cur), id, math.I64(value), uint256.Zero(), "")
+		SubmitReport(cross(cur), id, math.FormatI64(value), "0", "")
 	}
 
 	// At the close the market cannot expire, and the value at the close settles
@@ -291,7 +291,7 @@ func TestReportingWindowEndsWhenExpiryStarts(cur realm, t *testing.T) {
 	setTime(closeAt + MinExpiryGrace)
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	mustAbortWith(t, "first report after the window", "TIMING the reporting window has ended", func() {
-		SubmitReport(cross(cur), late, math.I64(150), uint256.Zero(), "")
+		SubmitReport(cross(cur), late, "150", "0", "")
 	})
 	if ResolveExpiredFalse(cross(cur), late) || !IsResolved(late) {
 		t.Fatal("the market without a report should expire NO")
@@ -326,10 +326,10 @@ func TestReportingWindowNearTheLargestTime(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	RegisterRelayer(cross(cur), alice(), pubKeyForTest())
 	const maxTime = int64(1<<63 - 1)
-	farClose, _ := CreateNumericMarket(cross(cur), uniqueLabel("Close at the largest time"), GTE, math.I64(1),
+	farClose, _ := CreateNumericMarket(cross(cur), uniqueLabel("Close at the largest time"), GTE, "1",
 		maxTime, 0, false)
 	closeAt := nowUnix() + 600
-	longDispute, _ := CreateNumericMarket(cross(cur), uniqueLabel("Largest dispute window"), GTE, math.I64(1),
+	longDispute, _ := CreateNumericMarket(cross(cur), uniqueLabel("Largest dispute window"), GTE, "1",
 		closeAt, maxTime, false)
 
 	setTime(closeAt + 100*MinExpiryGrace)
@@ -338,7 +338,7 @@ func TestReportingWindowNearTheLargestTime(cur realm, t *testing.T) {
 		mustAbortWith(t, "expiry", "TIMING the reporting window has not ended", func() {
 			ResolveExpiredFalse(cross(cur), id)
 		})
-		SubmitReport(cross(cur), id, math.I64(1), uint256.Zero(), "")
+		SubmitReport(cross(cur), id, "1", "0", "")
 		if !GetMarket(id).Reported || IsResolved(id) {
 			t.Fatal("the reporting window ended early")
 		}
