@@ -30,6 +30,36 @@ func prepare(cur realm, t *testing.T, values []int64) {
 	feed(cur, t, values)
 }
 
+func TestMetricConditionBeforeCreation(cur realm, t *testing.T) {
+	prepare(cur, t, []int64{100})
+	before := MarketCount()
+	close := nowUnix() + 3600
+	for _, kind := range []Kind{-1, AverageMarket + 1, Peak - 1, ComparisonMarket + 1} {
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		mustAbortWith(t, "unknown metric", "VALIDATION invalid metric kind", func() {
+			CreateMarket(cross(cur), "Unknown kind", kind, "10", "20", 2, close)
+		})
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "inverted interval", "VALIDATION invalid range", func() {
+		CreateWindowRangeMarket(cross(cur), "Inverted", "100", "99", 2, close)
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundFactory(51_000)
+	mustAbortWith(t, "paid inverted interval", "VALIDATION invalid range", func() {
+		CreateMarketAndBuy(cross(cur), "Inverted paid", RangeMarket, "100", "99", 2,
+			close, 50_000, true, 1_000, "30")
+	})
+	if got := MarketCount(); got != before {
+		t.Fatalf("refused calls opened %d markets", got-before)
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	CreateMarket(cross(cur), "Inclusive point", RangeMarket, "100", "100", 2, close)
+	if MarketCount() != before+1 {
+		t.Fatal("equal endpoints must form a valid range")
+	}
+}
+
 // TestPeakAndTrough cover the extreme value conditions.
 func TestPeakAndTrough(cur realm, t *testing.T) {
 	prepare(cur, t, []int64{10, 50, 20})
