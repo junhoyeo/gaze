@@ -2,10 +2,10 @@
 # Counts the vault's stored records across growing histories (VAULT-SPEC D8 and
 # section 7): positions by the right they keep, scale records, price
 # checkpoints and pool snapshots, issuer records and router share balances, for
-# one to eight closed markets and zero to thirty-two depletion rounds. It runs
-# tools/storage_counts_test.gno inside a private copy of the router package,
-# taken from the working tree or from the revision given as the first argument,
-# and prints the measurement lines. The counts are stored entries, never bytes.
+# one to eight closed markets and zero to thirty-two depletion rounds. It uses
+# the measurement file tools/storage_counts_test.gno from the working tree
+# for every run. Only the router and its dependencies come from the selected
+# revision, or the working tree for ".". The counts are records, never bytes.
 # The MONEY lines give the collateral and the shares every account ends with.
 # With two arguments it runs both, prints both outputs and fails unless their
 # MONEY lines are identical. "." names the working tree. The regular suite does
@@ -18,8 +18,8 @@ cd "$(dirname "$0")/.."
 : "${GNOROOT:?set GNOROOT to a gnolang/gno checkout}"
 
 if [ "$#" -eq 2 ]; then
-	first="$("$0" "$1")" || { printf '%s\n' "$first" >&2; exit 1; }
-	second="$("$0" "$2")" || { printf '%s\n' "$second" >&2; exit 1; }
+	first="$(tools/storage_counts.sh "$1")" || { printf '%s\n' "$first" >&2; exit 1; }
+	second="$(tools/storage_counts.sh "$2")" || { printf '%s\n' "$second" >&2; exit 1; }
 	printf '== %s\n%s\n== %s\n%s\n' "$1" "$first" "$2" "$second"
 	if ! diff <(grep '^MONEY' <<<"$first") <(grep '^MONEY' <<<"$second"); then
 		echo "MONEY lines differ between $1 and $2" >&2

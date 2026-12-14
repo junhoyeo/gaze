@@ -110,9 +110,9 @@ The comparison runs the same test file on two revisions:
 - Inputs: the same calls in the same order, with the same accounts, amounts,
   block times and market descriptions. Market ids follow from the creator and
   the fields, so both revisions open the same markets and pools.
-- Revisions: 481ad23, which has the creator ids, the checked integer entry
-  points and the routing of the integration but not D8, and the integrated D8
-  tree, whose production code is that of the merge 008815e.
+- Revisions: `f08a8a4` before D8 and `5cc89f9` with D8. Both include the
+  same wallet receiver checks and creator-scoped identifiers. The test file
+  for both runs is the same working copy of `tools/storage_counts_test.gno`.
 - Outputs: the STORAGE counts, and 42 MONEY lines for 14 accounts (the nine
   providers, the buyer, the treasury, the router, pamm and the AMM) at points A
   and B of the history run and at the end of the activity run. The MONEY lines
@@ -149,7 +149,7 @@ snapshot per block, after a swap.
 
 Closed markets accumulate (16 refill rounds per market):
 
-| Point | Markets | Positions created | Stored at 481ad23 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed | Checkpoints | Occupied pool snapshot slots | Issuer records | Router share balances | Pools |
+| Point | Markets | Positions created | Stored at f08a8a4 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed | Checkpoints | Occupied pool snapshot slots | Issuer records | Router share balances | Pools |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | A | 1 | 9 | 9 (6) | 3 | 6 | 28 / 22 | 3 | 10 | 3 | 1 | +1 |
 | A | 2 | 18 | 18 (12) | 6 | 12 | 56 / 44 | 6 | 20 | 6 | 2 | +2 |
@@ -159,7 +159,7 @@ Closed markets accumulate (16 refill rounds per market):
 
 Activity within one market:
 
-| Rounds | Point | Stored at 481ad23 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed / below the oldest snapshot | Checkpoints | Occupied pool snapshot slots |
+| Rounds | Point | Stored at f08a8a4 (collected among them) | Stored with D8 | Removed with D8 | Scale records stored / needed / below the oldest snapshot | Checkpoints | Occupied pool snapshot slots |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | A | 9 (6) | 3 | 6 | 4 / 4 / 0 | 3 | 0 |
 | 0 | B | 9 (9) | 0 | 9 | 4 / 4 / 0 | 3 | 0 |
@@ -192,8 +192,8 @@ refiller leaves at the end:
 Reading the counts:
 
 - With D8 a market keeps only the positions that still hold a right: three of
-  nine at point A. At 481ad23 every position stayed, including the six that
-  were collected. At point B all 72 positions are removed with D8; at 481ad23
+  nine at point A. At f08a8a4 every position stayed, including the six that
+  were collected. At point B all 72 positions are removed with D8; at f08a8a4
   all 72 stay.
 - Only the position counts differ between the two revisions. Scale records,
   checkpoints, occupied snapshot slots, issuer records, router balances and
@@ -207,7 +207,7 @@ Reading the counts:
   keeps its ten slots: eight occupied after eight rounds, all ten after more,
   whatever the activity.
 
-Money at point B of the history run, eight markets, identical at 481ad23 and
+Money at point B of the history run, eight markets, identical at f08a8a4 and
 with D8:
 
 | Account | Collateral received | YES shares | NO shares | LP shares |
@@ -250,7 +250,7 @@ lost, and the treasury received 172 in total from the finalizations.
 ```sh
 export GNOROOT=$HOME/gnolang/gno PATH=$HOME/go/bin:$PATH
 tools/storage_counts.sh            # the working tree
-tools/storage_counts.sh 481ad23 .  # before D8 against the working tree; fails if a MONEY line differs
+tools/storage_counts.sh f08a8a4 .  # before D8 against the working tree; fails if a MONEY line differs
 gno test ./r/gauge/router -run 'TestCollectedPosition|TestWithdrawalRemoves|TestPositionsWithRights|TestRemovalLeaves|TestUnrealizedRewardView'
 gno test ./r/gauge/router -run '^\.$/^r$/^gauge$/^router$/^vaultclose'   # the event filetest
 ```
