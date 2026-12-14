@@ -82,12 +82,11 @@ where a single call can observe them.
    Treasury redemption is limited to whole, ownerless winning shares. A
    finalized vault may still owe tokens, sale proceeds and budget rewards.
    None of those obligations belongs to another market.
-7. Unpaid multicast. `Multicall` takes no payment. Its `[]Op` argument cannot be
-   passed by a MsgCall, and a `MsgRun` script's coins never leave its caller, so
-   it accepts only operations that spend no collateral. The paid kinds of the
-   source (`buy`, `split`, `bid`, `fillAsk`) abort as unknown operations. Paid
-   operations compose as several MsgCalls in one transaction, which is atomic:
-   a failing message reverts every message and the coins they sent.
+7. Transaction composition. A wallet puts paid and unpaid `MsgCall` messages
+   into one transaction. The calling account supplies the shares or position
+   for each operation. Each paid message carries its own send. A failure
+   rolls back all the messages and the coins they sent. There is no router
+   batch entry point.
 8. Proof settlement. A storage market resolves on a value that the verifier
    derived from a header root. The market names one block when it opens, and
    both of its settlement entries, from a proof or from the slot cache, read
@@ -115,10 +114,10 @@ where a single call can observe them.
     `BuyYes`, `BuyNo`, `SplitAndAddLiquidity` and `CreateMarketAndSeed`), pm
     buys, and the seeding constructors of the resolver and gaspm. README
     section 2.5 lists each entry point, its payers, and the send it requires.
-11. MsgCall arguments. A paid entry point takes only arguments a MsgCall can
-    pass: amounts, minimum outputs, limits and ceilings are `int64`, and market
-    thresholds and bounds are decimal strings. It converts them to
-    `uint256.Uint` at its boundary and aborts with a `VALIDATION` error on a
+11. MsgCall arguments. Individual trading, deposit and withdrawal operations
+    take `int64` amounts and limits. Metrics, reports, thresholds and allowances
+    take decimal strings. Each operation converts amounts at its boundary and
+    aborts with a `VALIDATION` error on a
     negative amount or a malformed decimal, so the accounting stays in
     `uint256.Uint`. A user pays with one MsgCall whose send equals the amount:
 
@@ -129,6 +128,7 @@ where a single call can observe them.
       -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
     ```
 
+    See the [wallet guide](WALLET-MESSAGES.md) for the remaining typed calls.
     `tools/node_rollback_check.sh` calls one paid entry point of every realm
     this way on a real node (docs/DEMO.md).
 12. Pool clock and lifecycle. Every state change of a pool reads the block time
@@ -393,7 +393,12 @@ realms require a canonical address (`errors.RequireAddress`): valid bech32 in
 lower case with the bech32 checksum, which is how the chain writes the address
 of a call. `address.IsValid` alone also accepts the upper case spelling of an
 address and a bech32m checksum, and a role stored in either could never act.
-The router requires the same of every account it credits with a vault deposit.
+The same rule covers wallet destinations for shares, orders, proceeds,
+refunds and liquidity. The AMM and pamm rely on the caller checks in the
+deployment realms for forwarded recipients. A user calling a venue directly
+must supply a canonical address where the venue requires a recipient. The
+router also checks every account credited with a vault deposit, including
+when it is not the payer.
 
 An exported function must not hand another realm a pointer into the storage of
 its realm. A caller in another realm cannot assign to a field of a stored record,

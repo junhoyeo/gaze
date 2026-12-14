@@ -137,6 +137,32 @@ ran the checks, without writing vault implementation code. Two additional
 read-only arithmetic review attempts produced no report, code or commits;
 they are not counted as verification.
 
+## Order execution and the vault boundary
+
+The pooled book in `r/gauge/orderbook` accounts for providers at a price.
+Its balances, cycles, invoices and price index are separate from the vault.
+No vault deposit, award, settlement or product-sum implementation was
+changed by the order work. The following sessions worked in separate copies
+of this repository, using their own checkout and the Gno toolchain. They
+were not given Liquity v2 material, earlier agent transcripts or outside
+implementations.
+
+| Work | Changes |
+| --- | --- |
+| Pooled positions and cycles | `3f1d696` through `6c40847`, with the preview, scale and arithmetic follow-ups through `1c6fe19` |
+| Provider scenarios and book-only router quotes | `a35cf7c`, `d03c4db` |
+| Individual order index and bounded routes | `038e01d` through `6519628` |
+| Pooled traversal and sale planner | `3a63059` through `302b332`, followed by the shared solver and active impact ceiling in `1abaca9` through `fb66702` |
+| Integration of the bounded quote walk and the pooled invoices | `0b141c5` |
+| Transactions on both books on an isolated node | `daf21a2` |
+
+The pooled accounting review compared positions with a separate model of
+proportional ownership. Its findings led to new examples for fractional
+amounts, claim timing and rescaling. The specification author wrote the
+level invoice helpers, the bid price carry in the individual order book,
+related tests and documentation, and integrated the changes. None of this
+work used the author to implement or resolve a conflict in vault code.
+
 ## Credit
 
 The vault code credits the paper and Liquity v1 (MIT). The parameters (10^36 precision for P,

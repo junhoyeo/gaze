@@ -15,9 +15,7 @@ import (
 // pays the collateral as takePayment describes.
 func Split(cur realm, marketId string, collateralIn int64, to address) (*uint256.Uint, *uint256.Uint) {
 	collateral := math.Amount("collateralIn", collateralIn)
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
+	requireReceiver(cur, to)
 	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
@@ -57,9 +55,7 @@ func Merge(cur realm, marketId string, sharesIn int64, to address) (*uint256.Uin
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
+	requireReceiver(cur, to)
 	m := getMarket(marketId)
 	if m.Resolved {
 		errors.Fail(errors.State, "market closed")
@@ -104,9 +100,7 @@ func ClaimAmount(cur realm, marketId string, amount int64, to address) (*uint256
 }
 
 func claimSingle(cur realm, marketId string, amount *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
+	requireReceiver(cur, to)
 	m := getMarket(marketId)
 	if !m.Resolved {
 		errors.Fail(errors.State, "market not resolved")
@@ -120,9 +114,7 @@ func claimSingle(cur realm, marketId string, amount *uint256.Uint, to address) (
 
 // ClaimMany claims from several markets and skips those without winnings.
 func ClaimMany(cur realm, marketIds []string, to address) *uint256.Uint {
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
+	requireReceiver(cur, to)
 	total := uint256.Zero()
 	for _, marketId := range marketIds {
 		if !markets.Has(marketId) {

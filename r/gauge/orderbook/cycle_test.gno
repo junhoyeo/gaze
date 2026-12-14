@@ -964,3 +964,44 @@ func TestManyScalesKeepPreviewAndActionEqual(cur realm, t *testing.T) {
 		t.Fatalf("%d ended cycle records remain", ended.Size())
 	}
 }
+
+// TestCutoffKeepsExactShareAtOneBps replays a review case on the level
+// accounting alone: a bid level at 1 bps, where a fill of q units of
+// collateral buys 10000*q shares. When the last fill ends the cycle, carol's
+// snapshot lies four scales back. Her exact payout of 6778776700000 shares
+// must read whole, as must the other two; a read of only three scales lost
+// one share.
+func TestCutoffKeepsExactShareAtOneBps(cur realm, t *testing.T) {
+	resetRealm()
+	a := newLevelAccount("cutoff")
+	davePos, carolPos, erinPos := newPosition(), newPosition(), newPosition()
+	fill := func(q int64) {
+		a.fill(math.I64(q), math.Mul(math.I64(q), math.I64(10_000)))
+	}
+	a.deposit(davePos, math.I64(862500142))
+	fill(862500141)
+	a.deposit(carolPos, math.I64(677877670))
+	a.deposit(erinPos, math.I64(147492918))
+	fill(825370586)
+	a.deposit(davePos, math.I64(803057764))
+	fill(803057764)
+	a.deposit(erinPos, math.I64(881388620))
+	fill(881388618)
+	a.deposit(davePos, math.I64(5018))
+	fill(5019)
+	a.deposit(erinPos, math.I64(506))
+	fill(510)
+
+	if !a.dormant(carolPos) {
+		t.Fatal("carol should read from the ended cycle")
+	}
+	if gap := a.endedOf(carolPos).Final.view(uint256.Zero()).scale - carolPos.Scale; gap != 4 {
+		t.Fatalf("carol's snapshot is %d scales back, want 4", gap)
+	}
+	eqUint(t, "carol pending", a.pending(carolPos), 6778776700000)
+	eqUint(t, "dave pending", a.pending(davePos), 16655629240000)
+	eqUint(t, "erin pending", a.pending(erinPos), 10288820440000)
+	eqUint(t, "carol claim", a.claim(carolPos), 6778776700000)
+	eqUint(t, "dave claim", a.claim(davePos), 16655629240000)
+	eqUint(t, "erin claim", a.claim(erinPos), 10288820440000)
+}

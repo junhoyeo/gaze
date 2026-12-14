@@ -68,6 +68,13 @@ func createMetric(
 	if window <= 0 || window > WindowSize {
 		errors.Fail(errors.Validation, "invalid window")
 	}
+	// The two declared groups of metric kinds have a gap between them.
+	if !(GTE <= kind && kind <= AverageMarket || Peak <= kind && kind <= ComparisonMarket) {
+		errors.Fail(errors.Validation, "invalid metric kind")
+	}
+	if kind == RangeMarket && threshold.Gt(upper) {
+		errors.Fail(errors.Validation, "invalid range")
+	}
 	marketId, noId := pamm.CreateMarketFor(cross(cur), cur.Previous().Address(), description, thisAddr(), Denom,
 		close, canCloseOnHit(kind))
 	m := &Market{

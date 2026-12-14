@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 566 test functions across 17 packages, all passing |
+| Test suite | 656 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -57,7 +57,7 @@ Gauge keeps two economic primitives and one market making layer.
    at resolution the pot refunds at par, and the resolver may take a fee of at
    most ten percent of the pot.
 3. The market making layer makes those shares tradable. `r/gauge/router` runs a
-   vault and a typed multicast, `r/gauge/amm` runs the constant product pools,
+   vault and routes trades, `r/gauge/amm` runs the constant product pools,
    `r/gauge/orderbook` runs ask and bid pools at fixed price levels, and
    `r/gauge/pmrouter` runs peer to peer orders with escrow.
 
@@ -134,7 +134,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 566 test functions
+1. `gno test ./...` compiles every package and realm and runs 656 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -153,7 +153,7 @@ section 4.
 
     user or client
          |
-         +--> r/gauge/router      vault, typed multicast, quotes
+         +--> r/gauge/router      vault, trade routing, quotes
          +--> r/gauge/pamm        collateralized market entry
          +--> r/gauge/pm          parimutuel market entry
          +--> r/gauge/pmrouter    escrowed peer to peer orders
@@ -243,12 +243,11 @@ for a share balance, `id` for supply, `owner/operator` for an operator,
 `owner/operator/id` for an allowance, `marketId/user` for a vault position, and a
 zero padded creation index for the market tables.
 
-Gno integers are 64 bit and wrap on overflow, so every amount is a `uint256.Uint`
-and every operation that Solidity 0.8 checks is checked here. The paid entry
-points are the exception at their boundary: a MsgCall passes only primitive
-arguments, so they take `int64` amounts and decimal string bounds and convert
-them to `uint256.Uint` before any accounting (section 2.5). Two behaviors stay
-deliberately unchecked because the source does the same: the seven overflow guards
+Native integer arithmetic wraps on overflow, so protocol amounts use
+`uint256.Uint` internally. At the wallet boundary, individual trade, transfer
+and liquidity operations take checked `int64` amounts. Metrics, thresholds
+and allowances use decimal strings so they can span the full unsigned range
+(section 2.5). Two behaviors deliberately match the source: the seven overflow guards
 of the merge solver return zero, and the volatility fee clamps its variance at
 zero before the square root.
 
@@ -349,8 +348,8 @@ counts those winnings when it checks a mint. The owner of
 
 #### Paying by MsgCall
 
-Every entry point in the table that a user pays takes only arguments a MsgCall
-can pass. The VM
+Individual trading, liquidity and settlement messages, paid or unpaid, take
+arguments a MsgCall can pass. The VM
 converts MsgCall arguments only into types whose base is a primitive (bool,
 string, integers, floats) or a byte slice or array, so amounts, minimum outputs,
 limits and ceilings are `int64`, and market thresholds and bounds (`threshold`,
@@ -384,11 +383,18 @@ gnokey sign -tx-path tx.json -chainid dev -account-number <n> -account-sequence 
 gnokey broadcast tx.json
 ```
 
-`router.Multicall` takes no payment. Its `[]Op` argument cannot be passed by a
-MsgCall. Use individual realm entry points for unpaid operations. The paid
-kinds `buy`, `split`, `bid` and `fillAsk` are not Multicall operations.
-`tools/node_rollback_check.sh` pays one entry point of every realm by MsgCall on
-a real node; docs/DEMO.md records a run.
+Read the account number and sequence from `gnokey query auth/accounts/<address>`
+on the same node. Step 14 of the node check uses this workflow for a paid buy
+followed by an unpaid sale. It verifies that the sale can spend the shares
+just bought and that a sale above the balance rolls back the entire purchase.
+
+Use native messages for unpaid calls, including `router.DepositToVault`,
+`router.WithdrawFromVault` and `router.Sell`. Omit `-send` for these calls.
+The [wallet guide](docs/WALLET-MESSAGES.md) maps former batch operations to
+messages and lists the remaining structured interfaces. It also distinguishes
+pooled withdrawals, where zero means all, from vault withdrawals, which
+require a positive amount. `tools/node_rollback_check.sh` sends both paid and
+unpaid messages to a local node. See [the check](docs/DEMO.md#node-rollback-check).
 
 The report path of the resolver accepts values only from the Ed25519 keys that
 its owner registered, and refuses to settle before the dispute window of the
@@ -433,10 +439,17 @@ bech32m checksum, which name the same account but never equal the address of a
 call. A role therefore cannot go to a string that no account acts from, and
 `pm.CreateMarket` and `pamm.CreateMarket` refuse such a resolver. The router
 applies the same check to every account it credits with a vault deposit
-(`DepositToVault`, `Multicall` deposits, `MintAndVault`, `ProvideLiquidity`,
+(`DepositToVault`, `MintAndVault`, `ProvideLiquidity`,
 and the mint fallback of `Buy` or `BuyWithSweep`). This checks the spelling,
 not whether a recipient still controls a key. Only the owner can withdraw,
 but finalization does not depend on the owner acting.
+
+Use canonical addresses for trade and liquidity destinations, payout and
+refund accounts, and the owner of a new order. The router and both books
+use the caller when an optional recipient is empty. The AMM and market
+calls that require a receiver do not supply that default. A seeded
+`BootstrapMarket` requires an LP recipient. [Wallet messages](docs/WALLET-MESSAGES.md)
+lists the differences.
 
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.
@@ -450,11 +463,16 @@ length in bytes in decimal, a colon, and its bytes.
 
 | Id | Hashed after the package path |
 | --- | --- |
-| pamm YES (`pamm.GetMarketId`) | `YES`, description, resolver, collateral |
+| pamm YES (`pamm.GetMarketId`) | `YES`, creator, description, resolver, collateral |
 | pamm NO (`pamm.GetNoId`) | `NO`, YES id |
-| pm YES (`pm.GetMarketId`) | `YES`, description, resolver |
+| pm YES (`pm.GetMarketId`) | `YES`, creator, description, resolver |
 | pm NO (`pm.GetNoId`) | `NO`, YES id |
 | pool (`amm.PoolIdOf`) | `POOL`, token0 id, token1 id, fee tier; the LP token id is the pool id with the prefix `lp:` |
+
+The creator is the immediate caller. The router, gaspm and the resolver
+forward that identity through `pamm.CreateMarketFor`. Creator metadata does
+not authorize closing or resolving a market or setting its fees. Derivations
+without a creator are obsolete; see [market identity](docs/MARKET-IDENTITY.md).
 
 A list of fields has exactly one encoding, so two realms, or two markets of one
 realm, share an id only through a keccak256 collision. The Solidity helpers hash
@@ -681,6 +699,10 @@ market from a verified value.
 | `CreatePayoutMarket(cur, description, chainId, contractAddr, conditionId, blockNumberMin, threshold, close, dispute, canClose)` | Opens a market on the payout that a ConditionalTokens contract records for one condition, with the lowest accepted block |
 | `ResolvePayoutFromStateOracle(cur, marketId, blockNumber, accountProof, numeratorProof, denominatorProof)` | Verifies the YES numerator and the denominator at one registered block at or above the minimum and settles, refusing a condition with no reported payout |
 
+Each proof argument is one string, the hex nodes of the `eth_getProof` answer
+joined by commas, so a MsgCall settles a market directly.
+[docs/PROOF-MESSAGES.md](docs/PROOF-MESSAGES.md) gives the form and the sizes.
+
 The operator is the same set that the report path uses: `EQ`, `GT`, `LT`, `GTE`,
 `LTE`, and `NEQ`. A condition with a non zero upper bound also requires the value
 to stay at or below it, which expresses a range. A storage market and an average
@@ -709,9 +731,9 @@ captured Ethereum pair:
 
 | Settlement | Gas |
 | --- | ---: |
-| First market on a range, from six proofs | 415,087,819 |
-| Second market on the range, from six proofs again | 410,676,220 |
-| Third market on the range, from the recorded average | 9,241,565 |
+| First market on a range, from six proofs | 446,411,637 |
+| Second market on the range, from six proofs again | 442,036,161 |
+| Third market on the range, from the recorded average | 8,472,578 |
 
 ### 3.5 Mirroring a Polymarket market
 
@@ -1066,7 +1088,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 4. Vault conservation, claim timing, time-weighted budget allocation, late
    withdrawals, nonblocking finalization and order routing.
 5. Bounded pool history, two-sided pricing and depth, quote and execution
-   agreement, full-second timestamps beyond 2^32, unpaid multicast operations
+   agreement, full-second timestamps beyond 2^32, direct unpaid operations
    and MsgCall arguments.
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
@@ -1081,28 +1103,28 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 566 test functions is:
+The distribution of the 656 test functions is:
 
 | Package | Test functions |
 | --- | --- |
 | `p/gauge/math` | 13 |
-| `p/gauge/errors` | 3 |
+| `p/gauge/errors` | 4 |
 | `p/gauge/ledger` | 10 |
 | `p/gauge/amm` | 19 |
 | `p/gauge/feehook` | 13 |
-| `p/gauge/router` | 22 |
+| `p/gauge/router` | 26 |
 | `p/gauge/mpt` | 19 |
-| `r/gauge/shares` | 7 |
-| `r/gauge/amm` | 25 |
-| `r/gauge/pamm` | 53 |
-| `r/gauge/pm` | 17 |
-| `r/gauge/router` | 146 |
-| `r/gauge/orderbook` | 92 |
-| `r/gauge/pmrouter` | 29 |
-| `r/gauge/resolver` | 48 |
-| `r/gauge/gaspm` | 32 |
-| `r/gauge/stateoracle` | 18 |
-| Total | 566 |
+| `r/gauge/shares` | 9 |
+| `r/gauge/amm` | 29 |
+| `r/gauge/pamm` | 62 |
+| `r/gauge/pm` | 21 |
+| `r/gauge/router` | 165 |
+| `r/gauge/orderbook` | 115 |
+| `r/gauge/pmrouter` | 42 |
+| `r/gauge/resolver` | 51 |
+| `r/gauge/gaspm` | 36 |
+| `r/gauge/stateoracle` | 22 |
+| Total | 656 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
@@ -1116,6 +1138,9 @@ not change.
 | --- | --- |
 | [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md) | Protocol specification of the header registry, the proof verifier, the average, the realm API, and the mirroring policy |
 | [docs/DEMO.md](docs/DEMO.md) | How to run the live demonstration and a full recorded run with the numbers it printed |
+| [docs/WALLET-MESSAGES.md](docs/WALLET-MESSAGES.md) | Direct calls, integer arguments, atomic transactions and the remaining typed interfaces |
+| [docs/MARKET-IDENTITY.md](docs/MARKET-IDENTITY.md) | Creator-derived ids, factory forwarding and authority |
+| [docs/PROOF-MESSAGES.md](docs/PROOF-MESSAGES.md) | Passing ordered proof nodes as message arguments |
 | [docs/DESIGN.md](docs/DESIGN.md) | Design of the protocol: primitives, invariants, pricing, fee policy, and trust boundaries |
 | [docs/PORTING.md](docs/PORTING.md) | Mapping from each Solidity contract and test file to Gno, and the behaviors that the port deliberately omits |
 | [docs/ORDERBOOK-INVOICES.md](docs/ORDERBOOK-INVOICES.md) | Pooled asks and bids, cumulative rounding and how to quote the next executable lot |

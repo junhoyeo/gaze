@@ -464,9 +464,7 @@ func fillBid(p *BidPool, sharesIn, collateralOut *uint256.Uint, unpaid int64) {
 func MintAndPool(cur realm, marketId string, collateralIn int64, keepYes bool,
 	priceBps int64, to address) string {
 	collateral := math.Amount("collateralIn", collateralIn)
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireOpen(marketId)
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
@@ -503,9 +501,7 @@ func DepositShares(cur realm, marketId string, isYes bool, sharesIn int64,
 	priceBps int64, to address) string {
 	amount := math.Amount("sharesIn", sharesIn)
 	caller := callerAddr()
-	if to == (address("")) {
-		to = caller
-	}
+	to = errors.ReceiverOrCaller(to, caller)
 	requireOpen(marketId)
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "shares are zero")
@@ -536,9 +532,7 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	maxCollateral int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	wanted := math.Amount("sharesWanted", sharesWanted)
 	ceiling := math.Amount("maxCollateral", maxCollateral)
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if wanted.IsZero() {
@@ -573,10 +567,8 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 
 // ClaimProceeds pays the collateral an ask position earned from fills.
 func ClaimProceeds(cur realm, marketId string, isYes bool, priceBps int64, to address) *uint256.Uint {
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingAskPool(marketId, isYes, priceBps)
 	pos := existingPosition(askPositions, AskPoolId(marketId, isYes, priceBps), caller)
 	if p == nil || pos == nil {
@@ -599,10 +591,8 @@ func ClaimProceeds(cur realm, marketId string, isYes bool, priceBps int64, to ad
 func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 	sharesToWithdraw int64, to address) (*uint256.Uint, *uint256.Uint) {
 	amount := math.Amount("sharesToWithdraw", sharesToWithdraw)
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil {
 		errors.Fail(errors.Liquidity, "ask level has no liquidity")
@@ -630,10 +620,8 @@ func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 // and pays its proceeds. A filled level takes new deposits without it.
 func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 	to address) *uint256.Uint {
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingAskPool(marketId, isYes, priceBps)
 	if p == nil {
 		errors.Fail(errors.Liquidity, "ask level has no liquidity")
@@ -661,10 +649,8 @@ func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, newPriceBps int64,
 	sharesToMigrate int64, to address) (*uint256.Uint, *uint256.Uint) {
 	amount := math.Amount("sharesToMigrate", sharesToMigrate)
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	requirePrice(newPriceBps)
 	if oldPriceBps == newPriceBps {
 		errors.Fail(errors.Validation, "the two price levels are the same")
@@ -709,9 +695,7 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 func CreateBidPool(cur realm, marketId string, collateralIn int64, buyYes bool,
 	priceBps int64, to address) string {
 	collateral := math.Amount("collateralIn", collateralIn)
-	if to == (address("")) {
-		to = callerAddr()
-	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireOpen(marketId)
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
@@ -744,9 +728,7 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 	wanted := math.Amount("sharesWanted", sharesWanted)
 	minimum := math.Amount("minCollateral", minCollateral)
 	caller := callerAddr()
-	if to == (address("")) {
-		to = caller
-	}
+	to = errors.ReceiverOrCaller(to, caller)
 	requireDeadline(deadline)
 	requireOpen(marketId)
 	if wanted.IsZero() {
@@ -782,10 +764,8 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 // ClaimBidShares pays the shares a bid position acquired from fills.
 func ClaimBidShares(cur realm, marketId string, isYes bool, priceBps int64,
 	to address) *uint256.Uint {
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingBidPool(marketId, isYes, priceBps)
 	pos := existingPosition(bidPositions, BidPoolId(marketId, isYes, priceBps), caller)
 	if p == nil || pos == nil {
@@ -807,10 +787,8 @@ func ClaimBidShares(cur realm, marketId string, isYes bool, priceBps int64,
 func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	collateralToWithdraw int64, to address) (*uint256.Uint, *uint256.Uint) {
 	amount := math.Amount("collateralToWithdraw", collateralToWithdraw)
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingBidPool(marketId, isYes, priceBps)
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
@@ -841,10 +819,8 @@ func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 // new bids without it.
 func ExitDepletedBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	to address) *uint256.Uint {
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	p := existingBidPool(marketId, isYes, priceBps)
 	if p == nil {
 		errors.Fail(errors.Liquidity, "bid level has no liquidity")
@@ -871,10 +847,8 @@ func ExitDepletedBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, newPriceBps int64,
 	collateralToMigrate int64, to address) (*uint256.Uint, *uint256.Uint) {
 	amount := math.Amount("collateralToMigrate", collateralToMigrate)
-	if to == (address("")) {
-		to = callerAddr()
-	}
 	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
 	requirePrice(newPriceBps)
 	if oldPriceBps == newPriceBps {
 		errors.Fail(errors.Validation, "the two price levels are the same")

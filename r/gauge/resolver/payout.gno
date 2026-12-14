@@ -167,9 +167,10 @@ func PayoutMarketAt(i int) (string, bool) {
 // a registered block at or above the minimum of the market, the account proof of
 // the contract, and the storage proofs of the YES numerator and of the
 // denominator at that block. The market refuses to settle while the denominator
-// is zero, because the oracle has not reported yet.
+// is zero, because the oracle has not reported yet. Each proof is one string of
+// comma separated hex nodes, as stateoracle.VerifyAndStoreSlot takes it.
 func ResolvePayoutFromStateOracle(cur realm, marketId string, blockNumber uint64,
-	accountProof, numeratorProof, denominatorProof []string) bool {
+	accountProof, numeratorProof, denominatorProof string) bool {
 	v := payoutConditions.Get(marketId)
 	if v == nil {
 		errors.Fail(errors.NotFound, "market has no payout binding")

@@ -23,9 +23,8 @@ An entry point that opens a market through another entry point of the same
 realm, in the same frame, keeps its own caller as the creator:
 
 - `pamm.CreateMarketAndSeed` calls `pamm.CreateMarket`.
-- The seed constructors of the resolver call `CreateNumericMarket` or
-  `CreateRatioMarket`, and every constructor of the resolver calls its
-  `CreateMarket`.
+- Each resolver constructor, including a seeded or proof-based constructor,
+  calls the private `createMarket` in its own frame.
 - Every constructor of gaspm, including the create-and-buy constructors and
   `BatchCreate`, calls the shared `createMetric`.
 
@@ -97,7 +96,8 @@ The creator has no right that another account lacks.
 
 - Only the resolver closes and resolves a market, in pamm and in pm.
 - The fee administrator of pamm, the admin of pmrouter and the owner of gaspm
-  keep their roles. `resolver.RegisterConditionForExistingMarket` is unchanged.
+  keep their roles. A resolver condition is bound when the market opens.
+  It cannot be attached to an existing market.
 - The creator is information. `pamm.CreatorOf`, `pamm.GetMarket`,
   `pamm.MarketInfo`, `pm.GetMarket`, `pm.Info`, `pm.GetMarkets`,
   `pm.GetUserMarkets` and the market page of each realm's `Render` report it,
@@ -109,7 +109,8 @@ The creator has no right that another account lacks.
 This scheme needs a fresh deployment. Markets of an earlier deployment are not
 migrated, and an id derived without a creator names no market here.
 `pamm.GetMarketId` and `pm.GetMarketId` take the creator as a new first
-argument. Every other entry point keeps its arguments.
+argument. No existing market-creation call gains a caller-supplied creator.
+See [wallet messages](WALLET-MESSAGES.md) for changes to amounts and proofs.
 
 ## Tests
 

@@ -6,6 +6,14 @@ limits of `FillOrdersThenSwap`, expiry, and the views. The [payment rules](PORTI
 apply to both direct and routed fills. Both directions now carry fractional
 prices from one fill to the next.
 
+## Compatibility
+
+Use a fresh deployment. A populated realm needs an explicit migration for
+its order index and history keys. Replaying the index alone would not update
+old partial orders to the new cumulative bid rule. This repository does not
+perform that migration. Clients must supply the new `limitPriceBps` argument
+between `limit` and `minOut`. Pass zero to omit the resting-order constraint.
+
 ## The live index
 
 The realm keeps one index for each market, side (YES or NO) and direction (buy
@@ -61,10 +69,10 @@ index entry in this way:
 1. An expired order is removed from the index.
 2. The first order beyond the price limit ends the walk. Every later order has
    a worse price.
-3. An order is skipped when the rest of the amount cannot fill it: an order
-   that must be filled in full and costs more than the rest of a budget, an
-   order that offers more shares than the rest of a sale, or a partial fill
-   that would move nothing. A skipped order stays listed.
+3. An all-or-nothing ask is skipped if it costs more than the remaining
+   budget. An all-or-nothing bid is skipped if it needs more shares than
+   the seller has left. A partial fill that would move nothing is also
+   skipped. All these orders stay listed.
 4. Otherwise the order is filled, in full when the rest of the amount covers it.
    A buy that cannot cover a sell order inverts its cumulative price to find the
    most shares the rest of the budget pays for. A sale that cannot cover a buy
@@ -120,6 +128,11 @@ AMM. The route does not hide this: the event and the quote report the reason,
 and `minOut` bounds the total. A caller that needs those orders can read them
 with `GetActiveOrdersPage` and fill them with `FillOrder`, or call the route
 again after expired orders are removed.
+
+On a buy, a refused AMM swap (for example because it exceeds the pool's
+impact ceiling) still reverts the whole transaction, including earlier book
+fills. This venue has no mint fallback. It differs from the market maker's
+buy route and from the limited sale described below.
 
 `QuoteOrderFills(marketId, isYes, isBuy, amount, limit, limitPriceBps)` runs
 the same plan as a view. It returns the shares and the collateral that the
@@ -179,7 +192,7 @@ takes nothing from their makers.
 | `GetActiveOrders(marketId, isYes, isBuy, limit)` | The first page of `GetActiveOrdersPage`. It used to list orders in placement order by reading the whole market history. |
 | `GetActiveOrdersPage(marketId, isYes, isBuy, cursor, limit)` | Unexpired orders after `cursor`, best price first and in placement order at equal prices, and the cursor of the next page. |
 | `GetListedOrderCount(marketId, isYes, isBuy)` | Orders in the index, including expired orders not yet removed. |
-| `GetOrderbook(marketId, isYes, depth)` | Bid and ask levels in basis points that aggregate the best `depth` unexpired orders of each direction. It used to aggregate the latest `depth` orders of the market, so a better older order could be missing. |
+| `GetOrderbook(marketId, isYes, depth)` | Bid and ask levels in basis points for up to `depth` unexpired orders among the first 400 listed per direction. It used to aggregate the latest `depth` orders of the market, so a better older order could be missing. |
 | `GetMarketOrderHashes`, `GetUserOrderHashes` | History pages in placement order, as before. |
 | `QuoteOrderFills` | The plan of a route, described above. |
 
@@ -190,6 +203,12 @@ can therefore be short, or empty, while its next cursor is not empty; only an
 empty next cursor means that no listed order follows. A page continues after
 the key of its cursor, so it never repeats an order of the previous page, even
 when the book changes between calls.
+
+The same 400-entry scan bound applies to `GetOrderbook` on each side. The
+result has no cursor and can be empty even if a live order follows 400 expired
+listings. For a complete walk start with `GetActiveOrdersPage` and an empty
+cursor. Repeating the same route on unchanged state also starts at the same
+price, so a prefix of orders that the taker cannot fill can stop it again.
 
 `GetOrderbook` groups orders by their price rounded down to a basis point.
 Several exact prices can share one level, and the last level can hold only part
@@ -239,4 +258,5 @@ increase lookup costs even when the same number of orders is visited.
 - The price-level orderbook in `r/gauge/orderbook` keeps its own level index.
 - The index has no cap on the number of listed orders. Placement costs grow with
   the logarithm of the number of orders an index lists.
-- `SwapShares` still takes `uint256` arguments, so a `MsgCall` cannot call it.
+- `SwapShares` is a direct AMM operation, not an order route. It accepts
+  checked `int64` inputs and does not visit the live index.

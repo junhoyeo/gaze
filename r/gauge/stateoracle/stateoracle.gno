@@ -422,17 +422,43 @@ func VerifyHex(stateRoot, contractAddr, storageSlot string, accountProof, storag
 // permissionless, because the proof is what the caller brings and the header is
 // already committed. Every call checks its proof. A caller that only needs a value
 // that is already cached reads it with ReadSlot.
-func VerifyAndStoreSlot(cur realm, chainId, blockNumber uint64, contractAddr, storageSlot string, accountProof, storageProof []string) *uint256.Uint {
+//
+// A MsgCall cannot pass a list, so each proof is one string: the hex nodes of the
+// eth_getProof answer in proof order, joined by commas, and the empty string for a
+// proof with no nodes.
+func VerifyAndStoreSlot(cur realm, chainId, blockNumber uint64, contractAddr, storageSlot, accountProof, storageProof string) *uint256.Uint {
 	header, ok := HeaderOf(chainId, blockNumber)
 	if !ok {
 		errors.Fail(errors.NotFound, "header is not registered")
 	}
-	value, ok := verifySlotAgainst(header.StateRoot, contractAddr, storageSlot, accountProof, storageProof)
+	value, ok := verifySlotAgainst(header.StateRoot, contractAddr, storageSlot,
+		proofNodes(accountProof), proofNodes(storageProof))
 	if !ok {
 		errors.Fail(errors.Proof, "storage proof does not verify against the header")
 	}
 	storeSlot(chainId, blockNumber, contractAddr, storageSlot, value)
 	return value
+}
+
+// proofNodes splits a proof string of a crossing entry point into its nodes.
+// Commas never occur in hex, and the empty string is the proof with no nodes. The
+// split keeps every node, an empty one included, so the verifier decodes and
+// checks the same nodes that a list would hold. It is one range loop because
+// strings.Split scans the string twice by index, which costs about twelve times
+// the gas in the Gno VM.
+func proofNodes(proof string) []string {
+	if proof == "" {
+		return nil
+	}
+	var nodes []string
+	start := 0
+	for i, c := range proof {
+		if c == ',' {
+			nodes = append(nodes, proof[start:i])
+			start = i + 1
+		}
+	}
+	return append(nodes, proof[start:])
 }
 
 func storeSlot(chainId, blockNumber uint64, contractAddr, storageSlot string, value *uint256.Uint) *Slot {

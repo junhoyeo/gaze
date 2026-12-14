@@ -39,8 +39,8 @@ func openPayoutMarket(cur realm, label, conditionId string) string {
 func resolvePayout(cur realm, marketId string) bool {
 	condition, _ := PayoutConditionOf(marketId)
 	ctf := proofs.PolygonCTF
-	return ResolvePayoutFromStateOracle(cross(cur), marketId, ctf.BlockNumber, ctf.AccountProof,
-		ctf.SlotProof(condition.NumeratorSlot), ctf.SlotProof(condition.DenominatorSlot))
+	return ResolvePayoutFromStateOracle(cross(cur), marketId, ctf.BlockNumber, proofString(ctf.AccountProof),
+		proofString(ctf.SlotProof(condition.NumeratorSlot)), proofString(ctf.SlotProof(condition.DenominatorSlot)))
 }
 
 func TestPayoutSlotsMatchTheCapture(cur realm, t *testing.T) {
@@ -176,12 +176,12 @@ func TestPayoutMarketRefusesAnOpenCondition(cur realm, t *testing.T) {
 	ctf := proofs.PolygonCTF
 	condition, _ := PayoutConditionOf(marketId)
 	mustAbort(t, "borrowed denominator proof", func() {
-		ResolvePayoutFromStateOracle(cross(cur), marketId, ctf.BlockNumber, ctf.AccountProof,
-			ctf.SlotProof(condition.NumeratorSlot), ctf.SlotProof(ctf.SlotKeys[1]))
+		ResolvePayoutFromStateOracle(cross(cur), marketId, ctf.BlockNumber, proofString(ctf.AccountProof),
+			proofString(ctf.SlotProof(condition.NumeratorSlot)), proofString(ctf.SlotProof(ctf.SlotKeys[1])))
 	})
 	mustAbort(t, "block below the minimum", func() {
-		ResolvePayoutFromStateOracle(cross(cur), marketId, ctf.BlockNumber-1, ctf.AccountProof,
-			ctf.SlotProof(condition.NumeratorSlot), ctf.SlotProof(condition.DenominatorSlot))
+		ResolvePayoutFromStateOracle(cross(cur), marketId, ctf.BlockNumber-1, proofString(ctf.AccountProof),
+			proofString(ctf.SlotProof(condition.NumeratorSlot)), proofString(ctf.SlotProof(condition.DenominatorSlot)))
 	})
 }
 
@@ -245,7 +245,8 @@ func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
 
 	// Before the close a fixed term market cannot settle, even from a valid proof.
 	mustAbort(t, "proof before the close", func() {
-		ResolveFromStateOracle(cross(cur), storageId, poly.AccountProof, poly.SlotProof(poly.SlotKeys[0]))
+		ResolveFromStateOracle(cross(cur), storageId,
+			proofString(poly.AccountProof), proofString(poly.SlotProof(poly.SlotKeys[0])))
 	})
 
 	// Past the close by the expiry grace of a report market, the expiry path
@@ -261,7 +262,8 @@ func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
 		}
 	}
 
-	if !ResolveFromStateOracle(cross(cur), storageId, poly.AccountProof, poly.SlotProof(poly.SlotKeys[0])) {
+	if !ResolveFromStateOracle(cross(cur), storageId,
+		proofString(poly.AccountProof), proofString(poly.SlotProof(poly.SlotKeys[0]))) {
 		t.Fatal("the storage market should resolve YES after the close")
 	}
 	// The proof cached the slot at the block, so the second market on it settles
@@ -270,8 +272,8 @@ func TestProofMarketsSettleAfterTheClose(cur realm, t *testing.T) {
 		t.Fatal("the cached storage market should resolve YES after the close")
 	}
 	if !ResolveTwapFromStateOracle(cross(cur), twapId,
-		a.AccountProof, a.SlotProof(a.SlotKeys[2]), a.SlotProof(a.SlotKeys[0]),
-		b.AccountProof, b.SlotProof(a.SlotKeys[2]), b.SlotProof(a.SlotKeys[0])) {
+		proofString(a.AccountProof), proofString(a.SlotProof(a.SlotKeys[2])), proofString(a.SlotProof(a.SlotKeys[0])),
+		proofString(b.AccountProof), proofString(b.SlotProof(a.SlotKeys[2])), proofString(b.SlotProof(a.SlotKeys[0]))) {
 		t.Fatal("the average market should resolve YES after the close")
 	}
 	if !resolvePayout(cur, payoutId) {

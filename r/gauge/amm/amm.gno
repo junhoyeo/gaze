@@ -264,6 +264,18 @@ func authorizePayer(payer address) {
 	}
 }
 
+// requireReceiver checks the destination of a direct user call before anything
+// moves. A MsgCall passes it as a string that nothing checks, so a destination
+// other than the caller must be a canonical address (errors.RequireAddress). A
+// deployment realm passes its own address or a destination it checked, as it
+// passes the verified holder to authorizePayer.
+func requireReceiver(to address) {
+	prev := unsafe.PreviousRealm()
+	if prev.IsUser() && to != prev.Address() {
+		errors.RequireAddress("receiver", to)
+	}
+}
+
 // AddLiquidity pulls the payer shares into the pool and mints LP tokens.
 func AddLiquidity(
 	cur realm, payer address, a, b, feeId string, amount0Desired, amount1Desired, amount0Min, amount1Min int64, to address,
@@ -273,6 +285,7 @@ func AddLiquidity(
 	min0 := math.Amount("amount0Min", amount0Min)
 	min1 := math.Amount("amount1Min", amount1Min)
 	authorizePayer(payer)
+	requireReceiver(to)
 	id0, id1, fee, poolId := PoolKey(a, b, feeId)
 	p := getOrCreatePool(id0, id1, fee)
 	caller := payer
@@ -306,6 +319,7 @@ func RemoveLiquidity(
 	min0 := math.Amount("amount0Min", amount0Min)
 	min1 := math.Amount("amount1Min", amount1Min)
 	authorizePayer(payer)
+	requireReceiver(to)
 	p := getPool(poolId)
 	caller := payer
 	self := thisAddr()
@@ -330,6 +344,7 @@ func SwapExactIn(
 	input := math.Amount("amountIn", amountIn)
 	minOut := math.Amount("amountOutMin", amountOutMin)
 	authorizePayer(payer)
+	requireReceiver(to)
 	p := getPool(poolId)
 	caller := payer
 	self := thisAddr()
@@ -373,6 +388,7 @@ func SwapExactOut(
 	output := math.Amount("amountOut", amountOut)
 	maxIn := math.Amount("amountInMax", amountInMax)
 	authorizePayer(payer)
+	requireReceiver(to)
 	p := getPool(poolId)
 	caller := payer
 	self := thisAddr()
