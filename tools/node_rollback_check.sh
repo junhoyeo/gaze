@@ -198,8 +198,8 @@ render() {
 	qeval 'gno.land/r/gauge/router.Render("")'
 }
 
-# tx LABEL WANT ARGS... broadcasts a transaction without simulation and checks
-# that it succeeded (WANT=ok) or failed with an error containing WANT.
+# tx LABEL WANT ARGS... checks a committed success (ok), an uncommitted
+# simulation (simulate) or an included failure containing WANT.
 tx() {
 	local label="$1" want="$2"
 	shift 2
@@ -209,12 +209,18 @@ tx() {
 	printf '%s\n' "$out" >"$WORK/last.out"
 	local height
 	height="$(printf '%s\n' "$out" | sed -n 's/^HEIGHT: *//p' | head -1)"
-	if [ "$want" = "ok" ]; then
+	if [ "$want" = "ok" ] || [ "$want" = "simulate" ]; then
 		if printf '%s\n' "$out" | grep -q '^OK!'; then
-			echo "   $label: included at height $height, succeeded"
-			return
+			if [ "$want" = "simulate" ] && [ "$height" = "0" ]; then
+				echo "   $label: simulation succeeded, not broadcast"
+				return
+			fi
+			if [ "$want" = "ok" ] && [ "${height:-0}" -gt 0 ]; then
+				echo "   $label: included at height $height, succeeded"
+				return
+			fi
 		fi
-		echo "   MISMATCH $label: expected success" >&2
+		echo "   MISMATCH $label: expected $want, reported height $height" >&2
 	else
 		if ! printf '%s\n' "$out" | grep -q '^OK!' && printf '%s\n' "$out" | grep -qF "$want"; then
 			if [ -z "$height" ] || [ "$height" = "0" ]; then
@@ -576,7 +582,7 @@ compare "pamm ugnot" "$((pamm_before + 2 * DEPOSIT))" "$(balance "$PAMM")"
 echo
 echo "== 6. paid MsgCall of router.Buy with ${SEND}ugnot and an unreachable minSharesOut"
 # A simulation of the same Buy reports what it delivers without committing it.
-tx "simulated Buy" ok call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" \
+tx "simulated Buy" simulate call -pkgpath gno.land/r/gauge/router -func Buy -args "$MARKET" \
 	-args true -args "$SEND" -args 0 -args "$DEPLOYER" -send "${SEND}ugnot" \
 	-simulate only "${TX_FLAGS[@]}" deployer
 QUOTE="$(result 0)"
