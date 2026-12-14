@@ -173,3 +173,32 @@ func TestWalletNoSaleChecksLimitsBeforeMovingShares(cur realm, t *testing.T) {
 		t.Fatal("unpaired NO shares were not returned to the seller")
 	}
 }
+
+// TestWalletYesExactSaleAndExitCheckLimits covers the two wallet limits that
+// the NO sale test above leaves out: the most YES shares an exact output sale
+// may spend, and the liquidity of an exit to collateral. A negative value
+// aborts before a share or an LP token moves.
+func TestWalletYesExactSaleAndExitCheckLimits(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	id, _ := CreateMarket(cross(cur), "YES wallet limits", alice(), "ugnot", nowUnix()+7200, false)
+	seedLiquidity(cur, t, id, 1_000_000, "30")
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fund(cur, t, 100_000)
+	Split(cross(cur), id, 100_000, bob())
+	noFunds()
+	_, _, _, poolId := PoolKey(id, "30")
+	lp := shares.BalanceOf(alice(), "lp:"+poolId)
+
+	mustAbortWith(t, "negative maxYesIn", "VALIDATION maxIn is negative", func() {
+		SellYesForExactCollateral(cross(cur), id, 1_000, -1, 0, "30", bob(), 0)
+	})
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "negative exit liquidity", "VALIDATION liquidity is negative", func() {
+		RemoveLiquidityToCollateral(cross(cur), id, "30", -1, 0, 0, 0, alice(), 0)
+	})
+	eqUint(t, "bob's YES", shares.BalanceOf(bob(), id), 100_000)
+	if !shares.BalanceOf(alice(), "lp:"+poolId).Eq(lp) {
+		t.Fatal("a negative exit moved LP tokens")
+	}
+}

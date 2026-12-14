@@ -61,9 +61,7 @@ func SplitAndAddLiquidity(
 	min1 := math.Amount("amount1Min", amount1Min)
 	minLp := math.Amount("minLiquidity", minLiquidity)
 	checkDeadline(deadline)
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
+	requireReceiver(cur, to)
 	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
@@ -116,9 +114,7 @@ func CreateMarketAndSeed(
 	amount := math.Amount("collateralIn", collateralIn)
 	minLp := math.Amount("minLiquidity", minLiquidity)
 	checkDeadline(deadline)
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
+	requireReceiver(cur, to)
 	if amount.IsZero() {
 		errors.Fail(errors.Validation, "amount is zero")
 	}
@@ -238,9 +234,7 @@ func BuyYes(
 	minYes := math.Amount("minYesOut", minYesOut)
 	minSwap := math.Amount("minSwapOut", minSwapOut)
 	checkDeadline(deadline)
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
+	requireReceiver(cur, to)
 	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")
@@ -278,9 +272,7 @@ func BuyNo(
 	minNo := math.Amount("minNoOut", minNoOut)
 	minSwap := math.Amount("minSwapOut", minSwapOut)
 	checkDeadline(deadline)
-	if to == (address("")) {
-		errors.Fail(errors.Validation, "invalid receiver")
-	}
+	requireReceiver(cur, to)
 	m := getMarket(marketId)
 	if m.Resolved || nowUnix() >= m.Close {
 		errors.Fail(errors.State, "market closed")

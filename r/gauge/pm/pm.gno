@@ -270,6 +270,7 @@ func requireOpen(m *Market) {
 // BuyYes buys YES shares at par with the collateral sent with the call.
 func BuyYes(cur realm, marketId string, collateral int64, to address) *uint256.Uint {
 	amount := math.Amount("amount", collateral)
+	errors.RequireAddress("receiver", to)
 	m := getMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {
@@ -288,6 +289,7 @@ func BuyYes(cur realm, marketId string, collateral int64, to address) *uint256.U
 // BuyNo buys NO shares at par.
 func BuyNo(cur realm, marketId string, collateral int64, to address) *uint256.Uint {
 	amount := math.Amount("amount", collateral)
+	errors.RequireAddress("receiver", to)
 	m := getMarket(marketId)
 	requireOpen(m)
 	if amount.IsZero() {
@@ -402,6 +404,7 @@ func boolString(v bool) string {
 // Claim pays the caller winning shares. When the market refunded at par the
 // caller is paid for whichever side it holds.
 func Claim(cur realm, marketId string, to address) (*uint256.Uint, *uint256.Uint) {
+	errors.RequireAddress("receiver", to)
 	m := getMarket(marketId)
 	if !m.Resolved {
 		errors.Fail(errors.State, "market not resolved")
