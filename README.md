@@ -26,7 +26,7 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gauge` | 10 |
 | Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 530 test functions across 17 packages, all passing |
+| Test suite | 614 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
@@ -127,7 +127,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 530 test functions
+1. `gno test ./...` compiles every package and realm and runs 614 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -203,8 +203,8 @@ of each realm follows the custody of the assets it accounts for.
 | `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
 | `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
 | `r/gauge/router` | Vault positions and incentives, order routing, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps`, `SettleRebalanceBudget`, `IsFinalized` |
-| `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskDepths` |
-| `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `GetOrderbook`, `FillOrdersThenSwap` |
+| `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskPage`, `BidPage` |
+| `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `QuoteOrderFills`, `FillOrdersThenSwap`, `GetActiveOrdersPage`, `PruneExpiredOrders` |
 | `r/gauge/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
 | `r/gauge/gaspm` | Metric market factory of `GasPM.sol`: 32-sample rolling views and indexed history, statistics, market kinds, window variants, rewards, cooldown, and ownership | `Update`, `CreateMarket`, `CreateWindowMarket`, `AverageSince`, `InRange`, `SetObservationReward` |
 | `r/gauge/stateoracle` | Cross chain header registry, verified slot cache, and TWAP records that settlement reads | `SubmitHeader`, `SubmitHeaderBundle`, `VerifyAndStoreSlot`, `VerifyAndComputeTwap`, `ReadSlot`, `TwapOf`, `HeaderOf` |
@@ -221,7 +221,7 @@ realm stores and calls, so it can be tested without a chain.
 | `p/gauge/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id, plus `DeriveId`, the length prefixed hash behind every share id |
 | `p/gauge/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the accumulator of the YES probability |
 | `p/gauge/feehook` | The dynamic fee policy that replaces `PMFeeHook.sol`: bootstrap decay on four curves, skew protection, asymmetric imbalance, volatility, the four close window modes, fee cap, and the price impact limit |
-| `p/gauge/router` | Pure routing math: the quadratic merge solver `CalcSwapAmountForMerge` with its seven overflow guards, `OptimalSplit`, `CollateralFromMerge`, and `VaultQuote` |
+| `p/gauge/router` | Routing math: `MergeSwap` plans integer sales for both routers using the pool quote and the enabled impact ceiling. `CalcSwapAmountForMerge` supplies a starting estimate. Other helpers: `OptimalSplit`, `CollateralFromMerge`, `VaultQuote` |
 | `p/gauge/mpt` | RLP decoding and encoding, the hex prefix path encoding, the branch, extension, leaf, and exclusion walk, and the Ethereum account and storage proof helpers that consume the answer of `eth_getProof` |
 | `p/gauge/mpt/proofs` | Data only package of captures taken from live chains, so the verifier is tested against bytes that a real chain produced without a network connection |
 
@@ -387,8 +387,16 @@ The report path of the resolver accepts values only from the Ed25519 keys that
 its owner registered, and refuses to settle before the dispute window of the
 market has passed. Like the state oracle, it stores each key as its 32 bytes in
 64 lower case hex digits, whatever spelling the owner used, and refuses a string
-that is not 32 bytes of hex. The proof path has a different boundary, and
-section 3 states it in one place.
+that is not 32 bytes of hex. A market takes its condition in the call that opens
+it, through a resolver constructor. No entry attaches a condition to a market
+that already exists, so a market that names the resolver but was opened in
+`r/gauge/pamm` directly never settles. A market that still has no report when
+its expiry grace has passed since its close settles NO through
+`ResolveExpiredFalse`. The grace is the market's dispute window, and at least one
+hour (`MinExpiryGrace`). From that second the resolver refuses a first report, so
+a market without a report has one outcome. A report that replaces an earlier one
+is accepted until the market settles, and its dispute window starts again. The
+proof path has a different boundary, and section 3 states it in one place.
 
 #### Administrators
 
@@ -525,10 +533,18 @@ change to a consumer:
 3. A zero knowledge proof of a header and a batch of storage proofs, which removes
    the per slot cost of the trie walk.
 
-A storage market's `BlockNumberMin` is an **absolute lower bound** on the proof
-block. For example, a minimum of 1,000 rejects block 999 and accepts both block
-1,000 and a newly produced block 1,200. It does not count confirmations, compare
+A storage market names one **exact** proof block, `BlockNumber`, when it opens,
+as an average market names its two blocks. Settlement reads that block and no
+other: the proof entry verifies the proofs against the header of that block, and
+the cache entry reads the value cached at that block. For example, a market on
+block 1,000 refuses the values at block 999 and at block 1,200, even when both
+headers are registered. The block number does not count confirmations, compare
 the block with a canonical tip, or verify consensus finality.
+
+A payout market is the one exception. Its `BlockNumberMin` is a lower bound,
+because the source writes a payout once, at a block that nobody knows when the
+mirror opens, so every block at which the payout is set holds the same answer
+(section 3.5).
 
 Relayers must apply the source chain's finality policy **before** attesting each
 header, including both endpoints of a price average. The registry rejects a
@@ -649,25 +665,33 @@ market from a verified value.
 
 | Function | Effect |
 | --- | --- |
-| `CreateStorageMarket(cur, description, chainId, contractAddr, storageSlot, blockNumberMin, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one storage slot, with the lowest accepted block and the comparison |
-| `ResolveFromStateOracle(cur, marketId, blockNumber, accountProof, storageProof)` | Verifies the slot against a registered header and settles the market |
-| `ResolveFromVerifiedSlot(cur, marketId, blockNumber)` | Settles from the slot cache, so the second and later markets on one slot need no proof |
+| `CreateStorageMarket(cur, description, chainId, contractAddr, storageSlot, blockNumber, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one storage slot at one nonzero block, with the comparison |
+| `ResolveFromStateOracle(cur, marketId, accountProof, storageProof)` | Verifies the slot against the header of the market's block, caches the value, and settles the market |
+| `ResolveFromVerifiedSlot(cur, marketId)` | Settles from the value cached for the slot at the market's block, so the second and later markets on one slot and block need no proof |
 | `CreateTwapMarket(cur, description, chainId, contractAddr, cumulativeSlot, timestampSlot, blockA, blockB, decimals, op, threshold, upper, close, dispute, canClose)` | Opens a market bound to one average over two blocks |
 | `ResolveTwapFromStateOracle(cur, marketId, accountProofA, cumulativeProofA, timestampProofA, accountProofB, cumulativeProofB, timestampProofB)` | Verifies both blocks, computes and records the average, and settles the market |
 | `ResolveTwapFromVerifiedAverage(cur, marketId)` | Settles from the average that is already recorded for the same contract, slots, and blocks, with no proof |
-| `CreatePayoutMarket(cur, description, chainId, contractAddr, conditionId, blockNumberMin, threshold, close, dispute, canClose)` | Opens a market on the payout that a ConditionalTokens contract records for one condition |
-| `ResolvePayoutFromStateOracle(cur, marketId, blockNumber, accountProof, numeratorProof, denominatorProof)` | Verifies the YES numerator and the denominator at one block and settles, refusing a condition with no reported payout |
+| `CreatePayoutMarket(cur, description, chainId, contractAddr, conditionId, blockNumberMin, threshold, close, dispute, canClose)` | Opens a market on the payout that a ConditionalTokens contract records for one condition, with the lowest accepted block |
+| `ResolvePayoutFromStateOracle(cur, marketId, blockNumber, accountProof, numeratorProof, denominatorProof)` | Verifies the YES numerator and the denominator at one registered block at or above the minimum and settles, refusing a condition with no reported payout |
 
 The operator is the same set that the report path uses: `EQ`, `GT`, `LT`, `GTE`,
 `LTE`, and `NEQ`. A condition with a non zero upper bound also requires the value
-to stay at or below it, which expresses a range. The market stores the block and
-the value that the proof established, so a second settlement cannot use a
-different block or a different value. The proof path needs no report and no
-dispute window, because the value is a cryptographic fact about the root. A market
-with a proof binding refuses `SubmitReport` and `ResolveExpiredFalse`, so neither a
-relayer report nor the close time can settle it against the proof. After its close
-it waits for a proof. The report path keeps its dispute window for the condition
-types that have no slot to prove.
+to stay at or below it, which expresses a range. A storage market and an average
+market fix their blocks when they open, and their settlement entries take no
+block: the proof entry verifies against the header of the market's block, and
+the cache entry reads the value or the average recorded for exactly that block.
+`StorageConditionOf`, `TwapConditionOf`, and `Render` show those blocks before and
+after the settlement. A payout market takes the block from its caller, at or
+above its minimum, and records the block that settled it. Once a market settles,
+the realm keeps the value and refuses a second settlement. The proof path needs
+no report and no dispute window, because the value is a cryptographic fact about
+the root. A market with a proof binding refuses `SubmitReport` and
+`ResolveExpiredFalse`, so neither a relayer report nor the close time can settle
+it against the proof. A storage market stays unsettled after the close until
+relayers register its exact header and someone proves the slot. A later header
+cannot replace a missing one. If that header never arrives, a holder can still
+merge a YES and NO pair, but there is no general refund for a single side.
+The report path keeps its dispute window for conditions with no slot to prove.
 
 The average record is keyed by the chain, the contract, the two slots, and the two
 blocks. Every slot is keyed by its 32 byte word, so `0xa` and its zero padded form
@@ -712,6 +736,15 @@ denominator is zero.
 A payout market is a binary market on the payout ratio. A 50-50 resolution writes
 `[1, 1]`, which resolves YES at a threshold of 5e17 and NO above it, while a
 Polymarket position on the same split pays half to each side.
+
+The minimum is a lower bound on purpose, unlike the exact block of a storage
+market. The oracle reports at a block that nobody knows when the mirror opens, so
+an exact block chosen at creation could fall before the report and leave the
+mirror unable to settle. The lower bound still gives one answer: `reportPayouts`
+writes the numerators and their sum once, in one transaction, and refuses a second
+report, so every block at which the denominator is set holds the same payout, and
+every earlier block is refused. This relies on the bound contract being
+ConditionalTokens. A contract that can rewrite those slots has no such guarantee.
 
 The following assumptions matter when evaluating a mirror:
 
@@ -1031,16 +1064,17 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
 6. Resolver and metric factory behavior.
 7. Regression cases for the Solidity bug fixes.
 8. The price level orderbook: placement, partial and full fills, cancel and claim,
-   proportional rewards, depleted levels, migration, views, and multi level sweeps.
+   dormant payouts, refill cycles, migration, cumulative invoices, cursor pages
+   and sweeps of at most 16 levels.
 9. The escrowed peer to peer layer: placement on both sides, fills, the all or
    nothing flag, exact escrow on the last fill, cancel and claim, discovery views,
-   fill then swap, and the escrow guards.
+   price and time priority, bounded routes, expiry pruning and the escrow guards.
 10. The cross chain state oracle: RLP round trips and canonical form rejection, the
     hex prefix encoding, branch, extension, leaf, and inline node proofs, tampered
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 530 test functions is:
+The distribution of the 614 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -1049,19 +1083,19 @@ The distribution of the 530 test functions is:
 | `p/gauge/ledger` | 10 |
 | `p/gauge/amm` | 19 |
 | `p/gauge/feehook` | 13 |
-| `p/gauge/router` | 22 |
+| `p/gauge/router` | 26 |
 | `p/gauge/mpt` | 19 |
 | `r/gauge/shares` | 7 |
-| `r/gauge/amm` | 25 |
+| `r/gauge/amm` | 26 |
 | `r/gauge/pamm` | 53 |
 | `r/gauge/pm` | 17 |
-| `r/gauge/router` | 143 |
-| `r/gauge/orderbook` | 65 |
-| `r/gauge/pmrouter` | 29 |
-| `r/gauge/resolver` | 42 |
+| `r/gauge/router` | 159 |
+| `r/gauge/orderbook` | 111 |
+| `r/gauge/pmrouter` | 40 |
+| `r/gauge/resolver` | 48 |
 | `r/gauge/gaspm` | 32 |
 | `r/gauge/stateoracle` | 18 |
-| Total | 530 |
+| Total | 614 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
@@ -1077,8 +1111,11 @@ not change.
 | [docs/DEMO.md](docs/DEMO.md) | How to run the live demonstration and a full recorded run with the numbers it printed |
 | [docs/DESIGN.md](docs/DESIGN.md) | Design of the protocol: primitives, invariants, pricing, fee policy, and trust boundaries |
 | [docs/PORTING.md](docs/PORTING.md) | Mapping from each Solidity contract and test file to Gno, and the behaviors that the port deliberately omits |
+| [docs/ORDERBOOK-INVOICES.md](docs/ORDERBOOK-INVOICES.md) | Pooled asks and bids, cumulative rounding and how to quote the next executable lot |
 | [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) | Specification of the vault accounting: the product-sum method, its integer rules, and the required tests |
 | [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md) | Record of how the vault accounting was written and which sources each party saw |
+| [docs/POOLED-EXECUTION.md](docs/POOLED-EXECUTION.md) | Level bounds of the orderbook sweeps and reads, the cursor and truncation contract, and the agreement of the book quotes with the sweeps |
+| [docs/PMROUTER-EXECUTION.md](docs/PMROUTER-EXECUTION.md) | Escrowed orders: the price and time index, cumulative fills, routing limits, views and expiry |
 
 ## 8. Credit
 

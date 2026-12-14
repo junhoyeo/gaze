@@ -23,6 +23,7 @@ func resetRealm() {
 	askPositions = avl.NewTree()
 	bidPools = avl.NewTree()
 	bidPositions = avl.NewTree()
+	ended = avl.NewTree()
 	askLevels = avl.NewTree()
 	bidLevels = avl.NewTree()
 	owed = avl.NewTree()
