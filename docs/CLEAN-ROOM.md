@@ -218,8 +218,9 @@ read-only participation view (`59e9bfe`) with its tests (`eb3616d`). The
 same session checked both scores and the creator in the event test
 (`6089066`, `70ba106`) and added the two-revision balance comparison
 (`c6a9fb0`). A separate session reviewed the behavior and the measurements,
-including payouts on identical histories. The specification author updated the measurement script, checked
-its results and integrated the reviewed code without writing vault logic.
+including payouts on identical histories. The specification author updated
+the measurement script, checked its results and integrated the reviewed
+code without writing vault logic.
 
 A separate test session added `cd3b54b` using only the repository, its
 history, the specification and Gno. With the Gno test clock it followed
@@ -229,6 +230,12 @@ This complements the single-signer node exercise and is not a second live run.
 The specification author updated the wall-clock runner for the closure
 checks (`8fde78d`). A test-only session added offline collection
 regressions through `5a9f3b0`. Neither changed the vault implementation.
+
+A separate test session used the repository at `93eb425`, its history, the
+specification and the Gno checkout to check the claim-path event in a
+scratch Gno filetest. The specification author repeated the check against
+the same realm sources. Neither changed the vault implementation. The
+scratch case is not part of the committed suite.
 
 ## Credit
 

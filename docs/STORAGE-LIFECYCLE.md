@@ -252,6 +252,17 @@ lost, and the treasury received 172 in total from the finalizations.
 | The event carries the final scores of both sides that `ScoreOf` showed, and nothing is paid; the market id and the creator of the `Created` event follow from the router's caller | `r/gauge/router/vaultclose_filetest.gno` |
 | `HasUnrealizedReward` is false while trading and for an absent account; from the close on, before and after the freeze, it is true for a zero and for a positive unrealized part; a withdrawal of the side or a claim makes it false, also with pending collateral left or after removal; no read changes the vault | `TestUnrealizedRewardView`; `vaultclose_filetest.gno` |
 
+We also checked the event on a final claim in a separate Gno filetest at
+`93eb425`. One provider deposited 1,000 YES and 2,000 NO for 50 seconds
+on the test clock. After the close and cooldown, the two withdrawals left
+3,333 and 6,667 ugnot pending. Neither removed the position. The claim
+paid 10,000 ugnot and emitted `ProceedsClaimed` followed by exactly one
+`VaultPositionClosed`. Its market and owner matched the position. The final
+scores were 50,000 and 100,000 share-seconds, each scaled by `10^36`, as
+shown by `ScoreOf` before the claim. Both scores read zero afterwards.
+Swapping the two expected scores failed the event comparison. This was a
+one-time check, not a second event fixture in the committed suite.
+
 ## 6. Reproduce
 
 ```sh
