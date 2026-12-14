@@ -118,6 +118,12 @@ The comparison runs the same test file on two revisions:
   and B of the history run and at the end of the activity run. The MONEY lines
   are identical at both revisions. Among the counts only the positions differ.
 
+We repeated the comparison on the merged wallet revision `495915a` and
+its D8 integration `93eb425`. For each revision all 24 STORAGE rows and 42
+MONEY rows matched the corresponding earlier run. The integration added a
+six-account collection test, but did not change the router logic or the
+measurement fixture relative to `5cc89f9`.
+
 Each market of a run is seeded with 10,000,000 collateral and has nine
 providers. The dormant provider keeps a YES deposit. The pending provider
 withdraws its NO deposit after the close and does not claim. The unrealized
@@ -235,6 +241,7 @@ lost, and the treasury received 172 in total from the finalizations.
 | Property | Where |
 | --- | --- |
 | A claim that leaves nothing removes the position, pays what the view showed, and changes no side total, counter or budget | `r/gauge/router/vaultclose_test.gno`, `TestCollectedPositionIsRemovedAtTheLastClaim` |
+| The owner can direct shares and collateral to separate recipients after finalization. The claim, not the withdrawal, removes the last record | `TestCollectedPositionFlowWithSeparateAccounts` in `r/gauge/router/vaultcollect_test.gno` |
 | A withdrawal that leaves nothing to claim removes the position itself | `TestWithdrawalRemovesAPositionWithNothingToClaim`; `TestRemovalLeavesPayoutsUnchanged` after an extra claim |
 | Share-time from before any budget was funded keeps the position while the budget is zero | `TestPositionsWithRightsStay` (Erin) |
 | A deposit below one whole share keeps the position after its owner's claim | `TestPositionsWithRightsStay` (Carol) |
@@ -250,7 +257,8 @@ lost, and the treasury received 172 in total from the finalizations.
 ```sh
 export GNOROOT=$HOME/gnolang/gno PATH=$HOME/go/bin:$PATH
 tools/storage_counts.sh            # the working tree
-tools/storage_counts.sh f08a8a4 .  # before D8 against the working tree; fails if a MONEY line differs
+tools/storage_counts.sh 495915a 93eb425  # repeat the integrated comparison
+tools/storage_counts.sh 495915a .        # before D8 against the working tree; fails if a MONEY line differs
 gno test ./r/gauge/router -run 'TestCollectedPosition|TestWithdrawalRemoves|TestPositionsWithRights|TestRemovalLeaves|TestUnrealizedRewardView'
 gno test ./r/gauge/router -run '^\.$/^r$/^gauge$/^router$/^vaultclose'   # the event filetest
 ```

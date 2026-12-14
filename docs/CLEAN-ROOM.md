@@ -214,11 +214,11 @@ It did not use Liquity source or a prior implementation outside the repository.
 
 That session implemented owner-only removal and its event (`ee8a650`),
 the tests (`1c104bc`, `f0e37b1`), storage measurements (`1df5b9c`) and the
-read-only participation view (`59e9bfe`). The same session checked both
-scores and the creator in the event test and added the two-revision balance
-comparison (`eb3616d`, `6089066`, `70ba106`, `c6a9fb0`). A separate session
-reviewed the behavior and the measurements, including payouts on identical
-histories. The specification author updated the measurement script, checked
+read-only participation view (`59e9bfe`) with its tests (`eb3616d`). The
+same session checked both scores and the creator in the event test
+(`6089066`, `70ba106`) and added the two-revision balance comparison
+(`c6a9fb0`). A separate session reviewed the behavior and the measurements,
+including payouts on identical histories. The specification author updated the measurement script, checked
 its results and integrated the reviewed code without writing vault logic.
 
 A separate test session added `cd3b54b` using only the repository, its
