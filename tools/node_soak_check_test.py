@@ -50,17 +50,30 @@ class Clock:
         self.now += seconds
 
 
-def output(height, events="[]", error=None, tx_hash="dHg="):
+def output(height, events="[]", error=None, tx_hash="dHg=", results=('("0" string)',), storage=()):
     """What the runner reads from gnokey for a transaction, failed when error is
-    set: its stdout, then its stderr, which starts with the password prompt."""
-    lines = [] if error else ['("0" string)', "OK!"]
-    lines += ["GAS WANTED: %d" % soak.GAS_WANTED, "GAS USED:   1000", "HEIGHT:     %d" % height]
+    set: its stdout, then its stderr, which starts with the password prompt.
+    results are the printed return values, and storage the lines that gnokey
+    adds when the transaction changed a storage deposit."""
+    lines = [] if error else list(results) + ["OK!"]
+    lines += ["GAS WANTED: %d" % soak.GAS_WANTED, "GAS USED:   1000", "HEIGHT:     %d" % height] + list(storage)
     if events is not None:
         lines.append("EVENTS:     " + events)
     lines += ["INFO:       ", "TX HASH:    " + tx_hash, "Enter password."]
     if error:
         lines += ["--= Error =--", "Data: " + error]
     return "\n".join(lines) + "\n"
+
+
+def typed_uint(value):
+    """How gnokey prints a *uint256.Uint below 2^64 that a MsgCall returns."""
+    return ("(&(struct{(array[(%d uint64),(0 uint64),(0 uint64),(0 uint64)] [4]uint64)} "
+            "gno.land/p/onbloc/uint256/v0.Uint) *gno.land/p/onbloc/uint256/v0.Uint)" % value)
+
+
+def strings(*values):
+    """The printed results of a view that converts each value with String()."""
+    return ['("%s" string)' % v for v in values]
 
 
 # The shape of gnokey's output when its simulation of the payout's withdrawal ran out
@@ -284,6 +297,15 @@ class ResumeTest(SoakTest):
                       f"-args {m['id']} -args true -args {left} -args {soak.DEPLOYER}", withdrawal["command"])
         self.assertNotIn("-send", withdrawal["command"].split())
 
+    def test_refusals_are_not_sent_within_a_minute_of_the_cooldown_end(self):
+        s = self.make(MARKET["cooldown_end"] - 60)
+        with mock.patch.object(soak.subprocess, "run", s.gnokey):
+            self.assertFalse(soak.run_phase(s, "before-cooldown-end", soak.phase_before_cooldown_end, 9))
+        entry = self.saved("before-cooldown-end")
+        self.assertEqual((entry["status"], entry["checks"], entry["failures"]), ("failed", 1, 1))
+        self.assertEqual(self.checks("the phase acts"), [False])
+        self.assertFalse(self.receipts("tx"))
+
 
 class ObservationTest(SoakTest):
     def test_offer_reads_before_the_gate_pass(self):
@@ -426,6 +448,98 @@ class TransactionTest(SoakTest):
                 self.assertEqual((s.checks, s.failures), (1, 1))
         self.assertEqual(len(self.receipts("tx")), 1)
         self.assertEqual(len(self.receipts("tx-not-included")), 4)
+
+
+class PayoutTest(SoakTest):
+    # Simulated storage at 100 ugnot per byte: the withdrawal pays a storage
+    # deposit, and the claim, which clears the position, gets a refund.
+    STORED, FREED = 12_000, 30_000
+    L_YES = str(soak.DEPOSIT * soak.F * 3600)  # the YES score that the maturity phase saved
+
+    def run_payout(self, close_event=True, clear_score=True, withdrawal_lines=None):
+        """phase_payout from 400 s before the cooldown ends, on a fake router whose
+        views follow each transaction: the withdrawal leaves the collateral pending
+        and the claim pays it. withdrawal_lines replace the two returned values that
+        gnokey prints. Returns the run and whether the phase passed."""
+        m = MARKET
+        left, total = soak.DEPOSIT - soak.VAULT_FILL, m["claim_total"]
+        s = self.make(m["cooldown_end"] - 400)
+        s.market.update(l_yes=self.L_YES, router_before=s.balances[soak.ROUTER] - total)
+        held = 70_000  # the signer's YES shares from its buys
+        router_yes, router_no, signer_yes = ['BalanceOf(address("%s"), "%s")' % key for key in [
+            (soak.ROUTER, m["id"]), (soak.ROUTER, m["no_id"]), (soak.DEPLOYER, m["id"])]]
+        views = {"PositionOf": strings(left, 0, total), "PreviewVaultWithdrawal": strings(left, 0),
+                 "RewardOf": strings(soak.BUDGET, 0), "GetUserFullPosition": strings(total),
+                 "VaultState": strings(left, 0, 0), "HasYesDeposit": ["(true bool)"],
+                 "ScoreOf": strings(self.L_YES, 0), router_yes: strings(left), router_no: strings(0),
+                 signer_yes: strings(held)}
+        s.answers = {name: lambda t, name=name: views[name] for name in views}
+        s.answers["WithdrawCooldownRemaining"] = lambda t: ["(%d int64)" % max(m["cooldown_end"] - t, 0)]
+
+        def event(kind, **attrs):
+            return {"type": kind, "attrs": [{"key": k, "value": str(v)} for k, v in attrs.items()],
+                    "pkg_path": "gno.land/r/gauge/router"}
+
+        def paid(height, storage, results, events):
+            """A successful call that also moves storage ugnot of the signer into the
+            storage deposit, or out of it when negative."""
+            s.balances[soak.DEPLOYER] -= storage
+            return output(height, json.dumps(events), results=results, storage=[
+                "STORAGE DELTA:  %d bytes" % (storage // 100),
+                "STORAGE FEE:    %dugnot" % storage if storage > 0 else "STORAGE REFUND: %dugnot" % -storage,
+                "TOTAL TX COST:  %dugnot" % (soak.FEE + storage)])
+
+        def withdrawal(height):
+            views.update({"VaultState": strings(0, 0, 0), "HasYesDeposit": ["(false bool)"],
+                          "PositionOf": strings(0, 0, total), router_yes: strings(0),
+                          signer_yes: strings(held + left)})
+            return paid(height, self.STORED, withdrawal_lines or [typed_uint(left), typed_uint(total)],
+                        [event("VaultWithdraw", marketId=m["id"], user=soak.DEPLOYER)])
+
+        def claim(height):
+            s.balances[soak.ROUTER] -= total
+            s.balances[soak.DEPLOYER] += total
+            views.update({"PositionOf": strings(0, 0, 0), "RewardOf": strings(0, 0)})
+            if clear_score:
+                views["ScoreOf"] = strings(0, 0)
+            events = [event("ProceedsClaimed", marketId=m["id"], user=soak.DEPLOYER, amount=total)]
+            if close_event:
+                events.append(event("VaultPositionClosed", marketId=m["id"], user=soak.DEPLOYER,
+                                    yesScore=self.L_YES, noScore=0))
+            return paid(height, -self.FREED, [typed_uint(total)], events)
+
+        s.outputs = [withdrawal, claim, lambda h: output(h, error="router: nothing to claim"),
+                     lambda h: output(h, error="router: no vault position"), output]
+        with mock.patch.object(soak.subprocess, "run", s.gnokey):
+            return s, soak.run_phase(s, "payout", soak.phase_payout, 34)
+
+    def test_payout_passes_all_its_checks(self):
+        s, passed = self.run_payout()
+        self.assertTrue(passed, [line for line in s.lines if "MISMATCH" in line])
+        entry = self.saved("payout")
+        self.assertEqual((entry["status"], entry["checks"], entry["failures"]), ("passed", 34, 0))
+        txs = self.receipts("tx")
+        self.assertEqual([(r["want"], r["succeeded"]) for r in txs], [
+            ("ok", True), ("ok", True), ("nothing to claim", False), ("no vault position", False), ("ok", True)])
+        withdrawal, claim = txs[:2]
+        self.assertIn("gnokey maketx call -pkgpath gno.land/r/gauge/router -func WithdrawFromVault -args m1 "
+                      f"-args true -args 50000 -args {soak.DEPLOYER} -home ", withdrawal["command"])
+        self.assertEqual(withdrawal["results"], ["50000", "120500"])
+        self.assertEqual([(r["storage_fee"], r["storage_refund"], r["cost"]) for r in [withdrawal, claim]],
+                         [(self.STORED, 0, soak.FEE + self.STORED), (0, self.FREED, soak.FEE - self.FREED)])
+
+    def test_a_missed_close_event_a_kept_score_or_a_printed_result_fails_its_check(self):
+        for change, label in [({"close_event": False}, "VaultPositionClosed after the claim"),
+                              ({"clear_score": False}, "no stored score after collection"),
+                              # What the earlier MsgRun withdrawal printed is not a returned value.
+                              ({"withdrawal_lines": ["50000 120500"]},
+                               "withdrawal output: shares and collateral moved to pending")]:
+            with self.subTest(label):
+                s, passed = self.run_payout(**change)
+                self.assertFalse(passed)
+                self.assertEqual((self.saved("payout")["status"], s.checks, s.failures), ("failed", 34, 1))
+                [mismatch] = [line for line in s.lines if "MISMATCH" in line]
+                self.assertTrue(mismatch.startswith("   MISMATCH %s: got " % label), mismatch)
 
 
 class StartTest(SoakTest):
