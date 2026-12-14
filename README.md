@@ -437,6 +437,13 @@ and the mint fallback of `Buy` or `BuyWithSweep`). This checks the spelling,
 not whether a recipient still controls a key. Only the owner can withdraw,
 but finalization does not depend on the owner acting.
 
+Use canonical addresses for trade and liquidity destinations, payout and
+refund accounts, and the owner of a new order. The router and both books
+use the caller when an optional recipient is empty. The AMM and market
+calls that require a receiver do not supply that default. A seeded
+`BootstrapMarket` requires an LP recipient. [Wallet messages](docs/WALLET-MESSAGES.md)
+lists the differences.
+
 On a gnodev node the deployer is the gnodev deployer key, and
 `tools/node_rollback_check.sh` checks that every realm names it.
 

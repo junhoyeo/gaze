@@ -197,7 +197,12 @@ check to every account it credits with a vault deposit, in `depositHeld`, where
 `DepositToVault`, `MintAndVault`, `ProvideLiquidity` and
 the mint fallback of `Buy` or `BuyWithSweep` all end. Only the deposit owner
 can withdraw it.
-An inactive receiver retains its own rights after finalization. The canonical
+An explicit wallet destination is checked before it receives coins, shares
+or a position. Where the receiver defaults to the caller, `ReceiverOrCaller`
+keeps the default. It accepts the runtime caller directly and applies
+`RequireAddress` to a different destination. `SweepAsks` handles `to` and
+`refundTo` separately. The order routers check the destination once per
+route, not once per fill. An inactive receiver retains its own rights after finalization. The canonical
 address check guarantees the spelling, not that somebody still has the key.
 
 ## The hook

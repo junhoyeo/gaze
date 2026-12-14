@@ -32,6 +32,24 @@ the realm name below. Use a local development node for these examples.
   `false` for booleans. Pass [one comma-separated string per proof](PROOF-MESSAGES.md).
   Typed quote functions and return values are not transaction arguments.
 
+Use `gaspm` metric kinds 0 through 4 or 10 through 16. A range includes both
+endpoints and requires its lower bound to be at most its upper bound. An
+unknown kind or a reversed interval fails before the market opens.
+
+## Who gets the position or payment
+
+A wallet must use the exact lower-case bech32 spelling of a recipient.
+Orderbook, pmrouter and router entries that default to the caller keep that
+default. Set both `to` and `refundTo` deliberately on `SweepAsks`; one
+receives shares, the other any refund. A seeded bootstrap requires an LP
+recipient. Direct AMM calls and the market's merge and redemption calls
+require a receiver as well.
+
+For `pmrouter.MakeOrder`, `to` owns the order. That account, not necessarily
+the payer, can cancel or collect. A pooled deposit or migration likewise
+records the position for its recipient. An address check cannot tell whether
+a recipient still controls the account.
+
 ## Replacing `router.Multicall`
 
 The router no longer accepts a list of operations. Build one message per

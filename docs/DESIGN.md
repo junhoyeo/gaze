@@ -372,7 +372,12 @@ realms require a canonical address (`errors.RequireAddress`): valid bech32 in
 lower case with the bech32 checksum, which is how the chain writes the address
 of a call. `address.IsValid` alone also accepts the upper case spelling of an
 address and a bech32m checksum, and a role stored in either could never act.
-The router requires the same of every account it credits with a vault deposit.
+The same rule covers wallet destinations for shares, orders, proceeds,
+refunds and liquidity. The AMM and pamm rely on the caller checks in the
+deployment realms for forwarded recipients. A user calling a venue directly
+must supply a canonical address where the venue requires a recipient. The
+router also checks every account credited with a vault deposit, including
+when it is not the payer.
 
 An exported function must not hand another realm a pointer into the storage of
 its realm. A caller in another realm cannot assign to a field of a stored record,
