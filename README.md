@@ -1134,6 +1134,12 @@ not change.
 
 ## 7. Documentation
 
+[Live frontend integration](docs/LIVE-FRONTEND.md) defines the explicit no-mint
+trade policy, Buy + vault, coherent quotes, executed route receipts and bounded
+browser views for issue #19. It also provides pinned local-node tooling,
+independent balance verification and the remaining wallet/testnet acceptance
+gates.
+
 | Document | Content |
 | --- | --- |
 | [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md) | Protocol specification of the header registry, the proof verifier, the average, the realm API, and the mirroring policy |

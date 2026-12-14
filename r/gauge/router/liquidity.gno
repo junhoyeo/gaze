@@ -13,9 +13,9 @@
 package router
 
 import (
-	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/runtime"
+	"gno.land/p/gauge/errors"
 
 	"gno.land/p/gauge/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -117,14 +117,22 @@ func MintAndVault(cur realm, marketId string, collateralIn int64, keepYes bool,
 	to address) (*uint256.Uint, *uint256.Uint) {
 	collateral := math.Amount("collateralIn", collateralIn)
 	requirePayment(cur, collateral)
+	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
+	kept, deposited := mintAndVaultFor(cur, marketId, collateral, keepYes, caller, to)
+	runtime.AssertOriginCall()
+	return kept, deposited
+}
+
+func mintAndVaultFor(cur realm, marketId string, collateral *uint256.Uint, keepYes bool,
+	payer, to address) (*uint256.Uint, *uint256.Uint) {
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	recordCheckpoint(marketId)
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
-	to = errors.ReceiverOrCaller(to, callerAddr())
-	requireDepositReceiver(marketId, callerAddr(), to)
+	requireDepositReceiver(marketId, payer, to)
 	fundPamm(cur, collateral)
 	pamm.Split(cross(cur), marketId, math.ToInt64(collateral), thisAddr())
 	keepId := marketId
@@ -136,7 +144,6 @@ func MintAndVault(cur realm, marketId string, collateralIn int64, keepYes bool,
 	chain.Emit("MintAndVault", "marketId", marketId, "user", to.String(),
 		"keepYes", boolString(keepYes), "shares", collateral.String(),
 		"vaultShares", vaultShares.String())
-	runtime.AssertOriginCall()
 	return collateral, vaultShares
 }
 

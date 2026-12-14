@@ -11,11 +11,11 @@
 package pm
 
 import (
-	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
 	"chain/runtime/unsafe"
+	"gno.land/p/gauge/errors"
 	"strconv"
 	"strings"
 	"time"
@@ -472,14 +472,16 @@ func WinningId(marketId string) string {
 	return m.NoId
 }
 
-// ImpliedYesOdds returns the NO share of total supply in basis points.
+// ImpliedYesOdds returns the gross YES pool weighting in basis points.
+// Parimutuel weights remain provisional until the market closes; this is not
+// an AMM execution-price quote.
 func ImpliedYesOdds(marketId string) int64 {
 	m := getMarket(marketId)
 	total := math.Add(shares.TotalSupply(m.Id), shares.TotalSupply(m.NoId))
 	if total.IsZero() {
 		return 5000
 	}
-	return math.ToInt64(math.MulDiv(shares.TotalSupply(m.NoId), math.I64(math.BPS), total))
+	return math.ToInt64(math.MulDiv(shares.TotalSupply(m.Id), math.I64(math.BPS), total))
 }
 
 // MarketInfo is a view of one market.

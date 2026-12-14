@@ -1,0 +1,311 @@
+{
+  "recordedDate": "2026-12-14",
+  "protocolBaseRevision": "7997f36ca29748120c5982c28d16e46778bbb4a0",
+  "protocolState": "working tree containing the companion Live integration changes",
+  "validation": {
+    "suiteRuntime": "9956370d367859acac54491ab8b6a57022ed8662",
+    "suiteCommand": "gno test -p 4 ./...",
+    "suiteResult": "18 test packages passed; 3 packages had no tests",
+    "suiteSourceFilesVerifiedAgainstGitBlobs": 10174,
+    "focusedLiveTests": 10,
+    "oddsTests": 2,
+    "nativeNodeVersion": "v1.8.1",
+    "nativeCliVersion": "v1.8.1",
+    "uniformRuntimeNativeFlowVerified": false,
+    "adenaBrowserSignatureVerified": false,
+    "onyxVerified": false,
+    "frontendRpcActualWireProbe": [
+      "status",
+      "FrontendVersionJSON",
+      "int64 maximum",
+      "bank balance",
+      "anchor block hash",
+      "exact buy hash lookup",
+      "exact sell hash lookup"
+    ],
+    "finalFocusedScope": "Ten Live tests passed after normalizing halted-pool fee sentinels to null; full suite had passed before that JSON compatibility correction.",
+    "nativeNodeSourceRevision": "296f29ac3a70e2110bdc84c0975aa43625b31132"
+  },
+  "marketId": "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277",
+  "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+  "accountType": "public disposable gnodev fixture",
+  "denom": "ugnot",
+  "shareDecimals": 6,
+  "configuredGasFeeRaw": "1000000",
+  "before": {
+    "schemaVersion": 1,
+    "marketId": "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277",
+    "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+    "walletYesRaw": "0",
+    "walletNoRaw": "0",
+    "vaultYesRaw": "0",
+    "vaultNoRaw": "0",
+    "claimableRaw": "0",
+    "pendingYesRaw": "0",
+    "pendingNoRaw": "0",
+    "saleProceedsRaw": null,
+    "rewardsRaw": null,
+    "costBasisRaw": null,
+    "cooldownRemaining": "0",
+    "unlockAt": "0",
+    "hasYesDeposit": false,
+    "hasNoDeposit": false,
+    "hasUnrealizedReward": false,
+    "redeemableGrossRaw": "0",
+    "redeemableNetRaw": "0",
+    "book": [],
+    "bookTruncated": false,
+    "observedHeight": "104",
+    "observedAt": "1797236318"
+  },
+  "buy": {
+    "hash": "184F0432C25F97D6E84EB00EAE56D9DF4CC9C51EAFBDF661A99DFC1F4F53C002",
+    "height": "105",
+    "executionError": null,
+    "gasWantedRaw": "1000000000",
+    "gasUsedRaw": "92259398",
+    "receipt": {
+      "schemaVersion": 1,
+      "kind": "receipt",
+      "action": "buy",
+      "marketId": "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277",
+      "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "recipient": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "buyYes": true,
+      "allowVaultMint": false,
+      "inputRaw": "10000000",
+      "minimumOutputRaw": "19629187",
+      "refundRaw": "0",
+      "desiredSharesRaw": "19827462",
+      "oppositeVaultSharesRaw": "0",
+      "deadline": "1797236920",
+      "observedHeight": "105",
+      "observedAt": "1797236319",
+      "bookLimitBps": 9999,
+      "feeBps": 75,
+      "resolverFeeBps": 0,
+      "feesRaw": null,
+      "chainFeesExcluded": true,
+      "routes": [
+        {
+          "venue": "book",
+          "collateralRaw": "0",
+          "sharesRaw": "0"
+        },
+        {
+          "venue": "vault",
+          "collateralRaw": "0",
+          "sharesRaw": "0"
+        },
+        {
+          "venue": "amm",
+          "collateralRaw": "10000000",
+          "sharesRaw": "19827462"
+        },
+        {
+          "venue": "mint",
+          "collateralRaw": "0",
+          "sharesRaw": "0"
+        }
+      ],
+      "unavailableReasons": [
+        {
+          "venue": "book",
+          "reason": "no-fill-at-eligible-levels"
+        },
+        {
+          "venue": "vault",
+          "reason": "no-sellable-inventory"
+        }
+      ],
+      "vault": {
+        "oppositeIsYes": false,
+        "oppositeSharesRaw": "0",
+        "previousUnlockAt": "0",
+        "unlockAt": "0",
+        "cooldownSeconds": "0",
+        "extendsCooldown": false
+      }
+    },
+    "storageCharges": [
+      {
+        "@type": "/tm.StorageDepositEvent",
+        "bytes_delta": "1074",
+        "fee_delta": "107400ugnot",
+        "pkg_path": "gno.land/r/gauge/amm"
+      },
+      {
+        "@type": "/tm.StorageDepositEvent",
+        "bytes_delta": "636",
+        "fee_delta": "63600ugnot",
+        "pkg_path": "gno.land/r/gauge/router"
+      },
+      {
+        "@type": "/tm.StorageDepositEvent",
+        "bytes_delta": "3507",
+        "fee_delta": "350700ugnot",
+        "pkg_path": "gno.land/r/gauge/shares"
+      }
+    ]
+  },
+  "afterBuy": {
+    "schemaVersion": 1,
+    "marketId": "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277",
+    "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+    "walletYesRaw": "19827462",
+    "walletNoRaw": "0",
+    "vaultYesRaw": "0",
+    "vaultNoRaw": "0",
+    "claimableRaw": "0",
+    "pendingYesRaw": "0",
+    "pendingNoRaw": "0",
+    "saleProceedsRaw": null,
+    "rewardsRaw": null,
+    "costBasisRaw": null,
+    "cooldownRemaining": "0",
+    "unlockAt": "0",
+    "hasYesDeposit": false,
+    "hasNoDeposit": false,
+    "hasUnrealizedReward": false,
+    "redeemableGrossRaw": "0",
+    "redeemableNetRaw": "0",
+    "book": [],
+    "bookTruncated": false,
+    "observedHeight": "106",
+    "observedAt": "1797236320"
+  },
+  "sell": {
+    "hash": "22DF2DC751DB3E113CECA49B908794A5A74546BF431DB1672227F03AB9FA3DF0",
+    "height": "107",
+    "executionError": null,
+    "gasWantedRaw": "1000000000",
+    "gasUsedRaw": "93203844",
+    "receipt": {
+      "schemaVersion": 1,
+      "kind": "receipt",
+      "action": "sell",
+      "marketId": "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277",
+      "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "recipient": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "buyYes": true,
+      "allowVaultMint": false,
+      "inputRaw": "9913731",
+      "inputSharesRaw": "9913731",
+      "minimumOutputRaw": "4925354",
+      "collateralOutRaw": "4975106",
+      "desiredSharesRaw": "0",
+      "refundRaw": "0",
+      "oppositeVaultSharesRaw": "0",
+      "returnedYesRaw": "1",
+      "returnedNoRaw": "0",
+      "deadline": "1797236920",
+      "observedHeight": "107",
+      "observedAt": "1797236320",
+      "bookLimitBps": 0,
+      "feeBps": 75,
+      "resolverFeeBps": 0,
+      "feesRaw": null,
+      "chainFeesExcluded": true,
+      "routes": [
+        {
+          "venue": "book",
+          "collateralRaw": "0",
+          "sharesRaw": "0"
+        },
+        {
+          "venue": "amm",
+          "collateralRaw": "4975106",
+          "sharesRaw": "9913730"
+        }
+      ]
+    },
+    "storageCharges": [
+      {
+        "@type": "/tm.StorageDepositEvent",
+        "bytes_delta": "13",
+        "fee_delta": "1300ugnot",
+        "pkg_path": "gno.land/r/gauge/amm"
+      },
+      {
+        "@type": "/tm.StorageDepositEvent",
+        "bytes_delta": "2",
+        "fee_delta": "200ugnot",
+        "pkg_path": "gno.land/r/gauge/shares"
+      }
+    ]
+  },
+  "afterSell": {
+    "schemaVersion": 1,
+    "marketId": "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277",
+    "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+    "walletYesRaw": "9913732",
+    "walletNoRaw": "0",
+    "vaultYesRaw": "0",
+    "vaultNoRaw": "0",
+    "claimableRaw": "0",
+    "pendingYesRaw": "0",
+    "pendingNoRaw": "0",
+    "saleProceedsRaw": null,
+    "rewardsRaw": null,
+    "costBasisRaw": null,
+    "cooldownRemaining": "0",
+    "unlockAt": "0",
+    "hasYesDeposit": false,
+    "hasNoDeposit": false,
+    "hasUnrealizedReward": false,
+    "redeemableGrossRaw": "0",
+    "redeemableNetRaw": "0",
+    "book": [],
+    "bookTruncated": false,
+    "observedHeight": "108",
+    "observedAt": "1797236321"
+  },
+  "reloaded": {
+    "schemaVersion": 1,
+    "marketId": "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277",
+    "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+    "walletYesRaw": "9913732",
+    "walletNoRaw": "0",
+    "vaultYesRaw": "0",
+    "vaultNoRaw": "0",
+    "claimableRaw": "0",
+    "pendingYesRaw": "0",
+    "pendingNoRaw": "0",
+    "saleProceedsRaw": null,
+    "rewardsRaw": null,
+    "costBasisRaw": null,
+    "cooldownRemaining": "0",
+    "unlockAt": "0",
+    "hasYesDeposit": false,
+    "hasNoDeposit": false,
+    "hasUnrealizedReward": false,
+    "redeemableGrossRaw": "0",
+    "redeemableNetRaw": "0",
+    "book": [],
+    "bookTruncated": false,
+    "observedHeight": "108",
+    "observedAt": "1797236321"
+  },
+  "independentTokenBalances": {
+    "yesRaw": "9913732",
+    "noRaw": "0"
+  },
+  "coinQueries": {
+    "coins-before-buy": "9998847182700ugnot",
+    "coins-after-buy": "9998835661000ugnot",
+    "coins-after-sell": "9998839634606ugnot"
+  },
+  "verification": {
+    "verified": true,
+    "buyHash": "184F0432C25F97D6E84EB00EAE56D9DF4CC9C51EAFBDF661A99DFC1F4F53C002",
+    "sellHash": "22DF2DC751DB3E113CECA49B908794A5A74546BF431DB1672227F03AB9FA3DF0",
+    "buyHeight": "105",
+    "sellHeight": "107",
+    "remainingYesRaw": "9913732",
+    "remainingNoRaw": "0",
+    "returnedYesRaw": "1",
+    "returnedNoRaw": "0",
+    "buyChainChargesRaw": "1521700",
+    "sellChainChargesRaw": "1001500"
+  }
+}

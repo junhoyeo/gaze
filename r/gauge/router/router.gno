@@ -17,11 +17,11 @@
 package router
 
 import (
-	"gno.land/p/gauge/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
 	"chain/runtime/unsafe"
+	"gno.land/p/gauge/errors"
 	"strconv"
 	"strings"
 	"time"
@@ -623,55 +623,12 @@ func buyFor(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut 
 // levels did not fill.
 func buyWithCollateral(cur realm, marketId string, buyYes bool, collateralIn, minSharesOut *uint256.Uint,
 	payer, to address) (*uint256.Uint, string) {
-	total := zero()
-	source := ""
-
-	// Venue 1: vault inventory of the bought side.
-	otcShares, otcCollateral := sellToVault(cur, marketId, buyYes, collateralIn, to)
-	remaining := math.Sub(collateralIn, otcCollateral)
-	total = math.Add(total, otcShares)
-	if !otcShares.IsZero() {
-		source = "otc"
-	}
-
-	// Venue 2: route only if the actual opposite-leg swap would produce shares.
-	if !quoteAmmBuy(marketId, buyYes, remaining).IsZero() {
-		amt := mintAndSwap(cur, marketId, buyYes, remaining, to)
-		total = math.Add(total, amt)
-		if source == "" {
-			source = "amm"
-		} else {
-			source = "mult"
-		}
-		remaining = zero()
-	}
-
-	// Venue 3: mint, which splits collateral and deposits the opposite side. The
-	// mint is closed near the close time and while the vault runs a large
-	// imbalance, so the remainder returns to the payer instead.
-	if !remaining.IsZero() && shouldUseVaultMint(marketId, buyYes) {
-		minted := mintDirect(cur, marketId, buyYes, remaining, payer, to)
-		total = math.Add(total, minted)
-		if source == "" {
-			source = "mint"
-		} else if source != "mint" {
-			source = "mult"
-		}
-		remaining = zero()
-	} else if !remaining.IsZero() {
-		sendCoins(cur, payer, remaining)
-		if source == "" {
-			source = "refund"
-		} else {
-			source = "mult"
-		}
-		remaining = zero()
-	}
-
-	if total.Lt(minSharesOut) {
+	r := newLiveBuyRoute(marketId, to)
+	executeBuyRemainder(cur, marketId, buyYes, collateralIn, payer, to, true, &r)
+	if r.total().Lt(minSharesOut) {
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
-	return total, source
+	return r.total(), r.source()
 }
 
 // mintAndSwap splits collateral inside the market realm and swaps the opposite

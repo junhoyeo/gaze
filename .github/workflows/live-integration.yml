@@ -1,0 +1,36 @@
+name: Pinned live integration
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  local-node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.9'
+      - name: Build one pinned toolchain
+        run: bash tools/live-devnet/build.sh
+      - name: Protocol suite
+        run: python3 tools/live-devnet/check.py
+      - name: Native transaction round trip
+        run: |
+          python3 tools/live-devnet/run.py > build/live/node.log 2>&1 &
+          node_pid=$!
+          trap 'kill "$node_pid" 2>/dev/null || true' EXIT
+          python3 tools/live-devnet/seed.py --round-trip
+          python3 tools/live-devnet/verify.py build/live/evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-live-evidence
+          path: |
+            build/live/toolchain.json
+            build/live/deployment.json
+            build/live/node.log
+            build/live/evidence/
