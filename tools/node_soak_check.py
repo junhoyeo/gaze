@@ -22,9 +22,10 @@ One market runs through these phases:
             quotes show no vault shares, and a paid router.Buy is filled by
             the AMM alone while the vault keeps its shares.
 
-  maturity  From 1800 chain seconds after the bootstrap. When `resume` starts
-            earlier, reads of the offer in the last five minutes before then
-            show nothing. The first read after it shows the price that the
+  maturity  From 1800 chain seconds after the bootstrap, so `resume` must
+            start before then: the reads of the offer in the last five
+            minutes before it must include at least one, and all show
+            nothing. The first read after it shows the price that the
             setup's reserves give and all but one deposited share. A paid router.Buy for exactly 50,000
             shares is filled by the vault alone, at the quote, and the sale
             proceeds become the signer's. The resolver closes the market
@@ -39,8 +40,9 @@ One market runs through these phases:
             refused again, and both land before it ends.
 
   payout    From the end of the cooldown, six hours after the deposit. The
-            reads before it show the cooldown counting down to it, and the
-            read after it shows none left. The withdrawal pays the shares
+            reads in the last five minutes before it must include at least
+            one, and all show the cooldown counting down to it; the read
+            after it shows none left. The withdrawal pays the shares
             that PreviewVaultWithdrawal shows, and the claim pays the
             collateral that PositionOf shows: the sale proceeds plus the
             budget. A repeated claim and withdrawal are refused, a repeated
@@ -49,19 +51,34 @@ One market runs through these phases:
 
 Each phase starts only when the chain time of the node's latest block has
 reached its gate. While waiting, the runner records a heartbeat every ten
-minutes and stops when the node exits or makes no blocks.
+minutes and stops when the node exits or makes no blocks. A read near a gate
+that does not reach the node is recorded as a read error and is not counted.
 
 Every transaction is a real transaction of gnodev's documented default
 deployer, a public test identity whose mnemonic gnodev itself prints. The
 runner recovers it into a temporary key home that it deletes on exit, and
 writes no key into the run directory. It talks only to its own node on
-127.0.0.1.
+127.0.0.1. This one identity is the signer, the buyer, the liquidity
+provider, the resolver and the router's treasury, and every recipient
+argument names it or defaults to it. The balance checks cannot tell these
+roles apart, and the run does not check that the router pays the right
+recipient when they are different accounts.
 
 The run directory holds:
 
   state.json      the phases, the market and every value a later phase needs
-  receipts.jsonl  one timestamped JSON line per check, transaction and
-                  observation, with the height and the chain time it read
+  receipts.jsonl  one JSON line per check, view, transaction, heartbeat,
+                  gate and other event, each with this machine's wall time
+                  when it was written. A view adds the chain time that its
+                  query read: the time of the node's latest block when it
+                  ran. A transaction adds the wall time it was sent, the
+                  height that included it and that block's time. A
+                  heartbeat or a gate adds the latest height and its chain
+                  time. A check holds its label and its expected and
+                  actual values, but no height or chain time of its own.
+                  Share reads carry no height or chain time, and ugnot
+                  balance reads are not recorded on their own: they appear
+                  only as the values of the checks that compare them.
   gnodev.log      the node's output
   src/            the copy of p/, r/ and gnowork.toml that the node loaded,
                   fingerprinted in state.json
@@ -75,17 +92,19 @@ on PATH:
   python3 tools/node_soak_check.py status --dir DIR
   python3 tools/node_soak_check.py stop   --dir DIR
 
-`start` refuses a directory that holds a run and a port in use. It starts
-gnodev in its own session, so the node outlives the runner, runs the setup
-and exits; a failed setup stops the node. `resume` first reads every view the
-later phases use and simulates the claim and the withdrawal without sending
-them, then runs the remaining phases, waiting for each gate, and stops the
-node at the end. It exits 0 only when every phase passed with its exact
-number of checks. A phase interrupted while it waits can be resumed; one
-interrupted after it began sending transactions, or stopped by a transaction
-that did not end as required, ends the run and leaves the node running for
-inspection. `status` shows the node, the chain time, the phases and the
-gates. `stop` stops the node.
+`start` refuses a directory that holds a run and a port in use. A start
+refused for its port leaves only the empty lock, so a retry can use the same
+directory. It starts gnodev in its own session, so the node outlives the
+runner, runs the setup and exits; a failed setup stops the node. `resume`
+first reads every view the later phases use and simulates the claim and the
+withdrawal without sending them, then runs the remaining phases, waiting for
+each gate, and stops the node at the end. It exits 0 only when every phase
+passed with its exact number of checks. A phase interrupted while it waits
+can be resumed. Once it has reached its gate, or a read before the gate has
+shown a mismatch, an interruption ends the run, so that a restart cannot drop
+what the phase saw. A transaction that did not end as required also ends it.
+Such a run leaves the node running for inspection. `status` shows the node,
+the chain time, the phases and the gates. `stop` stops the node.
 """
 
 import argparse
@@ -180,6 +199,18 @@ def parse_value(line):
     if not m:
         raise ValueError("cannot read value: " + line[:200])
     return m.group(1)
+
+
+def parse_events(line):
+    """The typed events in gnokey's EVENTS line, or None when the line is
+    missing or is not a JSON list of objects."""
+    try:
+        events = json.loads(line or "")
+    except ValueError:
+        return None
+    if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
+        return None
+    return [e for e in events if e.get("type")]
 
 
 def offer_price(yes_reserve, no_reserve):
@@ -362,10 +393,10 @@ class Soak:
             return m.group(1) if m else None
 
         height = int(field(r"^HEIGHT:\s*(\d+)") or 0)
-        try:
-            events = json.loads(field(r"^EVENTS:\s*(.*)$") or "[]")
-        except ValueError:
-            events = []
+        # gnokey prints the events of every included transaction; a line that does not parse
+        # fails the transaction instead of reading as no events.
+        events_line = field(r"^EVENTS:\s*(.*)$")
+        events = parse_events(events_line) if height else []
         results = []
         if succeeded:
             for line in lines:
@@ -381,23 +412,26 @@ class Soak:
             "storage_fee": int(field(r"^STORAGE FEE:\s*(\d+)ugnot") or 0),
             "storage_refund": int(field(r"^STORAGE REFUND:\s*(\d+)ugnot") or 0),
             "results": results, "error": field(r"^Data: (.*)$"), "sent_unix": round(sent, 3),
-            "events": [e for e in events if e.get("type")],
+            "events": events,
             "command": " ".join("<temporary key home>" if a == self.keys else a for a in cmd),
         }
         receipt["cost"] = FEE + receipt["storage_fee"] - receipt["storage_refund"]
+        if events is None:
+            receipt["events_line"] = events_line
         if height:
             receipt["block_time"], receipt["block_time_rfc3339"] = self.block_time(height)
         self.record("tx", **receipt)
         self.checks += 1
-        if want == "ok" and succeeded:
+        if events is not None and want == "ok" and succeeded:
             self.say("   %s: included at height %d, chain time %d, succeeded" % (label, height, receipt["block_time"]))
             return receipt
-        if want != "ok" and not succeeded and height and want in out:
+        if events is not None and want != "ok" and not succeeded and height and want in out:
             self.say("   %s: included at height %d, chain time %d, failed with \"%s\"" % (
                 label, height, receipt["block_time"], want))
             return receipt
         self.failures += 1
-        self.say("   MISMATCH %s: expected %s" % (label, "success" if want == "ok" else "an included failure: " + want))
+        self.say("   MISMATCH %s: expected %s" % (label, "a JSON list of events" if events is None else
+                                                  "success" if want == "ok" else "an included failure: " + want))
         self.say("\n".join("     " + line for line in lines[:40] if not line.startswith("    ")))
         raise Stop(label)
 
@@ -717,10 +751,15 @@ def wait_until(s, gate, what, watch=None):
     last WATCH seconds before it, call watch() on every poll. Record a
     heartbeat every HEARTBEAT seconds. Stop when the node exits, makes no
     block for STALL seconds while this machine is awake, or is still before
-    the gate 15 minutes after this machine's clock passed it."""
+    the gate 15 minutes after this machine's clock passed it. At the gate,
+    mark the phase checking before returning: the reads it made and the
+    checks that follow exist only in this process, so `resume` must not run
+    the phase again. A watch() read that does not reach the node is
+    recorded and counts as no read; any other error in watch() marks the
+    phase checking and ends the wait."""
     s.say("== waiting for chain time %d (%s): %s" % (gate, now_iso(gate), what))
     last_height, last_change, last_wall, last_beat, late_since = None, time.time(), time.time(), 0.0, None
-    errors = 0
+    errors = failed_reads = 0
     while True:
         if not s.node_alive():
             raise Stop("the node exited while waiting for %s" % what)
@@ -749,9 +788,18 @@ def wait_until(s, gate, what, watch=None):
             s.say("   %s height %d, chain time %d, %d s before the gate, node rss %s KB" % (
                 now_iso(wall), height, t, gate - t, rss))
         if watch and t >= gate - WATCH:
-            watch()
+            try:
+                watch()
+            except OSError as e:
+                failed_reads += 1
+                s.record("read-error", gate=gate, height=height, chain_time=t, error="%s: %s" % (type(e).__name__, e))
+                s.say("   a read near the gate failed at chain time %d: %s" % (t, e))
+            except Exception:
+                s.mark("checking")
+                raise
         if t >= gate:
-            s.record("gate", gate=gate, what=what, height=height, chain_time=t)
+            s.mark("checking")
+            s.record("gate", gate=gate, what=what, height=height, chain_time=t, failed_reads=failed_reads)
             return t
         if wall > gate + 900:
             if late_since is not None and wall - late_since > 60:
@@ -790,10 +838,13 @@ def phase_maturity(s):
         t, offer = s.offer("vault offer near the window")
         if t < gate:
             early.append(offer)
+            if offer != "0 0":
+                # A resumed phase would not see this read, so it must not resume.
+                s.mark("checking")
 
     wait_until(s, gate, "the pool's 1800 second window", watch)
-    s.check("vault offers seen in %d reads within %d s before chain time %d" % (len(early), WATCH, gate), 0,
-            len([o for o in early if o != "0 0"]))
+    s.check("the vault offers nothing in %d reads, at least one, within %d s before chain time %d"
+            % (len(early), WATCH, gate), "true", str(bool(early) and all(o == "0 0" for o in early)).lower())
     t, offer = s.offer("vault offer once the window is ready")
     s.check("vault offer price and shares at chain time %d, %d s after the bootstrap" % (t, t - m["t_boot"]),
             "%d %d" % (m["expected_offer_bps"], DEPOSIT - 1), offer)
@@ -932,11 +983,14 @@ def phase_payout(s):
         t, left = s.view("cooldown near its end", "router",
                          'WithdrawCooldownRemaining("%s", address("%s"))' % (m["id"], DEPLOYER), "i")
         seen.append((t, int(left)))
+        if t < gate and int(left) != gate - t:
+            # A resumed phase would not see this read, so it must not resume.
+            s.mark("checking")
 
     wait_until(s, gate, "the end of the six hour cooldown", watch)
     before = [(t, left) for t, left in seen if t < gate]
-    s.check("cooldown left equals the seconds to chain time %d in %d reads before it" % (gate, len(before)), "true",
-            str(all(left == gate - t for t, left in before)).lower())
+    s.check("cooldown left equals the seconds to chain time %d in %d reads, at least one, before it"
+            % (gate, len(before)), "true", str(bool(before) and all(left == gate - t for t, left in before)).lower())
     t, left = s.view("cooldown at its end", "router",
                      'WithdrawCooldownRemaining("%s", address("%s"))' % (m["id"], DEPLOYER), "i")
     s.check("cooldown left at chain time %d" % t, 0, left)
@@ -1111,7 +1165,7 @@ def cmd_resume(args):
     pending = []
     for name, fn, expected in PHASES:
         status = s.state["phases"].get(name, {}).get("status")
-        if status in ("sending", "stopped"):
+        if status not in (None, "waiting", "passed", "failed"):
             raise SystemExit("phase %s is %s, so the run cannot continue; see %s" % (name, status, s.receipts_path))
         if status not in ("passed", "failed"):
             pending.append((name, fn, expected))
@@ -1143,7 +1197,8 @@ def print_gates(s):
 
 def cmd_start(args):
     s = Soak(args.dir)
-    if s.state_path.exists() or (s.dir.exists() and any(s.dir.iterdir())):
+    # A start that found its port in use leaves only its empty lock file, which a retry may reuse.
+    if s.dir.exists() and any(p.name != "runner.lock" or p.stat().st_size for p in s.dir.iterdir()):
         raise SystemExit("%s already holds a run; choose a new directory" % s.dir)
     for tool in ["gnodev", "gnokey"]:
         if not shutil.which(tool):

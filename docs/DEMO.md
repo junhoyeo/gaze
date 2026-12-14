@@ -513,7 +513,8 @@ python3 tools/node_soak_check.py stop   --dir RUN
 `start` copies `p/`, `r/` and `gnowork.toml` into `RUN/src`, records their
 digest and the commits of the repository and of GNOROOT, and starts gnodev from
 that copy in its own session, so the node keeps running after the command
-exits. It then sends the setup:
+exits. If the port is in use, it stops after creating only `RUN/runner.lock`,
+and the same `RUN` can be retried. It then sends the setup:
 
 - a seeded `BootstrapMarket` whose resolver is the signer, closable early,
   with its close three days away;
@@ -523,29 +524,53 @@ exits. It then sends the setup:
 - a 90,000 ugnot budget;
 - a Buy before the price window is ready, which only the AMM fills.
 
-`resume` first checks that the node is the run's chain, reads every view it
-uses later, and simulates the claim and the withdrawal without sending them.
-Then it runs three phases, each from a chain-time gate:
+`resume` has to start before the price window is ready, 30 minutes after the
+bootstrap, because the first and the last phase each need at least one read in
+the five minutes before their gate. It first checks that the node is the run's
+chain, reads every view it uses later, and simulates the claim and the
+withdrawal without sending them. Then it runs three phases, each from a
+chain-time gate:
 
-1. 1,800 seconds after the bootstrap, the vault offers all but one share at
-   the price that the setup's reserves give. A Buy of exactly 50,000 shares is
-   filled by the vault alone. The resolver closes the market early and
+1. The reads in the five minutes before the window is ready show no vault
+   offer. 1,800 seconds after the bootstrap, the vault offers all but one share
+   at the price that the setup's reserves give. A Buy of exactly 50,000 shares
+   is filled by the vault alone. The resolver closes the market early and
    resolves it YES. Before anything freezes the budget, the views show the
    whole budget as the signer's reward. `FinalizeMarket` pays the treasury
    nothing and keeps the deposit recorded. A claim and a withdrawal are
    refused.
 2. Five minutes before the cooldown ends, the same claim and withdrawal are
    refused again, and both land before it ends.
-3. When the cooldown ends, six hours after the deposit, the withdrawal and the
-   claim pay exactly what `PreviewVaultWithdrawal` and `PositionOf` showed.
-   Repeated calls pay nothing, and the router holds what it held before the
-   bootstrap.
+3. The reads in the five minutes before the cooldown ends show it counting
+   down. When the cooldown ends, six hours after the deposit, the withdrawal
+   and the claim pay exactly what `PreviewVaultWithdrawal` and `PositionOf`
+   showed. Repeated calls pay nothing, and the router holds what it held before
+   the bootstrap.
 
-Every check, transaction and read goes to `RUN/receipts.jsonl` with the chain
-time it read, and `RUN/state.json` keeps the phases and the values that later
-phases need. A phase can be interrupted and resumed while it waits. A phase
-interrupted after it began sending transactions ends the run. The chain is in
-memory, so a run whose node stops cannot continue.
+`RUN/receipts.jsonl` has one line per check, view, transaction, heartbeat, gate
+and other event. Each line has the machine's wall time when it was written. A
+view also has the chain time its query read, which is the time of the node's
+latest block. A transaction has the wall time it was sent, the height of the
+block that included it and that block's time. A heartbeat or a gate has the
+latest height and its chain time. A check has its label and its expected and
+actual values, but no height or chain time of its own. Share reads have no
+height or chain time, and ugnot balance reads have no line of their own: they
+appear only as values in checks. A read near a gate that does not reach the
+node is recorded as a read error and is not counted. `RUN/state.json` keeps the
+phases and the values that later phases need.
+
+A phase can be interrupted and resumed while it waits. Once it reaches its
+gate, or a read before the gate shows a mismatch, an interruption ends the run,
+so a restart cannot drop what the phase saw. A transaction that does not end
+as required also ends the run. The chain is in memory, so a run whose node
+stops cannot continue.
 
 The signer is gnodev's default deployer, whose mnemonic is public. The runner
-keeps its key only in a temporary key home.
+keeps its key only in a temporary key home. This one development identity is
+the signer, the buyer, the liquidity provider, the resolver and the treasury,
+and every recipient argument names it or defaults to it. The balance checks
+cannot tell these roles apart, so the soak does not show that the router pays
+the right recipient when they are different accounts.
+
+The runner's offline unit tests replace the node, gnokey and the clock with
+fakes: `python3 tools/node_soak_check_test.py`.
