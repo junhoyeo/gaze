@@ -1,0 +1,29 @@
+{
+  "description": "Unmodified signed transaction bytes captured from disposable local Gno nodes; no private key data. Full execution records are documented under docs/evidence.",
+  "transactions": {
+    "v1.8.1-buy": {
+      "hash": "GE8EMsJfl9boTrAOrlbZ30zJxR6vvfZhqZ38H09TwAI=",
+      "tx": "Cp8CCgovdm0ubV9jYWxsEpACCihnMWpnOG10dXR1OWtoaGZ3YzRueG11aGNwZnRmMHBhamRoZnZzcWY1Eg0xMDAwMDAwMHVnbm90Gg4xMDAwMDAwMDB1Z25vdCIXZ25vLmxhbmQvci9nYXVnZS9yb3V0ZXIqDUJ1eVdpdGhQb2xpY3kyQDkzMzBkNzAxY2VjMzRmYTA2ODFjNGMxYzY5OGM5OTZiNWE2OGUzNTE2NTZjYjU0YmI0MDJhNmI3ZmQ3NzAyNzcyBHRydWUyCDEwMDAwMDAwMggxOTYyOTE4NzIEOTk5OTIoZzFqZzhtdHV0dTlraGhmd2M0bnhtdWhjcGZ0ZjBwYWpkaGZ2c3FmNTIFZmFsc2UyCjE3OTcyMzY5MjASFAiAqNa5BxIMMTAwMDAwMHVnbm90Gn4KOgoTL3RtLlB1YktleVNlY3AyNTZrMRIjCiED4WE22xceMt9ImTWUHwVuIviYY+NznQq3zUnsQoOcnbISQPEZyi/Tvez3Nklo/MCZbyfS/dJXYUwuIZxDE70pVG/WGP+UujD4ir+UatRsQQTgE6svSFPp2BrY/wa0aXM+PTU=",
+      "expectedGasFeeRaw": "1000000",
+      "expectedGasWantedRaw": "1000000000"
+    },
+    "v1.8.1-sell": {
+      "hash": "It8tx1HbPhE87KSbkIeUpadFRr9DHbFnIifwOrn6PfA=",
+      "tx": "CoQCCgovdm0ubV9jYWxsEvUBCihnMWpnOG10dXR1OWtoaGZ3YzRueG11aGNwZnRmMHBhamRoZnZzcWY1Gg4xMDAwMDAwMDB1Z25vdCIXZ25vLmxhbmQvci9nYXVnZS9yb3V0ZXIqDVNlbGxXaXRoU3dlZXAyQDkzMzBkNzAxY2VjMzRmYTA2ODFjNGMxYzY5OGM5OTZiNWE2OGUzNTE2NTZjYjU0YmI0MDJhNmI3ZmQ3NzAyNzcyBHRydWUyBzk5MTM3MzEyBzQ5MjUzNTQyATAyKGcxamc4bXR1dHU5a2hoZndjNG54bXVoY3BmdGYwcGFqZGhmdnNxZjUyCjE3OTcyMzY5MjASFAiAqNa5BxIMMTAwMDAwMHVnbm90Gn4KOgoTL3RtLlB1YktleVNlY3AyNTZrMRIjCiED4WE22xceMt9ImTWUHwVuIviYY+NznQq3zUnsQoOcnbISQK7gbx95iROjzJs15sDzgmBm+CsMyKnogosKzZHYGvc/W1GGps3qSlzEwGSFsyNxnyE66tfsor/rvsDt3JSNBt8=",
+      "expectedGasFeeRaw": "1000000",
+      "expectedGasWantedRaw": "1000000000"
+    },
+    "9956370-buy": {
+      "hash": "sqLs98xaxPDfdDG5OvOG2cIcTcqSYZ/L9LVqClEYkW4=",
+      "tx": "Cp8CCgovdm0ubV9jYWxsEpACCihnMWpnOG10dXR1OWtoaGZ3YzRueG11aGNwZnRmMHBhamRoZnZzcWY1Eg0xMDAwMDAwMHVnbm90Gg4xMDAwMDAwMDB1Z25vdCIXZ25vLmxhbmQvci9nYXVnZS9yb3V0ZXIqDUJ1eVdpdGhQb2xpY3kyQDkzMzBkNzAxY2VjMzRmYTA2ODFjNGMxYzY5OGM5OTZiNWE2OGUzNTE2NTZjYjU0YmI0MDJhNmI3ZmQ3NzAyNzcyBHRydWUyCDEwMDAwMDAwMggxOTYyOTE4NzIEOTk5OTIoZzFqZzhtdHV0dTlraGhmd2M0bnhtdWhjcGZ0ZjBwYWpkaGZ2c3FmNTIFZmFsc2UyCjE3OTcyNDY0MjkSFAiAqNa5BxIMMTAwMDAwMHVnbm90Gn4KOgoTL3RtLlB1YktleVNlY3AyNTZrMRIjCiED4WE22xceMt9ImTWUHwVuIviYY+NznQq3zUnsQoOcnbISQKc23cy/Zfe1/m60bXAXuHTsUdDb5Q+UX/bdHtOOBHqWT5vHMFtcyZM8PXHPJUlaP1fJk2ya5E8v5DQqLiY2WOA=",
+      "expectedGasFeeRaw": "1000000",
+      "expectedGasWantedRaw": "1000000000"
+    },
+    "9956370-sell": {
+      "hash": "CUqccuTidQUgK+rO3Gcq5mE/AosSoTMJdqa6so74OeY=",
+      "tx": "CoQCCgovdm0ubV9jYWxsEvUBCihnMWpnOG10dXR1OWtoaGZ3YzRueG11aGNwZnRmMHBhamRoZnZzcWY1Gg4xMDAwMDAwMDB1Z25vdCIXZ25vLmxhbmQvci9nYXVnZS9yb3V0ZXIqDVNlbGxXaXRoU3dlZXAyQDkzMzBkNzAxY2VjMzRmYTA2ODFjNGMxYzY5OGM5OTZiNWE2OGUzNTE2NTZjYjU0YmI0MDJhNmI3ZmQ3NzAyNzcyBHRydWUyBzk5MTM3MzEyBzQ5MjUzNTQyATAyKGcxamc4bXR1dHU5a2hoZndjNG54bXVoY3BmdGYwcGFqZGhmdnNxZjUyCjE3OTcyNDY0MjkSFAiAqNa5BxIMMTAwMDAwMHVnbm90Gn4KOgoTL3RtLlB1YktleVNlY3AyNTZrMRIjCiED4WE22xceMt9ImTWUHwVuIviYY+NznQq3zUnsQoOcnbISQKXE5tiqF66sV7mC0qHX6K3aXWl6CaBq4fhqjwB5uSSWLXiVDtP+fa6WuLP9ytuW9/RovlYLGPf2EP61KLpBMvA=",
+      "expectedGasFeeRaw": "1000000",
+      "expectedGasWantedRaw": "1000000000"
+    }
+  }
+}

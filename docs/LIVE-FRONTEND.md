@@ -6,9 +6,9 @@ It adds an explicit execution policy, coherent primitive quotes, actual route
 receipts, bounded browser reads and repeatable local-node tooling.
 
 The first acceptance flow is Adena buy YES → sell part → reload → independently
-query the exact remaining balances. Native CLI execution of that flow is
-recorded below. Browser-wallet acceptance and a uniform local-node toolchain
-remain release gates; this draft does not claim those gates have passed.
+query the exact remaining balances. The native CLI flow and the full suite now
+pass with all three binaries built from the same pinned source. Browser-wallet
+acceptance, hosted CI and Onyx remain release gates.
 
 ## Product and execution policy
 
@@ -186,6 +186,7 @@ Install Go 1.25.9, Python 3 and Git. Then:
 
 ```sh
 bash tools/live-devnet/build.sh
+python3 -m unittest discover -s tools/live-devnet -p 'test_*.py'
 python3 tools/live-devnet/check.py
 python3 tools/live-devnet/run.py --wallet <disposable-Adena-address>
 ```
@@ -199,8 +200,10 @@ python3 tools/live-devnet/verify.py build/live/evidence --rpc http://127.0.0.1:2
 
 The builder verifies a clean checkout of `.gno-version`, builds `gno`, `gnodev`
 and `gnokey` together, and records their SHA-256 hashes. Runners verify those
-hashes before starting. The test runner copies the three external Gno package
-dependencies from the same pinned source into a temporary workspace.
+hashes before starting. The test runner copies the external Gno packages from
+the same pinned source into a temporary workspace. This includes `ufmt`, which
+the staged `avl` package's own tests import; a fresh test run does not need to
+obtain that dependency from a live node.
 
 The local launcher disables file watching and unsafe reset APIs, creates empty
 blocks so time advances, and can premine disposable Adena addresses. Its chain
@@ -221,9 +224,13 @@ RPC capabilities and block anchor. Configure the frontend with that file.
 
 The verifier checks exact transaction hashes, successful execution, trusted
 receipt emitter, allocation conservation, both share balances, the final
-reload, and collateral balances including configured gas and actual storage
-charges. With `--rpc`, it fetches the transaction hashes and final position
-again independently of the frontend.
+reload, and collateral balances including the gas fee decoded from each
+included signed transaction. A wallet may change the requested fee during
+approval, so a manifest or `summary.feeRaw` is not the fee authority. Storage
+deposits and eligible unlock refunds are reconciled separately; withheld
+refunds are excluded. A storage refund is not trade proceeds or yield. With
+`--rpc`, the verifier fetches the transaction hashes and final position again
+independently of the frontend.
 
 Do not run the existing self-starting state-oracle/rollback demos on this node's
 port. They own their own node lifecycle. A vault fixture still needs real
@@ -231,29 +238,42 @@ elapsed history/depth; depositing inventory does not immediately qualify it.
 
 ## Recorded validation and outstanding gates
 
-The compact evidence is in
-[`evidence/2026-12-14-live-native.json`](evidence/2026-12-14-live-native.json).
+The current same-runtime evidence is in
+[`evidence/2026-12-14-pinned-live-native.json`](evidence/2026-12-14-pinned-live-native.json).
+The earlier v1.8.1 smoke record remains in
+[`evidence/2026-12-14-live-native.json`](evidence/2026-12-14-live-native.json)
+for comparison; it is not the basis of the same-runtime acceptance result.
 
 | Validation | Result |
 | --- | --- |
-| Protocol suite | Passed on Gno `9956370d367859acac54491ab8b6a57022ed8662`; 18 test packages passed, 3 additional packages had no tests |
-| New focused scenarios | Ten Live tests plus two parimutuel odds tests passed |
+| Protocol suite | Passed on Gno `9956370d367859acac54491ab8b6a57022ed8662`: 17 protocol test packages and 4 dependency test packages passed; 1 protocol package had no tests |
+| New focused scenarios | The ten Live tests and two parimutuel odds regressions are included in the passing full suite |
 | Receipt checks | Independently decoded nine unit-test receipts and reconciled their allocations |
-| Actual native buy/sell/reload | Passed on gnodev and gnokey v1.8.1 with this protocol source |
-| Frontend RPC wire probe | Actual status, ABI JSON, max-int64, bank balance, block hash and exact transaction decoding passed |
-| Full uniform runtime build and native CI | Scripts/workflow prepared; not executed in the restricted authoring environment because Go dependencies were unavailable |
+| Actual native buy/sell/reload | Passed with `gnodev` and `gnokey` built from the same `9956370` source as the suite binary; served production source matched protocol commit `88619ac0a2e5b87b8b2f36b5a8d4c3e027a7f9bc` |
+| Frontend wire decoders | Amino JSON, market/position views, buy/sell quotes, exact-hash execution results, receipt conservation and bank balances passed against unmodified responses from the pinned node |
+| Uniform runtime build | All three binaries built using Go 1.25.9; each embeds `vcs.revision=9956370...` and `vcs.modified=false`; SHA-256 checksums retained |
+| Independent verifier regressions | Seven offline tests passed using native transaction bytes from both runtimes, covering actual versus requested fees, malformed/hash-mismatched data, canonical bank amounts and storage refunds |
+| Two-account native lifecycle | 32 checks passed across 31 included transactions: 30 successful calls and one expected cooldown rejection; see [the lifecycle record](LIVE-NATIVE-LIFECYCLE.md) |
+| Hosted native CI | Still unverified: the initial GitHub Actions job failed before runner assignment or any workflow step |
 | Adena browser signature, two-wallet scenarios | Required acceptance work, not claimed complete |
-| Onyx deployment/runtime/CORS/namespace | Required release work, not claimed complete |
+| Onyx read-only preflight | Chain ID, advertised runtime and CORS headers observed; configured Gaze realm absent, simulation and deployed wallet flow unverified; see [Onyx readiness](LIVE-ONYX-READINESS.md) |
 
 The observed CLI buy spent `10000000` ugnot and acquired `19827462` YES. A sale
 requested `9913731` YES, returned `1` YES from the merge solver and paid
 `4975106` ugnot. Independent reload and raw share queries both read `9913732`
-YES and `0` NO. Buy chain charges were `1521700` ugnot; sell chain charges were
-`1001500` ugnot. These include gas and storage and remain separate from trade
+YES and `0` NO. In the pinned-node run, buy chain charges were `1353100` ugnot;
+sell chain charges were `1170100` ugnot. These include gas and storage and remain separate from trade
 input, route allocations and payout multiples.
 
-Retain the draft gate until the new CI workflow demonstrates the same node
-flow on the pinned runtime and real Adena acceptance supplies wallet version,
+The buy was included at height 5 with hash
+`B2A2ECF7CC5AC4F0DF7431B93AF386D9C21C4DCA92619FCBF4B56A0A5118916E`.
+The sale was included at height 7 with hash
+`094A9C72E4E27505202BEACEDC672AE6613F028B12A1330976A6BAB28EF839E6`.
+The verifier fetched both exact hashes and the final position again from the
+running node, separately from the recorded frontend view.
+
+Retain the draft gate until the CI workflow reproduces this local evidence
+and real Adena acceptance supplies wallet version,
 account/network checks, reviewed transaction, exact hash, inclusion result,
 actual receipt, before/after queries and reload evidence. Unit-clock advances
 cover cooldown logic but do not substitute for elapsed-time wallet acceptance.

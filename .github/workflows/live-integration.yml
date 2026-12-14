@@ -18,6 +18,8 @@ jobs:
         run: bash tools/live-devnet/build.sh
       - name: Protocol suite
         run: python3 tools/live-devnet/check.py
+      - name: Independent verifier regressions
+        run: python3 -m unittest discover -s tools/live-devnet -p 'test_*.py'
       - name: Native transaction round trip
         run: |
           python3 tools/live-devnet/run.py > build/live/node.log 2>&1 &
@@ -25,6 +27,7 @@ jobs:
           trap 'kill "$node_pid" 2>/dev/null || true' EXIT
           python3 tools/live-devnet/seed.py --round-trip
           python3 tools/live-devnet/verify.py build/live/evidence
+          python3 tools/live-devnet/lifecycle.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -34,3 +37,4 @@ jobs:
             build/live/deployment.json
             build/live/node.log
             build/live/evidence/
+            build/live/lifecycle-evidence/

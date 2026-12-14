@@ -12,7 +12,9 @@ with tempfile.TemporaryDirectory(prefix='gaze-pinned-suite-') as directory:
     for name in ('p', 'r', 'tools'):
         shutil.copytree(ROOT/name, work/name)
     shutil.copyfile(ROOT/'gnowork.toml', work/'gnowork.toml')
-    for relative in ('p/nt/avl/v0', 'p/nt/testutils/v0', 'p/onbloc/uint256/v0'):
+    # avl's own tests import ufmt. Include it from the same source revision so
+    # a fresh GNOHOME never fills this dependency from an unrelated live node.
+    for relative in ('p/nt/avl/v0', 'p/nt/testutils/v0', 'p/nt/ufmt/v0', 'p/onbloc/uint256/v0'):
         shutil.copytree(Path(data['source'])/'examples/gno.land'/relative, work/relative)
     subprocess.run([str(BUILD/'bin/gno'), 'test', '-p', '4', './...'],
                    cwd=work, env=environment(), check=True)

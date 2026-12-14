@@ -1,0 +1,34 @@
+# Live Onyx readiness
+
+**Observed:** December 14, 2026  
+**Scope:** Read-only network and deployment preflight. No testnet packages or transactions were submitted.
+
+## What the endpoint actually reported
+
+The [official network configuration](https://docs.gno.land/resources/gnoland-networks/) identifies Onyx as `onyx-1` at `https://rpc.onyx.testnets.gno.land:443`. A direct status request confirmed that chain ID, height **1,852,979**, block time `2026-12-14T10:52:42.367900939Z`, and `catching_up=false`.
+
+The node advertised **`v1.8.1-rc.1`**. Its [official release tag](https://github.com/gnolang/gno/tree/v1.8.1-rc.1) resolves to **`296f29ac3a70e2110bdc84c0975aa43625b31132`**, the same source revision as the v1.8.1 native CLI smoke recorded earlier. This tag mapping identifies the advertised runtime; it does not attest the remote executable or establish full protocol compatibility.
+
+| Check | Observation | Limit |
+| --- | --- | --- |
+| Status and application info | Both responded over HTTPS. | A healthy endpoint does not verify contract compatibility. |
+| `vm/qeval_json` | The request reached the VM and returned a structured missing-package error. | No Gaze view could run before deployment. |
+| Exact-hash lookup | `tx` accepted a 32-byte hash and returned transaction-not-found. | The probe used an intentionally nonexistent hash; included-transaction decoding still needs verification. |
+| CORS | The preview-origin preflight returned HTTP 204 permitting POST and `content-type`; the POST responses allowed wildcard origin. | This was an HTTP header check, not an end-to-end Adena browser session. |
+| Gaze router | `gno.land/r/gauge/router` returned package-not-found. | The Live deployment is not present at the configured trusted path. |
+| Transaction simulation | Not tested. | Requires a deployment and a correctly encoded representative transaction. |
+
+`node_info.other.tx_index` reported `off`, while exact-hash lookup still accepted the request. That field must not be treated as evidence that `tx` is disabled, or as evidence that transaction search is available.
+
+The [raw preflight record](./evidence/2026-12-14-onyx-preflight.json) retains the responses, CORS headers, runtime tag mapping and explicit limits.
+
+## Next deployment steps
+
+1. Run compatibility checks against the exact source revision advertised by the intended deployment, then retain that version alongside the local pinned acceptance result.
+2. Establish publication rights for the deployment namespace. The current protocol uses fixed `gno.land/p/gauge` and `gno.land/r/gauge` imports and trusted realm paths; changing only a frontend manifest is insufficient to relocate it.
+3. Publish the reviewed package set under the agreed paths, with the intended treasury and resolver setup. Record all publication transactions and served-source checks.
+4. Produce a manifest from the running deployment, including an immutable block anchor and the actual source/runtime identities.
+5. Verify bounded views, exact known-hash execution lookup, native call simulation, and per-action gas/storage budgets against that deployment.
+6. Repeat the real Adena buy → partial sale → reload and independent CLI balance checks with two disposable test accounts. Repeat the relevant maker, recipient, vault and settlement cases.
+
+Until those checks pass, Onyx remains a release gate. The frontend may display the documented endpoint as a configuration target, but it must not present a connected, executable Gaze deployment there.
