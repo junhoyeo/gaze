@@ -186,6 +186,18 @@ def parse_value(line):
     return m.group(1)
 
 
+def parse_events(line):
+    """The typed events in gnokey's EVENTS line, or None when the line is
+    missing or is not a JSON list of objects."""
+    try:
+        events = json.loads(line or "")
+    except ValueError:
+        return None
+    if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
+        return None
+    return [e for e in events if e.get("type")]
+
+
 def offer_price(yes_reserve, no_reserve):
     """The YES probability in basis points rounded up of a pool state, and the
     vault's YES offer when that state is the window's high: plus half the
@@ -366,10 +378,10 @@ class Soak:
             return m.group(1) if m else None
 
         height = int(field(r"^HEIGHT:\s*(\d+)") or 0)
-        try:
-            events = json.loads(field(r"^EVENTS:\s*(.*)$") or "[]")
-        except ValueError:
-            events = []
+        # gnokey prints the events of every included transaction; a line that does not parse
+        # fails the transaction instead of reading as no events.
+        events_line = field(r"^EVENTS:\s*(.*)$")
+        events = parse_events(events_line) if height else []
         results = []
         if succeeded:
             for line in lines:
@@ -385,23 +397,26 @@ class Soak:
             "storage_fee": int(field(r"^STORAGE FEE:\s*(\d+)ugnot") or 0),
             "storage_refund": int(field(r"^STORAGE REFUND:\s*(\d+)ugnot") or 0),
             "results": results, "error": field(r"^Data: (.*)$"), "sent_unix": round(sent, 3),
-            "events": [e for e in events if e.get("type")],
+            "events": events,
             "command": " ".join("<temporary key home>" if a == self.keys else a for a in cmd),
         }
         receipt["cost"] = FEE + receipt["storage_fee"] - receipt["storage_refund"]
+        if events is None:
+            receipt["events_line"] = events_line
         if height:
             receipt["block_time"], receipt["block_time_rfc3339"] = self.block_time(height)
         self.record("tx", **receipt)
         self.checks += 1
-        if want == "ok" and succeeded:
+        if events is not None and want == "ok" and succeeded:
             self.say("   %s: included at height %d, chain time %d, succeeded" % (label, height, receipt["block_time"]))
             return receipt
-        if want != "ok" and not succeeded and height and want in out:
+        if events is not None and want != "ok" and not succeeded and height and want in out:
             self.say("   %s: included at height %d, chain time %d, failed with \"%s\"" % (
                 label, height, receipt["block_time"], want))
             return receipt
         self.failures += 1
-        self.say("   MISMATCH %s: expected %s" % (label, "success" if want == "ok" else "an included failure: " + want))
+        self.say("   MISMATCH %s: expected %s" % (label, "a JSON list of events" if events is None else
+                                                  "success" if want == "ok" else "an included failure: " + want))
         self.say("\n".join("     " + line for line in lines[:40] if not line.startswith("    ")))
         raise Stop(label)
 

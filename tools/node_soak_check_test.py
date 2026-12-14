@@ -309,5 +309,40 @@ class ReadErrorTest(SoakTest):
             self.resume()
 
 
+class EventsTest(SoakTest):
+    FINALIZED = ('[{"type":"MarketFinalized","attrs":[{"key":"marketId","value":"m1"}],'
+                 '"pkg_path":"gno.land/r/gauge/router"},{"bytes_delta":12,"pkg_path":"gno.land/r/gauge/router"}]')
+
+    def send(self, printed, want="ok"):
+        """One FinalizeMarket that gnokey reports with printed(height)."""
+        s = self.make(T0 + 100)
+        s.phase = "payout"
+        s.state["phases"]["payout"] = {"status": "checking"}
+        s.outputs = [printed]
+        with mock.patch.object(soak.subprocess, "run", s.gnokey):
+            try:
+                return s, s.call("FinalizeMarket", "router", "FinalizeMarket", ["m1"], want=want)
+            except soak.Stop:
+                return s, None
+
+    def test_events_are_read(self):
+        s, r = self.send(lambda h: output(h, self.FINALIZED))
+        self.assertEqual((s.checks, s.failures), (1, 0))
+        self.assertEqual([e["type"] for e in r["events"]], ["MarketFinalized"])
+        self.assertEqual(len(s.events(r, "MarketFinalized")), 1)
+
+    def test_events_that_do_not_parse_fail_the_transaction(self):
+        for events, error, want in [('[{"type":"MarketFinalized",', None, "ok"), (None, None, "ok"),
+                                    ("null", None, "ok"), ('{"type":"MarketFinalized"}', None, "ok"),
+                                    ('["MarketFinalized"]', None, "ok"),
+                                    ("[", "router: nothing to claim", "nothing to claim")]:
+            with self.subTest(events=events):
+                s, r = self.send(lambda h: output(h, events, error), want)
+                self.assertIsNone(r)
+                self.assertEqual((s.checks, s.failures), (1, 1))
+                receipt = self.receipts("tx")[-1]
+                self.assertEqual((receipt["events"], receipt["events_line"]), (None, events))
+
+
 if __name__ == "__main__":
     unittest.main()
