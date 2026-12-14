@@ -562,6 +562,17 @@ chain-time gate:
    showed. Repeated calls pay nothing, and the router holds what it held before
    the bootstrap.
 
+The runner requests 200,000,000 gas for each transaction and preflight
+simulation. The fee stays at 1,000,000 ugnot. Preflight cannot measure the
+cost of a successful withdrawal: the cooldown still prevents that path.
+
+Only `tx` records have a positive inclusion height and a transaction hash.
+A missing height or hash produces `tx-not-included` with the client output,
+not a verified receipt. It stops the phase. If the output was incomplete,
+this alone cannot prove the transaction did not land. Check the blocks and
+balances before taking any further action. Do not treat an event or storage
+amount from a simulation as an executed change.
+
 `RUN/receipts.jsonl` has one line per check, view, transaction, heartbeat, gate
 and other event. Each line has the machine's wall time when it was written. A
 view also has the chain time its query read, which is the time of the node's
@@ -664,14 +675,14 @@ gap. The original attempt at height zero is not one of these 18 transactions.
 This was one local development account in all roles.
 
 The 144 captured files (`p/`, `r/` and `gnowork.toml`) matched `c68d0c9`
-and `0568a0e`. The Gno checkout was `a9d308e`. Setup used the runner at `c68d0c9`. Monitoring began at
-`c0791d6` and restarted twice with `42964ec` before the first observation
-period. The node, market and deposit stayed in place. The follow-up used the
+and `0568a0e`. The Gno checkout was `a9d308e`. Setup used the runner at
+`c68d0c9`. Monitoring began at `c0791d6` and restarted twice with `42964ec`
+before the first observation period. The node, market and deposit stayed in place. The follow-up used the
 payout checks from `1f8a0b3` with the higher gas request. The withdrawal used
 MsgRun and the claim used MsgCall. This is not a six-hour run of the revised
 runner or later realm interfaces.
 
-For the revision that introduced this check, the captured router's
+In the revision with the 200,000,000 gas request, the captured router files
 `vault.gno`, `vaultside.gno`, `settlement.gno`, `budget.gno`, `price.gno` and
 `liquidity.gno` were byte-for-byte the same. The entry points for withdrawal,
 claim and finalization also matched. Other code changed in the meantime,
