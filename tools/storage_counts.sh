@@ -37,6 +37,15 @@ if [ "$rev" != "." ]; then
 else
 	cp -R p r gnowork.toml "$scratch/"
 fi
+# Revisions before the gaze rename archive r/gauge. Normalize the archived
+# namespace so the current measurement file compiles against the archive and
+# both revisions of a comparison derive identical market and share ids.
+if [ -d "$scratch/r/gauge" ]; then
+	mv "$scratch/r/gauge" "$scratch/r/gaze"
+	mv "$scratch/p/gauge" "$scratch/p/gaze"
+	grep -rl gauge "$scratch" | xargs sed -i.bak 's/gauge/gaze/g'
+	find "$scratch" -name '*.bak' -delete
+fi
 cp tools/storage_counts_test.gno "$scratch/r/gaze/router/"
 
 status=0
