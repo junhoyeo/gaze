@@ -1,6 +1,17 @@
 # Live Onyx readiness
 
-## December 16, 2026 (KST): published testnet version
+## Onyx v2: current frontend
+
+The [production frontend](https://github.com/junhoyeo/gazeprotocol-frontend) reads `onyx-1` using the
+[versioned manifest](https://github.com/junhoyeo/gazeprotocol-frontend/blob/main/public/deployments/onyx.json).
+Its router is [`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/router`](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/router).
+On December 16, 2026 (KST) the public endpoint returned `gauge-live-v1` from
+`FrontendVersionJSON` and the expected hash at block 1,885,731. The browser
+opened the [testnet market](https://gazeprotocol.org/app/live/market/?id=a2caa5784cf30b4b3e9b1d7e388494c52b8e75466d57bc71ebbed657ef956d32) on desktop and mobile without
+requesting a wallet. These checks cover public reads. They do not establish
+that a browser wallet signed a transaction or that an indexer serves history.
+
+## December 16, 2026 (KST): original deployment
 
 [The Onyx router](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) at `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router` went live at height 1,884,519. At height 1,884,672 all seven production libraries and ten realms from [`d42c616`](https://github.com/junhoyeo/gaze/tree/d42c616781b53ed820e91345cacef09526325bc4) were `live` on `onyx-1` and their exact paths were `passed` on [GPAS](https://gpas.onyx.testnets.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router). The README records a native `BootstrapMarket` and `Buy` using that deployment.
 

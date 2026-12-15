@@ -35,18 +35,44 @@ GNU Affero General Public License, version 3 or later.
 
 ## Deployment
 
-[Watch the Gnome Tavern demo](https://youtu.be/gTeIz9f9XQU) or [open the testnet market](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm).
-The video starts with the browser simulator. At 1:23 it switches to the
-Onyx testnet, where the deployer created a market and bought YES with `gnokey`.
+[Watch the Onyx demo](https://youtu.be/qVffmv1roqo), [open Live markets](https://gazeprotocol.org/app/live/markets/)
+or [inspect the frontend source](https://github.com/junhoyeo/gazeprotocol-frontend).
+The [deployment manifest](https://github.com/junhoyeo/gazeprotocol-frontend/blob/main/public/deployments/onyx.json)
+identifies the RPC endpoint, package paths and block anchor used by the browser.
+The [Practice app](https://gazeprotocol.org/app/) uses a simulated balance.
 
-The Onyx testnet runs the contracts from [`d42c616`](https://github.com/junhoyeo/gaze/tree/d42c616781b53ed820e91345cacef09526325bc4) under the address namespace
-of `g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl`. These paths are permanent. The demo below
-uses `BootstrapMarket` and `Buy` through `gnokey`. It does not exercise Adena.
+### Onyx v2: the Live application
 
-**The [Live wallet API](docs/LIVE-FRONTEND.md) in this checkout is newer than
-the Onyx demo.** The published router does not expose `FrontendVersionJSON`
-or `BuyWithPolicy`. Use the pinned local deployment for Live integration.
-[Onyx readiness](docs/LIVE-ONYX-READINESS.md) explains the difference.
+The [Gaze directory](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/home) and
+[Live market](https://gazeprotocol.org/app/live/market/?id=a2caa5784cf30b4b3e9b1d7e388494c52b8e75466d57bc71ebbed657ef956d32)
+read the same Onyx market. The browser can display its state without opening a
+wallet. At block 1,886,101 the creator supplied 20 testnet GNOT to open the
+market. Its ID is `a2caa5784cf30b4b3e9b1d7e388494c52b8e75466d57bc71ebbed657ef956d32`.
+The demo shows an unsigned simulation of `BuyWithPolicy`: 1 GNOT for 1.945575 YES
+at the observed reserves. An actual trade requires a signature and inclusion.
+
+The [v2 router](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/router) exposes the
+[Live interface](docs/LIVE-FRONTEND.md), including `FrontendVersionJSON` and
+`BuyWithPolicy`. The nine trading and resolution realms use the `gaze/v2/`
+prefix below the original deployer address. They reuse the seven libraries and
+the unversioned [state oracle](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle). The `home` realm provides the
+separate gnoweb directory. These paths are on `onyx-1`, not `gnoland-1`.
+
+Read the current router without a key:
+
+```sh
+gnokey query vm/qrender \
+  -data "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/router:" \
+  -remote https://rpc.onyx.testnets.gno.land:443
+```
+
+### Original Onyx deployment
+
+The table and CLI examples below refer to the original deployment from
+[`d42c616`](https://github.com/junhoyeo/gaze/tree/d42c616781b53ed820e91345cacef09526325bc4).
+Its package paths, balances and market IDs remain separate from v2. Its router
+supports `Buy` but predates `BuyWithPolicy`. See the
+[deployment comparison](docs/LIVE-ONYX-READINESS.md).
 
 | Network | Chain ID | Router realm | Package status |
 | --- | --- | --- | --- |
@@ -62,10 +88,10 @@ after the packages it imports:
 `p/gaze/mpt/proofs` holds recorded proofs for the tests only and is not
 published. A published package contains its production `.gno` files, its
 `gnomod.toml` and, where it carries derived code, its `NOTICE.md`. The tests
-stay in this repository. Onyx and mainnet run Gno v1.8.1, and the test suite
-passes on v1.8.1 and on the Gno `develop` checkout that the local tools use.
+stay in this repository. The original deployment used the v1.8.1 CLI.
+The Live client identifies the running chain from the deployment manifest and RPC.
 
-### Use the deployed realms
+#### Original realm examples
 
 Reading needs no key. Every realm renders its state on gnoweb, for example the
 [router](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router), the
@@ -106,7 +132,7 @@ gnokey maketx call -pkgpath "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl
   -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 <key name>
 ```
 
-A demo market is live on Onyx: "Will Gaze be live on Gno.land mainnet by 2026-12-18 10:00 KST?"
+The original Onyx demo created a market with the same question: "Will Gaze be live on Gno.land mainnet by 2026-12-18 10:00 KST?"
 (market id `1a0eb0a1dd2abf0b4c4dd97f561935981ac9e079b22907bb10c5596a89b486a0`). `BootstrapMarket` created it with a 20 GNOT seed
 (transaction `q+15t25u5j5dzqcxRPq9V0LvTwgI7u1kWCLc7tq8eTc=`, height 1,884,536, 68,112,876 gas), and a
 `Buy` of YES for 2 GNOT received 3.805776 YES shares through the AMM
@@ -114,9 +140,8 @@ A demo market is live on Onyx: "Will Gaze be live on Gno.land mainnet by 2026-12
 [market realm](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm) and the [AMM](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm)
 show the result. The deployer resolves it after it closes.
 
-The website at [gazeprotocol.org](https://gazeprotocol.org) has the research
-notes and a practice trading app at `/app/`. The practice app uses a simulated
-balance in the browser; it does not connect a wallet or send transactions.
+The [research archive](https://gazeprotocol.org/blog/) distinguishes these original
+transactions from the [cost of the v2 deployment](https://gazeprotocol.org/blog/the-cost-of-publishing-on-onyx/).
 
 ## Contents
 
@@ -1293,7 +1318,8 @@ contracts read foreign state through `staticcall`.
 This public copy preserves the development history without redistributing a
 previous third-party market dataset or the results generated from it. Some
 revision IDs in historical records refer to the original source repository.
-The linked Onyx revision has the same package trees as the deployed source.
+The linked `d42c616` revision describes the original Onyx package trees.
+The v2 deployment rewrites the nine versioned realm paths and their imports.
 The current [vault replay](docs/VAULT-ECONOMICS.md) uses public Polygon events.
 
 ## 9. License

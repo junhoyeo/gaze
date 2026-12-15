@@ -5,15 +5,15 @@ corrected routing model for the directional trading specification.
 It adds an explicit execution policy, coherent primitive quotes, actual route
 receipts, bounded browser reads and repeatable local-node tooling.
 
-The first acceptance flow is Adena buy YES → sell part → reload → independently
-query the exact remaining balances. The native CLI flow and the full suite now
-pass with all three binaries built from the same pinned source. Browser-wallet
-acceptance, hosted CI and Onyx remain release gates.
+The [Live frontend](https://github.com/junhoyeo/gazeprotocol-frontend) reads the
+[Onyx v2 deployment](LIVE-ONYX-READINESS.md) without a wallet. The original
+unversioned router predates this API. The browser ABI identifier remains
+`gauge-live-v1`; it is a version identifier, not a module path. Local tools
+read the module names from `gnomod.toml`.
 
-The browser ABI identifier remains `gauge-live-v1`; it is a version identifier,
-not a module path. The local tools read the module names from `gnomod.toml`.
-Do not point this client at the existing [Onyx demo](LIVE-ONYX-READINESS.md):
-its immutable router predates this API.
+The native CLI round trip and the browser tests with a test wallet are separate
+from personal Adena acceptance. For that check, buy YES, sell part of the
+position, reload and compare the result with independent balance queries.
 
 ## Product and execution policy
 
