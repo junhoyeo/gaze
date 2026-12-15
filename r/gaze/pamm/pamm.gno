@@ -6,9 +6,10 @@
 // live in the share ledger realm and pools live in the AMM realm, so this realm
 // owns collateral custody and market lifecycle only.
 //
-// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
-// https://github.com/z-fi/pm). The economic design is theirs; the Gno
-// adaptation is described in docs/PORTING.md. See README.md for the credit.
+// Derived from z-fi/pm (https://github.com/z-fi/pm), Copyright (c) 2026 zOrg,
+// used under the MIT License; the notice is in NOTICE.md in this package.
+// The economic design is theirs; the Gno adaptation is described in
+// docs/PORTING.md. See README.md for the credit.
 package pamm
 
 import (

@@ -4,8 +4,9 @@
 // and what a position holds. This file provides the same answers from the
 // router realm, which owns the vault state that the quotes depend on.
 //
-// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
-// https://github.com/z-fi/pm). See docs/PORTING.md for the adaptation.
+// Derived from z-fi/pm (https://github.com/z-fi/pm), Copyright (c) 2026 zOrg,
+// used under the MIT License; the notice is in NOTICE.md in this package.
+// See docs/PORTING.md for the adaptation.
 package router
 
 import (

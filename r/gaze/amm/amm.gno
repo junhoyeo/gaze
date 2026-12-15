@@ -6,9 +6,11 @@
 // fee policy that the market realm registers here, which replaces the EVM hook
 // callback with a pool local policy record.
 //
-// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
-// https://github.com/z-fi/pm). The economic design is theirs; the Gno
-// adaptation is described in docs/PORTING.md. See README.md for the credit.
+// Derived from z-fi/pm (https://github.com/z-fi/pm), Copyright (c) 2026 zOrg,
+// and ZAMM (https://github.com/zammdefi/ZAMM), Copyright (c) 2025 z0r0z, both
+// used under the MIT License; the notices are in NOTICE.md in this package.
+// The economic design is theirs; the Gno adaptation is described in
+// docs/PORTING.md. See README.md for the credit.
 package amm
 
 import (

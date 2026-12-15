@@ -1154,9 +1154,12 @@ not change.
 
 The protocol design, the contract architecture, the fee model, and the test
 expectations come from [z-fi/pm](https://github.com/z-fi/pm), which is released
-under the MIT License and authored by z0r0z (Ross Campbell). The AMM core follows
-[ZAMM](https://github.com/zammdefi/ZAMM), which is also released under the MIT
-License. Every file that carries derived logic states this in its header. Gaze
+under the MIT License (Copyright (c) 2026 zOrg) and authored by z0r0z (Ross
+Campbell). The AMM core follows [ZAMM](https://github.com/zammdefi/ZAMM), which is
+also released under the MIT License (Copyright (c) 2025 z0r0z). Every file that
+carries derived logic names its source in its header, and the MIT notices are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and in the `NOTICE.md` of each
+package that carries derived code. Gaze
 changes the execution environment, the arithmetic library, the storage layout, and
 the oracle model, and it adds Gno specific safety properties. It does not change
 the economic design of the markets.
@@ -1177,6 +1180,7 @@ contracts read foreign state through `staticcall`.
 ## 9. License
 
 AGPL-3.0-or-later. The upstream `z-fi/pm` and `ZAMM` repositories are MIT
-licensed, and their notices are preserved in the credit section above and in the
-header of every file that carries derived logic. See [LICENSE](LICENSE) for the
-full text.
+licensed. Their copyright and permission notices are reproduced in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and in the `NOTICE.md` of every
+package that carries derived code, so each published package includes them. See
+[LICENSE](LICENSE) for the full text of the AGPL.
