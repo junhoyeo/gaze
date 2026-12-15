@@ -1,9 +1,8 @@
 package pamm
 
 import (
-	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
-	"chain"
 	"chain/runtime"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/onbloc/uint256/v0"
@@ -180,8 +179,9 @@ func RemoveLiquidityToCollateral(
 				sendCoins(cur, m.Resolver, m.Collateral, fee)
 			}
 			sendCoins(cur, to, m.Collateral, collateralOut)
-			chain.Emit("Claimed", "to", to.String(), "marketId", marketId,
-				"shares", winAmt.String(), "payout", collateralOut.String())
+			emitPammEvent("Claimed", to, "to", to.String(), "marketId", marketId,
+				"shares", winAmt.String(), "payout", collateralOut.String(),
+				"isYes", boolString(m.Outcome), "tokenId", winId, "grossRaw", winAmt.String(), "feeRaw", fee.String())
 		}
 		if collateralOut.Lt(minCollateralOut) {
 			errors.Fail(errors.State, "insufficient collateral out")
@@ -219,7 +219,7 @@ func RemoveLiquidityToCollateral(
 	if !leftoverNo.IsZero() {
 		shares.Move(cross(cur), thisAddr(), caller, m.NoId, leftoverNo)
 	}
-	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
+	emitPammEvent("Merged", to, "to", to.String(), "marketId", marketId,
 		"merged", merged.String(), "collateralOut", collateralOut.String())
 	return collateralOut, leftoverYes, leftoverNo
 }
@@ -255,7 +255,7 @@ func BuyYes(
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	shares.Move(cross(cur), thisAddr(), to, m.Id, yesOut)
-	chain.Emit("Bought", "to", to.String(), "id", m.Id, "amount", yesOut.String())
+	emitPammEvent("Bought", to, "to", to.String(), "id", m.Id, "amount", yesOut.String())
 	if userPaid {
 		runtime.AssertOriginCall()
 	}
@@ -293,7 +293,7 @@ func BuyNo(
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	shares.Move(cross(cur), thisAddr(), to, m.NoId, noOut)
-	chain.Emit("Bought", "to", to.String(), "id", m.NoId, "amount", noOut.String())
+	emitPammEvent("Bought", to, "to", to.String(), "id", m.NoId, "amount", noOut.String())
 	if userPaid {
 		runtime.AssertOriginCall()
 	}
@@ -367,7 +367,7 @@ func sellShares(
 	if swapped.Gt(merged) {
 		shares.Move(cross(cur), thisAddr(), caller, outId, math.Sub(swapped, merged))
 	}
-	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
+	emitPammEvent("Merged", to, "to", to.String(), "marketId", marketId,
 		"merged", merged.String(), "collateralOut", merged.String())
 	return merged
 }
@@ -454,7 +454,7 @@ func sellForExactCollateral(
 	if !leftover.IsZero() {
 		shares.Move(cross(cur), thisAddr(), caller, inId, leftover)
 	}
-	chain.Emit("Merged", "to", to.String(), "marketId", marketId,
+	emitPammEvent("Merged", to, "to", to.String(), "marketId", marketId,
 		"merged", merged.String(), "collateralOut", merged.String())
 	return math.Add(swapSpent, merged), merged
 }
@@ -490,15 +490,15 @@ func GetMarketsByIds(marketIds []string) []MarketView {
 
 // UserPositionView is the position of a holder in one market.
 type UserPositionView struct {
-	MarketId    string
-	NoId        string
-	YesBalance  *uint256.Uint
-	NoBalance   *uint256.Uint
-	Collateral  string
-	Resolved    bool
-	Outcome     bool
-	Open        bool
-	Claimable   *uint256.Uint
+	MarketId   string
+	NoId       string
+	YesBalance *uint256.Uint
+	NoBalance  *uint256.Uint
+	Collateral string
+	Resolved   bool
+	Outcome    bool
+	Open       bool
+	Claimable  *uint256.Uint
 }
 
 // GetUserPositions returns a page of the markets in which a holder has a

@@ -1,0 +1,793 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-14",
+  "scope": "vault receivable attribution, bounded maker pagination, ownership and bookkeeping events, event-derived history support, and elapsed-time acceptance tooling",
+  "baseProtocolRevision": "ec3575a25eb6ec66a4e7218c35601b14d3178afe",
+  "productionSourceDigest": "d6c02366e5b4bd00e0e24ebb25871b64b34927b6e54edc9025b124be21fd80f7",
+  "gnoRevision": "9956370d367859acac54491ab8b6a57022ed8662",
+  "focusedAssertions": [
+    "sales and funded rewards remain distinct before and after withdrawal realization",
+    "both category totals equal the existing combined claim on both sides",
+    "repeated claims do not recreate paid rewards",
+    "legacy nonempty unattributed pending remains explicitly unknown until paid",
+    "a legacy combined claim preserves its actual payout and resets future attribution",
+    "product rescaling and rounding dust are not promoted to receivables",
+    "claim to a distinct recipient pays the exact combined amount",
+    "explicit observer-time view excludes later-context projected rewards over compatible stored state; it does not restore historical VM storage",
+    "valid nonbootstrapped markets have exact zero vault receivables",
+    "maker pagination beyond100 mixed ask/bid positions preserves every position and amount",
+    "invalid page bounds and cursor encodings are rejected",
+    "bounded vault snapshots retain the changed pre-sale scale across rescaling and signal side-index resets",
+    "bounded book snapshots retain changed pre-fold scale and final dormant-cycle payout",
+    "AMM snapshot uses YES token orientation and exact idle-time close accumulator without mutating state",
+    "maximal uint256 checkpoint payloads remain within the native per-attribute limit"
+  ],
+  "pythonToolingTests": {
+    "outcome": "passed",
+    "count": 13,
+    "newElapsedAcceptanceGuardTests": 6,
+    "existingFeeAndStorageVerifierTests": 7,
+    "command": "python -m unittest discover -s tools/live-devnet -p 'test_*.py' -v"
+  },
+  "eventGolden": {
+    "outcome": "passed",
+    "unchangedEconomicEvents": 12,
+    "addedShareOwnershipEvents": 8,
+    "totalEvents": 34,
+    "duplicateAttributeKeys": false,
+    "existingAmountsAndRecipientsPreserved": true,
+    "file": "r/gauge/router/vaultclose_filetest.gno",
+    "addedBookkeepingCheckpoints": 14,
+    "prior20EventsUnchanged": true
+  },
+  "priorResourceInterruptions": {
+    "observed": true,
+    "signal": "SIGKILL",
+    "assertionFailureRecorded": false,
+    "resolution": "fresh pinned Gno process per module, one worker by default; VM caches released between modules"
+  },
+  "realElapsedAcceptance": {
+    "runner": "tools/live-devnet/mature_vault.py",
+    "implemented": true,
+    "completed": false,
+    "historyWindowSeconds": 1800,
+    "normalCooldownSeconds": 21600,
+    "lateCooldownSeconds": 86400,
+    "pendingExitCode": 3,
+    "requiresBothWallAndBlockTime": true,
+    "usesTimeManipulation": false,
+    "resubmitsUnknownTransactions": false,
+    "note": "Unit tests and suite success do not establish actual elapsed-node acceptance. Only a checkpoint with complete=true after all native and independent CLI checks establishes that scenario.",
+    "initializationOutcome": "passed_pending",
+    "productionSourceDigest": "d6c02366e5b4bd00e0e24ebb25871b64b34927b6e54edc9025b124be21fd80f7",
+    "deploymentId": "gaze-local-1c53e06225e581f0b9cc0910",
+    "checkpointSha256": "d05c89d35cd24ca6e1c5d28ab3898451b304f3a2958996f49ff14bf05cd0f7ef",
+    "phase": "history-window",
+    "cooldownPolicy": "normal",
+    "marketId": "83e77f8acc2c848913ad460286420d5827fad5adcbff6b1c86f21c31f7cf581f",
+    "unlockAt": "1797278431",
+    "verifiedInitialChecks": [
+      "bootstrap records one market from the trusted PAMM realm",
+      "both maker vault sides start with the exact fixture inventory",
+      "the actual deposit unlock matches the selected six-hour or twenty-four-hour policy",
+      "the initial deposit has its on-chain withdrawal cooldown",
+      "locked-withdraw is rejected by the on-chain cooldown rule",
+      "locked-claim is rejected by the on-chain cooldown rule",
+      "rejected early withdrawal and claim leave both outcome inventories unchanged"
+    ],
+    "earlyOnChainRejections": [
+      {
+        "action": "locked-withdraw",
+        "hash": "CCB886A01BD2106E536C5DB64D412E607E4E614EA272D47F242C80D1848B7515",
+        "height": "84",
+        "executionSucceeded": false,
+        "expectedError": "cooldown"
+      },
+      {
+        "action": "locked-claim",
+        "hash": "CD45346E944D13F5B6043B928C515373723B3B955EB9549B91CA9FEC13DFAD55",
+        "height": "86",
+        "executionSucceeded": false,
+        "expectedError": "cooldown"
+      }
+    ],
+    "waitAtInitialization": {
+      "reason": "sustained-depth-window",
+      "observedBlock": {
+        "height": "87",
+        "time": 1797256832,
+        "blockHash": "D16F7ED5FB087DDDEE52D0E1116ADF51837FB72C901CA10106E8DF14CA686F40"
+      },
+      "requiredBlockTime": 1797258631,
+      "requiredWallTime": 1797258631.3124113,
+      "remainingSeconds": 1799
+    },
+    "checkpointComplete": false
+  },
+  "nativeWalletAcceptance": {
+    "includedInThisEvidence": false,
+    "note": "This evidence covers pinned protocol tests and tool guards; a browser-wallet-signed round trip and final shared native execution evidence are separate."
+  },
+  "interfaces": {
+    "currentAccounting": "FrontendVaultAccountingJSON(marketId,account)",
+    "makerPagination": "FrontendBookPositionsJSON(account,after,count)",
+    "reference": "docs/LIVE-ACCOUNTING.md",
+    "explicitTimeAccounting": "FrontendVaultAccountingAtJSON(marketId,account,blockTime); does not restore historical storage",
+    "replayEvents": [
+      "ShareMint",
+      "ShareBurn",
+      "ShareTransfer",
+      "BookAccountingSnapshot",
+      "BookCycleSnapshot",
+      "BookPositionSnapshot",
+      "VaultAccountingSnapshot",
+      "VaultPositionSnapshot",
+      "PoolSnapshot"
+    ]
+  },
+  "snapshotRegression": {
+    "outcome": "passed",
+    "productionSourceDigest": "d6c02366e5b4bd00e0e24ebb25871b64b34927b6e54edc9025b124be21fd80f7",
+    "modules": [
+      "./r/gauge/amm",
+      "./r/gauge/orderbook",
+      "./r/gauge/pamm",
+      "./r/gauge/router",
+      "./r/gauge/pmrouter",
+      "./r/gauge/shares"
+    ],
+    "packageIsolation": true,
+    "concurrency": 1,
+    "results": [
+      {
+        "package": "./r/gauge/amm",
+        "seconds": 4.11
+      },
+      {
+        "package": "./r/gauge/orderbook",
+        "seconds": 34.84
+      },
+      {
+        "package": "./r/gauge/pamm",
+        "seconds": 7.8
+      },
+      {
+        "package": "./r/gauge/router",
+        "seconds": 398.93
+      },
+      {
+        "package": "./r/gauge/pmrouter",
+        "seconds": 9.17
+      },
+      {
+        "package": "./r/gauge/shares",
+        "seconds": 2.57
+      }
+    ]
+  },
+  "snapshotFocusedTests": {
+    "outcome": "passed",
+    "packageSeconds": {
+      "./r/gauge/amm": 3.26,
+      "./r/gauge/orderbook": 3.85,
+      "./r/gauge/router": 7.93
+    },
+    "note": "The final complete package gate additionally covers optional oversized fee metadata, all accounting scenarios, and the updated event golden."
+  },
+  "runtimeHistoricalStateFinding": {
+    "scope": "pinned Gno revision only",
+    "historicalQevalIsFinancialSnapshot": false,
+    "observed": "A query bound to an earlier verified native block returned a vault clock advanced by a later mutation.",
+    "cause": "VM object bytes are loaded from the unversioned base store; the requested authenticated main-store version does not restore earlier object bytes. Query context also uses the latest header.",
+    "sources": [
+      "gno.land/pkg/gnoland/app.go:NewApp",
+      "tm2/pkg/store/dbadapter/store.go:LoadVersion/Commit/LastCommitID",
+      "gnovm/pkg/gnolang/store.go:defaultStore.loadObjectSafe/SetObject",
+      "gno.land/pkg/sdk/vm/keeper.go:newGnoTransactionStore/withQueryEvalMachine",
+      "tm2/pkg/sdk/baseapp.go:handleQueryCustom"
+    ],
+    "historyStrategy": "Replay committed successful trusted-realm events from deployment start, then reconcile current public views; missing event coverage stays incomplete."
+  },
+  "finalSourceFullGate": {
+    "outcome": "passed",
+    "productionSourceDigest": "d6c02366e5b4bd00e0e24ebb25871b64b34927b6e54edc9025b124be21fd80f7",
+    "strategy": "Combine the six relevant-module regressions with one fresh process for every remaining protocol/dependency module on the identical source; do not repeat modules that passed.",
+    "protocolPackagesExpected": 17,
+    "dependencyPackagesExpected": 4,
+    "packagesWithoutTestsExpected": [
+      "./p/gauge/mpt/proofs"
+    ],
+    "packageIsolation": true,
+    "concurrency": 1,
+    "protocolPackagesPassed": 17,
+    "dependencyPackagesPassed": 4,
+    "packagesWithoutTests": [
+      "./p/gauge/mpt/proofs"
+    ],
+    "remainingResults": [
+      {
+        "package": "./p/gauge/amm",
+        "seconds": 7.53
+      },
+      {
+        "package": "./p/gauge/errors",
+        "seconds": 2.21
+      },
+      {
+        "package": "./p/gauge/feehook",
+        "seconds": 2.84
+      },
+      {
+        "package": "./p/gauge/ledger",
+        "seconds": 3.36
+      },
+      {
+        "package": "./p/gauge/math",
+        "seconds": 3.27
+      },
+      {
+        "package": "./p/gauge/mpt",
+        "seconds": 3.79
+      },
+      {
+        "package": "./p/nt/avl/v0",
+        "seconds": 2.23
+      },
+      {
+        "package": "./p/nt/testutils/v0",
+        "seconds": 2.13
+      },
+      {
+        "package": "./p/nt/ufmt/v0",
+        "seconds": 2.24
+      },
+      {
+        "package": "./p/onbloc/uint256/v0",
+        "seconds": 2.81
+      },
+      {
+        "package": "./r/gauge/gaspm",
+        "seconds": 4.84
+      },
+      {
+        "package": "./r/gauge/pm",
+        "seconds": 3.33
+      },
+      {
+        "package": "./r/gauge/resolver",
+        "seconds": 10.4
+      },
+      {
+        "package": "./r/gauge/stateoracle",
+        "seconds": 6.1
+      },
+      {
+        "package": "./p/gauge/router",
+        "seconds": 24.15
+      }
+    ],
+    "remainingSourceDigestCheckedBeforeAndAfter": true
+  },
+  "baselineProtocolSuite": {
+    "outcome": "passed",
+    "command": "GAZE_BUILD_DIR=<pinned-build> python tools/live-devnet/check.py",
+    "packageIsolation": true,
+    "concurrency": 1,
+    "goMemoryTarget": "768MiB",
+    "protocolPackagesPassed": 17,
+    "dependencyPackagesPassed": 4,
+    "packagesWithoutTests": [
+      "./p/gauge/mpt/proofs"
+    ],
+    "results": [
+      {
+        "package": "./p/gauge/amm",
+        "seconds": 8.26
+      },
+      {
+        "package": "./p/gauge/errors",
+        "seconds": 2.51
+      },
+      {
+        "package": "./p/gauge/feehook",
+        "seconds": 3.79
+      },
+      {
+        "package": "./p/gauge/ledger",
+        "seconds": 3.71
+      },
+      {
+        "package": "./p/gauge/math",
+        "seconds": 10.91
+      },
+      {
+        "package": "./p/gauge/mpt",
+        "seconds": 7.41
+      },
+      {
+        "package": "./p/gauge/router",
+        "seconds": 52.73
+      },
+      {
+        "package": "./p/nt/avl/v0",
+        "seconds": 2.0
+      },
+      {
+        "package": "./p/nt/testutils/v0",
+        "seconds": 1.79
+      },
+      {
+        "package": "./p/nt/ufmt/v0",
+        "seconds": 2.38
+      },
+      {
+        "package": "./p/onbloc/uint256/v0",
+        "seconds": 2.7
+      },
+      {
+        "package": "./r/gauge/amm",
+        "seconds": 4.85
+      },
+      {
+        "package": "./r/gauge/gaspm",
+        "seconds": 5.56
+      },
+      {
+        "package": "./r/gauge/orderbook",
+        "seconds": 42.23
+      },
+      {
+        "package": "./r/gauge/pamm",
+        "seconds": 10.1
+      },
+      {
+        "package": "./r/gauge/pm",
+        "seconds": 3.59
+      },
+      {
+        "package": "./r/gauge/pmrouter",
+        "seconds": 9.69
+      },
+      {
+        "package": "./r/gauge/resolver",
+        "seconds": 11.13
+      },
+      {
+        "package": "./r/gauge/router",
+        "seconds": 432.55
+      },
+      {
+        "package": "./r/gauge/shares",
+        "seconds": 2.9
+      },
+      {
+        "package": "./r/gauge/stateoracle",
+        "seconds": 5.4
+      }
+    ],
+    "sumPackageSeconds": 626.19,
+    "productionSourceDigest": "45999b2115b0d8c36650f83ea672114305fcf0dbf888ed7b3f9c4abbde58d9e0",
+    "scope": "Full baseline gate before bounded bookkeeping checkpoint additions; the current source has a separate relevant-module regression gate."
+  },
+  "protocolSuite": {
+    "outcome": "passed",
+    "productionSourceDigest": "d6c02366e5b4bd00e0e24ebb25871b64b34927b6e54edc9025b124be21fd80f7",
+    "command": "Pinned gno test -p 1 <module>, one fresh process for each module; relevant and remaining logs combined without repeating passed modules.",
+    "packageIsolation": true,
+    "concurrency": 1,
+    "goMemoryTarget": "768MiB",
+    "protocolPackagesPassed": 17,
+    "dependencyPackagesPassed": 4,
+    "packagesWithoutTests": [
+      "./p/gauge/mpt/proofs"
+    ],
+    "results": [
+      {
+        "package": "./p/gauge/amm",
+        "seconds": 7.53
+      },
+      {
+        "package": "./p/gauge/errors",
+        "seconds": 2.21
+      },
+      {
+        "package": "./p/gauge/feehook",
+        "seconds": 2.84
+      },
+      {
+        "package": "./p/gauge/ledger",
+        "seconds": 3.36
+      },
+      {
+        "package": "./p/gauge/math",
+        "seconds": 3.27
+      },
+      {
+        "package": "./p/gauge/mpt",
+        "seconds": 3.79
+      },
+      {
+        "package": "./p/gauge/router",
+        "seconds": 24.15
+      },
+      {
+        "package": "./p/nt/avl/v0",
+        "seconds": 2.23
+      },
+      {
+        "package": "./p/nt/testutils/v0",
+        "seconds": 2.13
+      },
+      {
+        "package": "./p/nt/ufmt/v0",
+        "seconds": 2.24
+      },
+      {
+        "package": "./p/onbloc/uint256/v0",
+        "seconds": 2.81
+      },
+      {
+        "package": "./r/gauge/amm",
+        "seconds": 4.11
+      },
+      {
+        "package": "./r/gauge/gaspm",
+        "seconds": 4.84
+      },
+      {
+        "package": "./r/gauge/orderbook",
+        "seconds": 34.84
+      },
+      {
+        "package": "./r/gauge/pamm",
+        "seconds": 7.8
+      },
+      {
+        "package": "./r/gauge/pm",
+        "seconds": 3.33
+      },
+      {
+        "package": "./r/gauge/pmrouter",
+        "seconds": 9.17
+      },
+      {
+        "package": "./r/gauge/resolver",
+        "seconds": 10.4
+      },
+      {
+        "package": "./r/gauge/router",
+        "seconds": 398.93
+      },
+      {
+        "package": "./r/gauge/shares",
+        "seconds": 2.57
+      },
+      {
+        "package": "./r/gauge/stateoracle",
+        "seconds": 6.1
+      }
+    ],
+    "sumPackageSeconds": 538.65
+  },
+  "nativeEventReplayAcceptance": {
+    "outcome": "passed",
+    "productionSourceDigest": "d6c02366e5b4bd00e0e24ebb25871b64b34927b6e54edc9025b124be21fd80f7",
+    "snapshotRevision": "3307164730092e21e51a612468b9977621542c6b",
+    "deployment": {
+      "schemaVersion": 1,
+      "deploymentId": "gaze-local-1c53e06225e581f0b9cc0910",
+      "chainId": "gaze-local",
+      "protocolRevision": "3307164730092e21e51a612468b9977621542c6b",
+      "gnoRevision": "9956370d367859acac54491ab8b6a57022ed8662",
+      "anchor": {
+        "height": "8",
+        "blockHash": "1FE545B5DA24649A6DCC04EBCF1DF44BB0AD640099A8004262672580A45D1E3F"
+      }
+    },
+    "nativeHistoryReportSha256": "cc1276a35fb4d1df3509108474c2573ab26f1014a8a071d71ef887144bd9829c",
+    "fullReportRepository": "junhoyeo/gazeprotocol-frontend",
+    "fullReportPath": "docs/evidence/native-history-2026-12-14.json",
+    "indexedTransactions": 43,
+    "indexedMarkets": 3,
+    "indexedAccounts": 3,
+    "coverage": {
+      "fromHeight": "1",
+      "throughHeight": "90",
+      "chainHeight": "90",
+      "continuous": true,
+      "caughtUp": true,
+      "gaps": [],
+      "updatedAt": "2026-12-14T14:00:35.719Z"
+    },
+    "reconciledPositionCount": 5,
+    "reconciledPositions": [
+      {
+        "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+        "marketId": "83e77f8acc2c848913ad460286420d5827fad5adcbff6b1c86f21c31f7cf581f",
+        "economicYesRaw": "0",
+        "economicNoRaw": "0",
+        "receivableCollateralRaw": "0",
+        "walletYesRaw": "0",
+        "walletNoRaw": "0",
+        "vault": {
+          "yes": {
+            "shares": "0",
+            "proceeds": "0",
+            "rewards": "0"
+          },
+          "no": {
+            "shares": "0",
+            "proceeds": "0",
+            "rewards": "0"
+          }
+        },
+        "observedCurrentReads": {
+          "position": {
+            "height": "90",
+            "time": "1797256834"
+          },
+          "vault": {
+            "height": "90",
+            "time": "1797256834"
+          },
+          "book": [
+            {
+              "observedHeight": "90",
+              "observedAt": "1797256834"
+            }
+          ]
+        },
+        "indexMatchesCurrent": true
+      },
+      {
+        "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+        "marketId": "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277",
+        "economicYesRaw": "11895472",
+        "economicNoRaw": "0",
+        "receivableCollateralRaw": "0",
+        "walletYesRaw": "11895472",
+        "walletNoRaw": "0",
+        "vault": {
+          "yes": {
+            "shares": "0",
+            "proceeds": "0",
+            "rewards": "0"
+          },
+          "no": {
+            "shares": "0",
+            "proceeds": "0",
+            "rewards": "0"
+          }
+        },
+        "observedCurrentReads": {
+          "position": {
+            "height": "90",
+            "time": "1797256834"
+          },
+          "vault": {
+            "height": "90",
+            "time": "1797256834"
+          },
+          "book": [
+            {
+              "observedHeight": "90",
+              "observedAt": "1797256834"
+            }
+          ]
+        },
+        "indexMatchesCurrent": true
+      },
+      {
+        "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+        "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+        "economicYesRaw": "32000000",
+        "economicNoRaw": "32000000",
+        "receivableCollateralRaw": "1000000",
+        "walletYesRaw": "31000000",
+        "walletNoRaw": "30000000",
+        "vault": {
+          "yes": {
+            "shares": "1000000",
+            "proceeds": "0",
+            "rewards": "200000"
+          },
+          "no": {
+            "shares": "2000000",
+            "proceeds": "0",
+            "rewards": "800000"
+          }
+        },
+        "observedCurrentReads": {
+          "position": {
+            "height": "90",
+            "time": "1797256834"
+          },
+          "vault": {
+            "height": "91",
+            "time": "1797256835"
+          },
+          "book": [
+            {
+              "observedHeight": "91",
+              "observedAt": "1797256835"
+            }
+          ]
+        },
+        "indexMatchesCurrent": true
+      },
+      {
+        "account": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+        "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+        "economicYesRaw": "0",
+        "economicNoRaw": "11000000",
+        "receivableCollateralRaw": "0",
+        "walletYesRaw": "0",
+        "walletNoRaw": "11000000",
+        "vault": {
+          "yes": {
+            "shares": "0",
+            "proceeds": "0",
+            "rewards": "0"
+          },
+          "no": {
+            "shares": "0",
+            "proceeds": "0",
+            "rewards": "0"
+          }
+        },
+        "observedCurrentReads": {
+          "position": {
+            "height": "91",
+            "time": "1797256835"
+          },
+          "vault": {
+            "height": "91",
+            "time": "1797256835"
+          },
+          "book": [
+            {
+              "observedHeight": "91",
+              "observedAt": "1797256835"
+            }
+          ]
+        },
+        "indexMatchesCurrent": true
+      },
+      {
+        "account": "g1nr4wezwf63c3r4p0704924743syy93nww9ymj5",
+        "marketId": "83e77f8acc2c848913ad460286420d5827fad5adcbff6b1c86f21c31f7cf581f",
+        "economicYesRaw": "20000000",
+        "economicNoRaw": "20000000",
+        "receivableCollateralRaw": "0",
+        "walletYesRaw": "10000000",
+        "walletNoRaw": "10000000",
+        "vault": {
+          "yes": {
+            "shares": "10000000",
+            "proceeds": "0",
+            "rewards": "0"
+          },
+          "no": {
+            "shares": "10000000",
+            "proceeds": "0",
+            "rewards": "0"
+          }
+        },
+        "observedCurrentReads": {
+          "position": {
+            "height": "91",
+            "time": "1797256835"
+          },
+          "vault": {
+            "height": "91",
+            "time": "1797256835"
+          },
+          "book": [
+            {
+              "observedHeight": "91",
+              "observedAt": "1797256835"
+            }
+          ]
+        },
+        "indexMatchesCurrent": true
+      }
+    ],
+    "currentReadConsistency": {
+      "kind": "current-state-consistency",
+      "indexedThroughHeight": "90",
+      "checkedThroughHeight": "92",
+      "interveningTransactions": 0
+    },
+    "historicalQueryObservation": {
+      "kind": "historical-query-limit",
+      "requestedHeight": "3",
+      "reportedHeaderHeight": "92",
+      "marketId": "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277",
+      "changedFields": [
+        "reserveYesRaw",
+        "reserveNoRaw"
+      ],
+      "actualHistoricalEventCheckpoint": {
+        "height": "3",
+        "timestamp": "2026-12-14T14:00:18.173760667Z",
+        "spotYesBps": 5000,
+        "reserveYesRaw": "1000000000",
+        "reserveNoRaw": "1000000000",
+        "resolved": false,
+        "outcome": null,
+        "source": "committed-state"
+      },
+      "requestedState": {
+        "reserveYesRaw": "994129422",
+        "reserveNoRaw": "1006024894",
+        "resolved": false,
+        "observedHeight": "92",
+        "observedAt": "1797256836"
+      },
+      "currentState": {
+        "reserveYesRaw": "994129422",
+        "reserveNoRaw": "1006024894",
+        "resolved": false,
+        "observedHeight": "92",
+        "observedAt": "1797256836"
+      },
+      "historicalRequestReturnsCurrent": true,
+      "semantics": "VM realm objects are current-only. History is reconstructed from immutable execution checkpoints."
+    },
+    "preflight": {
+      "outcome": "passed",
+      "checks": [
+        {
+          "id": "manifest",
+          "status": "passed"
+        },
+        {
+          "id": "deployment_abi_anchor",
+          "status": "passed"
+        },
+        {
+          "id": "consensus_gas_limit",
+          "status": "passed"
+        },
+        {
+          "id": "native_gas_price",
+          "status": "passed"
+        },
+        {
+          "id": "bounded_market_views",
+          "status": "passed"
+        },
+        {
+          "id": "known_included_native_transaction",
+          "status": "passed"
+        },
+        {
+          "id": "bounded_position_vault_maker_views",
+          "status": "passed"
+        },
+        {
+          "id": "native_transaction_simulation",
+          "status": "passed"
+        },
+        {
+          "id": "rpc_browser_cors",
+          "status": "passed"
+        },
+        {
+          "id": "configured_history_service",
+          "status": "passed"
+        },
+        {
+          "id": "history_browser_cors",
+          "status": "passed"
+        }
+      ],
+      "missingRequiredChecks": []
+    },
+    "limits": [
+      "Native fixture transactions use disposable gnokey accounts; browser Adena signing is a separate gate.",
+      "Current reconciliation uses the observed block range and confirms no intervening transactions; old-height qeval is not used as historical state.",
+      "Qualified vault sales and actual six-hour/twenty-four-hour unlock acceptance are not established by initialization."
+    ]
+  }
+}

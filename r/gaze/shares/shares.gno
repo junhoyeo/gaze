@@ -13,6 +13,7 @@
 package shares
 
 import (
+	"chain"
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"strings"
 
@@ -125,6 +126,7 @@ func Transfer(cur realm, receiver address, id string, amount int64) {
 		return
 	}
 	led.Transfer(caller, receiver, id, units)
+	emitShare("ShareTransfer", caller, receiver, id, units)
 }
 
 // TransferFrom moves shares on behalf of sender after an operator or allowance
@@ -133,7 +135,11 @@ func TransferFrom(cur realm, sender, receiver address, id string, amount int64) 
 	errors.RequireAddress("sender", sender)
 	errors.RequireAddress("receiver", receiver)
 	caller := unsafe.PreviousRealm().Address()
-	led.TransferFrom(caller, sender, receiver, id, math.Amount("amount", amount))
+	units := math.Amount("amount", amount)
+	led.TransferFrom(caller, sender, receiver, id, units)
+	if sender != receiver {
+		emitShare("ShareTransfer", sender, receiver, id, units)
+	}
 }
 
 // Approve takes a decimal allowance so a wallet can set the full uint256
@@ -163,12 +169,14 @@ func Mint(cur realm, to address, id string, amount *uint256.Uint) {
 		issuers.Set(id, path)
 	}
 	led.Mint(to, id, amount)
+	emitShare("ShareMint", address(""), to, id, amount)
 }
 
 // Burn destroys shares. Only the issuer of the id may call it.
 func Burn(cur realm, from address, id string, amount *uint256.Uint) {
 	requireIssuer(id, requireMinter())
 	led.Burn(from, id, amount)
+	emitShare("ShareBurn", from, address(""), id, amount)
 }
 
 // Move is the internal transfer used between realms that hold custody. It skips
@@ -183,6 +191,27 @@ func Move(cur realm, from, to address, id string, amount *uint256.Uint) {
 		return
 	}
 	led.Transfer(from, to, id, amount)
+	emitShare("ShareTransfer", from, to, id, amount)
+}
+
+// Share events expose every successful supply or custody change without
+// retaining transaction history in realm state. Consumers must trust the
+// emitting shares realm and use operatorPath to distinguish user transfers
+// from transfers into protocol custody. A zero amount changes no ownership.
+func emitShare(name string, from, to address, id string, amount *uint256.Uint) {
+	if amount.IsZero() {
+		return
+	}
+	previous := unsafe.PreviousRealm()
+	attributes := []string{"version", "1", "tokenId", id, "amount", amount.String(),
+		"operator", previous.Address().String(), "operatorPath", previous.PkgPath()}
+	if name != "ShareMint" {
+		attributes = append(attributes, "from", from.String())
+	}
+	if name != "ShareBurn" {
+		attributes = append(attributes, "to", to.String())
+	}
+	chain.Emit(name, attributes...)
 }
 
 // SupplyCount returns the number of token ids with supply.

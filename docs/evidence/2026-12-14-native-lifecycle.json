@@ -1,0 +1,1423 @@
+{
+  "schemaVersion": 1,
+  "protocolRevision": "88619ac0a2e5b87b8b2f36b5a8d4c3e027a7f9bc",
+  "gnoRevision": "9956370d367859acac54491ab8b6a57022ed8662",
+  "binaryChecksums": {
+    "gno": "fd822cb2ecd4052d8b7250b3dec974b6844bc2905986b92d9444e35ae80dcfb8",
+    "gnodev": "52c61f320c526285748b89d523a09aad1545767dbd72b65fd58a4affe16f5d41",
+    "gnokey": "97f8563164d61d5d9b03a1b3819a43d068c2ab77c90522acf10ca9002d800d57"
+  },
+  "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+  "buyer": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+  "maker": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+  "verified": true,
+  "checks": [
+    "split credits both wallet outcomes exactly",
+    "merge bank change reconciles payout, signed gas fee and storage charges",
+    "merge burns the requested complete sets",
+    "one trusted TradeReceipt exists for transaction mSD4kFDckDPMn1S66E8zQF7eaXFtlbts9/QJExSgihg=",
+    "partial ask fill uses the pooled book with exact collateral and shares",
+    "ask reports remaining shares and collateral proceeds",
+    "ask-claim bank change reconciles payout, signed gas fee and storage charges",
+    "ask proceeds claim clears the pending amount",
+    "ask migration moves all remaining shares",
+    "ask-exit bank change reconciles payout, signed gas fee and storage charges",
+    "depleted ask exit pays final proceeds",
+    "zero ask withdrawal returns every remaining share",
+    "one trusted TradeReceipt exists for transaction KBfqqoZiBL3QOBB5twnVvz+7RuBAkmX+2ELQ8IHbIko=",
+    "native sell consumes the bid at its pooled price",
+    "bid reports acquired outcome shares separately from collateral",
+    "partial bid claim returns acquired shares while escrow remains",
+    "bid claim returns acquired YES to the maker wallet",
+    "bid migration retains unspent collateral",
+    "bid-withdraw bank change reconciles payout, signed gas fee and storage charges",
+    "zero bid withdrawal releases all unspent collateral",
+    "native split credits the distinct recipient",
+    "mint-and-vault records opposite inventory and an active cooldown",
+    "on-chain cooldown rejection preserves both wallet and vault inventories",
+    "native deposit credits the selected vault side",
+    "additional deposit preserves or extends the existing unlock",
+    "redemption bank change reconciles payout, signed gas fee and storage charges",
+    "winning-share claim burns the maker winning balance",
+    "redemption leaves losing shares unchanged",
+    "gaze-fixture yes agrees with independent share query",
+    "gaze-fixture no agrees with independent share query",
+    "gaze-maker yes agrees with independent share query",
+    "gaze-maker no agrees with independent share query"
+  ],
+  "transactions": [
+    {
+      "name": "fund-maker",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "B243BB05AE99DAB702069870372F779152DCCEC876E6DB4D57203CBA4210B36B",
+      "height": "5",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "bootstrap-lifecycle",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "81A7AFD9B3A4A0514CA46B6EE37542EDEF210CF57C018DC5986021C6EDCE6D91",
+      "height": "7",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "split-buyer",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "0E4EAFC5E411EEB0EE46BEDA7063DB160978C89FDDCCD4D5A2EC5CE665889B4B",
+      "height": "9",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "merge-buyer",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "EBEF51A3896E24D2BD48ADEFB46D361BEE9381BB5FFA6D58B83961DFC5A48419",
+      "height": "11",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "split-maker",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "CA744BE58F5C14AEA69C6A8DC642885EDBB0049F7FF4CE4CAB603583A2908230",
+      "height": "13",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "ask-deposit",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "FAD3DD5BFF1C981F731EF9AABDC4352221FEFF48A516217DAE95C42586F5002B",
+      "height": "15",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "ask-partial-buy",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "9920F89050DC9033CC9F54BAE84F33405EDE69716D95BB6CF7F4091314A08A18",
+      "height": "17",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "ask-claim",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "5BFBD71360341A9A3B30056AC4059A3913ADFDC2CD9901C125D0E1326AEEFE4A",
+      "height": "19",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "ask-migrate",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "220430E94BAC7998F2DA652A9BFBF245C6970E8BAB9005F7473EDCE6EA899502",
+      "height": "21",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "ask-final-buy",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "8690E4976B3013855A0FD0B5F7E993DF8D4D8B63B52A8394FC1F93AB894019E2",
+      "height": "23",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "ask-depleted-exit",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "E01E83D81F3A4C1370DDC55E6EC6D3A55D1BC6B4ACFE25350536444E4FC90848",
+      "height": "25",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "ask-withdraw-deposit",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "35F334CAFF19739A25DC59CE1E0E8FBD8CFE481EB28414923EB5ED76929593B7",
+      "height": "27",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "ask-withdraw",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "C3E760849290D93F75201B36F07CF18F35246BD89E09D0C22DD4B667F1DCC30B",
+      "height": "29",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "bid-deposit",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "E2DB275E8BE5BD16518ED2AB5A8579B37F3E968136202A0175BFB9FB0890A5DB",
+      "height": "31",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "bid-fill-sale",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "2817EAAA866204BDD0381079B709D5BF3FBB46E0409265FED842D0F081DB224A",
+      "height": "33",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "bid-claim",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "83F9B3AE50479C61B3BB4CFBDE7B5CEAF4842D2C508E51AAB8C575B6F86B9AED",
+      "height": "35",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "bid-final-sale",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "1392D46C446FBC4F5E1EE6EEA8195BA3D1DCEF760CF56CC7024187B1DBDCF8E9",
+      "height": "37",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "bid-depleted-exit",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "8F60466CE3053235A7B22FB8A901D6CC61F3FED9BE1617AE33C9A77C51B4D040",
+      "height": "39",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "bid-migrate-deposit",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "84CC3623A01C1DC0F4E5AF84BFD20E3216ACA568A262A177164FDB4E5A9A55E9",
+      "height": "41",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "bid-migrate",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "3FEC19392EF5765419A4A9B1A319C870A4F29ED5C98D812BCAE250E5FA67E7A5",
+      "height": "43",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "bid-withdraw",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "1E99DCBD0C8C09BD70F437C1B95090B631503A1864086CB1F4F60D793FF61277",
+      "height": "45",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "split-to-recipient",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "3B70539A6FF29D58502B7CA8590DEE55ABCEECBCD7E4351DB8E53FCC6982C18D",
+      "height": "47",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "mint-and-vault",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "2CBB29D88532A831B6E1EA10D35E092F8B46A39565ED9489648CF1C4BC442604",
+      "height": "49",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "locked-vault-withdrawal",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "837F352BFDF91233BB92AF563507696184DAF880994B2158BC7D09C512FF67C5",
+      "height": "51",
+      "executionSucceeded": false,
+      "expectedError": "cooldown"
+    },
+    {
+      "name": "vault-deposit",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "25715EF9189BD262FE7CEFB78AFAA7A5F0B1FEF32EC165D995AD5C5FC6617C18",
+      "height": "53",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "fund-incentives",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "68514C5477CFC329F9493F1FB1C2E28895AFE8DB30F46E8B82B2EC5D2CDECC42",
+      "height": "55",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "close-market",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "81DC06D96FC74A3335AAE6351E6EF27A599F539B10D639CE51E6B82E37F06547",
+      "height": "57",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "settle-budget",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "7580028B6C893B88D8D0634AF12638B35345FC175B715C0865481614DA58E558",
+      "height": "59",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "resolve-yes",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "79776BC3AED39409D6013AC2FA9164B349662D3E8FDC999E1F4E2A83F18B9906",
+      "height": "61",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "finalize-market",
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "hash": "06D8FC238CD69BC41105FE873BAB577F651AE66ED5C693A1D754971EF2BEF096",
+      "height": "62",
+      "executionSucceeded": true,
+      "expectedError": null
+    },
+    {
+      "name": "redeem-maker",
+      "caller": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "hash": "05F39ECD768B5703369F8CD7BA4DF88923C4F14DCF70A33857F1023B861098BF",
+      "height": "64",
+      "executionSucceeded": true,
+      "expectedError": null
+    }
+  ],
+  "realWalletSigning": false,
+  "elapsedVaultCooldownVerified": false,
+  "scope": "Native CLI, two disposable accounts, real node time and execution",
+  "deployment": {
+    "schemaVersion": 1,
+    "deploymentId": "gaze-local-41ccd2cfafa356f199a4817e",
+    "chainId": "gaze-local",
+    "rpcUrl": "http://127.0.0.1:46439",
+    "protocolRevision": "88619ac0a2e5b87b8b2f36b5a8d4c3e027a7f9bc",
+    "gnoRevision": "9956370d367859acac54491ab8b6a57022ed8662",
+    "sourceDigest": "bf8c6d5b5d03743040317edabd73624484c0b170395190473ba3a3acf39d3516",
+    "realms": {
+      "router": "gno.land/r/gauge/router",
+      "pamm": "gno.land/r/gauge/pamm",
+      "shares": "gno.land/r/gauge/shares",
+      "orderbook": "gno.land/r/gauge/orderbook"
+    },
+    "coinDenom": "ugnot",
+    "shareDecimals": 6,
+    "gas": {
+      "feeRaw": "1000000",
+      "wanted": "1000000000",
+      "maxDepositRaw": "100000000"
+    },
+    "capabilities": {
+      "qevalJson": true,
+      "simulation": true
+    },
+    "anchor": {
+      "height": "4",
+      "blockHash": "E96B21836A9AC9C20C625B2C52DB94601E9BB34616787E8577C8AED5081FF274"
+    },
+    "fixtureMarkets": [
+      "9330d701cec34fa0681c4c1c698c996b5a68e351656cb54bb402a6b7fd770277"
+    ]
+  },
+  "recordedDate": "2026-12-14",
+  "positions": {
+    "buyer-after-merge": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "walletYesRaw": "30000000",
+      "walletNoRaw": "30000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "0",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "0",
+      "unlockAt": "0",
+      "hasYesDeposit": false,
+      "hasNoDeposit": false,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [],
+      "bookTruncated": false,
+      "observedHeight": "11",
+      "observedAt": "1797246516"
+    },
+    "maker-after-ask-fill": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "walletYesRaw": "6000000",
+      "walletNoRaw": "10000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "0",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "0",
+      "unlockAt": "0",
+      "hasYesDeposit": false,
+      "hasNoDeposit": false,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 4000,
+          "poolId": "5296f700e298e1124d2d63ba9bce27699e9f67852ef44a9420dfcd0dbb22d28c",
+          "unitsRaw": "4000000",
+          "remainingRaw": "1500000",
+          "claimableRaw": "1000000"
+        }
+      ],
+      "bookTruncated": false,
+      "observedHeight": "17",
+      "observedAt": "1797246517"
+    },
+    "maker-after-ask-migrate": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "walletYesRaw": "6000000",
+      "walletNoRaw": "10000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "0",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "0",
+      "unlockAt": "0",
+      "hasYesDeposit": false,
+      "hasNoDeposit": false,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 6000,
+          "poolId": "0286fc8c45c83f27b54eaa1b81d0b0c4cf448d1a39dc1537dd5bc3bd790674e6",
+          "unitsRaw": "1500000",
+          "remainingRaw": "1500000",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 4000,
+          "poolId": "5296f700e298e1124d2d63ba9bce27699e9f67852ef44a9420dfcd0dbb22d28c",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        }
+      ],
+      "bookTruncated": false,
+      "observedHeight": "21",
+      "observedAt": "1797246518"
+    },
+    "maker-after-bid-fill": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "walletYesRaw": "6000000",
+      "walletNoRaw": "10000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "0",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "0",
+      "unlockAt": "0",
+      "hasYesDeposit": false,
+      "hasNoDeposit": false,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 6000,
+          "poolId": "0286fc8c45c83f27b54eaa1b81d0b0c4cf448d1a39dc1537dd5bc3bd790674e6",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 4000,
+          "poolId": "5296f700e298e1124d2d63ba9bce27699e9f67852ef44a9420dfcd0dbb22d28c",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": false,
+          "priceBps": 4500,
+          "poolId": "6ed1e44ce4d1f7fbac19d4a8c1412703621bd6d5ee8b312746c3f157514f52ac",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": true,
+          "priceBps": 5000,
+          "poolId": "597c6215bf36d7e884dac18d7baf5db0dd14bc84a386a79ce26655d61c92e3a9",
+          "unitsRaw": "2000000",
+          "remainingRaw": "1000000",
+          "claimableRaw": "2000000"
+        }
+      ],
+      "bookTruncated": false,
+      "observedHeight": "33",
+      "observedAt": "1797246519"
+    },
+    "maker-after-bid-claim": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "walletYesRaw": "8000000",
+      "walletNoRaw": "10000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "0",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "0",
+      "unlockAt": "0",
+      "hasYesDeposit": false,
+      "hasNoDeposit": false,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 6000,
+          "poolId": "0286fc8c45c83f27b54eaa1b81d0b0c4cf448d1a39dc1537dd5bc3bd790674e6",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 4000,
+          "poolId": "5296f700e298e1124d2d63ba9bce27699e9f67852ef44a9420dfcd0dbb22d28c",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": false,
+          "priceBps": 4500,
+          "poolId": "6ed1e44ce4d1f7fbac19d4a8c1412703621bd6d5ee8b312746c3f157514f52ac",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": true,
+          "priceBps": 5000,
+          "poolId": "597c6215bf36d7e884dac18d7baf5db0dd14bc84a386a79ce26655d61c92e3a9",
+          "unitsRaw": "2000000",
+          "remainingRaw": "1000000",
+          "claimableRaw": "0"
+        }
+      ],
+      "bookTruncated": false,
+      "observedHeight": "35",
+      "observedAt": "1797246519"
+    },
+    "maker-after-recipient-split": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "walletYesRaw": "11000000",
+      "walletNoRaw": "11000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "0",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "0",
+      "unlockAt": "0",
+      "hasYesDeposit": false,
+      "hasNoDeposit": false,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 6000,
+          "poolId": "0286fc8c45c83f27b54eaa1b81d0b0c4cf448d1a39dc1537dd5bc3bd790674e6",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 4000,
+          "poolId": "5296f700e298e1124d2d63ba9bce27699e9f67852ef44a9420dfcd0dbb22d28c",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": false,
+          "priceBps": 4500,
+          "poolId": "6ed1e44ce4d1f7fbac19d4a8c1412703621bd6d5ee8b312746c3f157514f52ac",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": true,
+          "priceBps": 4500,
+          "poolId": "13f02d8723c81626492e154cff6ecff3f0f1925936bfc86d0bee8cb02ca45833",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": true,
+          "priceBps": 4000,
+          "poolId": "4289e404b28bf6e88ac81719f3bea0d0cb949d9713b9eb0abe37a4ced5157568",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": true,
+          "priceBps": 5000,
+          "poolId": "597c6215bf36d7e884dac18d7baf5db0dd14bc84a386a79ce26655d61c92e3a9",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        }
+      ],
+      "bookTruncated": false,
+      "observedHeight": "47",
+      "observedAt": "1797246520"
+    },
+    "buyer-after-mint-vault": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "walletYesRaw": "32000000",
+      "walletNoRaw": "30000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "2000000",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "21600",
+      "unlockAt": "1797268121",
+      "hasYesDeposit": false,
+      "hasNoDeposit": true,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [],
+      "bookTruncated": false,
+      "observedHeight": "50",
+      "observedAt": "1797246521"
+    },
+    "buyer-after-rejected-withdrawal": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "walletYesRaw": "32000000",
+      "walletNoRaw": "30000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "2000000",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "21600",
+      "unlockAt": "1797268121",
+      "hasYesDeposit": false,
+      "hasNoDeposit": true,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [],
+      "bookTruncated": false,
+      "observedHeight": "51",
+      "observedAt": "1797246521"
+    },
+    "buyer-after-vault-deposit": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "walletYesRaw": "31000000",
+      "walletNoRaw": "30000000",
+      "vaultYesRaw": "1000000",
+      "vaultNoRaw": "2000000",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "21600",
+      "unlockAt": "1797268121",
+      "hasYesDeposit": true,
+      "hasNoDeposit": true,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [],
+      "bookTruncated": false,
+      "observedHeight": "53",
+      "observedAt": "1797246521"
+    },
+    "maker-before-redemption": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "walletYesRaw": "11000000",
+      "walletNoRaw": "11000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "0",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "0",
+      "unlockAt": "0",
+      "hasYesDeposit": false,
+      "hasNoDeposit": false,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "11000000",
+      "redeemableNetRaw": "11000000",
+      "book": [
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 6000,
+          "poolId": "0286fc8c45c83f27b54eaa1b81d0b0c4cf448d1a39dc1537dd5bc3bd790674e6",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 4000,
+          "poolId": "5296f700e298e1124d2d63ba9bce27699e9f67852ef44a9420dfcd0dbb22d28c",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": false,
+          "priceBps": 4500,
+          "poolId": "6ed1e44ce4d1f7fbac19d4a8c1412703621bd6d5ee8b312746c3f157514f52ac",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": true,
+          "priceBps": 4500,
+          "poolId": "13f02d8723c81626492e154cff6ecff3f0f1925936bfc86d0bee8cb02ca45833",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": true,
+          "priceBps": 4000,
+          "poolId": "4289e404b28bf6e88ac81719f3bea0d0cb949d9713b9eb0abe37a4ced5157568",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": true,
+          "priceBps": 5000,
+          "poolId": "597c6215bf36d7e884dac18d7baf5db0dd14bc84a386a79ce26655d61c92e3a9",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        }
+      ],
+      "bookTruncated": false,
+      "observedHeight": "62",
+      "observedAt": "1797246522"
+    },
+    "maker-after-redemption": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "walletYesRaw": "0",
+      "walletNoRaw": "11000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "0",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "0",
+      "unlockAt": "0",
+      "hasYesDeposit": false,
+      "hasNoDeposit": false,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 6000,
+          "poolId": "0286fc8c45c83f27b54eaa1b81d0b0c4cf448d1a39dc1537dd5bc3bd790674e6",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 4000,
+          "poolId": "5296f700e298e1124d2d63ba9bce27699e9f67852ef44a9420dfcd0dbb22d28c",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": false,
+          "priceBps": 4500,
+          "poolId": "6ed1e44ce4d1f7fbac19d4a8c1412703621bd6d5ee8b312746c3f157514f52ac",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": true,
+          "priceBps": 4500,
+          "poolId": "13f02d8723c81626492e154cff6ecff3f0f1925936bfc86d0bee8cb02ca45833",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": true,
+          "priceBps": 4000,
+          "poolId": "4289e404b28bf6e88ac81719f3bea0d0cb949d9713b9eb0abe37a4ced5157568",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": true,
+          "priceBps": 5000,
+          "poolId": "597c6215bf36d7e884dac18d7baf5db0dd14bc84a386a79ce26655d61c92e3a9",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        }
+      ],
+      "bookTruncated": false,
+      "observedHeight": "64",
+      "observedAt": "1797246522"
+    },
+    "gaze-fixture-reloaded": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "walletYesRaw": "31000000",
+      "walletNoRaw": "30000000",
+      "vaultYesRaw": "1000000",
+      "vaultNoRaw": "2000000",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "21599",
+      "unlockAt": "1797268121",
+      "hasYesDeposit": true,
+      "hasNoDeposit": true,
+      "hasUnrealizedReward": true,
+      "redeemableGrossRaw": "31000000",
+      "redeemableNetRaw": "31000000",
+      "book": [],
+      "bookTruncated": false,
+      "observedHeight": "65",
+      "observedAt": "1797246522"
+    },
+    "gaze-maker-reloaded": {
+      "schemaVersion": 1,
+      "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+      "account": "g18e22n23g462drp4pyszyl6e6mwxkaylthgeeq4",
+      "walletYesRaw": "0",
+      "walletNoRaw": "11000000",
+      "vaultYesRaw": "0",
+      "vaultNoRaw": "0",
+      "claimableRaw": "0",
+      "pendingYesRaw": "0",
+      "pendingNoRaw": "0",
+      "saleProceedsRaw": null,
+      "rewardsRaw": null,
+      "costBasisRaw": null,
+      "cooldownRemaining": "0",
+      "unlockAt": "0",
+      "hasYesDeposit": false,
+      "hasNoDeposit": false,
+      "hasUnrealizedReward": false,
+      "redeemableGrossRaw": "0",
+      "redeemableNetRaw": "0",
+      "book": [
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 6000,
+          "poolId": "0286fc8c45c83f27b54eaa1b81d0b0c4cf448d1a39dc1537dd5bc3bd790674e6",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": false,
+          "priceBps": 4000,
+          "poolId": "5296f700e298e1124d2d63ba9bce27699e9f67852ef44a9420dfcd0dbb22d28c",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": false,
+          "priceBps": 4500,
+          "poolId": "6ed1e44ce4d1f7fbac19d4a8c1412703621bd6d5ee8b312746c3f157514f52ac",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": true,
+          "priceBps": 4500,
+          "poolId": "13f02d8723c81626492e154cff6ecff3f0f1925936bfc86d0bee8cb02ca45833",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": false,
+          "isBid": true,
+          "priceBps": 4000,
+          "poolId": "4289e404b28bf6e88ac81719f3bea0d0cb949d9713b9eb0abe37a4ced5157568",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        },
+        {
+          "marketId": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb",
+          "isYes": true,
+          "isBid": true,
+          "priceBps": 5000,
+          "poolId": "597c6215bf36d7e884dac18d7baf5db0dd14bc84a386a79ce26655d61c92e3a9",
+          "unitsRaw": "0",
+          "remainingRaw": "0",
+          "claimableRaw": "0"
+        }
+      ],
+      "bookTruncated": false,
+      "observedHeight": "65",
+      "observedAt": "1797246522"
+    }
+  },
+  "bankReconciliation": {
+    "merge": {
+      "before": "9995794894700ugnot",
+      "after": "9995803894700ugnot",
+      "transactionHash": "EBEF51A3896E24D2BD48ADEFB46D361BEE9381BB5FFA6D58B83961DFC5A48419",
+      "gasFeeRaw": "1000000",
+      "storageEvents": []
+    },
+    "ask-claim": {
+      "before": "1983761500ugnot",
+      "after": "1983759100ugnot",
+      "transactionHash": "5BFBD71360341A9A3B30056AC4059A3913ADFDC2CD9901C125D0E1326AEEFE4A",
+      "gasFeeRaw": "1000000",
+      "storageEvents": [
+        {
+          "@type": "/tm.StorageDepositEvent",
+          "bytes_delta": "24",
+          "fee_delta": "2400ugnot",
+          "pkg_path": "gno.land/r/gauge/orderbook"
+        }
+      ]
+    },
+    "ask-exit": {
+      "before": "1979660800ugnot",
+      "after": "1980535200ugnot",
+      "transactionHash": "E01E83D81F3A4C1370DDC55E6EC6D3A55D1BC6B4ACFE25350536444E4FC90848",
+      "gasFeeRaw": "1000000",
+      "storageEvents": [
+        {
+          "@type": "/tm.StorageUnlockEvent",
+          "bytes_delta": "-9744",
+          "fee_refund": "974400ugnot",
+          "pkg_path": "gno.land/r/gauge/orderbook",
+          "refund_withheld": false
+        }
+      ]
+    },
+    "bid-withdraw": {
+      "before": "1959771100ugnot",
+      "after": "1959866900ugnot",
+      "transactionHash": "1E99DCBD0C8C09BD70F437C1B95090B631503A1864086CB1F4F60D793FF61277",
+      "gasFeeRaw": "1000000",
+      "storageEvents": [
+        {
+          "@type": "/tm.StorageUnlockEvent",
+          "bytes_delta": "-958",
+          "fee_refund": "95800ugnot",
+          "pkg_path": "gno.land/r/gauge/orderbook",
+          "refund_withheld": false
+        }
+      ]
+    },
+    "redemption": {
+      "before": "1959866900ugnot",
+      "after": "1970206800ugnot",
+      "transactionHash": "05F39ECD768B5703369F8CD7BA4DF88923C4F14DCF70A33857F1023B861098BF",
+      "gasFeeRaw": "1000000",
+      "storageEvents": [
+        {
+          "@type": "/tm.StorageUnlockEvent",
+          "bytes_delta": "-3399",
+          "fee_refund": "339900ugnot",
+          "pkg_path": "gno.land/r/gauge/shares",
+          "refund_withheld": false
+        }
+      ]
+    }
+  },
+  "tradeExamples": {
+    "ask-partial-buy": {
+      "jsonrpc": "2.0",
+      "id": "ask-partial-buy-tx",
+      "result": {
+        "hash": "mSD4kFDckDPMn1S66E8zQF7eaXFtlbts9/QJExSgihg=",
+        "height": "17",
+        "index": 0,
+        "tx_result": {
+          "ResponseBase": {
+            "Error": null,
+            "Data": "KCYoc3RydWN0eyhhcnJheVsoMjUwMDAwMCB1aW50NjQpLCgwIHVpbnQ2NCksKDAgdWludDY0KSwoMCB1aW50NjQpXSBbNF11aW50NjQpfSBnbm8ubGFuZC9wL29uYmxvYy91aW50MjU2L3YwLlVpbnQpICpnbm8ubGFuZC9wL29uYmxvYy91aW50MjU2L3YwLlVpbnQpCigmKHN0cnVjdHsoYXJyYXlbKDI1MDAwMDAgdWludDY0KSwoMCB1aW50NjQpLCgwIHVpbnQ2NCksKDAgdWludDY0KV0gWzRddWludDY0KX0gZ25vLmxhbmQvcC9vbmJsb2MvdWludDI1Ni92MC5VaW50KSAqZ25vLmxhbmQvcC9vbmJsb2MvdWludDI1Ni92MC5VaW50KQooMSBpbnQpCigib3JkZXJib29rIiBzdHJpbmcpCgo=",
+            "Events": [
+              {
+                "@type": "/bank.TransferEvent",
+                "from": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+                "to": "g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53",
+                "coins": "1000000ugnot"
+              },
+              {
+                "@type": "/bank.TransferEvent",
+                "from": "g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53",
+                "to": "g1h8qwj0py9u2uhrgvjszkky5g507flmwk4kuywy",
+                "coins": "1000000ugnot"
+              },
+              {
+                "@type": "/tm.Event",
+                "type": "AskFilled",
+                "attrs": [
+                  {
+                    "key": "marketId",
+                    "value": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb"
+                  },
+                  {
+                    "key": "priceBps",
+                    "value": "4000"
+                  },
+                  {
+                    "key": "shares",
+                    "value": "2500000"
+                  },
+                  {
+                    "key": "collateral",
+                    "value": "1000000"
+                  }
+                ],
+                "pkg_path": "gno.land/r/gauge/orderbook"
+              },
+              {
+                "@type": "/tm.Event",
+                "type": "TradeReceipt",
+                "attrs": [
+                  {
+                    "key": "receipt",
+                    "value": "{\"schemaVersion\":1,\"kind\":\"receipt\",\"action\":\"buy\",\"marketId\":\"d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb\",\"account\":\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\",\"recipient\":\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\",\"buyYes\":true,\"allowVaultMint\":false,\"inputRaw\":\"1000000\",\"minimumOutputRaw\":\"2500000\",\"refundRaw\":\"0\",\"desiredSharesRaw\":\"2500000\",\"oppositeVaultSharesRaw\":\"0\",\"deadline\":\"1797248316\",\"observedHeight\":\"17\",\"observedAt\":\"1797246517\",\"bookLimitBps\":4000,\"feeBps\":75,\"resolverFeeBps\":0,\"feesRaw\":null,\"chainFeesExcluded\":true,\"routes\":[{\"venue\":\"book\",\"collateralRaw\":\"1000000\",\"sharesRaw\":\"2500000\"},{\"venue\":\"vault\",\"collateralRaw\":\"0\",\"sharesRaw\":\"0\"},{\"venue\":\"amm\",\"collateralRaw\":\"0\",\"sharesRaw\":\"0\"},{\"venue\":\"mint\",\"collateralRaw\":\"0\",\"sharesRaw\":\"0\"}],\"unavailableReasons\":[],\"vault\":{\"oppositeIsYes\":false,\"oppositeSharesRaw\":\"0\",\"previousUnlockAt\":\"0\",\"unlockAt\":\"0\",\"cooldownSeconds\":\"0\",\"extendsCooldown\":false}}"
+                  }
+                ],
+                "pkg_path": "gno.land/r/gauge/router"
+              },
+              {
+                "@type": "/tm.StorageDepositEvent",
+                "bytes_delta": "1050",
+                "fee_delta": "105000ugnot",
+                "pkg_path": "gno.land/r/gauge/amm"
+              },
+              {
+                "@type": "/tm.StorageDepositEvent",
+                "bytes_delta": "2344",
+                "fee_delta": "234400ugnot",
+                "pkg_path": "gno.land/r/gauge/orderbook"
+              },
+              {
+                "@type": "/tm.StorageDepositEvent",
+                "bytes_delta": "648",
+                "fee_delta": "64800ugnot",
+                "pkg_path": "gno.land/r/gauge/router"
+              }
+            ],
+            "Log": "msg:0,success:true,log:,events:[]",
+            "Info": ""
+          },
+          "GasWanted": "1000000000",
+          "GasUsed": "67235498"
+        },
+        "tx": "CpwCCgovdm0ubV9jYWxsEo0CCihnMWpnOG10dXR1OWtoaGZ3YzRueG11aGNwZnRmMHBhamRoZnZzcWY1EgwxMDAwMDAwdWdub3QaDjEwMDAwMDAwMHVnbm90Ihdnbm8ubGFuZC9yL2dhdWdlL3JvdXRlcioNQnV5V2l0aFBvbGljeTJAZDM0MDFmNGJlNmE3ODcyNmE1NDgxZjJhMmEyYzc5OGEyNjJmYTM1NzM0ZGIxZGFmNmExZDFhOTg5YWUzM2ZjYjIEdHJ1ZTIHMTAwMDAwMDIHMjUwMDAwMDIENDAwMDIoZzFqZzhtdHV0dTlraGhmd2M0bnhtdWhjcGZ0ZjBwYWpkaGZ2c3FmNTIFZmFsc2UyCjE3OTcyNDgzMTYSFAiAqNa5BxIMMTAwMDAwMHVnbm90Gn4KOgoTL3RtLlB1YktleVNlY3AyNTZrMRIjCiED4WE22xceMt9ImTWUHwVuIviYY+NznQq3zUnsQoOcnbISQLKOjQDIA6jpj+1XXDamGQ9wqw5fZMRJiHVKYO5UjOiEEige3+tNB/8lz4/vBNyFW495zrqsqB3FdTXc9sId7HE="
+      }
+    },
+    "bid-fill-sale": {
+      "jsonrpc": "2.0",
+      "id": "bid-fill-sale-tx",
+      "result": {
+        "hash": "KBfqqoZiBL3QOBB5twnVvz+7RuBAkmX+2ELQ8IHbIko=",
+        "height": "33",
+        "index": 0,
+        "tx_result": {
+          "ResponseBase": {
+            "Error": null,
+            "Data": "KCYoc3RydWN0eyhhcnJheVsoMTAwMDAwMCB1aW50NjQpLCgwIHVpbnQ2NCksKDAgdWludDY0KSwoMCB1aW50NjQpXSBbNF11aW50NjQpfSBnbm8ubGFuZC9wL29uYmxvYy91aW50MjU2L3YwLlVpbnQpICpnbm8ubGFuZC9wL29uYmxvYy91aW50MjU2L3YwLlVpbnQpCigmKHN0cnVjdHsoYXJyYXlbKDEwMDAwMDAgdWludDY0KSwoMCB1aW50NjQpLCgwIHVpbnQ2NCksKDAgdWludDY0KV0gWzRddWludDY0KX0gZ25vLmxhbmQvcC9vbmJsb2MvdWludDI1Ni92MC5VaW50KSAqZ25vLmxhbmQvcC9vbmJsb2MvdWludDI1Ni92MC5VaW50KQooMSBpbnQpCigib3JkZXJib29rIiBzdHJpbmcpCgo=",
+            "Events": [
+              {
+                "@type": "/tm.Event",
+                "type": "BidFilled",
+                "attrs": [
+                  {
+                    "key": "marketId",
+                    "value": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb"
+                  },
+                  {
+                    "key": "priceBps",
+                    "value": "5000"
+                  },
+                  {
+                    "key": "shares",
+                    "value": "2000000"
+                  },
+                  {
+                    "key": "collateral",
+                    "value": "1000000"
+                  }
+                ],
+                "pkg_path": "gno.land/r/gauge/orderbook"
+              },
+              {
+                "@type": "/bank.TransferEvent",
+                "from": "g1h8qwj0py9u2uhrgvjszkky5g507flmwk4kuywy",
+                "to": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+                "coins": "1000000ugnot"
+              },
+              {
+                "@type": "/tm.Event",
+                "type": "TradeReceipt",
+                "attrs": [
+                  {
+                    "key": "receipt",
+                    "value": "{\"schemaVersion\":1,\"kind\":\"receipt\",\"action\":\"sell\",\"marketId\":\"d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb\",\"account\":\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\",\"recipient\":\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\",\"buyYes\":true,\"allowVaultMint\":false,\"inputRaw\":\"2000000\",\"inputSharesRaw\":\"2000000\",\"minimumOutputRaw\":\"1000000\",\"collateralOutRaw\":\"1000000\",\"desiredSharesRaw\":\"0\",\"refundRaw\":\"0\",\"oppositeVaultSharesRaw\":\"0\",\"returnedYesRaw\":\"0\",\"returnedNoRaw\":\"0\",\"deadline\":\"1797248316\",\"observedHeight\":\"33\",\"observedAt\":\"1797246519\",\"bookLimitBps\":5000,\"feeBps\":75,\"resolverFeeBps\":0,\"feesRaw\":null,\"chainFeesExcluded\":true,\"routes\":[{\"venue\":\"book\",\"collateralRaw\":\"1000000\",\"sharesRaw\":\"2000000\"},{\"venue\":\"amm\",\"collateralRaw\":\"0\",\"sharesRaw\":\"0\"}]}"
+                  }
+                ],
+                "pkg_path": "gno.land/r/gauge/router"
+              },
+              {
+                "@type": "/tm.StorageDepositEvent",
+                "bytes_delta": "48",
+                "fee_delta": "4800ugnot",
+                "pkg_path": "gno.land/r/gauge/orderbook"
+              },
+              {
+                "@type": "/tm.StorageDepositEvent",
+                "bytes_delta": "3399",
+                "fee_delta": "339900ugnot",
+                "pkg_path": "gno.land/r/gauge/shares"
+              }
+            ],
+            "Log": "msg:0,success:true,log:,events:[]",
+            "Info": ""
+          },
+          "GasWanted": "1000000000",
+          "GasUsed": "65758939"
+        },
+        "tx": "CocCCgovdm0ubV9jYWxsEvgBCihnMWpnOG10dXR1OWtoaGZ3YzRueG11aGNwZnRmMHBhamRoZnZzcWY1Gg4xMDAwMDAwMDB1Z25vdCIXZ25vLmxhbmQvci9nYXVnZS9yb3V0ZXIqDVNlbGxXaXRoU3dlZXAyQGQzNDAxZjRiZTZhNzg3MjZhNTQ4MWYyYTJhMmM3OThhMjYyZmEzNTczNGRiMWRhZjZhMWQxYTk4OWFlMzNmY2IyBHRydWUyBzIwMDAwMDAyBzEwMDAwMDAyBDUwMDAyKGcxamc4bXR1dHU5a2hoZndjNG54bXVoY3BmdGYwcGFqZGhmdnNxZjUyCjE3OTcyNDgzMTYSFAiAqNa5BxIMMTAwMDAwMHVnbm90Gn4KOgoTL3RtLlB1YktleVNlY3AyNTZrMRIjCiED4WE22xceMt9ImTWUHwVuIviYY+NznQq3zUnsQoOcnbISQCK1wHt0v9lGPcPgdIOoBE/gqjEGgYfI1fVEpKPuC6CxDyx5ZM4HZs1BhDgglgcU3GdhlFBh7O467p1mIIiklNg="
+      }
+    },
+    "mint-and-vault": {
+      "jsonrpc": "2.0",
+      "id": "mint-and-vault-tx",
+      "result": {
+        "hash": "LLsp2IUyqDG24eoQ014JL4tGo5Vl7ZSJZIzxxLxEJgQ=",
+        "height": "49",
+        "index": 0,
+        "tx_result": {
+          "ResponseBase": {
+            "Error": null,
+            "Data": "KCYoc3RydWN0eyhhcnJheVsoMjAwMDAwMCB1aW50NjQpLCgwIHVpbnQ2NCksKDAgdWludDY0KSwoMCB1aW50NjQpXSBbNF11aW50NjQpfSBnbm8ubGFuZC9wL29uYmxvYy91aW50MjU2L3YwLlVpbnQpICpnbm8ubGFuZC9wL29uYmxvYy91aW50MjU2L3YwLlVpbnQpCigmKHN0cnVjdHsoYXJyYXlbKDIwMDAwMDAgdWludDY0KSwoMCB1aW50NjQpLCgwIHVpbnQ2NCksKDAgdWludDY0KV0gWzRddWludDY0KX0gZ25vLmxhbmQvcC9vbmJsb2MvdWludDI1Ni92MC5VaW50KSAqZ25vLmxhbmQvcC9vbmJsb2MvdWludDI1Ni92MC5VaW50KQoK",
+            "Events": [
+              {
+                "@type": "/bank.TransferEvent",
+                "from": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+                "to": "g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53",
+                "coins": "2000000ugnot"
+              },
+              {
+                "@type": "/bank.TransferEvent",
+                "from": "g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53",
+                "to": "g1wrsqjkhd58clcrsva8ef7j7xjz4x72n0chcdlr",
+                "coins": "2000000ugnot"
+              },
+              {
+                "@type": "/tm.Event",
+                "type": "Split",
+                "attrs": [
+                  {
+                    "key": "to",
+                    "value": "g1eyg6g7ktakvdhenxc9lgv2aec4g46tnj7xlw53"
+                  },
+                  {
+                    "key": "marketId",
+                    "value": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb"
+                  },
+                  {
+                    "key": "shares",
+                    "value": "2000000"
+                  },
+                  {
+                    "key": "used",
+                    "value": "2000000"
+                  }
+                ],
+                "pkg_path": "gno.land/r/gauge/pamm"
+              },
+              {
+                "@type": "/tm.Event",
+                "type": "VaultDeposit",
+                "attrs": [
+                  {
+                    "key": "marketId",
+                    "value": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb"
+                  },
+                  {
+                    "key": "user",
+                    "value": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+                  },
+                  {
+                    "key": "isYes",
+                    "value": "false"
+                  },
+                  {
+                    "key": "shares",
+                    "value": "2000000"
+                  }
+                ],
+                "pkg_path": "gno.land/r/gauge/router"
+              },
+              {
+                "@type": "/tm.Event",
+                "type": "MintAndVault",
+                "attrs": [
+                  {
+                    "key": "marketId",
+                    "value": "d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb"
+                  },
+                  {
+                    "key": "user",
+                    "value": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+                  },
+                  {
+                    "key": "keepYes",
+                    "value": "true"
+                  },
+                  {
+                    "key": "shares",
+                    "value": "2000000"
+                  },
+                  {
+                    "key": "vaultShares",
+                    "value": "2000000"
+                  }
+                ],
+                "pkg_path": "gno.land/r/gauge/router"
+              },
+              {
+                "@type": "/tm.Event",
+                "type": "TradeReceipt",
+                "attrs": [
+                  {
+                    "key": "receipt",
+                    "value": "{\"schemaVersion\":1,\"kind\":\"receipt\",\"action\":\"mint-vault\",\"marketId\":\"d3401f4be6a78726a5481f2a2a2c798a262fa35734db1daf6a1d1a989ae33fcb\",\"account\":\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\",\"recipient\":\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\",\"buyYes\":true,\"allowVaultMint\":true,\"inputRaw\":\"2000000\",\"minimumOutputRaw\":\"2000000\",\"refundRaw\":\"0\",\"desiredSharesRaw\":\"2000000\",\"oppositeVaultSharesRaw\":\"2000000\",\"deadline\":\"1797248316\",\"observedHeight\":\"49\",\"observedAt\":\"1797246521\",\"bookLimitBps\":0,\"feeBps\":75,\"resolverFeeBps\":0,\"feesRaw\":null,\"chainFeesExcluded\":true,\"routes\":[{\"venue\":\"book\",\"collateralRaw\":\"0\",\"sharesRaw\":\"0\"},{\"venue\":\"vault\",\"collateralRaw\":\"0\",\"sharesRaw\":\"0\"},{\"venue\":\"amm\",\"collateralRaw\":\"0\",\"sharesRaw\":\"0\"},{\"venue\":\"mint\",\"collateralRaw\":\"2000000\",\"sharesRaw\":\"2000000\"}],\"unavailableReasons\":[],\"vault\":{\"oppositeIsYes\":false,\"oppositeSharesRaw\":\"2000000\",\"previousUnlockAt\":\"0\",\"unlockAt\":\"1797268121\",\"cooldownSeconds\":\"21600\",\"extendsCooldown\":true}}"
+                  }
+                ],
+                "pkg_path": "gno.land/r/gauge/router"
+              },
+              {
+                "@type": "/tm.StorageDepositEvent",
+                "bytes_delta": "2180",
+                "fee_delta": "218000ugnot",
+                "pkg_path": "gno.land/r/gauge/pamm"
+              },
+              {
+                "@type": "/tm.StorageDepositEvent",
+                "bytes_delta": "21328",
+                "fee_delta": "2132800ugnot",
+                "pkg_path": "gno.land/r/gauge/router"
+              },
+              {
+                "@type": "/tm.StorageDepositEvent",
+                "bytes_delta": "3411",
+                "fee_delta": "341100ugnot",
+                "pkg_path": "gno.land/r/gauge/shares"
+              }
+            ],
+            "Log": "msg:0,success:true,log:,events:[]",
+            "Info": ""
+          },
+          "GasWanted": "1000000000",
+          "GasUsed": "86423655"
+        },
+        "tx": "CpECCgovdm0ubV9jYWxsEoICCihnMWpnOG10dXR1OWtoaGZ3YzRueG11aGNwZnRmMHBhamRoZnZzcWY1EgwyMDAwMDAwdWdub3QaDjEwMDAwMDAwMHVnbm90Ihdnbm8ubGFuZC9yL2dhdWdlL3JvdXRlcioYTWludEFuZFZhdWx0V2l0aERlYWRsaW5lMkBkMzQwMWY0YmU2YTc4NzI2YTU0ODFmMmEyYTJjNzk4YTI2MmZhMzU3MzRkYjFkYWY2YTFkMWE5ODlhZTMzZmNiMgcyMDAwMDAwMgR0cnVlMihnMWpnOG10dXR1OWtoaGZ3YzRueG11aGNwZnRmMHBhamRoZnZzcWY1MgoxNzk3MjQ4MzE2EhQIgKjWuQcSDDEwMDAwMDB1Z25vdBp+CjoKEy90bS5QdWJLZXlTZWNwMjU2azESIwohA+FhNtsXHjLfSJk1lB8FbiL4mGPjc50Kt81J7EKDnJ2yEkDVzzws+afPzounJ7DXeXVpgA/M3rMZ5EaJjCPjDzoXXHlu6PdnBEq31ibLRmu2bbbRIt76nDqy5ADGYKVF5MSn"
+      }
+    },
+    "locked-vault-withdrawal": {
+      "jsonrpc": "2.0",
+      "id": "locked-vault-withdrawal-tx",
+      "result": {
+        "hash": "g381K/35EjO7kq9WNQdpYYTa+ICZSyFYvH0JxRL/Z8U=",
+        "height": "51",
+        "index": 0,
+        "tx_result": {
+          "ResponseBase": {
+            "Error": {
+              "@type": "/abci.StringError",
+              "value": "gauge: STATE WITHDRAWAL_TOO_SOON the withdrawal cooldown has not elapsed"
+            },
+            "Data": null,
+            "Events": null,
+            "Log": "msg:0,success:false,log:--= Error =--\nData: errors.FmtError{format:\"gauge: STATE WITHDRAWAL_TOO_SOON the withdrawal cooldown has not elapsed\", args:[]interface {}(nil)}\nMsg Traces:\n    0  github.com/gnolang/gno@v0.0.0-00010101000000-000000000000/tm2/pkg/errors/errors.go:103 - VM panic: gauge: STATE WITHDRAWAL_TOO_SOON the withdrawal cooldown has not elapsed\nStacktrace:\npanic: gauge: STATE WITHDRAWAL_TOO_SOON the withdrawal cooldown has not elapsed\nFail at gno.land/p/gauge/errors/errors.gno:56\nrequireWithdrawCooldown at gno.land/r/gauge/router/router.gno:96\nwithdrawFor at gno.land/r/gauge/router/router.gno:475\nWithdrawFromVaultWithDeadline at gno.land/r/gauge/router/router.gno:462\n\n\nStack Trace:\n    0  github.com/gnolang/gno@v0.0.0-00010101000000-000000000000/tm2/pkg/errors/errors.go:88\n    1  github.com/gnolang/gno@v0.0.0-00010101000000-000000000000/tm2/pkg/errors/errors.go:103\n    2  github.com/gnolang/gno@v0.0.0-00010101000000-000000000000/gno.land/pkg/sdk/vm/keeper.go:1602\n... 30 more lines elided,events:[]",
+            "Info": "vm.version=develop"
+          },
+          "GasWanted": "1000000000",
+          "GasUsed": "10814027"
+        },
+        "tx": "CokCCgovdm0ubV9jYWxsEvoBCihnMWpnOG10dXR1OWtoaGZ3YzRueG11aGNwZnRmMHBhamRoZnZzcWY1Gg4xMDAwMDAwMDB1Z25vdCIXZ25vLmxhbmQvci9nYXVnZS9yb3V0ZXIqHVdpdGhkcmF3RnJvbVZhdWx0V2l0aERlYWRsaW5lMkBkMzQwMWY0YmU2YTc4NzI2YTU0ODFmMmEyYTJjNzk4YTI2MmZhMzU3MzRkYjFkYWY2YTFkMWE5ODlhZTMzZmNiMgVmYWxzZTIHMjAwMDAwMDIoZzFqZzhtdHV0dTlraGhmd2M0bnhtdWhjcGZ0ZjBwYWpkaGZ2c3FmNTIKMTc5NzI0ODMxNhIUCICo1rkHEgwxMDAwMDAwdWdub3Qafgo6ChMvdG0uUHViS2V5U2VjcDI1NmsxEiMKIQPhYTbbFx4y30iZNZQfBW4i+Jhj43OdCrfNSexCg5ydshJArSS1QcKS3uyglHYGS4W/koFm+FmT4Xk/aBTgX8JnTTteSZs/XoDX3OugbC9yjCv7XgOQJhWC65tJ459dqEOw4g=="
+      }
+    }
+  }
+}

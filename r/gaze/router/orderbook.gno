@@ -12,13 +12,13 @@
 package router
 
 import (
-	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"chain"
-	"chain/banker"
 	"chain/runtime"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/onbloc/uint256/v0"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/orderbook"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
@@ -39,60 +39,17 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 	collateral := math.Amount("collateralIn", collateralIn)
 	minShares := math.Amount("minSharesOut", minSharesOut)
 	requirePayment(cur, collateral)
-	requireBootstrapped(marketId)
-	requireOpen(marketId)
-	recordCheckpoint(marketId)
-	if collateral.IsZero() {
-		errors.Fail(errors.Validation, "zero collateral")
-	}
-	to = errors.ReceiverOrCaller(to, callerAddr())
-	if deadline != 0 && nowUnix() > deadline {
-		errors.Fail(errors.Timing, "deadline passed")
-	}
-
-	poolShares := zero()
-	levels := 0
-	remaining := collateral.Clone()
-	bookRouted := false
-
-	if maxPriceBps > 0 && maxPriceBps < math.BPS {
-		// The book takes the collateral envelope and returns what the levels did
-		// not use. A ceiling of zero or of the full price scale skips the book,
-		// which is the same convention as buyWithSweep in the source contract.
-		n := math.ToInt64(collateral)
-		if selfCoin() < n {
-			errors.Fail(errors.Transfer, "router balance below the sweep size")
-		}
-		banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(thisAddr(), orderbookAddr(),
-			chain.NewCoins(chain.NewCoin(Denom, n)))
-		filled, used, touched := orderbook.SweepAsks(cross(cur), marketId, buyYes, n,
-			maxPriceBps, 0, to, thisAddr(), deadline)
-		poolShares = filled
-		levels = touched
-		remaining = math.Sub(collateral, used)
-		bookRouted = true
-	}
-
-	restShares := zero()
-	source := "orderbook"
-	if !remaining.IsZero() {
-		restShares, source = buyWithCollateral(cur, marketId, buyYes, remaining, uint256.Zero(), callerAddr(), to)
-	} else if !bookRouted {
-		errors.Fail(errors.State, "order has no venue")
-	}
-
-	total := math.Add(poolShares, restShares)
-	if total.Lt(minShares) {
-		errors.Fail(errors.Slippage, "insufficient output")
-	}
-	if !poolShares.IsZero() {
-		source = "orderbook"
-		if !restShares.IsZero() {
-			source = "mult"
-		}
-	}
+	caller := callerAddr()
+	to = errors.ReceiverOrCaller(to, caller)
+	route := executeSweptBuy(cur, marketId, buyYes, collateral, minShares, maxPriceBps, caller, to, true, deadline)
 	runtime.AssertOriginCall()
-	return total, poolShares, levels, source
+	// Preserve the legacy source label when the book fills and a remainder
+	// refunds; the versioned receipt distinguishes both allocations precisely.
+	source := route.source()
+	if !route.bookShares.IsZero() && route.vaultShares.IsZero() && route.ammShares.IsZero() && route.mintShares.IsZero() {
+		source = "orderbook"
+	}
+	return route.total(), route.bookShares, route.levels, source
 }
 
 // SellWithSweep sells into the orderbook bid levels first and sells the
@@ -119,6 +76,10 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut in
 	// Move the position into the router first. The book takes only the shares it
 	// consumes, so the rest stays here for the other venues.
 	caller := callerAddr()
+	beforeYes := shares.BalanceOf(caller, marketId)
+	beforeNo := shares.BalanceOf(caller, pamm.GetNoId(marketId))
+	poolId, _ := poolFor(marketId)
+	feeBps := amm.CurrentFeeBps(poolId, nowUnix())
 	sellId := marketId
 	if !sellYes {
 		sellId = pamm.GetMarket(marketId).NoId
@@ -151,6 +112,8 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut in
 	if total.Lt(minimum) {
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
+	emitSaleReceipt(marketId, sellYes, shareAmount, minimum, minPriceBps, caller, to, deadline,
+		poolCollateral, math.Sub(shareAmount, remaining), rest, remaining, beforeYes, beforeNo, feeBps)
 	if !poolCollateral.IsZero() {
 		if !rest.IsZero() {
 			return total, poolCollateral, levels, "mult"

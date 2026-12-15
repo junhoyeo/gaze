@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "observedDate": "2026-12-14",
+  "rpcUrl": "https://rpc.onyx.testnets.gno.land:443",
+  "chainId": "onyx-1",
+  "advertisedBuildVersion": "v1.8.1-rc.1",
+  "officialBuildTagCommit": "296f29ac3a70e2110bdc84c0975aa43625b31132",
+  "buildIdentityNote": "The node advertises this release tag. The tag resolves to the recorded commit; this is not remote binary attestation.",
+  "observedHeight": "1852979",
+  "observedBlockTime": "2026-12-14T10:52:42.367900939Z",
+  "catchingUp": false,
+  "observedCapabilities": {
+    "status": "responded",
+    "abciInfo": "responded",
+    "qevalJson": "request reached VM and returned a structured missing-package error",
+    "exactHashLookup": "method accepted a 32-byte hash and reported transaction not found; no known included transaction was checked",
+    "cors": "OPTIONS returned 204 allowing POST and content-type; POST response allowed the preview origin through wildcard origin",
+    "simulation": "not tested",
+    "gazeDeployment": "gno.land/r/gauge/router was not deployed at the checked endpoint"
+  },
+  "callsWereReadOnly": true,
+  "transactionsSubmitted": 0,
+  "deploymentReady": false,
+  "sources": {
+    "networkDocs": "https://docs.gno.land/resources/gnoland-networks/",
+    "buildTag": "https://github.com/gnolang/gno/tree/v1.8.1-rc.1",
+    "tagObject": "https://api.github.com/repos/gnolang/gno/git/tags/c9bb365343ab3c432e1e206f8ae1710658897119"
+  },
+  "rawResponses": {
+    "status": {
+      "jsonrpc": "2.0",
+      "id": "status",
+      "result": {
+        "node_info": {
+          "version_set": [
+            {
+              "Name": "abci",
+              "Version": "v1.0.0-rc.0",
+              "Optional": false
+            },
+            {
+              "Name": "app",
+              "Version": "",
+              "Optional": false
+            },
+            {
+              "Name": "bft",
+              "Version": "v1.0.0-rc.0",
+              "Optional": false
+            },
+            {
+              "Name": "blockchain",
+              "Version": "v1.0.0-rc.0",
+              "Optional": false
+            },
+            {
+              "Name": "p2p",
+              "Version": "v1.0.0-rc.0",
+              "Optional": false
+            }
+          ],
+          "net_address": "g1lq3w0hc8ye5e8286tshdyk8djpe5rnw3ddnjpg@0.0.0.0:26656",
+          "network": "onyx-1",
+          "software": "",
+          "version": "v1.0.0-rc.0",
+          "channels": "QCAhIiMwUA==",
+          "moniker": "gno-core-rpc-public-i-01a89d1d549fc0c03",
+          "other": {
+            "tx_index": "off",
+            "rpc_address": "tcp://0.0.0.0:26657"
+          }
+        },
+        "sync_info": {
+          "latest_block_hash": "NeCiH+az5SDf/dEbZFnu9OtYTap6NfugNeCh9huARkg=",
+          "latest_app_hash": "QYPy+e4TTx4k6NwhuroWa5mLSbWMVCZQjPhIuAn3ma8=",
+          "latest_block_height": "1852979",
+          "latest_block_time": "2026-12-14T10:52:42.367900939Z",
+          "catching_up": false
+        },
+        "validator_info": {
+          "address": "g1xuq65jk2tdkspyuxj3y8macqd8aad6a9pe4ydq",
+          "pub_key": {
+            "@type": "/tm.PubKeyEd25519",
+            "value": "/zOjBNulThHRRxakaGLGJCZUEFg9aTq7PVVqSdU+aoQ="
+          },
+          "voting_power": "0"
+        },
+        "build_version": "v1.8.1-rc.1"
+      }
+    },
+    "abci_info": {
+      "jsonrpc": "2.0",
+      "id": "abci_info",
+      "result": {
+        "response": {
+          "ResponseBase": {
+            "Error": null,
+            "Data": "Z25vbGFuZA==",
+            "Events": null,
+            "Log": "",
+            "Info": ""
+          },
+          "ABCIVersion": "",
+          "AppVersion": "",
+          "LastBlockHeight": "1852980",
+          "LastBlockAppHash": "QYPy+e4TTx4k6NwhuroWa5mLSbWMVCZQjPhIuAn3ma8="
+        }
+      }
+    },
+    "tx-lookup-probe": {
+      "observedAt": "2026-12-14T10:54:09.120851+00:00",
+      "headers": {
+        "access-control-allow-origin": "*"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "tx-lookup-probe",
+        "error": {
+          "code": -32603,
+          "message": "Internal error",
+          "data": "Could not find tx result for hash #0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      }
+    },
+    "gaze-abi-probe": {
+      "observedAt": "2026-12-14T10:54:14.061639+00:00",
+      "headers": {
+        "access-control-allow-origin": "*"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "gaze-abi-probe",
+        "result": {
+          "response": {
+            "ResponseBase": {
+              "Error": {
+                "@type": "/vm.InvalidPkgPathError"
+              },
+              "Data": null,
+              "Events": null,
+              "Log": "--= Error =--\nData: vm.InvalidPkgPathError{abciError:vm.abciError{}}\nMsg Traces:\n    0  /gnoroot/gno.land/pkg/sdk/vm/errors.go:89 - package not found: gno.land/r/gauge/router\nStack Trace:\n    0  /gnoroot/tm2/pkg/errors/errors.go:93\n    1  /gnoroot/gno.land/pkg/sdk/vm/errors.go:89\n    2  /gnoroot/gno.land/pkg/sdk/vm/keeper.go:2012\n    3  /gnoroot/gno.land/pkg/sdk/vm/keeper.go:2117\n    4  /gnoroot/gno.land/pkg/sdk/vm/handler.go:321\n    5  /gnoroot/gno.land/pkg/sdk/vm/handler.go:156\n    6  /gnoroot/tm2/pkg/sdk/baseapp.go:641\n    7  /gnoroot/tm2/pkg/sdk/baseapp.go:473\n    8  /gnoroot/tm2/pkg/bft/abci/client/local_client.go:193\n    9  /gnoroot/tm2/pkg/bft/appconn/app_conn.go:144\n   10  /gnoroot/tm2/pkg/bft/rpc/core/abci.go:31\n... 17 more lines elided",
+              "Info": ""
+            },
+            "Key": null,
+            "Value": null,
+            "Proof": null,
+            "Height": "0"
+          }
+        }
+      }
+    },
+    "cors-preflight": {
+      "status": 204,
+      "headers": {
+        "access-control-allow-headers": "content-type",
+        "access-control-allow-methods": "POST",
+        "access-control-allow-origin": "*"
+      }
+    }
+  }
+}

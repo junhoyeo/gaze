@@ -278,12 +278,31 @@ func TestImpliedOdds(cur realm, t *testing.T) {
 	BuyYes(cross(cur), marketId, 100_000, alice())
 	fund(200_000)
 	BuyNo(cross(cur), marketId, 200_000, alice())
-	// YES probability is the NO share of supply: 200000 / 300000.
-	if ImpliedYesOdds(marketId) != 6666 {
+	// The gross YES pool weighting follows YES contributions: 100000 / 300000.
+	if ImpliedYesOdds(marketId) != 3333 {
 		t.Fatalf("odds: %d", ImpliedYesOdds(marketId))
 	}
 	if !uint256.Zero().IsZero() {
 		t.Fatal("unreachable")
+	}
+}
+
+func TestImpliedYesWeightingNinetyTen(cur realm, t *testing.T) {
+	resetRealm()
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	marketId, _ := CreateMarket(cross(cur), "Ninety ten gross weighting", alice(), nowUnix()+3600, false)
+	if ImpliedYesOdds(marketId) != 5000 {
+		t.Fatal("empty market must use the neutral convention")
+	}
+	fund(900)
+	BuyYes(cross(cur), marketId, 900, alice())
+	if ImpliedYesOdds(marketId) != 10000 {
+		t.Fatal("YES-only pool must report all YES weight")
+	}
+	fund(100)
+	BuyNo(cross(cur), marketId, 100, alice())
+	if ImpliedYesOdds(marketId) != 9000 {
+		t.Fatalf("900 YES and 100 NO must report 90%% YES: %d", ImpliedYesOdds(marketId))
 	}
 }
 

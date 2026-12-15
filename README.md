@@ -29,22 +29,27 @@ GNU Affero General Public License, version 3 or later.
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
 | Realms under `r/gaze` | 10 |
 | Packages under `p/gaze` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 662 test functions across 17 packages, all passing |
+| Test suite | 687 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
 ## Deployment
 
-Gaze is published under the address namespace of its deployer,
-`g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl`. The same key publishes the same paths on the Onyx
-testnet and on mainnet, so every path below is identical on both networks.
+The Onyx testnet runs the contracts from `81a2943` under the address namespace
+of `g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl`. These paths are permanent. The demo below
+uses `BootstrapMarket` and `Buy` through `gnokey`. It does not exercise Adena.
+
+**The [Live wallet API](docs/LIVE-FRONTEND.md) in this checkout is newer than
+the Onyx demo.** The published router does not expose `FrontendVersionJSON`
+or `BuyWithPolicy`. Use the pinned local deployment for Live integration.
+[Onyx readiness](docs/LIVE-ONYX-READINESS.md) explains the difference.
 
 | Network | Chain ID | Router realm | Package status |
 | --- | --- | --- | --- |
 | Onyx testnet | `onyx-1` | [`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router`](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) | [GPAS](https://gpas.onyx.testnets.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) |
-| Mainnet | `gnoland-1` | Published by 2026-12-18 | [GPAS](https://gpas.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) |
+| Mainnet | `gnoland-1` | Not yet deployed | [GPAS](https://gpas.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) |
 
-Seventeen packages are published, pure packages first and then realms, each
+Seventeen packages were published on Onyx, pure packages first and then realms, each
 after the packages it imports:
 
 - `gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/...`: `errors`, `mpt`, `math`, `feehook`, `ledger`, `amm`, `router`
@@ -213,7 +218,7 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 662 test functions
+1. `gno test ./...` compiles every package and realm and runs 687 test functions
    across 17 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
@@ -1182,7 +1187,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 662 test functions is:
+The distribution of the 687 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -1194,16 +1199,16 @@ The distribution of the 662 test functions is:
 | `p/gaze/router` | 26 |
 | `p/gaze/mpt` | 19 |
 | `r/gaze/shares` | 9 |
-| `r/gaze/amm` | 29 |
+| `r/gaze/amm` | 30 |
 | `r/gaze/pamm` | 62 |
-| `r/gaze/pm` | 21 |
-| `r/gaze/router` | 171 |
-| `r/gaze/orderbook` | 115 |
+| `r/gaze/pm` | 22 |
+| `r/gaze/router` | 190 |
+| `r/gaze/orderbook` | 119 |
 | `r/gaze/pmrouter` | 42 |
 | `r/gaze/resolver` | 51 |
 | `r/gaze/gaspm` | 36 |
 | `r/gaze/stateoracle` | 22 |
-| Total | 662 |
+| Total | 687 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gaze/amm` also runs one
@@ -1213,10 +1218,19 @@ not change.
 
 ## 7. Documentation
 
+[Live frontend integration](docs/LIVE-FRONTEND.md) defines the explicit no-mint
+trade policy, Buy + vault, coherent quotes, executed route receipts and bounded
+browser views for issue #19. It also provides pinned local-node tooling,
+independent balance verification and the remaining wallet/testnet acceptance
+gates.
+
 | Document | Content |
 | --- | --- |
 | [docs/STATE-ORACLE-SPEC.md](docs/STATE-ORACLE-SPEC.md) | Protocol specification of the header registry, the proof verifier, the average, the realm API, and the mirroring policy |
 | [docs/DEMO.md](docs/DEMO.md) | How to run the live demonstration and a full recorded run with the numbers it printed |
+| [docs/LIVE-NATIVE-LIFECYCLE.md](docs/LIVE-NATIVE-LIFECYCLE.md) | Verified two-account native maker, recipient, vault and settlement scenarios |
+| [docs/LIVE-ACCOUNTING.md](docs/LIVE-ACCOUNTING.md) | Exact proceeds/rewards attribution, complete maker pagination, bounded history events and real elapsed-time acceptance |
+| [docs/LIVE-ONYX-READINESS.md](docs/LIVE-ONYX-READINESS.md) | Read-only Onyx runtime, RPC/CORS and deployment preflight |
 | [docs/WALLET-MESSAGES.md](docs/WALLET-MESSAGES.md) | Direct calls, integer arguments, atomic transactions and the remaining typed interfaces |
 | [docs/MARKET-IDENTITY.md](docs/MARKET-IDENTITY.md) | Creator-derived ids, factory forwarding and authority |
 | [docs/PROOF-MESSAGES.md](docs/PROOF-MESSAGES.md) | Passing ordered proof nodes as message arguments |

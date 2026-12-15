@@ -50,6 +50,7 @@ func startBudget(marketId string) {
 		baseline = amm.CumulativeAt(poolId)
 	}
 	v.budgetClock = budgetState{start: now, last: now, priced: priced, baseline: baseline, allocated: zero()}
+	emitVaultSnapshot(marketId)
 }
 
 // syncBudget advances both vault sides of a market to the block time, or to
@@ -75,6 +76,7 @@ func syncBudget(marketId string) {
 	if now >= closeAt {
 		freezeBudget(marketId, v, closeAt)
 	}
+	emitVaultSnapshot(marketId)
 }
 
 // freezeBudget fixes L of both sides and divides the budget between them

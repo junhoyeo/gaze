@@ -360,7 +360,7 @@ func modelApply(v *vaultSide, st []*sideStake, f []string, claims bool) (out *ui
 		if claims {
 			v.claim(st[idx])
 			out = st[idx].pending
-			st[idx].pending = zero()
+			st[idx].takePending()
 		}
 	case "sale":
 		v.sale(modelU(f[1]), modelU(f[2]))

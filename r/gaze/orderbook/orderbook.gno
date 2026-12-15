@@ -17,13 +17,13 @@
 package orderbook
 
 import (
-	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
 	"chain/runtime/unsafe"
 	"crypto/keccak256"
 	"encoding/hex"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"strconv"
 	"strings"
 	"time"
@@ -487,8 +487,8 @@ func MintAndPool(cur realm, marketId string, collateralIn int64, keepYes bool,
 	p.Account.deposit(positionFor(askPositions, poolId, to), collateral)
 	trackAsk(to, poolId)
 	p.index()
-	chain.Emit("MintAndPool", "marketId", marketId, "user", to.String(),
-		"poolId", poolId, "collateral", collateral.String(),
+	emitBookEvent("MintAndPool", poolIsYes, false, poolId, to, "marketId", marketId, "user", to.String(),
+		"collateral", collateral.String(),
 		"keepYes", boolString(keepYes), "priceBps", math.FormatI64(priceBps))
 	if userPaid {
 		runtime.AssertOriginCall()
@@ -522,8 +522,8 @@ func DepositShares(cur realm, marketId string, isYes bool, sharesIn int64,
 	p.Account.deposit(positionFor(askPositions, poolId, to), amount)
 	trackAsk(to, poolId)
 	p.index()
-	chain.Emit("SharesDeposited", "marketId", marketId, "user", caller.String(),
-		"poolId", poolId, "shares", amount.String(), "priceBps", math.FormatI64(priceBps))
+	emitBookEvent("SharesDeposited", isYes, false, poolId, to, "marketId", marketId, "user", caller.String(),
+		"shares", amount.String(), "priceBps", math.FormatI64(priceBps))
 	return poolId
 }
 
@@ -557,7 +557,7 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	fillAsk(p, wanted, collateralPaid, credit)
 	shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), wanted)
 	requireBacked(marketId)
-	chain.Emit("AskFilled", "marketId", marketId, "user", callerAddr().String(),
+	emitBookEvent("AskFilled", isYes, false, AskPoolId(marketId, isYes, priceBps), to, "marketId", marketId, "user", callerAddr().String(),
 		"priceBps", math.FormatI64(priceBps), "shares", wanted.String(),
 		"collateral", collateralPaid.String())
 	if userPaid {
@@ -577,12 +577,13 @@ func ClaimProceeds(cur realm, marketId string, isYes bool, priceBps int64, to ad
 	}
 	claimable := p.Account.claim(pos)
 	if claimable.IsZero() {
+		emitBookSnapshot(AskPoolId(marketId, isYes, priceBps), false, caller, to)
 		return zero()
 	}
 	adjustOwed(marketId, claimable, true)
 	sendCoins(cur, to, claimable)
 	requireBacked(marketId)
-	chain.Emit("ProceedsClaimed", "user", caller.String(), "marketId", marketId,
+	emitBookEvent("ProceedsClaimed", isYes, false, AskPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 		"priceBps", math.FormatI64(priceBps), "collateral", claimable.String())
 	return claimable
 }
@@ -606,12 +607,12 @@ func WithdrawFromPool(cur realm, marketId string, isYes bool, priceBps int64,
 	p.index()
 	if !claimed.IsZero() {
 		sendCoins(cur, to, claimed)
-		chain.Emit("ProceedsClaimed", "user", caller.String(), "marketId", marketId,
+		emitBookEvent("ProceedsClaimed", isYes, false, AskPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 			"priceBps", math.FormatI64(priceBps), "collateral", claimed.String())
 	}
 	shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), withdrawn)
 	requireBacked(marketId)
-	chain.Emit("SharesWithdrawn", "user", caller.String(), "marketId", marketId,
+	emitBookEvent("SharesWithdrawn", isYes, false, AskPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 		"priceBps", math.FormatI64(priceBps), "shares", withdrawn.String())
 	return withdrawn, claimed
 }
@@ -637,10 +638,10 @@ func ExitDepletedAskPool(cur realm, marketId string, isYes bool, priceBps int64,
 		adjustOwed(marketId, claimed, true)
 		sendCoins(cur, to, claimed)
 		requireBacked(marketId)
-		chain.Emit("ProceedsClaimed", "user", caller.String(), "marketId", marketId,
+		emitBookEvent("ProceedsClaimed", isYes, false, AskPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 			"priceBps", math.FormatI64(priceBps), "collateral", claimed.String())
 	}
-	chain.Emit("DepletedPoolExited", "user", caller.String(), "marketId", marketId,
+	emitBookEvent("DepletedPoolExited", isYes, false, AskPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 		"isAsk", "true", "priceBps", math.FormatI64(priceBps))
 	return claimed
 }
@@ -679,12 +680,12 @@ func MigrateAskPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	if !claimed.IsZero() {
 		sendCoins(cur, to, claimed)
 		requireBacked(marketId)
-		chain.Emit("ProceedsClaimed", "user", caller.String(), "marketId", marketId,
+		emitBookEvent("ProceedsClaimed", isYes, false, oldId, to, "user", caller.String(), "marketId", marketId,
 			"priceBps", math.FormatI64(oldPriceBps), "collateral", claimed.String())
 	}
-	chain.Emit("PositionMigrated", "user", caller.String(), "marketId", marketId,
+	emitBookEvent("PositionMigrated", isYes, false, oldId, to, "user", caller.String(), "marketId", marketId,
 		"isAsk", "true", "from", math.FormatI64(oldPriceBps), "to",
-		math.FormatI64(newPriceBps), "amount", migrated.String())
+		math.FormatI64(newPriceBps), "amount", migrated.String(), "newPoolId", newId)
 	return migrated, claimed
 }
 
@@ -714,7 +715,7 @@ func CreateBidPool(cur realm, marketId string, collateralIn int64, buyYes bool,
 	adjustOwed(marketId, collateral, false)
 	markLevel(marketId, buyYes, false, priceBps, true)
 	requireBacked(marketId)
-	chain.Emit("BidPoolCreated", "marketId", marketId, "user", callerAddr().String(),
+	emitBookEvent("BidPoolCreated", buyYes, true, poolId, to, "marketId", marketId, "user", callerAddr().String(),
 		"bidPoolId", poolId, "collateral", collateral.String(),
 		"buyYes", boolString(buyYes), "priceBps", math.FormatI64(priceBps))
 	if userPaid {
@@ -756,7 +757,7 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 	fillBid(p, wanted, collateralReceived, unpaid)
 	sendCoins(cur, to, collateralReceived)
 	requireBacked(marketId)
-	chain.Emit("BidFilled", "marketId", marketId, "user", caller.String(),
+	emitBookEvent("BidFilled", isYes, true, BidPoolId(marketId, isYes, priceBps), to, "marketId", marketId, "user", caller.String(),
 		"priceBps", math.FormatI64(priceBps), "shares", wanted.String(),
 		"collateral", collateralReceived.String())
 	return wanted, collateralReceived
@@ -774,10 +775,11 @@ func ClaimBidShares(cur realm, marketId string, isYes bool, priceBps int64,
 	}
 	claimable := p.Account.claim(pos)
 	if claimable.IsZero() {
+		emitBookSnapshot(BidPoolId(marketId, isYes, priceBps), true, caller, to)
 		return zero()
 	}
 	shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), claimable)
-	chain.Emit("BidSharesClaimed", "user", caller.String(), "marketId", marketId,
+	emitBookEvent("BidSharesClaimed", isYes, true, BidPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 		"priceBps", math.FormatI64(priceBps), "shares", claimable.String())
 	return claimable
 }
@@ -804,12 +806,12 @@ func WithdrawFromBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	}
 	if !claimed.IsZero() {
 		shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), claimed)
-		chain.Emit("BidSharesClaimed", "user", caller.String(), "marketId", marketId,
+		emitBookEvent("BidSharesClaimed", isYes, true, BidPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 			"priceBps", math.FormatI64(priceBps), "shares", claimed.String())
 	}
 	sendCoins(cur, to, withdrawn)
 	requireBacked(marketId)
-	chain.Emit("BidCollateralWithdrawn", "user", caller.String(), "marketId", marketId,
+	emitBookEvent("BidCollateralWithdrawn", isYes, true, BidPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 		"priceBps", math.FormatI64(priceBps), "collateral", withdrawn.String())
 	return withdrawn, claimed
 }
@@ -836,10 +838,10 @@ func ExitDepletedBidPool(cur realm, marketId string, isYes bool, priceBps int64,
 	}
 	if !claimed.IsZero() {
 		shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), claimed)
-		chain.Emit("BidSharesClaimed", "user", caller.String(), "marketId", marketId,
+		emitBookEvent("BidSharesClaimed", isYes, true, BidPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 			"priceBps", math.FormatI64(priceBps), "shares", claimed.String())
 	}
-	chain.Emit("DepletedPoolExited", "user", caller.String(), "marketId", marketId,
+	emitBookEvent("DepletedPoolExited", isYes, true, BidPoolId(marketId, isYes, priceBps), to, "user", caller.String(), "marketId", marketId,
 		"isAsk", "false", "priceBps", math.FormatI64(priceBps))
 	return claimed
 }
@@ -879,13 +881,13 @@ func MigrateBidPosition(cur realm, marketId string, isYes bool, oldPriceBps, new
 	markLevel(marketId, isYes, false, newPriceBps, true)
 	if !claimed.IsZero() {
 		shares.Move(cross(cur), thisAddr(), to, tokenId(marketId, isYes), claimed)
-		chain.Emit("BidSharesClaimed", "user", caller.String(), "marketId", marketId,
+		emitBookEvent("BidSharesClaimed", isYes, true, oldId, to, "user", caller.String(), "marketId", marketId,
 			"priceBps", math.FormatI64(oldPriceBps), "shares", claimed.String())
 	}
 	requireBacked(marketId)
-	chain.Emit("PositionMigrated", "user", caller.String(), "marketId", marketId,
+	emitBookEvent("PositionMigrated", isYes, true, oldId, to, "user", caller.String(), "marketId", marketId,
 		"isAsk", "false", "from", math.FormatI64(oldPriceBps), "to",
-		math.FormatI64(newPriceBps), "amount", migrated.String())
+		math.FormatI64(newPriceBps), "amount", migrated.String(), "newPoolId", newId)
 	return migrated, claimed
 }
 

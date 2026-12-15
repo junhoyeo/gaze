@@ -325,6 +325,7 @@ func (a *levelAccount) startCycle() {
 func (a *levelAccount) endCycle() {
 	ended.Set(cycleKey(a.Id, a.Cycle), &endedCycle{Final: a.Live, Open: a.Providers,
 		Credited: a.Credited})
+	emitBookCycleSnapshot(a.Id, a.Cycle, a.Live, a.Live.Scale)
 	a.startCycle()
 }
 
@@ -451,7 +452,9 @@ func (a *levelAccount) settle(u *position) {
 	if a.dormant(u) {
 		a.settleEnded(u)
 	}
+	changedScale := a.Live.Scale
 	a.Live.fold(a.Inventory)
+	emitBookCycleSnapshot(a.Id, a.Cycle, a.Live, changedScale)
 	if a.current(u) {
 		a.credit(u)
 		left := a.remaining(u)

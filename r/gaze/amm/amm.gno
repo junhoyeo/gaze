@@ -14,8 +14,8 @@
 package amm
 
 import (
-	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"chain"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"strings"
 	"time"
 
@@ -145,6 +145,7 @@ func OpenMarket(
 	if !yesIsToken0 {
 		p.RestartWindow(nowUnix())
 	}
+	emitPoolSnapshot(p)
 	return poolId
 }
 
@@ -158,6 +159,7 @@ func SyncMarket(cur realm, poolId string, close int64, resolved bool) {
 	p := getPool(poolId)
 	p.Hook.State.Close = close
 	p.Hook.State.Resolved = resolved
+	emitPoolSnapshot(p)
 }
 
 // requireRegistrar restricts a lifecycle or policy change to the realms that
@@ -310,6 +312,7 @@ func AddLiquidity(
 	}
 
 	shares.Mint(cross(cur), to, LpId(poolId), liquidity)
+	emitPoolSnapshot(p)
 	return used0, used1, liquidity
 }
 
@@ -336,6 +339,7 @@ func RemoveLiquidity(
 	if !a1.IsZero() {
 		shares.Move(cross(cur), self, to, p.Id1, a1)
 	}
+	emitPoolSnapshot(p)
 	return a0, a1
 }
 
@@ -380,6 +384,7 @@ func SwapExactIn(
 	if p.Hook.Active {
 		p.RecordSnapshot(now, height)
 	}
+	emitPoolSnapshot(p)
 	return amountOut
 }
 
@@ -426,6 +431,7 @@ func SwapExactOut(
 	if p.Hook.Active {
 		p.RecordSnapshot(now, height)
 	}
+	emitPoolSnapshot(p)
 	return amountIn
 }
 
