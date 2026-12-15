@@ -1,4 +1,4 @@
-# Bounded order execution in `r/gauge/pmrouter`
+# Bounded order execution in `r/gaze/pmrouter`
 
 This note describes how the escrowed order layer finds, fills and lists resting
 orders without reading the order history. It covers the live order index, the
@@ -142,8 +142,8 @@ and the stop reason. It does not check that the market is trading.
 
 ### The AMM part of a sale
 
-The rest of a sale is planned by `MergeSwap` of `p/gauge/router`, which plans
-the sales of `r/gauge/router` as well. The route reads the pool's reserves, its
+The rest of a sale is planned by `MergeSwap` of `p/gaze/router`, which plans
+the sales of `r/gaze/router` as well. The route reads the pool's reserves, its
 current fee and `amm.PriceImpactCeilingBps` once, and the plan is the swap that
 merges the most pairs with the shares it leaves unswapped.
 
@@ -164,7 +164,7 @@ shares as merge, merges the pairs into collateral for the recipient, and returns
 the output above the pairs to the seller. The seller keeps the shares the plan
 does not use, and a rest that merges no pair sells nothing. `minOut` bounds the
 book and the AMM together, and a sale that receives nothing from either aborts.
-`r/gauge/router` uses the same plan with its own rule for that case: its `Sell`
+`r/gaze/router` uses the same plan with its own rule for that case: its `Sell`
 aborts a sale that merges no pair before it takes a share.
 
 ## Expiry
@@ -255,7 +255,7 @@ increase lookup costs even when the same number of orders is visited.
 
 ## Not covered
 
-- The price-level orderbook in `r/gauge/orderbook` keeps its own level index.
+- The price-level orderbook in `r/gaze/orderbook` keeps its own level index.
 - The index has no cap on the number of listed orders. Placement costs grow with
   the logarithm of the number of orders an index lists.
 - `SwapShares` is a direct AMM operation, not an order route. It accepts

@@ -2,7 +2,7 @@
 
 A trading wallet calls the realm that owns the operation. A `MsgCall` supplies
 its arguments in order as strings. The VM supplies the leading `cur realm`;
-do not send it as an argument. The package path is `gno.land/r/gauge/` plus
+do not send it as an argument. The package path is `gno.land/r/gaze/` plus
 the realm name below. Use a local development node for these examples.
 
 ## Which numbers to send
@@ -73,7 +73,7 @@ YES or NO, amount, receiver. The example deposits 100 YES for the signer.
 Replace the bracketed fields with actual values.
 
 ```sh
-gnokey maketx call -pkgpath gno.land/r/gauge/router -func DepositToVault \
+gnokey maketx call -pkgpath gno.land/r/gaze/router -func DepositToVault \
   -args '<marketId>' -args true -args 100 -args '<signerAddress>' \
   -gas-fee 1000000ugnot -gas-wanted 100000000 -chainid dev \
   -remote 127.0.0.1:26657 -broadcast=false '<key>'
@@ -117,7 +117,7 @@ The other ten have structured arguments:
 To inspect a deployed realm's arguments, for example:
 
 ```sh
-gnokey query vm/qfuncs -data gno.land/r/gauge/router -remote 127.0.0.1:26657
+gnokey query vm/qfuncs -data gno.land/r/gaze/router -remote 127.0.0.1:26657
 ```
 
 The [node check](DEMO.md#node-rollback-check) goes beyond the signature count.

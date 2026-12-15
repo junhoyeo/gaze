@@ -1,9 +1,9 @@
 # Pooled execution: bounded book reads and sweeps
 
-This note describes how the price level orderbook in `r/gauge/orderbook` walks its
+This note describes how the price level orderbook in `r/gaze/orderbook` walks its
 levels, and how the router's book quotes follow the same walk. It covers the ask
 and bid pools of the orderbook realm. The escrowed peer to peer orders of
-`r/gauge/pmrouter` are a separate venue and are not described here.
+`r/gaze/pmrouter` are a separate venue and are not described here.
 
 ## The level index
 
@@ -152,12 +152,12 @@ integrated accounting code or establish a worst-case fee.
 
 ## Tests
 
-- `r/gauge/orderbook/traversal_test.gno` covers sweeps on sides deeper than
+- `r/gaze/orderbook/traversal_test.gno` covers sweeps on sides deeper than
   `MaxSweepLevels` and the next sweep, inclusive limits, limits outside the range,
   the cursor walk of both sides, live depths after fills and withdrawals, the
   truncation flags of `GetOrderbook` at exactly `MaxQueryLevels` levels and one
   more, and `Render` on a cut side.
-- `r/gauge/router/bookquote_test.gno` compares both quotes with `BuyWithSweep`
+- `r/gaze/router/bookquote_test.gno` compares both quotes with `BuyWithSweep`
   and `SellWithSweep` on a book deeper than one sweep, on odd prices and depths
   where rounding matters, at the price limit and one basis point past it, and on
   limits that skip the book.

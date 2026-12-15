@@ -10,12 +10,12 @@ slots, not bytes. The separate balance table compares collateral and shares.
 
 | Record | Created | Removed | Bound |
 | --- | --- | --- | --- |
-| `markets`, `feeIds`, `vaults`, `checkpoints` of a market | `BootstrapMarket` in `r/gauge/router` | never; the views of a closed market read them | one each per market; at most four checkpoints (`recordCheckpoint`), none written after the close |
+| `markets`, `feeIds`, `vaults`, `checkpoints` of a market | `BootstrapMarket` in `r/gaze/router` | never; the views of a closed market read them | one each per market; at most four checkpoints (`recordCheckpoint`), none written after the close |
 | position of a provider in a market | first deposit (`depositHeld` through `getPosition`) | the owner's withdrawal or claim that leaves it collected (`removeCollected`) | one per provider and market until the owner collects both sides |
 | scale records `sums` and `times` of a side | each rescale in `vaultSide.sale` | all but one each in `vaultSide.reset`, when the side's last deposit leaves (`vaultSide.finish`) | one per scale since the side last emptied; at most three per sale |
-| AMM pool with its vault window and volatility history | when the market opens its pool (`getOrCreatePool` in `r/gauge/amm`) | never; the locked minimum liquidity keeps it, and closed markets read its close accumulator | fixed size: `WindowSlots` (13) window slots in `p/gauge/amm` and `SnapshotCount` (10) snapshot slots in `p/gauge/feehook` |
-| share balances, supplies, allowances, operators | `Ledger` writes in `p/gauge/ledger` | at zero (`setBalance`, `setSupply`, `setAllowance`, `SetOperator`) | nonzero holdings only |
-| issuer record of a share id | first mint of the id (`Mint` in `r/gauge/shares`) | never; it enforces the issuer rule | YES, NO and one LP id per pool (one pool per market in this measurement) |
+| AMM pool with its vault window and volatility history | when the market opens its pool (`getOrCreatePool` in `r/gaze/amm`) | never; the locked minimum liquidity keeps it, and closed markets read its close accumulator | fixed size: `WindowSlots` (13) window slots in `p/gaze/amm` and `SnapshotCount` (10) snapshot slots in `p/gaze/feehook` |
+| share balances, supplies, allowances, operators | `Ledger` writes in `p/gaze/ledger` | at zero (`setBalance`, `setSupply`, `setAllowance`, `SetOperator`) | nonzero holdings only |
+| issuer record of a share id | first mint of the id (`Mint` in `r/gaze/shares`) | never; it enforces the issuer rule | YES, NO and one LP id per pool (one pool per market in this measurement) |
 
 ## 2. Removal of a collected position
 
@@ -240,8 +240,8 @@ lost, and the treasury received 172 in total from the finalizations.
 
 | Property | Where |
 | --- | --- |
-| A claim that leaves nothing removes the position, pays what the view showed, and changes no side total, counter or budget | `r/gauge/router/vaultclose_test.gno`, `TestCollectedPositionIsRemovedAtTheLastClaim` |
-| The owner can direct shares and collateral to separate recipients after finalization. The claim, not the withdrawal, removes the last record | `TestCollectedPositionFlowWithSeparateAccounts` in `r/gauge/router/vaultcollect_test.gno` |
+| A claim that leaves nothing removes the position, pays what the view showed, and changes no side total, counter or budget | `r/gaze/router/vaultclose_test.gno`, `TestCollectedPositionIsRemovedAtTheLastClaim` |
+| The owner can direct shares and collateral to separate recipients after finalization. The claim, not the withdrawal, removes the last record | `TestCollectedPositionFlowWithSeparateAccounts` in `r/gaze/router/vaultcollect_test.gno` |
 | A withdrawal that leaves nothing to claim removes the position itself | `TestWithdrawalRemovesAPositionWithNothingToClaim`; `TestRemovalLeavesPayoutsUnchanged` after an extra claim |
 | Share-time from before any budget was funded keeps the position while the budget is zero | `TestPositionsWithRightsStay` (Erin) |
 | A deposit below one whole share keeps the position after its owner's claim | `TestPositionsWithRightsStay` (Carol) |
@@ -249,7 +249,7 @@ lost, and the treasury received 172 in total from the finalizations.
 | A provider on both sides keeps its position until both sides are collected | `TestCollectedPositionIsRemovedAtTheLastClaim`, `TestRemovalLeavesPayoutsUnchanged` |
 | Finalizing before or after collection, repeated finalization and extra claims change no payout and no treasury amount | `TestRemovalLeavesPayoutsUnchanged` |
 | After removal every view reads the account as absent and the entry points abort | `readsAbsent` in `vaultclose_test.gno` |
-| The event carries the final scores of both sides that `ScoreOf` showed, and nothing is paid; the market id and the creator of the `Created` event follow from the router's caller | `r/gauge/router/vaultclose_filetest.gno` |
+| The event carries the final scores of both sides that `ScoreOf` showed, and nothing is paid; the market id and the creator of the `Created` event follow from the router's caller | `r/gaze/router/vaultclose_filetest.gno` |
 | `HasUnrealizedReward` is false while trading and for an absent account; from the close on, before and after the freeze, it is true for a zero and for a positive unrealized part; a withdrawal of the side or a claim makes it false, also with pending collateral left or after removal; no read changes the vault | `TestUnrealizedRewardView`; `vaultclose_filetest.gno` |
 
 We also checked the event on a final claim in a separate Gno filetest at
@@ -270,6 +270,6 @@ export GNOROOT=$HOME/gnolang/gno PATH=$HOME/go/bin:$PATH
 tools/storage_counts.sh            # the working tree
 tools/storage_counts.sh 495915a 93eb425  # repeat the integrated comparison
 tools/storage_counts.sh 495915a .        # before D8 against the working tree; fails if a MONEY line differs
-gno test ./r/gauge/router -run 'TestCollectedPosition|TestWithdrawalRemoves|TestPositionsWithRights|TestRemovalLeaves|TestUnrealizedRewardView'
-gno test ./r/gauge/router -run '^\.$/^r$/^gauge$/^router$/^vaultclose'   # the event filetest
+gno test ./r/gaze/router -run 'TestCollectedPosition|TestWithdrawalRemoves|TestPositionsWithRights|TestRemovalLeaves|TestUnrealizedRewardView'
+gno test ./r/gaze/router -run '^\.$/^r$/^gaze$/^router$/^vaultclose'   # the event filetest
 ```

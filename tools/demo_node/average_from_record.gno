@@ -8,7 +8,7 @@ package main
 import (
 	"time"
 
-	"gno.land/r/gauge/resolver"
+	"gno.land/r/gaze/resolver"
 )
 
 func main(cur realm) {

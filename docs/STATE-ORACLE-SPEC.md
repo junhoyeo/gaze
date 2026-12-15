@@ -1,8 +1,8 @@
 # Cross chain state oracle
 
-This document specifies the cross chain state oracle of Gauge: the header
-registry in `r/gauge/stateoracle`, the proof verifier in `p/gauge/mpt`, and the
-market consumers in `r/gauge/resolver`. It is written for a reviewer who will
+This document specifies the cross chain state oracle of Gaze: the header
+registry in `r/gaze/stateoracle`, the proof verifier in `p/gaze/mpt`, and the
+market consumers in `r/gaze/resolver`. It is written for a reviewer who will
 read the code next to it, and it states the trust assumptions, the byte formats,
 and the arithmetic in enough detail to reimplement a client.
 
@@ -24,9 +24,9 @@ header serves every market on that chain and block.
 The system has three layers.
 
 ```
-Layer 1  r/gauge/stateoracle   header registry      (chainId, blockNumber) -> (timestamp, stateRoot)
-Layer 2  p/gauge/mpt           proof verifier       (stateRoot, key, proof) -> value
-Layer 3  r/gauge/resolver      market consumers     (chainId, contract, slot, block) -> outcome
+Layer 1  r/gaze/stateoracle   header registry      (chainId, blockNumber) -> (timestamp, stateRoot)
+Layer 2  p/gaze/mpt           proof verifier       (stateRoot, key, proof) -> value
+Layer 3  r/gaze/resolver      market consumers     (chainId, contract, slot, block) -> outcome
 ```
 
 Layer 1 answers one question: which state root belongs to which block of which
@@ -45,7 +45,7 @@ relayer        SubmitHeader(chainId, blockNumber, timestamp, stateRoot, sig)
 caller         VerifyAndStoreSlot(chainId, block, contract, slot, accountProof, storageProof)
                     |
                     v
-        p/gauge/mpt: keccak(address) -> account -> storageRoot
+        p/gaze/mpt: keccak(address) -> account -> storageRoot
                      keccak(slot)    -> storage proof -> value
                     |
                     v
@@ -54,7 +54,7 @@ caller         VerifyAndStoreSlot(chainId, block, contract, slot, accountProof, 
 caller         ResolveFromStateOracle(marketId, accountProof, storageProof)
                     |
                     v
-        r/gauge/resolver: compare(value, threshold) -> pamm.Resolve -> pamm.Claim
+        r/gaze/resolver: compare(value, threshold) -> pamm.Resolve -> pamm.Claim
 ```
 
 The market names the block, so `ResolveFromStateOracle` verifies the proofs
@@ -305,7 +305,7 @@ minutes apart with no trade between them would divide a zero delta by three
 hundred seconds and report a price of zero. The pair timestamp moves only when the
 pair updates, so the divisor is exactly the number of seconds that the numerator
 covers. A pair that did not update between the blocks produces equal timestamps,
-and the realm refuses the average with `gauge: STATE the pair recorded no update
+and the realm refuses the average with `gaze: STATE the pair recorded no update
 between the blocks`.
 
 The wrap of the counter is handled by `CumulativeDelta`, which takes the plain
@@ -336,7 +336,7 @@ The effect therefore depends on the size of the move as well as on its duration.
 longer window dilutes a short distortion, but a large enough move held for one
 block still shifts the average, and a trader who holds a distorted price pays the
 swap fee and the slippage of the trades that produce it for as long as it is held.
-Gauge recommends a window of at least thirty minutes. The realm does not enforce a
+Gaze recommends a window of at least thirty minutes. The realm does not enforce a
 minimum window. It records the window in seconds next to the average, and a client
 should check it before trading.
 
@@ -429,7 +429,7 @@ at or above the threshold. A threshold of 1e18 asks for a clean YES and settles 
 
 A payout market is therefore a binary market on the payout ratio. It does not copy
 the Polymarket position: on a 50-50 split the Polymarket YES and NO tokens each
-redeem for half, while the Gauge market pays one side in full.
+redeem for half, while the Gaze market pays one side in full.
 `TestPayoutOutcomeAtTheSplit` checks the boundaries: a `[1, 1]` payout resolves YES
 at 5e17, NO at 5e17 + 1, and NO at 1e18.
 
@@ -481,7 +481,7 @@ resolved NO condition, and a condition that was still open.
 5. Protocol version. Markets created on Polymarket Protocol V2 since 2026-11-23
    resolve through a separate oracle contract and do not write to
    ConditionalTokens. The Gamma API marks them with `version: "v2"`. A payout
-   market on such a condition never settles from a proof. Gauge has no binding for
+   market on such a condition never settles from a proof. Gaze has no binding for
    V2 markets yet.
 6. Monitoring. `SlotVerified`, `PayoutMarketResolved`, and `HeaderSubmitted`
    carry the chain, block, contract, slots, and values, so a monitor can compare
@@ -598,8 +598,8 @@ YES and NO pair back into collateral.
 
 ### 6.4 Error codes
 
-Every abort starts with `gauge: <CODE>` and a client reads the code with
-`p/gauge/errors.CodeOf`.
+Every abort starts with `gaze: <CODE>` and a client reads the code with
+`p/gaze/errors.CodeOf`.
 
 | Code | When |
 | --- | --- |
@@ -621,7 +621,7 @@ The implementation was verified at three levels.
 1. `gno test ./...` runs the whole suite, including the replay of the captures in
    section 3.6 with the exact bytes that a public node served.
 2. `gnodev local --no-web` loads the workspace, and `abci_query` with `vm/qeval`
-   renders every realm, including `r/gauge/stateoracle`.
+   renders every realm, including `r/gaze/stateoracle`.
 3. `tools/demo_state_oracle.sh` fetches fresh proofs from public nodes, settles
    markets from them with `gno test`, then sends the same settlement to a gnodev
    node as `gnokey maketx run` transactions and reads the settled markets back

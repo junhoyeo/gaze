@@ -8,13 +8,13 @@ proof and change state therefore take each proof as one string.
 
 | Realm | Function | Proof arguments, in order |
 | --- | --- | --- |
-| `r/gauge/stateoracle` | `VerifyAndStoreSlot(cur, chainId, blockNumber, contractAddr, storageSlot, accountProof, storageProof)` | account, storage |
-| `r/gauge/stateoracle` | `VerifyAndComputeTwap(cur, chainId, blockA, blockB, contractAddr, cumulativeSlot, timestampSlot, ...)` | account, cumulative, and timestamp proofs at block A, then the same at block B |
-| `r/gauge/resolver` | `ResolveFromStateOracle(cur, marketId, accountProof, storageProof)` | account, storage |
-| `r/gauge/resolver` | `ResolveTwapFromStateOracle(cur, marketId, ...)` | the six proofs of `VerifyAndComputeTwap` |
-| `r/gauge/resolver` | `ResolvePayoutFromStateOracle(cur, marketId, blockNumber, accountProof, numeratorProof, denominatorProof)` | account, YES numerator, denominator |
+| `r/gaze/stateoracle` | `VerifyAndStoreSlot(cur, chainId, blockNumber, contractAddr, storageSlot, accountProof, storageProof)` | account, storage |
+| `r/gaze/stateoracle` | `VerifyAndComputeTwap(cur, chainId, blockA, blockB, contractAddr, cumulativeSlot, timestampSlot, ...)` | account, cumulative, and timestamp proofs at block A, then the same at block B |
+| `r/gaze/resolver` | `ResolveFromStateOracle(cur, marketId, accountProof, storageProof)` | account, storage |
+| `r/gaze/resolver` | `ResolveTwapFromStateOracle(cur, marketId, ...)` | the six proofs of `VerifyAndComputeTwap` |
+| `r/gaze/resolver` | `ResolvePayoutFromStateOracle(cur, marketId, blockNumber, accountProof, numeratorProof, denominatorProof)` | account, YES numerator, denominator |
 
-The read only `VerifySlot` and `VerifyHex` of `r/gauge/stateoracle` keep their
+The read only `VerifySlot` and `VerifyHex` of `r/gaze/stateoracle` keep their
 `[]string` lists. A client calls them through `vm/qeval`, whose expression can
 hold a list literal.
 
@@ -37,7 +37,7 @@ joined by commas:
   path would not reach that node. Path verification itself stops at the end
   of the key. As with a list, an extra decodable node (including the empty
   node from a trailing comma) is not part of that walk.
-- A failed proof aborts with `gauge: PROOF storage proof does not verify
+- A failed proof aborts with `gaze: PROOF storage proof does not verify
   against the header` and caches nothing.
 
 From the JSON of an `eth_getProof` answer:
@@ -50,7 +50,7 @@ storage = ",".join(answer["storageProof"][0]["proof"])
 and the market settles with one MsgCall:
 
 ```
-gnokey maketx call -pkgpath gno.land/r/gauge/resolver -func ResolveFromStateOracle \
+gnokey maketx call -pkgpath gno.land/r/gaze/resolver -func ResolveFromStateOracle \
   -args <marketId> -args "$ACCOUNT_PROOF" -args "$STORAGE_PROOF" \
   -gas-fee 1000000ugnot -gas-wanted 300000000 \
   -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
@@ -58,7 +58,7 @@ gnokey maketx call -pkgpath gno.land/r/gauge/resolver -func ResolveFromStateOrac
 
 ## Size and gas
 
-The proofs recorded in `p/gauge/mpt/proofs` give these argument sizes:
+The proofs recorded in `p/gaze/mpt/proofs` give these argument sizes:
 
 | Call | Proof arguments (characters) |
 | --- | ---: |
@@ -86,14 +86,14 @@ as much in the Gno VM.
 ## Direct calls against recorded proofs
 
 A fresh local `gnodev` run on 2026-12-14 used the recorded fixtures in
-`p/gauge/mpt/proofs`, the code at `79af81d` and gnolang/gno `a9d308e`.
+`p/gaze/mpt/proofs`, the code at `79af81d` and gnolang/gno `a9d308e`.
 All 23 transactions were direct `MsgCall` messages, including setup. The
 node included 22 successes and one expected refusal. We checked 53 results
 against the fixtures and fresh `vm/qeval` reads. No public network was used.
 
 The registry required one signature throughout. We used the recorded header
 signatures for `EthereumPairA`, `EthereumPairB` and `PolygonPool` from
-`r/gauge/stateoracle/stateoracle_test.gno`. The repository has no recorded
+`r/gaze/stateoracle/stateoracle_test.gno`. The repository has no recorded
 signature for the `PolygonCTF` header. A fresh local test relayer signed that
 exact captured header using the demo's `attest` function. The header and
 proofs came from Polygon, but this signature is local test evidence, not

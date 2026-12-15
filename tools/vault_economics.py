@@ -8,7 +8,7 @@ separates what was measured from what is modeled:
             candles of the best YES bid and ask in two 12-hour windows and
             hourly candles for the window selection, captured from Kalshi's
             public market-data API (tools/vault_economics/kalshi_pres2024_djt.json).
-  modeled   a Gauge pool that arbitrage moves to the measured mid-quote at
+  modeled   a Gaze pool that arbitrage moves to the measured mid-quote at
             every candle, at once or after a fixed lag, its depth, the vault
             inventory and refills, the arrival times, sides and sizes of buy
             orders, and how buyers choose between the router and the AMM.
@@ -18,10 +18,10 @@ replay runs TWAP and spot prices, other window lengths, other depth checks, a
 partial offer, a rolling per-side turnover allowance and refills, and it
 compares each vault side with holding its inventory to the end of the window.
 
-The router and pool rules are mirrored from r/gauge/router/router.gno
+The router and pool rules are mirrored from r/gaze/router/router.gno
 (spreadFor, buyPrice, sharesForCollateral, invoiceFor, quoteVaultBuy and the
-buy route), r/gauge/router/price.gno (vaultOffer), p/gauge/amm/pool.gno (the
-vault window ring, windowState and the YES probability) and p/gauge/feehook
+buy route), r/gaze/router/price.gno (vaultOffer), p/gaze/amm/pool.gno (the
+vault window ring, windowState and the YES probability) and p/gaze/feehook
 (DefaultConfig after the bootstrap window, AmountOutExactIn and the price
 impact limit). The replay is deterministic: order flow comes from SHA-256 of
 the seed, so a config and a fixture always give the same results.
@@ -53,7 +53,7 @@ RESULTS = DATA / "baseline_results.json"
 
 BPS = 10_000
 
-# Router rules, r/gauge/router/router.gno.
+# Router rules, r/gaze/router/router.gno.
 MIN_SPREAD_BPS = 100
 MAX_SPREAD_BPS = 500
 
@@ -90,7 +90,7 @@ TURNOVER_WINDOW_S = 1800
 # Base units of collateral per unit in the per-side report.
 UNIT = 1_000_000
 
-# Pool rules, p/gauge/amm/pool.gno and p/gauge/feehook.
+# Pool rules, p/gaze/amm/pool.gno and p/gaze/feehook.
 PROBABILITY_SCALE = 10**18
 WINDOW_SLOTS = 13
 MAX_PRICE_IMPACT_BPS = 1200
@@ -815,7 +815,7 @@ def select_windows(hourly, rule):
 def fetch_json(path, params, requests):
     url = f"{API}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
     req = urllib.request.Request(url, headers={"Accept": "application/json",
-                                               "User-Agent": "gauge-vault-economics"})
+                                               "User-Agent": "gaze-vault-economics"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         body = resp.read()
         requests.append({"url": url, "params": params, "status": resp.status,

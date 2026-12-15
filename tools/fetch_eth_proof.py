@@ -16,7 +16,7 @@ test suite replays real mainnet bytes.
     --rpc https://ethereum-rpc.publicnode.com --chain-id 1 \\
     --address 0xB4e16d0168e52d35CaCD2c6185b44281Ec28C9Dc \\
     --slot 0x8 --slot 0x9 --slot 0xa --blocks 2 --gap-seconds 60 \\
-    --out /tmp/pair.json --gno-out p/gauge/mpt/fixtures_test.gno \\
+    --out /tmp/pair.json --gno-out p/gaze/mpt/fixtures_test.gno \\
     --gno-package mpt --gno-var liveEthereumPair
 
 The script needs only the Python standard library and the pycryptodome package,
@@ -245,7 +245,7 @@ def emit_qeval(sets, slot_index=0):
     for node in item["proof"]:
         parts.append('"%s"' % node)
     storage = "[]string{" + ",".join(parts) + "}"
-    return ('gno.land/r/gauge/stateoracle.VerifyHex("%s","%s","%s",%s,%s)' % (
+    return ('gno.land/r/gaze/stateoracle.VerifyHex("%s","%s","%s",%s,%s)' % (
         entry["stateRoot"], entry["account"], item["slot"], account, storage))
 
 
