@@ -30,6 +30,82 @@ GNU Affero General Public License, version 3 or later.
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
+## Deployment
+
+Gaze is published under the address namespace of its deployer,
+`g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl`. The same key publishes the same paths on the Onyx
+testnet and on mainnet, so every path below is identical on both networks.
+
+| Network | Chain ID | Router realm | Package status |
+| --- | --- | --- | --- |
+| Onyx testnet | `onyx-1` | [`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router`](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) | [GPAS](https://gpas.onyx.testnets.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) |
+| Mainnet | `gnoland-1` | Published by 2026-12-18 | [GPAS](https://gpas.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) |
+
+Seventeen packages are published, pure packages first and then realms, each
+after the packages it imports:
+
+- `gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/...`: `errors`, `mpt`, `math`, `feehook`, `ledger`, `amm`, `router`
+- `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/...`: `stateoracle`, `shares`, `amm`, `pm`, `pamm`, `gaspm`, `orderbook`, `pmrouter`, `resolver`, `router`
+
+`p/gaze/mpt/proofs` holds recorded proofs for the tests only and is not
+published. A published package contains its production `.gno` files, its
+`gnomod.toml` and, where it carries derived code, its `NOTICE.md`. The tests
+stay in this repository. Onyx and mainnet run Gno v1.8.1, and the test suite
+passes on v1.8.1 and on the Gno `develop` checkout that the local tools use.
+
+### Use the deployed realms
+
+Reading needs no key. Every realm renders its state on gnoweb, for example the
+[router](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router), the
+[collateralized markets](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm) and the
+[state oracle](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle). The same view from the command
+line:
+
+```sh
+gnokey query vm/qrender \
+  -data "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router:" \
+  -remote https://rpc.onyx.testnets.gno.land:443
+```
+
+Trading needs a funded key. `BootstrapMarket` creates a market, seeds its pool
+with the coins it is sent and returns the YES and NO share ids. Its arguments
+are the question, the resolver address, the close time in Unix seconds, whether
+the resolver may close early, the pool fee tier id (the tests use `30`), the
+seed amount in ugnot and the receiver of the liquidity tokens:
+
+```sh
+gnokey maketx call -pkgpath "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router" \
+  -func BootstrapMarket -args "Will it rain in Seoul on 2027-01-01?" \
+  -args <resolver g1 address> -args 1798815600 -args true -args 30 \
+  -args 10000000 -args <your g1 address> -send 10000000ugnot \
+  -gas-fee 100000ugnot -gas-wanted 100000000 \
+  -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 <key name>
+```
+
+`Buy` takes the market id, `true` for YES or `false` for NO, the collateral to
+spend in ugnot, the least number of shares to accept and the receiver. Run it
+first with `-simulate only` to see the shares it delivers without broadcasting.
+
+```sh
+gnokey maketx call -pkgpath "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router" \
+  -func Buy -args <market id> -args true -args 1000000 -args 0 \
+  -args <your g1 address> -send 1000000ugnot \
+  -gas-fee 100000ugnot -gas-wanted 100000000 \
+  -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 <key name>
+```
+
+A demo market is live on Onyx: "Will Gaze be live on Gno.land mainnet by 2026-12-18 10:00 KST?"
+(market id `1a0eb0a1dd2abf0b4c4dd97f561935981ac9e079b22907bb10c5596a89b486a0`). `BootstrapMarket` created it with a 20 GNOT seed
+(transaction `q+15t25u5j5dzqcxRPq9V0LvTwgI7u1kWCLc7tq8eTc=`, height 1,884,536, 68,112,876 gas), and a
+`Buy` of YES for 2 GNOT received 3.805776 YES shares through the AMM
+(transaction `2v4siojoOW5B/U9vJZOp09pTXJZIIIjcsNFtHx8aGZU=`, height 1,884,541, 63,477,374 gas). The
+[market realm](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm) and the [AMM](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm)
+show the result. The deployer resolves it after it closes.
+
+The website at [gazeprotocol.org](https://gazeprotocol.org) has the research
+notes and a practice trading app at `/app/`. The practice app uses a simulated
+balance in the browser; it does not connect a wallet or send transactions.
+
 ## Contents
 
 1. [Overview](#1-overview)
@@ -931,7 +1007,7 @@ parameter is the base64 form of the expression. The command below renders the
 state oracle, and it was run against a local node for this README.
 
 ```
-curl -s "http://127.0.0.1:26657/abci_query?path=%22vm/qeval%22&data=Z25vLmxhbmQvci9nYXVnZS9zdGF0ZW9yYWNsZS5SZW5kZXIoIiIp"
+curl -s "http://127.0.0.1:26657/abci_query?path=%22vm/qeval%22&data=Z25vLmxhbmQvci9nMXY4a3J4NjVnY21uMDMyOWFyNWFzMjd2ZWg5ZmxqcWhyZjIwamtsL2dhemUvc3RhdGVvcmFjbGUuUmVuZGVyKCIiKQ=="
 ```
 
 All ten realms rendered through the node, and an empty node returned the following
