@@ -26,7 +26,7 @@ BPS = ve.BPS
 
 class RouterArithmetic(unittest.TestCase):
     def test_spread_and_buy_price(self):
-        # spreadFor and buyPrice of r/gauge/router/router.gno, computed by hand.
+        # spreadFor and buyPrice of r/gaze/router/router.gno, computed by hand.
         self.assertEqual(ve.spread_for(5000), 100)
         self.assertEqual(ve.spread_for(6200), 196)
         self.assertEqual(ve.spread_for(3800), 196)

@@ -1,4 +1,0 @@
-module = "gno.land/p/gauge/feehook"
-gno = "0.9"
-
-require = "gno.land/p/onbloc/uint256/v0"

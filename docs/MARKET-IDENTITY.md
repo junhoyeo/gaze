@@ -2,7 +2,7 @@
 
 This note states who creates a market, how the market ids follow from the
 creator, and what the creator may do. It covers the collateralized markets of
-`r/gauge/pamm` and the parimutuel markets of `r/gauge/pm`.
+`r/gaze/pamm` and the parimutuel markets of `r/gaze/pm`.
 
 ## The creator
 
@@ -52,8 +52,8 @@ spelling and one set of ids.
 | `pamm.CreateMarketFor` | the creator argument, from the router, gaspm or the resolver only |
 | `pm.CreateMarket` | the caller |
 | `router.BootstrapMarket` | the caller of the router |
-| every market constructor of `r/gauge/gaspm` | the caller of gaspm |
-| every market constructor of `r/gauge/resolver` | the caller of the resolver |
+| every market constructor of `r/gaze/gaspm` | the caller of gaspm |
+| every market constructor of `r/gaze/resolver` | the caller of the resolver |
 
 A market that a factory opens for a creator is the market that the creator
 would open directly with the same fields. The factory appears in the id only
@@ -114,14 +114,14 @@ See [wallet messages](WALLET-MESSAGES.md) for changes to amounts and proofs.
 
 ## Tests
 
-- `r/gauge/pamm/creator_test.gno`: the direct and seeded constructors, the
+- `r/gaze/pamm/creator_test.gno`: the direct and seeded constructors, the
   factory entry and its refusals, equivalent markets of three creators, repeated
   creation, the creator field boundary, and a creator that cannot close or
   resolve.
-- `r/gauge/pm/creator_test.gno`: equivalent markets, repeated creation, the
+- `r/gaze/pm/creator_test.gno`: equivalent markets, repeated creation, the
   views, the creator field boundary, and a creator that cannot close or resolve.
-- `r/gauge/router/creator_test.gno`, `r/gauge/gaspm/creator_test.gno` and
-  `r/gauge/resolver/creator_test.gno`: each factory names its caller as the
+- `r/gaze/router/creator_test.gno`, `r/gaze/gaspm/creator_test.gno` and
+  `r/gaze/resolver/creator_test.gno`: each factory names its caller as the
   creator, with a paid constructor in all three, a script in gaspm and a
   calling realm in the router, and two creators open equivalent markets
   through each factory.

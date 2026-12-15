@@ -37,10 +37,10 @@ if [ "$rev" != "." ]; then
 else
 	cp -R p r gnowork.toml "$scratch/"
 fi
-cp tools/storage_counts_test.gno "$scratch/r/gauge/router/"
+cp tools/storage_counts_test.gno "$scratch/r/gaze/router/"
 
 status=0
-(cd "$scratch" && gno test ./r/gauge/router -run '^TestStorageCounts' -v) >"$scratch/run.log" 2>&1 || status=$?
+(cd "$scratch" && gno test ./r/gaze/router -run '^TestStorageCounts' -v) >"$scratch/run.log" 2>&1 || status=$?
 grep -E '^(STORAGE|MONEY)' "$scratch/run.log" || true
 if [ "$status" -ne 0 ]; then
 	grep -v '^--- GAS' "$scratch/run.log" | tail -n 40

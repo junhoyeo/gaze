@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-fixture=r/gauge/router/vaultside_model_test.gno
+fixture=r/gaze/router/vaultside_model_test.gno
 model=tools/vault_side_model.py
 mkdir -p "$scratch/tools"
 cp -R p r gnowork.toml "$scratch/"
@@ -22,7 +22,7 @@ python3 "$model" --timing
 
 echo '== compare the full model histories with Gno in the private copy'
 python3 "$model" --full "$scratch/$fixture"
-(cd "$scratch" && gno test ./r/gauge/router -run '^TestVaultSideModel')
+(cd "$scratch" && gno test ./r/gaze/router -run '^TestVaultSideModel')
 
 echo '== run the regular suite, including the compact fixture'
 gno test ./...

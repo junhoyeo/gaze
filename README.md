@@ -1,9 +1,9 @@
-# Gauge
+# Gaze
 
-Gauge is a prediction market protocol written for Gno.land. It ports the nine
+Gaze is a prediction market protocol written for Gno.land. It ports the nine
 Solidity contracts of [z-fi/pm](https://github.com/z-fi/pm) by z0r0z (Ross
 Campbell) and the [ZAMM](https://github.com/zammdefi/ZAMM) constant product AMM
-that they depend on, and it adds a Gauge native layer that the source does not
+that they depend on, and it adds a Gaze native layer that the source does not
 have: a cross chain state oracle with a Merkle Patricia Trie proof verifier and a
 two block price average, so a market can settle on a value of a foreign chain
 without trusting a report at settlement time.
@@ -24,8 +24,8 @@ GNU Affero General Public License, version 3 or later.
 | Item | Value |
 | --- | --- |
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
-| Realms under `r/gauge` | 10 |
-| Packages under `p/gauge` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
+| Realms under `r/gaze` | 10 |
+| Packages under `p/gaze` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
 | Test suite | 662 test functions across 17 packages, all passing |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
@@ -46,20 +46,20 @@ GNU Affero General Public License, version 3 or later.
 
 ### 1.1 Market primitives
 
-Gauge keeps two economic primitives and one market making layer.
+Gaze keeps two economic primitives and one market making layer.
 
-1. A collateralized market in `r/gauge/pamm` locks one collateral denom, mints one
+1. A collateralized market in `r/gaze/pamm` locks one collateral denom, mints one
    YES share and one NO share per unit of collateral, and lets a holder merge the
    pair back into collateral or claim the winning side after resolution. The pair
    is always redeemable at par, so share supply is fully backed at every moment.
-2. A parimutuel market in `r/gauge/pm` collects a single pot of collateral, sells
+2. A parimutuel market in `r/gaze/pm` collects a single pot of collateral, sells
    YES and NO at par, and pays the winning side pro rata. When one side is empty
    at resolution the pot refunds at par, and the resolver may take a fee of at
    most ten percent of the pot.
-3. The market making layer makes those shares tradable. `r/gauge/router` runs a
-   vault and routes trades, `r/gauge/amm` runs the constant product pools,
-   `r/gauge/orderbook` runs ask and bid pools at fixed price levels, and
-   `r/gauge/pmrouter` runs peer to peer orders with escrow.
+3. The market making layer makes those shares tradable. `r/gaze/router` runs a
+   vault and routes trades, `r/gaze/amm` runs the constant product pools,
+   `r/gaze/orderbook` runs ask and bid pools at fixed price levels, and
+   `r/gaze/pmrouter` runs peer to peer orders with escrow.
 
 The router keeps separate YES and NO inventories. A vault sale reduces each
 provider's balance on that side by the same fraction. The product-sum method
@@ -106,7 +106,7 @@ Inactive positions stay reserved and may retain dust. There is no automatic
 forfeiture. See [the vault specification](docs/VAULT-SPEC.md) for rounding,
 reward eligibility, and storage changes.
 
-### 1.2 The Gauge native extension
+### 1.2 The Gaze native extension
 
 The Solidity resolver reads foreign state with `staticcall`, which a Gno realm
 cannot execute. The port first replaces that read with an Ed25519 signed report
@@ -125,9 +125,9 @@ The extension has three layers.
 
 | Layer | Location | Question it answers |
 | --- | --- | --- |
-| Header registry | `r/gauge/stateoracle` | Which state root belongs to which block of which chain |
-| Proof verifier | `p/gauge/mpt` | Which value does this root give to this account and slot |
-| Market consumer | `r/gauge/resolver` | Did the verified value satisfy the condition of this market |
+| Header registry | `r/gaze/stateoracle` | Which state root belongs to which block of which chain |
+| Proof verifier | `p/gaze/mpt` | Which value does this root give to this account and slot |
+| Market consumer | `r/gaze/resolver` | Did the verified value satisfy the condition of this market |
 
 ### 1.3 What is verified
 
@@ -153,26 +153,26 @@ section 4.
 
     user or client
          |
-         +--> r/gauge/router      vault, trade routing, quotes
-         +--> r/gauge/pamm        collateralized market entry
-         +--> r/gauge/pm          parimutuel market entry
-         +--> r/gauge/pmrouter    escrowed peer to peer orders
+         +--> r/gaze/router      vault, trade routing, quotes
+         +--> r/gaze/pamm        collateralized market entry
+         +--> r/gaze/pm          parimutuel market entry
+         +--> r/gaze/pmrouter    escrowed peer to peer orders
                     |
                     v
-    r/gauge/orderbook    ask and bid pools at fixed price levels
-    r/gauge/amm          constant product pools, fee policy record
-    r/gauge/shares       ERC6909 share ledger
+    r/gaze/orderbook    ask and bid pools at fixed price levels
+    r/gaze/amm          constant product pools, fee policy record
+    r/gaze/shares       ERC6909 share ledger
 
 
   settlement plane
 
-    r/gauge/resolver -----> r/gauge/stateoracle -----> p/gauge/mpt
+    r/gaze/resolver -----> r/gaze/stateoracle -----> p/gaze/mpt
     condition, storage,          header registry,          RLP, hex prefix,
     and TWAP markets             verified slot cache,      trie walk,
          |                       TWAP records              eth_getProof
          |                            ^
          v                            | SubmitHeader (Ed25519)
-    r/gauge/pamm                      |
+    r/gaze/pamm                      |
     Resolve and Claim            relayer
                                       ^
                                       | eth_getProof JSON over HTTPS
@@ -198,39 +198,39 @@ path is a straight line: the resolver reads a header and a cached slot from the
 oracle realm, and the oracle realm calls the pure verifier with no storage of
 its own.
 
-### 2.2 Realms under `r/gauge`
+### 2.2 Realms under `r/gaze`
 
 The repository holds ten realms. A realm owns storage and coins, so the boundary
 of each realm follows the custody of the assets it accounts for.
 
 | Realm | Role | Principal entry points |
 | --- | --- | --- |
-| `r/gauge/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms, each id only by the realm that issued it | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply`, `IssuerOf` |
-| `r/gauge/amm` | Constant-product pools, liquidity, swaps, cumulative probability, rolling price and depth history | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `CumulativeAt`, `CumulativeAtClose`, `VaultWindow` |
-| `r/gauge/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
-| `r/gauge/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
-| `r/gauge/router` | Vault positions and incentives, order routing, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps`, `SettleRebalanceBudget`, `IsFinalized` |
-| `r/gauge/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskPage`, `BidPage` |
-| `r/gauge/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `QuoteOrderFills`, `FillOrdersThenSwap`, `GetActiveOrdersPage`, `PruneExpiredOrders` |
-| `r/gauge/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
-| `r/gauge/gaspm` | Metric market factory of `GasPM.sol`: 32-sample rolling views and indexed history, statistics, market kinds, window variants, rewards, cooldown, and ownership | `Update`, `CreateMarket`, `CreateWindowMarket`, `AverageSince`, `InRange`, `SetObservationReward` |
-| `r/gauge/stateoracle` | Cross chain header registry, verified slot cache, and TWAP records that settlement reads | `SubmitHeader`, `SubmitHeaderBundle`, `VerifyAndStoreSlot`, `VerifyAndComputeTwap`, `ReadSlot`, `TwapOf`, `HeaderOf` |
+| `r/gaze/shares` | ERC6909 style multi token ledger for YES and NO shares: balances, operators, allowances, per id supply, and mint and burn for a compile time list of realms, each id only by the realm that issued it | `Mint`, `Burn`, `Move`, `Approve`, `BalanceOf`, `TotalSupply`, `IssuerOf` |
+| `r/gaze/amm` | Constant-product pools, liquidity, swaps, cumulative probability, rolling price and depth history | `OpenMarket`, `SyncMarket`, `AddLiquidity`, `SwapExactIn`, `CumulativeAt`, `CumulativeAtClose`, `VaultWindow` |
+| `r/gaze/pamm` | Collateral custody and market lifecycle of the collateralized markets: per denom reserve, split, merge, claim, buy and sell helpers, fee policy configuration | `CreateMarket`, `Split`, `Merge`, `Claim`, `BuyYes`, `SellNo`, `Resolve`, `ReserveOf`, `FreeReserve` |
+| `r/gaze/pm` | Parimutuel markets: one pot per market, pro rata payout, refund at par, resolver fee | `CreateMarket`, `BuyYes`, `SellYes`, `Resolve`, `Claim`, `Info` |
+| `r/gaze/router` | Vault positions and incentives, order routing, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps`, `SettleRebalanceBudget`, `IsFinalized` |
+| `r/gaze/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskPage`, `BidPage` |
+| `r/gaze/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `QuoteOrderFills`, `FillOrdersThenSwap`, `GetActiveOrdersPage`, `PruneExpiredOrders` |
+| `r/gaze/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
+| `r/gaze/gaspm` | Metric market factory of `GasPM.sol`: 32-sample rolling views and indexed history, statistics, market kinds, window variants, rewards, cooldown, and ownership | `Update`, `CreateMarket`, `CreateWindowMarket`, `AverageSince`, `InRange`, `SetObservationReward` |
+| `r/gaze/stateoracle` | Cross chain header registry, verified slot cache, and TWAP records that settlement reads | `SubmitHeader`, `SubmitHeaderBundle`, `VerifyAndStoreSlot`, `VerifyAndComputeTwap`, `ReadSlot`, `TwapOf`, `HeaderOf` |
 
-### 2.3 Packages under `p/gauge`
+### 2.3 Packages under `p/gaze`
 
 The repository holds eight packages. A `p/` package holds stateless logic that a
 realm stores and calls, so it can be tested without a chain.
 
 | Package | Role |
 | --- | --- |
-| `p/gauge/math` | Checked 256 bit arithmetic on top of `gno.land/p/onbloc/uint256/v0`: `Add`, `Sub`, `Mul`, `Div`, `MulDiv`, `MulDivUp`, basis point helpers, `Sqrt` by Newton iteration, absolute difference, decimal parsing, and formatting |
-| `p/gauge/errors` | The failure vocabulary shared by every realm. Every first party abort reads `gauge: <CODE> <detail>`, and `CodeOf` extracts the code. `RequireAddress` is the one check of an address that a realm stores |
-| `p/gauge/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id, plus `DeriveId`, the length prefixed hash behind every share id |
-| `p/gauge/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the accumulator of the YES probability |
-| `p/gauge/feehook` | The dynamic fee policy that replaces `PMFeeHook.sol`: bootstrap decay on four curves, skew protection, asymmetric imbalance, volatility, the four close window modes, fee cap, and the price impact limit |
-| `p/gauge/router` | Routing math: `MergeSwap` plans integer sales for both routers using the pool quote and the enabled impact ceiling. `CalcSwapAmountForMerge` supplies a starting estimate. Other helpers: `OptimalSplit`, `CollateralFromMerge`, `VaultQuote` |
-| `p/gauge/mpt` | RLP decoding and encoding, the hex prefix path encoding, the branch, extension, leaf, and exclusion walk, and the Ethereum account and storage proof helpers that consume the answer of `eth_getProof` |
-| `p/gauge/mpt/proofs` | Data only package of captures taken from live chains, so the verifier is tested against bytes that a real chain produced without a network connection |
+| `p/gaze/math` | Checked 256 bit arithmetic on top of `gno.land/p/onbloc/uint256/v0`: `Add`, `Sub`, `Mul`, `Div`, `MulDiv`, `MulDivUp`, basis point helpers, `Sqrt` by Newton iteration, absolute difference, decimal parsing, and formatting |
+| `p/gaze/errors` | The failure vocabulary shared by every realm. Every first party abort reads `gaze: <CODE> <detail>`, and `CodeOf` extracts the code. `RequireAddress` is the one check of an address that a realm stores |
+| `p/gaze/ledger` | The ERC6909 style multi token ledger data structure over AVL trees: balances, operators, allowances, and supply per id, plus `DeriveId`, the length prefixed hash behind every share id |
+| `p/gaze/amm` | The constant product pool engine: pool state, LP shares, minimum liquidity, exact in and exact out swap math, price impact, and the accumulator of the YES probability |
+| `p/gaze/feehook` | The dynamic fee policy that replaces `PMFeeHook.sol`: bootstrap decay on four curves, skew protection, asymmetric imbalance, volatility, the four close window modes, fee cap, and the price impact limit |
+| `p/gaze/router` | Routing math: `MergeSwap` plans integer sales for both routers using the pool quote and the enabled impact ceiling. `CalcSwapAmountForMerge` supplies a starting estimate. Other helpers: `OptimalSplit`, `CollateralFromMerge`, `VaultQuote` |
+| `p/gaze/mpt` | RLP decoding and encoding, the hex prefix path encoding, the branch, extension, leaf, and exclusion walk, and the Ethereum account and storage proof helpers that consume the answer of `eth_getProof` |
+| `p/gaze/mpt/proofs` | Data only package of captures taken from live chains, so the verifier is tested against bytes that a real chain produced without a network connection |
 
 ### 2.4 Storage and arithmetic
 
@@ -257,7 +257,7 @@ The realms that may mint shares are a compile time list, and only the realm that
 issued an id mints or burns it (Share ids below). A user realm may act only
 on its own position, a deployment realm may act for a position it services, and
 the share ledger and the pool realm check which case applies before they move
-shares. Collateral custody stays with `r/gauge/pamm`, which tracks a reserve per
+shares. Collateral custody stays with `r/gaze/pamm`, which tracks a reserve per
 denom and accepts a mint only when the reserve covers everything it owes in the
 denom plus the new one: the collateral that unresolved markets lock and the
 winnings that resolved markets still owe the holders who have not claimed. A
@@ -275,7 +275,7 @@ The pool realm has three more rules.
   `OpenMarket`, `SyncMarket`, `SetPolicy`, and `SetBootstrapStart` abort for
   every other caller.
 - Every state change of a pool reads the time and the height of the chain
-  inside `r/gauge/amm` and takes neither from its caller. Only chain time feeds
+  inside `r/gaze/amm` and takes neither from its caller. Only chain time feeds
   the YES accumulator behind the router's time weighted price, the probability
   the pool records at the first update of each block (`BlockOpenYesBps`), the
   volatility history, and the close halt. The pool keeps full 64-bit seconds,
@@ -290,7 +290,7 @@ The pool realm has three more rules.
   pool could change it through the pool methods.
 
 The market realm bounds the pools of a market. `Resolve`, `CloseMarket`, and
-every fee policy change of `r/gauge/pamm` update the pool of each fee tier of the
+every fee policy change of `r/gaze/pamm` update the pool of each fee tier of the
 market in one message, so a market keeps at most `MaxFeeTiers`, eight, tiers.
 Only a deployment realm may call `EnsurePool` or `RegisterFeeId`, or add a tier
 through another entry point of `pamm`. A user call may use only a tier that the
@@ -326,25 +326,25 @@ take payments are:
 
 | Realm | Entry points | Payers | Send |
 | --- | --- | --- | --- |
-| `r/gauge/router` | `Buy`, `BuyWithSweep`, `FundBudget`, `MintAndSellOther`, `MintAndVault`, `ProvideLiquidity`, `BootstrapMarket` with a seed | direct user call | exactly the collateral argument, ugnot only |
-| `r/gauge/orderbook` | `MintAndPool`, `FillAsk`, `CreateBidPool` | direct user call, or the router, pamm or orderbook realm | exactly the amount spent, ugnot only |
-| `r/gauge/orderbook` | `SweepAsks` | direct user call, or the router, pamm or orderbook realm | exactly the `collateralIn` ceiling, ugnot only; the unused part is refunded to `refundTo`, the caller by default |
-| `r/gauge/pmrouter` | `MakeOrder` (buy), `FillOrder` (buy side) | direct user call, or the router, pamm or pmrouter realm | exactly the amount spent, ugnot only |
-| `r/gauge/pmrouter` | `FillOrdersThenSwap` (buy) | direct user call, or the router, pamm or pmrouter realm | exactly the `amount` budget, ugnot only; dust the AMM cannot use is refunded to the caller |
-| `r/gauge/pamm` | `Split`, `BuyYes`, `BuyNo`, `SplitAndAddLiquidity`, `CreateMarketAndSeed` | direct user call, or the router, gaspm, pamm, orderbook, pmrouter or resolver realm after `Credit` | exactly the collateral argument, ugnot only; a deployment realm sends nothing |
-| `r/gauge/pamm` | `Credit` | the router, gaspm, pamm, orderbook, pmrouter or resolver realm | none; the caller transferred the coins first and spends the credit on a mint in the same call |
-| `r/gauge/pm` | `BuyYes`, `BuyNo` | direct user call | exactly the amount, ugnot only |
-| `r/gauge/resolver` | `CreateNumericMarketAndSeed`, `CreateRatioMarketAndSeed`, `CreateNumericMarketSeedAndBuy`, `CreateRatioMarketSeedAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
-| `r/gauge/gaspm` | `CreateMarketAndBuy`, `CreateRangeMarketAndBuy`, `CreateWindowMarketAndBuy`, `CreateWindowRangeMarketAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
+| `r/gaze/router` | `Buy`, `BuyWithSweep`, `FundBudget`, `MintAndSellOther`, `MintAndVault`, `ProvideLiquidity`, `BootstrapMarket` with a seed | direct user call | exactly the collateral argument, ugnot only |
+| `r/gaze/orderbook` | `MintAndPool`, `FillAsk`, `CreateBidPool` | direct user call, or the router, pamm or orderbook realm | exactly the amount spent, ugnot only |
+| `r/gaze/orderbook` | `SweepAsks` | direct user call, or the router, pamm or orderbook realm | exactly the `collateralIn` ceiling, ugnot only; the unused part is refunded to `refundTo`, the caller by default |
+| `r/gaze/pmrouter` | `MakeOrder` (buy), `FillOrder` (buy side) | direct user call, or the router, pamm or pmrouter realm | exactly the amount spent, ugnot only |
+| `r/gaze/pmrouter` | `FillOrdersThenSwap` (buy) | direct user call, or the router, pamm or pmrouter realm | exactly the `amount` budget, ugnot only; dust the AMM cannot use is refunded to the caller |
+| `r/gaze/pamm` | `Split`, `BuyYes`, `BuyNo`, `SplitAndAddLiquidity`, `CreateMarketAndSeed` | direct user call, or the router, gaspm, pamm, orderbook, pmrouter or resolver realm after `Credit` | exactly the collateral argument, ugnot only; a deployment realm sends nothing |
+| `r/gaze/pamm` | `Credit` | the router, gaspm, pamm, orderbook, pmrouter or resolver realm | none; the caller transferred the coins first and spends the credit on a mint in the same call |
+| `r/gaze/pm` | `BuyYes`, `BuyNo` | direct user call | exactly the amount, ugnot only |
+| `r/gaze/resolver` | `CreateNumericMarketAndSeed`, `CreateRatioMarketAndSeed`, `CreateNumericMarketSeedAndBuy`, `CreateRatioMarketSeedAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
+| `r/gaze/gaspm` | `CreateMarketAndBuy`, `CreateRangeMarketAndBuy`, `CreateWindowMarketAndBuy`, `CreateWindowRangeMarketAndBuy` | direct user call | exactly the seed plus the buy, ugnot only |
 
 An exact send leaves no excess stranded in the realm. An entry point that takes
 a spending ceiling requires exactly the ceiling and refunds the unused part
 before it returns. The resolver and gaspm
-constructors need no payment when they spend nothing. `r/gauge/pm` also accepts
+constructors need no payment when they spend nothing. `r/gaze/pm` also accepts
 a buy only when its balance covers the pot of every market, including what
-resolved markets still owe winners who have not claimed, and `r/gauge/pamm`
+resolved markets still owe winners who have not claimed, and `r/gaze/pamm`
 counts those winnings when it checks a mint. The owner of
-`r/gauge/gaspm` withdraws the factory's reward reserve with `Withdraw`.
+`r/gaze/gaspm` withdraws the factory's reward reserve with `Withdraw`.
 
 #### Paying by MsgCall
 
@@ -359,7 +359,7 @@ malformed decimal aborts with a `VALIDATION` error. The enum arguments (`Op` and
 is one MsgCall whose send equals the amount:
 
 ```
-gnokey maketx call -pkgpath gno.land/r/gauge/router -func Buy \
+gnokey maketx call -pkgpath gno.land/r/gaze/router -func Buy \
   -args <marketId> -args true -args 250000 -args 440000 -args <address> \
   -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
   -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
@@ -372,10 +372,10 @@ broadcasting, join their `msg` arrays into one document, then sign and broadcast
 it:
 
 ```
-gnokey maketx call -broadcast=false -pkgpath gno.land/r/gauge/router -func MintAndVault \
+gnokey maketx call -broadcast=false -pkgpath gno.land/r/gaze/router -func MintAndVault \
   -args <marketId> -args 100000 -args true -args <address> -send 100000ugnot \
   -gas-fee 1000000ugnot -gas-wanted 100000000 <key> > a.json
-gnokey maketx call -broadcast=false -pkgpath gno.land/r/gauge/router -func Buy \
+gnokey maketx call -broadcast=false -pkgpath gno.land/r/gaze/router -func Buy \
   -args <marketId> -args true -args 250000 -args 440000 -args <address> -send 250000ugnot \
   -gas-fee 1000000ugnot -gas-wanted 100000000 <key> > b.json
 # tx.json: a.json with b.json's msg entries appended to its msg array
@@ -403,7 +403,7 @@ market has passed. Like the state oracle, it stores each key as its 32 bytes in
 that is not 32 bytes of hex. A market takes its condition in the call that opens
 it, through a resolver constructor. No entry attaches a condition to a market
 that already exists, so a market that names the resolver but was opened in
-`r/gauge/pamm` directly never settles. A market that still has no report when
+`r/gaze/pamm` directly never settles. A market that still has no report when
 its expiry grace has passed since its close settles NO through
 `ResolveExpiredFalse`. The grace is the market's dispute window, and at least one
 hour (`MinExpiryGrace`). From that second the resolver refuses a first report, so
@@ -417,17 +417,17 @@ Six realms have an administrator. Each realm records it once, in `init`, as the
 account that deployed the package. Deployment and init run in one transaction,
 so `unsafe.OriginCaller()` in `init` is the deployer, and no later caller can
 claim the role. Only the current holder hands the role to another account, and
-the former holder then loses it. `r/gauge/shares`, `r/gauge/amm`,
-`r/gauge/orderbook`, and `r/gauge/pm` have no administrator.
+the former holder then loses it. `r/gaze/shares`, `r/gaze/amm`,
+`r/gaze/orderbook`, and `r/gaze/pm` have no administrator.
 
 | Realm | Role | What the role does | Handover |
 | --- | --- | --- | --- |
-| `r/gauge/resolver` | owner | `RegisterRelayer`, `RevokeRelayer`, `SetRequireSignature` | `TransferOwnership` |
-| `r/gauge/stateoracle` | owner | `RegisterRelayer`, `RevokeRelayer`, `SetRequireSignature`, `SetThreshold` | `TransferOwnership` |
-| `r/gauge/gaspm` | owner | `AddReporter`, `RemoveReporter`, `SetReward`, `SetPublicCreation`, `SetObservationReward`, `Withdraw`, and market creation while public creation is off | `TransferOwnership` |
-| `r/gauge/pamm` | fee admin | `SetDefaultFeeConfig`, `SetMarketFeeConfig`, `ClearMarketFeeConfig`, `AdjustBootstrapStart` | `SetFeeAdmin` |
-| `r/gauge/router` | treasury | receives the value of a market that no liquidity provider owns | `SetTreasury` |
-| `r/gauge/pmrouter` | admin | `Register`, which enables orders on a market and sets its fee tier | `SetAdmin` |
+| `r/gaze/resolver` | owner | `RegisterRelayer`, `RevokeRelayer`, `SetRequireSignature` | `TransferOwnership` |
+| `r/gaze/stateoracle` | owner | `RegisterRelayer`, `RevokeRelayer`, `SetRequireSignature`, `SetThreshold` | `TransferOwnership` |
+| `r/gaze/gaspm` | owner | `AddReporter`, `RemoveReporter`, `SetReward`, `SetPublicCreation`, `SetObservationReward`, `Withdraw`, and market creation while public creation is off | `TransferOwnership` |
+| `r/gaze/pamm` | fee admin | `SetDefaultFeeConfig`, `SetMarketFeeConfig`, `ClearMarketFeeConfig`, `AdjustBootstrapStart` | `SetFeeAdmin` |
+| `r/gaze/router` | treasury | receives the value of a market that no liquidity provider owns | `SetTreasury` |
+| `r/gaze/pmrouter` | admin | `Register`, which enables orders on a market and sets its fee tier | `SetAdmin` |
 
 A MsgCall passes an `address` argument as a string that the VM does not check.
 `TransferOwnership`, `SetFeeAdmin`, `SetAdmin`, `SetTreasury`, `RegisterRelayer`,
@@ -456,8 +456,8 @@ On a gnodev node the deployer is the gnodev deployer key, and
 
 #### Share ids
 
-`r/gauge/pamm`, `r/gauge/pm`, and `r/gauge/amm` mint into the one ledger of
-`r/gauge/shares`. Each derives its ids with `ledger.DeriveId`: the keccak256 hash
+`r/gaze/pamm`, `r/gaze/pm`, and `r/gaze/amm` mint into the one ledger of
+`r/gaze/shares`. Each derives its ids with `ledger.DeriveId`: the keccak256 hash
 of its package path, a tag, and the fields, where each of them is written as its
 length in bytes in decimal, a colon, and its bytes.
 
@@ -485,15 +485,15 @@ winnings for them.
 The ledger also records the issuer of every id, the first realm that minted it,
 and `IssuerOf` returns it. Afterwards only the issuer mints or burns the id. A
 `Move` of the id is refused to every other realm except the custodians that hold
-shares another realm issued: `r/gauge/amm` for pool inventory, `r/gauge/router`
-for vaults, and `r/gauge/orderbook` and `r/gauge/pmrouter` for escrow.
+shares another realm issued: `r/gaze/amm` for pool inventory, `r/gaze/router`
+for vaults, and `r/gaze/orderbook` and `r/gaze/pmrouter` for escrow.
 `Transfer`, `TransferFrom`, `Approve`, and `SetOperator` act for the calling
 account and have no such check.
 
 ### 2.6 Failure codes and events
 
-Every first party abort goes through `p/gauge/errors` and reads
-`gauge: <CODE> <detail>`. The codes are `VALIDATION`, `STATE`, `TIMING`,
+Every first party abort goes through `p/gaze/errors` and reads
+`gaze: <CODE> <detail>`. The codes are `VALIDATION`, `STATE`, `TIMING`,
 `TRANSFER`, `LIQUIDITY`, `SLIPPAGE`, `UNAUTHORIZED`, `NOT_FOUND`, `OVERFLOW`,
 `PRICE_IMPACT`, `WITHDRAWAL_TOO_SOON`, `HALTED`, and `PROOF`, where `PROOF`
 belongs to the state oracle and separates a rejected proof from a malformed
@@ -580,7 +580,7 @@ can occur; it does not make an already registered root reversible.
 ### 3.2 Merkle Patricia Trie proof verification
 
 A proof is the answer of `eth_getProof` for one account and one or more storage
-slots, expressed as a list of hexadecimal nodes. `p/gauge/mpt` is a pure function
+slots, expressed as a list of hexadecimal nodes. `p/gaze/mpt` is a pure function
 of those bytes.
 
 **RLP.** The decoder accepts only canonical forms: a single byte below `0x80` as
@@ -673,7 +673,7 @@ held. A price that is moved by `ΔP` for `Δt` seconds of a window of `W` second
 moves the average by `ΔP × Δt / W`, so the effect depends on the size of the move
 as well as on its duration. A longer window dilutes a short distortion, and a
 trader who holds a distorted price pays the swap fee and the slippage of the trades
-that produce it for as long as it is held. Gauge recommends a window of at least
+that produce it for as long as it is held. Gaze recommends a window of at least
 thirty minutes. The realm does not enforce a minimum window. It records the window
 in seconds next to the average, and a client should check it before trading.
 
@@ -685,7 +685,7 @@ average covered 720 seconds.
 
 ### 3.4 Settlement in the resolver
 
-`r/gauge/resolver` binds a market to a slot or to a pair of blocks and settles the
+`r/gaze/resolver` binds a market to a slot or to a pair of blocks and settles the
 market from a verified value.
 
 | Function | Effect |
@@ -800,7 +800,7 @@ a resolved NO condition, and an open condition from one Polygon block.
 
 ### 3.6 Recorded evidence
 
-`p/gauge/mpt/proofs` holds six captures taken from public nodes with
+`p/gaze/mpt/proofs` holds six captures taken from public nodes with
 `tools/fetch_eth_proof.py`. The test suite verifies them with the same code that a
 realm runs.
 
@@ -864,26 +864,26 @@ gno test ./...
 ```
 
 Every package has its own `gnomod.toml`, and `gnowork.toml` at the root marks the
-workspace, so the command resolves `gno.land/p/gauge/...` and
-`gno.land/r/gauge/...` from this repository and resolves
+workspace, so the command resolves `gno.land/p/gaze/...` and
+`gno.land/r/gaze/...` from this repository and resolves
 `gno.land/p/nt/avl/v0` and `gno.land/p/onbloc/uint256/v0` from the local
 `GNOROOT` checkout. A full run reports seventeen packages as `ok` and reports
-`p/gauge/mpt/proofs` as having no test files. An excerpt of one run follows.
+`p/gaze/mpt/proofs` as having no test files. An excerpt of one run follows.
 
 ```
-ok      ./p/gauge/errors        3.39s
-ok      ./p/gauge/math          0.72s
-ok      ./p/gauge/mpt           0.42s
-ok      ./r/gauge/pamm          1.05s
-ok      ./r/gauge/resolver      2.12s
-ok      ./r/gauge/stateoracle   1.15s
-ok      ./p/gauge/router        8.60s
+ok      ./p/gaze/errors        3.39s
+ok      ./p/gaze/math          0.72s
+ok      ./p/gaze/mpt           0.42s
+ok      ./r/gaze/pamm          1.05s
+ok      ./r/gaze/resolver      2.12s
+ok      ./r/gaze/stateoracle   1.15s
+ok      ./p/gaze/router        8.60s
 ```
 
 One package can be run with its test names and gas:
 
 ```
-gno test ./r/gauge/stateoracle -v
+gno test ./r/gaze/stateoracle -v
 ```
 
 `gno test` keeps realm storage between test functions in one package while it
@@ -921,7 +921,7 @@ assumptions behind rewards and prices.
 ### 4.4 Run a local node and query the realms
 
 ```
-cd /path/to/gauge
+cd /path/to/gaze
 gnodev local --no-web .
 ```
 
@@ -939,16 +939,16 @@ state.
 
 | Realm | Render output on an empty node |
 | --- | --- |
-| `r/gauge/shares` | `# Gauge share ledger` with `ids with supply: 0` |
-| `r/gauge/amm` | `# Gauge AMM` with `pools: 0` |
-| `r/gauge/pamm` | `# Gauge collateralized markets` with `markets: 0` |
-| `r/gauge/pm` | `# Gauge parimutuel markets` with `markets: 0` |
-| `r/gauge/router` | `# Gauge router` with `bootstrapped markets: 0` |
-| `r/gauge/orderbook` | `# Gauge orderbook` with `markets with levels: 0` |
-| `r/gauge/pmrouter` | `# Gauge limit orders` with `markets: 0` |
-| `r/gauge/resolver` | `# Gauge resolver` with `markets: 0`, `relayers: 0`, and the storage and average market sections |
-| `r/gauge/gaspm` | `# Gauge metric markets` with the observation statistics, `public creation: true`, and `markets: 0` |
-| `r/gauge/stateoracle` | `# Gauge state oracle` with `headers: 0`, `verified slots: 0`, `averages: 0`, `relayers: 0`, `signatures required: true`, `threshold: 1`, the `owner:` that deployed it, and the header, slot, and average sections |
+| `r/gaze/shares` | `# Gaze share ledger` with `ids with supply: 0` |
+| `r/gaze/amm` | `# Gaze AMM` with `pools: 0` |
+| `r/gaze/pamm` | `# Gaze collateralized markets` with `markets: 0` |
+| `r/gaze/pm` | `# Gaze parimutuel markets` with `markets: 0` |
+| `r/gaze/router` | `# Gaze router` with `bootstrapped markets: 0` |
+| `r/gaze/orderbook` | `# Gaze orderbook` with `markets with levels: 0` |
+| `r/gaze/pmrouter` | `# Gaze limit orders` with `markets: 0` |
+| `r/gaze/resolver` | `# Gaze resolver` with `markets: 0`, `relayers: 0`, and the storage and average market sections |
+| `r/gaze/gaspm` | `# Gaze metric markets` with the observation statistics, `public creation: true`, and `markets: 0` |
+| `r/gaze/stateoracle` | `# Gaze state oracle` with `headers: 0`, `verified slots: 0`, `averages: 0`, `relayers: 0`, `signatures required: true`, `threshold: 1`, the `owner:` that deployed it, and the header, slot, and average sections |
 
 ### 4.5 Run the live mainnet demo
 
@@ -982,7 +982,7 @@ performs six steps.
    average market settled from six proofs, and the opposite average market on the
    same range settled from the recorded average with no proof.
 6. Reads the market, resolver, and state oracle views back from the node, asks
-   the node to verify one live slot through `r/gauge/stateoracle.VerifyHex`, and
+   the node to verify one live slot through `r/gaze/stateoracle.VerifyHex`, and
    exits non zero unless the node holds three resolved markets, two average
    markets with opposite outcomes, one recorded average, and a verified slot.
 
@@ -1031,7 +1031,7 @@ address that the started node listens on.
 ### 4.6 Refresh the checked in fixtures
 
 The test suite ships captures that were taken the same way, so `gno test ./...`
-needs no network. They live in `p/gauge/mpt/proofs` and are produced with
+needs no network. They live in `p/gaze/mpt/proofs` and are produced with
 `tools/fetch_eth_proof.py`.
 
 ```
@@ -1047,31 +1047,31 @@ the slot derivation. Only the `var` block of a generated file goes into
 `proofs.gno`, because the package already declares `Snapshot`.
 
 A refresh changes the block numbers and the values, so the expected values in
-`p/gauge/mpt/mpt_test.gno`, `r/gauge/stateoracle/stateoracle_test.gno`, and
-`r/gauge/resolver/payout_test.gno` must be updated in the same commit. The assertions state exact numbers on purpose: a
+`p/gaze/mpt/mpt_test.gno`, `r/gaze/stateoracle/stateoracle_test.gno`, and
+`r/gaze/resolver/payout_test.gno` must be updated in the same commit. The assertions state exact numbers on purpose: a
 verifier that returns a plausible value has not been tested.
 
 ## 5. Repository layout
 
 ```
-p/gauge/math        checked arithmetic, mulDiv, sqrt
-p/gauge/ledger      ERC6909 style multi token ledger
-p/gauge/amm         constant product pool engine
-p/gauge/feehook     dynamic fee policy
-p/gauge/router      merge solver and quote math
-p/gauge/errors      failure codes shared by every realm
-p/gauge/mpt         RLP, Merkle Patricia Trie, and Ethereum proof verification
-p/gauge/mpt/proofs  replay data captured from live chains
-r/gauge/shares      share ledger realm
-r/gauge/amm         pool registry realm
-r/gauge/pamm        collateralized market realm
-r/gauge/pm          parimutuel market realm
-r/gauge/router      market making router realm
-r/gauge/orderbook   price level orderbook realm
-r/gauge/pmrouter    escrowed peer to peer order realm
-r/gauge/resolver    oracle realm, including storage proof and average markets
-r/gauge/stateoracle cross chain header registry and verified slot reader
-r/gauge/gaspm       metric market factory realm
+p/gaze/math        checked arithmetic, mulDiv, sqrt
+p/gaze/ledger      ERC6909 style multi token ledger
+p/gaze/amm         constant product pool engine
+p/gaze/feehook     dynamic fee policy
+p/gaze/router      merge solver and quote math
+p/gaze/errors      failure codes shared by every realm
+p/gaze/mpt         RLP, Merkle Patricia Trie, and Ethereum proof verification
+p/gaze/mpt/proofs  replay data captured from live chains
+r/gaze/shares      share ledger realm
+r/gaze/amm         pool registry realm
+r/gaze/pamm        collateralized market realm
+r/gaze/pm          parimutuel market realm
+r/gaze/router      market making router realm
+r/gaze/orderbook   price level orderbook realm
+r/gaze/pmrouter    escrowed peer to peer order realm
+r/gaze/resolver    oracle realm, including storage proof and average markets
+r/gaze/stateoracle cross chain header registry and verified slot reader
+r/gaze/gaspm       metric market factory realm
 tools               live proof fetcher and demo script
 docs                design, porting, oracle, and demo notes
 ```
@@ -1107,27 +1107,27 @@ The distribution of the 662 test functions is:
 
 | Package | Test functions |
 | --- | --- |
-| `p/gauge/math` | 13 |
-| `p/gauge/errors` | 4 |
-| `p/gauge/ledger` | 10 |
-| `p/gauge/amm` | 19 |
-| `p/gauge/feehook` | 13 |
-| `p/gauge/router` | 26 |
-| `p/gauge/mpt` | 19 |
-| `r/gauge/shares` | 9 |
-| `r/gauge/amm` | 29 |
-| `r/gauge/pamm` | 62 |
-| `r/gauge/pm` | 21 |
-| `r/gauge/router` | 171 |
-| `r/gauge/orderbook` | 115 |
-| `r/gauge/pmrouter` | 42 |
-| `r/gauge/resolver` | 51 |
-| `r/gauge/gaspm` | 36 |
-| `r/gauge/stateoracle` | 22 |
+| `p/gaze/math` | 13 |
+| `p/gaze/errors` | 4 |
+| `p/gaze/ledger` | 10 |
+| `p/gaze/amm` | 19 |
+| `p/gaze/feehook` | 13 |
+| `p/gaze/router` | 26 |
+| `p/gaze/mpt` | 19 |
+| `r/gaze/shares` | 9 |
+| `r/gaze/amm` | 29 |
+| `r/gaze/pamm` | 62 |
+| `r/gaze/pm` | 21 |
+| `r/gaze/router` | 171 |
+| `r/gaze/orderbook` | 115 |
+| `r/gaze/pmrouter` | 42 |
+| `r/gaze/resolver` | 51 |
+| `r/gaze/gaspm` | 36 |
+| `r/gaze/stateoracle` | 22 |
 | Total | 662 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
-that were fetched from a public node minutes earlier. `r/gauge/amm` also runs one
+that were fetched from a public node minutes earlier. `r/gaze/amm` also runs one
 file test, `foreign_realm_filetest.gno`, as a realm outside the deployment: it
 changes every amount that the AMM hands out and checks that the stored pool does
 not change.
@@ -1156,12 +1156,12 @@ The protocol design, the contract architecture, the fee model, and the test
 expectations come from [z-fi/pm](https://github.com/z-fi/pm), which is released
 under the MIT License and authored by z0r0z (Ross Campbell). The AMM core follows
 [ZAMM](https://github.com/zammdefi/ZAMM), which is also released under the MIT
-License. Every file that carries derived logic states this in its header. Gauge
+License. Every file that carries derived logic states this in its header. Gaze
 changes the execution environment, the arithmetic library, the storage layout, and
 the oracle model, and it adds Gno specific safety properties. It does not change
 the economic design of the markets.
 
-The vault accounting of `r/gauge/router` follows the product-sum method of the
+The vault accounting of `r/gaze/router` follows the product-sum method of the
 paper "Scalable Reward Distribution with Compounding Stakes" (Liquity, 2020) and
 the `StabilityPool.sol` of Liquity v1, which is released under the MIT License.
 The parameters (a product that starts at 10^36, rescaling by 10^9, and a floor of
@@ -1171,7 +1171,7 @@ the Liquity v2 source, and [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md) records the
 process.
 
 The cross chain state oracle, the Merkle Patricia Trie verifier, and the average
-layer are Gauge native and have no upstream counterpart, because the source
+layer are Gaze native and have no upstream counterpart, because the source
 contracts read foreign state through `staticcall`.
 
 ## 9. License

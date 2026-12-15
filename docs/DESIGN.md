@@ -1,6 +1,6 @@
 # Design
 
-Gauge keeps two economic primitives and one market making layer.
+Gaze keeps two economic primitives and one market making layer.
 
 1. A collateralized market emits one YES share and one NO share per unit of
    collateral. The pair is always redeemable for the collateral, so share supply
@@ -13,17 +13,17 @@ Gauge keeps two economic primitives and one market making layer.
 
 ## Realms and packages
 
-`p/gauge/math` and `p/gauge/ledger` are pure libraries. Every other `p/` package
-holds stateless logic that a realm stores and calls. `r/gauge/shares` owns the
-share ledger. `r/gauge/amm` owns pools and pool inventory. `r/gauge/pamm` owns
-collateral and market lifecycle. `r/gauge/pm` owns parimutuel pots.
-`r/gauge/router` owns vaults, positions, and the budget. `r/gauge/orderbook`
+`p/gaze/math` and `p/gaze/ledger` are pure libraries. Every other `p/` package
+holds stateless logic that a realm stores and calls. `r/gaze/shares` owns the
+share ledger. `r/gaze/amm` owns pools and pool inventory. `r/gaze/pamm` owns
+collateral and market lifecycle. `r/gaze/pm` owns parimutuel pots.
+`r/gaze/router` owns vaults, positions, and the budget. `r/gaze/orderbook`
 owns the price level orderbook, its inventory, and the collateral behind its bid
-pools. `r/gauge/pmrouter` owns escrowed peer to peer orders, the collateral and
+pools. `r/gaze/pmrouter` owns escrowed peer to peer orders, the collateral and
 the shares they hold, and the proceeds they have not paid out.
-`r/gauge/resolver` and `r/gauge/gaspm` own oracle and metric state.
-`r/gauge/stateoracle` owns the cross chain header registry, the verified slot
-cache, and the price averages that settlement reads, and `p/gauge/mpt` is the
+`r/gaze/resolver` and `r/gaze/gaspm` own oracle and metric state.
+`r/gaze/stateoracle` owns the cross chain header registry, the verified slot
+cache, and the price averages that settlement reads, and `p/gaze/mpt` is the
 pure verifier that it calls.
 
 The dependency direction is acyclic:
@@ -122,7 +122,7 @@ where a single call can observe them.
     `uint256.Uint`. A user pays with one MsgCall whose send equals the amount:
 
     ```
-    gnokey maketx call -pkgpath gno.land/r/gauge/router -func Buy \
+    gnokey maketx call -pkgpath gno.land/r/gaze/router -func Buy \
       -args <marketId> -args true -args 250000 -args 440000 -args <address> \
       -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
       -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
@@ -132,7 +132,7 @@ where a single call can observe them.
     `tools/node_rollback_check.sh` calls one paid entry point of every realm
     this way on a real node (docs/DEMO.md).
 12. Pool clock and lifecycle. Every state change of a pool reads the block time
-    and height inside `r/gauge/amm` and takes neither from its caller, so only
+    and height inside `r/gaze/amm` and takes neither from its caller, so only
     chain time feeds the YES accumulator, the probability recorded at the first
     update of each block, the volatility history, and the close halt. The pool
     keeps full 64-bit seconds. Only `pamm` and `amm` may open the market of a
@@ -236,7 +236,7 @@ including idle time at the last nonzero reserves.
 Only chain time feeds the accumulator. Each update of a pool adds the YES
 probability since the previous update, with 10^18 precision, times the block
 seconds in between and records the block time as the last update. A swap, a
-deposit, and a withdrawal read that time inside `r/gauge/amm`, so a caller
+deposit, and a withdrawal read that time inside `r/gaze/amm`, so a caller
 cannot date a trade to move the time weighted price, and a second update in the
 same block adds nothing. `amm.CumulativeAt` reads the block time as well. The
 pool keeps full 64-bit seconds. ZAMM keeps them modulo 2^32, as Uniswap V2
@@ -422,6 +422,6 @@ real money market.
 
 ## Reading the code
 
-Start with `r/gauge/pamm` for the market lifecycle, then read `r/gauge/amm` for
-the pool, then `r/gauge/router` for the market making layer. `docs/PORTING.md`
+Start with `r/gaze/pamm` for the market lifecycle, then read `r/gaze/amm` for
+the pool, then `r/gaze/router` for the market making layer. `docs/PORTING.md`
 records how each piece maps to the Solidity original and which behaviors changed.

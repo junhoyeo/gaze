@@ -2,7 +2,7 @@ package router
 
 // Stored records of the vault across growing histories (VAULT-SPEC D8 and
 // section 7). tools/storage_counts.sh copies this file into a private copy of
-// r/gauge/router and runs it. The regular suite does not run it. The STORAGE
+// r/gaze/router and runs it. The regular suite does not run it. The STORAGE
 // lines count stored entries, never bytes. The MONEY lines report the
 // collateral and the shares every account of a run ends with, so that two
 // revisions of the same run can be compared value by value.
@@ -21,12 +21,12 @@ import (
 	"strings"
 	"testing"
 
-	"gno.land/p/gauge/math"
+	"gno.land/p/gaze/math"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gauge/amm"
-	"gno.land/r/gauge/pamm"
-	"gno.land/r/gauge/shares"
+	"gno.land/r/gaze/amm"
+	"gno.land/r/gaze/pamm"
+	"gno.land/r/gaze/shares"
 )
 
 // storageProviders is the number of providers that deposit in each market.
@@ -175,7 +175,7 @@ func logMoney(t *testing.T, label string, ids, poolIds []string) {
 	}
 	accounts = append(accounts, account{"buyer", alice()}, account{"treasury", treasuryAddr()},
 		account{"router", routerAddr()}, account{"pamm", pammRealmAddr()},
-		account{"amm", chain.PackageAddress("gno.land/r/gauge/amm")})
+		account{"amm", chain.PackageAddress("gno.land/r/gaze/amm")})
 	for _, a := range accounts {
 		yes, no, lp := zero(), zero(), zero()
 		for i, market := range ids {
