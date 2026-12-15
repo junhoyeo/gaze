@@ -139,6 +139,9 @@ CHAIN_ID="dev"
 DEPLOYER="g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
 MNEMONIC="source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
 FEE=1000000
+# This local regression includes history checkpoints and multiple calls per
+# transaction. A later BootstrapMarket alone can exceed 100 million gas.
+GAS_WANTED=200000000
 SEND=250000
 SEED=1000000
 DEPOSIT=100000
@@ -180,7 +183,7 @@ curl -sf -m 2 "http://$NODE_ADDR/status" >/dev/null || {
 KEYS="$WORK/keys"
 printf '%s\n\n\n' "$MNEMONIC" | gnokey add --recover --insecure-password-stdin -home "$KEYS" deployer >/dev/null 2>&1
 TX_FLAGS=(-home "$KEYS" -remote "$NODE_ADDR" -chainid "$CHAIN_ID" -gas-fee "${FEE}ugnot"
-	-gas-wanted 100000000 -broadcast -insecure-password-stdin)
+	-gas-wanted "$GAS_WANTED" -broadcast -insecure-password-stdin)
 
 FAILURES=0
 CHECKS=0
@@ -1115,7 +1118,7 @@ echo "== 14. one transaction of two MsgCalls commits both or neither"
 # unsigned ARGS... prints a transaction of one MsgCall with the gnokey maketx
 # call flags ARGS, neither signed nor broadcast.
 unsigned() {
-	gnokey maketx call "$@" -home "$KEYS" -gas-fee "${FEE}ugnot" -gas-wanted 100000000 -broadcast=false deployer
+	gnokey maketx call "$@" -home "$KEYS" -gas-fee "${FEE}ugnot" -gas-wanted "$GAS_WANTED" -broadcast=false deployer
 }
 
 # batch LABEL WANT FILE... joins the messages of the unsigned transactions
