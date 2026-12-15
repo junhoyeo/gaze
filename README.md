@@ -1,4 +1,7 @@
-# Gaze
+<div align="center">
+  <img src="https://github.com/gaze-protocol.png" width="200px" />
+  <h1>Gaze</h1>
+</div>
 
 Gaze is a prediction market protocol written for Gno.land. It ports the nine
 Solidity contracts of [z-fi/pm](https://github.com/z-fi/pm) by z0r0z (Ross
