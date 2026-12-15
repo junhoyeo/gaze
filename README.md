@@ -997,6 +997,19 @@ clock to make a vault eligible early. See [vault accounting](docs/DESIGN.md#vaul
 for the claim-timing argument and [D6 and D7](docs/VAULT-SPEC.md) for the
 assumptions behind rewards and prices.
 
+### Replay Polymarket trades on Polygon
+
+The [vault study](docs/VAULT-ECONOMICS.md) uses 254 complete minutes of YES
+execution prices from 17,167 matched taker orders on Polygon. The inputs are
+volume-weighted trades, not bid/ask quotes. Gaze liquidity, buyers, inventory,
+refills and repricing delays are modeled. Gaze is independent of Polymarket.
+Run the tests and reproduce the tables offline with Python 3:
+
+```sh
+python3 tools/vault_economics_test.py
+python3 tools/vault_economics.py run --check
+```
+
 ### 4.4 Run a local node and query the realms
 
 ```
@@ -1225,6 +1238,7 @@ not change.
 | [docs/ORDERBOOK-INVOICES.md](docs/ORDERBOOK-INVOICES.md) | Pooled asks and bids, cumulative rounding and how to quote the next executable lot |
 | [docs/VAULT-SPEC.md](docs/VAULT-SPEC.md) | Specification of the vault accounting: the product-sum method, its integer rules, and the required tests |
 | [docs/STORAGE-LIFECYCLE.md](docs/STORAGE-LIFECYCLE.md) | Collected and dormant positions, retained scale history and a two-revision balance comparison |
+| [docs/VAULT-ECONOMICS.md](docs/VAULT-ECONOMICS.md) | D7 replay on Polymarket trades from Polygon, with pricing, depth, refill and lag comparisons |
 | [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md) | Record of how the vault accounting was written and which sources each party saw |
 | [docs/POOLED-EXECUTION.md](docs/POOLED-EXECUTION.md) | Level bounds of the orderbook sweeps and reads, the cursor and truncation contract, and the agreement of the book quotes with the sweeps |
 | [docs/PMROUTER-EXECUTION.md](docs/PMROUTER-EXECUTION.md) | Escrowed orders: the price and time index, cumulative fills, routing limits, views and expiry |

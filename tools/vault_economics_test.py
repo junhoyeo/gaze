@@ -4,19 +4,16 @@
     python3 tools/vault_economics_test.py
 
 It checks the router and pool arithmetic that the replay mirrors, the vault
-window ring against an exact scan of every pool state, the time order,
-quotes and provenance of the fixture, the window selection, the invoice and
-the depth rule of every replayed vault fill, and that the baseline config
-replays to the committed results. The fixture and replay checks need the
-Kalshi quotes that `python3 tools/vault_economics.py fetch` captures; they are
-not committed, and without them those checks are skipped.
+window ring against an exact scan of every pool state, the observations and
+window selection, the invoice and depth rule of every replayed vault fill,
+and that the baseline config replays to the committed results. All trade
+observations used by the replay are committed alongside the baseline.
 """
 import json
 import random
-import re
 import sys
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -24,7 +21,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vault_economics as ve  # noqa: E402
 
 BPS = ve.BPS
-FIXTURE_MISSING = "run python3 tools/vault_economics.py fetch first; the Kalshi quotes are not committed"
 
 
 class RouterArithmetic(unittest.TestCase):
@@ -68,11 +64,11 @@ class PoolArithmetic(unittest.TestCase):
         self.assertEqual(ve.default_fee(*ve.reserves_at(10**20, 9000)), 106)
         self.assertEqual(ve.default_fee(*ve.reserves_at(10**20, 1000)), 106)
 
-    def test_reserves_take_the_exact_mid(self):
+    def test_reserves_take_the_exact_mark(self):
         for k in (10**18, 25 * 10**17, 4 * 10**20):
-            for mid in range(50, BPS, 50):
-                y, n = ve.reserves_at(k, mid)
-                self.assertEqual(ve.window_state(y, n)[:2], (mid, mid))
+            for mark in range(50, BPS, 50):
+                y, n = ve.reserves_at(k, mark)
+                self.assertEqual(ve.window_state(y, n)[:2], (mark, mark))
                 self.assertLessEqual(y * n, k)
                 self.assertGreater(y * n, k * (1 - 1e-6))
 
@@ -149,85 +145,90 @@ class WindowRing(unittest.TestCase):
                                  rng.randint(0, 5 * seconds)])
 
 
-@unittest.skipUnless(ve.FIXTURE.exists(), FIXTURE_MISSING)
 class Fixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.fixture = ve.load_fixture()
-        cls.selection = cls.fixture["selection"]
+        cls.config = json.loads(ve.CONFIG.read_text())
+        cls.windows = ve.load_windows(cls.config)
+        cls.rows = json.loads((ve.DATA / cls.config["fixture"]).read_text())["rows"]
 
-    def check_rows(self, rows, step):
-        self.assertTrue(rows)
-        for prev, row in zip(rows, rows[1:]):
-            self.assertGreater(row[0], prev[0])
-            self.assertEqual((row[0] - prev[0]) % step, 0)
-        for t, bid, ask, volume in rows:
-            self.assertEqual(t % step, 0)
-            self.assertTrue(0 < bid < ask < BPS)
-            self.assertEqual(bid % 100, 0)  # whole cents (linear_cent)
-            self.assertEqual(ask % 100, 0)
-            self.assertGreaterEqual(volume, 0)
-
-    def test_rows_are_ordered_and_quoted(self):
-        self.assertEqual(self.fixture["market"]["price_level_structure"], "linear_cent")
-        self.check_rows(self.fixture["hourly"]["rows"], 3600)
-        for window in self.fixture["windows"].values():
-            self.check_rows(window["rows"], 60)
+    def test_vwap_and_complete_observations(self):
+        for t, price, shares, collateral in self.rows:
+            self.assertEqual(t % 60, 0)
+            self.assertTrue(0 < collateral < shares)
+            q, remainder = divmod(collateral * BPS, shares)
+            self.assertEqual(price, q + (2 * remainder >= shares))
+        # All observations are used exactly once; the overnight gap is not traded.
+        self.assertEqual(self.windows["quiet"]["rows"] + self.windows["volatile"]["rows"], self.rows)
 
     def test_windows_cover_the_warmup_and_the_markout(self):
-        hourly = self.fixture["hourly"]["rows"]
-        for window in self.fixture["windows"].values():
-            self.assertEqual(window["end"] - window["start"], self.selection["hours"] * 3600)
-            self.assertEqual(window["rows"][0][0], window["start"] - self.selection["warmup_s"])
-            self.assertEqual(window["rows"][-1][0], window["end"] + self.selection["markout_s"])
-            self.assertTrue(hourly[0][0] <= window["start"] < window["end"] <= hourly[-1][0])
+        rule = self.config["replay"]
+        for window in self.windows.values():
+            self.assertEqual(window["end"] - window["start"], rule["duration_s"])
+            first = window["start"] - rule["warmup_s"]
+            last = window["end"] + rule["markout_s"]
+            self.assertEqual([r[0] for r in window["rows"]], list(range(first, last + 1, 60)))
 
-    def test_selection_reproduces_the_windows(self):
-        quiet, volatile, stats = ve.select_windows(self.fixture["hourly"]["rows"], self.selection)
-        for name, chosen in (("quiet", quiet), ("volatile", volatile)):
-            stored = self.fixture["windows"][name]
-            self.assertEqual({k: stored[k] for k in chosen}, chosen)
-        self.assertEqual({k: self.selection[k] for k in stats}, stats)
-        self.assertLess(quiet["realized_vol_bps"], volatile["realized_vol_bps"])
+    def test_selection_uses_replay_minutes_only(self):
+        expected = {"quiet": (5, 7, 40, 95.0), "volatile": (6, 0, 19, 499.4)}
+        for name, (day, hour, minute, vol) in expected.items():
+            window = self.windows[name]
+            start = datetime(2024, 11, day, hour, minute, tzinfo=timezone.utc)
+            self.assertEqual(window["start"], start.timestamp())
+            self.assertEqual(round(window["realized_vol_bps"], 1), vol)
 
-    def test_provenance(self):
-        source = self.fixture["source"]
-        datetime.strptime(source["captured_at"], "%Y-%m-%dT%H:%M:%SZ")
-        requests = self.fixture["requests"]
-        for request in requests:
-            self.assertEqual(request["status"], 200)
-            self.assertTrue(request["url"].startswith(ve.API + "/historical/markets/" + ve.MARKET))
-            self.assertRegex(request["sha256"], re.compile("^[0-9a-f]{64}$"))
-            datetime.strptime(request["retrieved_at"], "%Y-%m-%dT%H:%M:%SZ")
-        minute = [r["params"] for r in requests if r["params"] and r["params"]["period_interval"] == 1]
-        expected = [{"start_ts": w["start"] - self.selection["warmup_s"],
-                     "end_ts": w["end"] + self.selection["markout_s"], "period_interval": 1}
-                    for w in self.fixture["windows"].values()]
-        self.assertEqual(minute, expected)
-        self.assertEqual(self.fixture["market"]["result"], "yes")
+    def test_wrong_token_or_digest_fails(self):
+        for key in ("fixture_sha256", "yes_token_id"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                ve.load_windows(dict(self.config, **{key: "0"}))
+
+    def test_missing_duplicate_and_invalid_minutes_fail(self):
+        rule = self.config["replay"]
+        t, price, shares, collateral = self.rows[1]
+        for bad in ([], [self.rows[0]], [[t + 1, price, shares, collateral]],
+                    [[t, price + 1, shares, collateral]], [[t, price, 0, collateral]],
+                    [[t, price, shares, float(collateral)]]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                ve.select_windows(self.rows[:1] + bad + self.rows[2:], rule)
+        with self.assertRaises(ValueError):
+            ve.Series([self.rows[0], self.rows[2]])
+
+    def test_marks_are_known_only_at_minute_end(self):
+        series = ve.Series([[60, 5000], [120, 6000], [180, 7000]])
+        self.assertEqual(series.at(119), 5000)
+        self.assertEqual(series.at(120), 6000)
+        self.assertEqual(series.twap(150, 60), 5500)
+        self.assertEqual(series.twap(180, 60), 6000)
+        for outside in (59, 181):
+            with self.assertRaises(ValueError):
+                series.at(outside)
 
 
-@unittest.skipUnless(ve.FIXTURE.exists(), FIXTURE_MISSING)
 class Replay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.config = json.loads(ve.CONFIG.read_text())
-        cls.fixture = ve.load_fixture(ve.DATA / cls.config["fixture"])
-        cls.series = {name: ve.Series(w["rows"]) for name, w in cls.fixture["windows"].items()}
+        cls.windows = ve.load_windows(cls.config)
+        cls.series = {name: ve.Series(w["rows"]) for name, w in cls.windows.items()}
 
     def test_config_fits_the_fixture(self):
-        self.assertLessEqual(self.config["replay"]["markout_s"], self.fixture["selection"]["markout_s"])
-        for design in self.config["designs"].values():
-            self.assertLessEqual(design["window_s"], self.fixture["selection"]["warmup_s"])
+        rule = self.config["replay"]
+        self.assertGreaterEqual(rule["warmup_s"], ve.REFERENCE_TWAP_S)
+        for group in self.config["groups"]:
+            for name in group["designs"]:
+                seconds = self.config["designs"][name]["window_s"]
+                self.assertLessEqual(seconds + max(group["lag_s"]), rule["warmup_s"])
 
     def test_order_flow_is_deterministic(self):
         flow = self.config["flows"]["baseline"]
-        w = self.fixture["windows"]["quiet"]
+        w = self.windows["quiet"]
         orders = ve.order_flow(0, w["start"], w["end"], flow)
         self.assertEqual(orders, ve.order_flow(0, w["start"], w["end"], flow))
         self.assertNotEqual(orders, ve.order_flow(1, w["start"], w["end"], flow))
         yes = total = 0
-        for seed in range(self.config["seeds"]):
+        # A single hour has few arrivals. Check the configured side mix over
+        # a larger sample, without changing any seeds used for the baseline.
+        for seed in range(200):
             orders = ve.order_flow(seed, w["start"], w["end"], flow)
             for prev, order in zip(orders, orders[1:]):
                 self.assertGreater(order[0], prev[0])
@@ -238,16 +239,16 @@ class Replay(unittest.TestCase):
                 total += 1
         self.assertTrue(0.45 < yes / total < 0.55)
 
-    def test_pool_follows_the_measured_mid(self):
+    def test_pool_follows_the_observed_trade_marks(self):
         for series in self.series.values():
-            pool = ve.Pool(self.config["pools"]["thin"]["liquidity"] ** 2, series.mid[0], series.t[0], 1800)
-            for t, mid in zip(series.t[1:], series.mid[1:]):
-                pool.arbitrage(mid, t)
-                self.assertEqual(ve.window_state(pool.y, pool.n)[:2], (mid, mid))
+            pool = ve.Pool(self.config["pools"]["thin"]["liquidity"] ** 2, series.prices[0], series.t[0], 1800)
+            for t, mark in zip(series.t[1:], series.prices[1:]):
+                pool.arbitrage(mark, t)
+                self.assertEqual(ve.window_state(pool.y, pool.n)[:2], (mark, mark))
 
     def check_run(self, window, pool_cfg, design, behavior, refill_s, seed, flow="baseline", lag_s=0):
         """Replays one case and checks every order and the per-side accounting."""
-        w = self.fixture["windows"][window]
+        w = self.windows[window]
         series = self.series[window]
         log = []
         m = ve.replay(series, w["start"], w["end"], pool_cfg, design, behavior, refill_s,
@@ -274,6 +275,8 @@ class Replay(unittest.TestCase):
                 self.assertEqual(m[f"{name}_refill_to_end_bps"], 0)
         whole = design["depth"] != "none" and not design.get("partial")
         for r in log:
+            observed = series.at(r["t"])
+            self.assertEqual(r["mark"], observed if r["yes"] else BPS - observed)
             high, low, depth, ready = r["window"]
             self.assertTrue(ready)
             self.assertLessEqual(r["inventory_before"], pool_cfg["inventory"])
@@ -301,7 +304,7 @@ class Replay(unittest.TestCase):
             if design["price"] == "high":
                 self.assertEqual(r["price"], ve.buy_price(high if r["yes"] else BPS - low))
                 if lag_s == 0:
-                    # The pool takes every candle at once, so its window holds the mark.
+                    # The pool takes every mark at once, so its window holds the mark.
                     self.assertGreaterEqual(r["price"], min(r["mark"] + 50, BPS))
             if r["fill"]:
                 self.assertEqual(r["fill"], min(ve.shares_for(r["collateral"], r["price"]), r["available"]))
@@ -312,16 +315,16 @@ class Replay(unittest.TestCase):
 
     def test_fills_follow_the_invoice_and_depth_rules(self):
         designs = self.config["designs"]
-        for window in self.fixture["windows"]:
+        for window in self.windows:
             for pool in self.config["pools"].values():
                 for name in designs:
                     for behavior in ("router", "compare"):
                         with self.subTest(window=window, pool=pool, design=name, behavior=behavior):
                             self.check_run(window, pool, designs[name], behavior, 0, 0)
-        for refill_s in (3600, 21600):
+        for refill_s in (900, 1800):
             self.check_run("volatile", self.config["pools"]["thin"], designs["d7"], "router", refill_s, 1)
         for lag_s in (60, 300):
-            self.check_run("volatile", self.config["pools"]["liquid"], designs["d7"], "router", 3600, 2, lag_s=lag_s)
+            self.check_run("volatile", self.config["pools"]["liquid"], designs["d7"], "router", 1800, 2, lag_s=lag_s)
 
     def test_stress_case_exercises_partial_depth_and_the_allowance(self):
         designs, pools = self.config["designs"], self.config["pools"]
@@ -336,9 +339,9 @@ class Replay(unittest.TestCase):
         self.assertEqual(m["vault_orders"], 0)
 
     def test_lag_moves_the_window_off_the_mark(self):
-        # A synthetic mid that steps from 50 to 60 percent, a pool too deep for
+        # A synthetic mark that steps from 50 to 60 percent, a pool too deep for
         # the orders to move it, and a vault too large to sell out.
-        rows = [[t, 4900, 5100] if t < 9000 else [t, 5900, 6100] for t in range(0, 12601, 60)]
+        rows = [[t, 5000 if t < 9000 else 6000] for t in range(0, 12601, 60)]
         series = ve.Series(rows)
         pool = {"liquidity": 10**15, "inventory": 10**13}
         flow = dict(self.config["flows"]["baseline"], mean_interarrival_s=20)
@@ -356,7 +359,7 @@ class Replay(unittest.TestCase):
                 self.assertTrue(all(9000 <= r["t"] < 9000 + lag_s and r["yes"] for r in below))
 
     def test_baseline_replays_to_the_committed_results(self):
-        results = ve.run_config(self.config, self.fixture)
+        results = ve.run_config(self.config, self.windows)
         self.assertEqual(ve.canonical(results), ve.RESULTS.read_text())
 
 

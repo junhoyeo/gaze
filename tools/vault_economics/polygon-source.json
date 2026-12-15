@@ -1,0 +1,192 @@
+{
+  "schemaVersion": 1,
+  "chain": {
+    "name": "Polygon PoS",
+    "chainId": 137,
+    "logsCallsAndReceipts": "https://polygon.drpc.org",
+    "independentBlockHeadersAndTxLists": "https://polygon-bor-rpc.publicnode.com"
+  },
+  "market": {
+    "question": "Will Donald Trump win the 2024 US Presidential Election?",
+    "questionId": "0xe3b1bc389210504ebcb9cffe4b0ed06ccac50561e0f24abb6379984cec030f00",
+    "conditionId": "0xdd22472e552920b8438158ea7238bfadfa4f736aa4cee91a6b86c39ead110917",
+    "side": "YES",
+    "yesTokenId": "21742633143463906290569050155826241533067272736897614950488156847949938836455",
+    "noTokenId": "48331043336612883890938759509493159234755048973500640148014422747788308965732",
+    "conditionalTokens": "0x4d97dcd97ec945f40cf65f87097ace5ea0476045",
+    "negRiskAdapter": "0xd91e80cf2e7be2e162c6513ced06f1dd0da35296",
+    "negRiskCtfExchange": "0xc5d563a36ae78145c45a50134d48a1215220f80a",
+    "collateral": {
+      "name": "USDC.e",
+      "onChainSymbol": "USDC",
+      "address": "0x2791bca1f2de4661ed88a30c99a7a9449aa84174",
+      "decimals": 6
+    },
+    "wrappedCollateral": {
+      "address": "0x3a3bd7bb9528e159577f7c2e685cc81a765002e2",
+      "decimals": 6
+    },
+    "shareDecimals": 6,
+    "questionPreparation": {
+      "block": 51945163,
+      "blockHash": "0xbd374d80d839861c7738d9f6e3f664e7e1cff9af4c052d3c7eec6fc326252e24",
+      "timestamp": 1704407324,
+      "txHash": "0xb31a383e6205b0e1a3cb7a009fdf4e0cc657b5ef82514b98556fa883ed925606",
+      "txIndex": 2,
+      "logIndex": 8,
+      "questionPreparedLogIndex": 9
+    },
+    "identityChecks": {
+      "block": 63925000,
+      "joins": "ConditionPreparation(conditionId,adapter,questionId,2) and adapter QuestionPrepared(marketId,questionId,index,data) in the same successful transaction. The adapter metadata bytes contain the question text.",
+      "calls": "Exchange.getCollateral() = USDC.e, Exchange.getCtf() = adapter. Exchange.getConditionId(YES) = Exchange.getConditionId(NO) = conditionId; Exchange.getComplement(YES) = NO. Adapter.ctf() = conditionalTokens. Adapter.getPositionId(questionId,true) = YES, false = NO. ConditionalTokens.getOutcomeSlotCount(conditionId) = 2. getPositionId(adapter.wcol(),getCollectionId(0,conditionId,indexSet)) equals YES for 1 and NO for 2. Both collateral contracts returned decimals() = 6.",
+      "settlementCrossCheck": {
+        "block": 66000000,
+        "payoutNumerators": [
+          1,
+          0
+        ],
+        "payoutDenominator": 1,
+        "usedForPrices": false
+      }
+    }
+  },
+  "method": {
+    "event": "OrdersMatched(bytes32,address,uint256,uint256,uint256,uint256)",
+    "topics0": "0x63bf4d16b7fa898ef4c4b2b6d90fd201e9c56313b65638af6088d149d2ce956c",
+    "indexed": [
+      "takerOrderHash",
+      "takerOrderMaker"
+    ],
+    "dataWords": [
+      "makerAssetId",
+      "takerAssetId",
+      "makerAmountFilled",
+      "takerAmountFilled"
+    ],
+    "source": "eth_getLogs for negRiskCtfExchange and topics[0] above, fromBlock and toBlock inclusive, 100 blocks per request; use blockTimestamp from each log. Reject removed logs and duplicate (transactionHash,logIndex).",
+    "unit": "One taker order match, potentially aggregating several maker fills. OrderFilled and transfers are not additional volume. Quantities are executed raw amounts, not orders submitted, quotes, bid-ask midpoints, or modeled fills.",
+    "directions": {
+      "BUY": "makerAssetId=0, takerAssetId=YES; collateralRaw=makerAmountFilled, sharesRaw=takerAmountFilled",
+      "SELL": "makerAssetId=YES, takerAssetId=0; sharesRaw=makerAmountFilled, collateralRaw=takerAmountFilled"
+    },
+    "selection": "One outcome only, not a complement combination. Two distinct periods chosen after a sparse historical scan to contrast quieter and more volatile activity; not random, representative, or a continuous 24-hour replay. No model results used in choosing the periods.",
+    "columns": [
+      "minuteEndUnixSeconds",
+      "vwapBps",
+      "sharesRaw",
+      "collateralRaw"
+    ],
+    "minute": "UTC [end - 60, end). Drop the two partial boundary buckets of each block range. Sum raw amounts per bucket, both directions. Never carry a price across the gap between periods. No synthetic prints or interpolated rows.",
+    "vwapBps": "(20000 * sum(collateralRaw) + sum(sharesRaw)) // (2 * sum(sharesRaw)), nearest basis point, halves upward."
+  },
+  "windows": [
+    {
+      "fromBlock": 63904850,
+      "toBlock": 63908449,
+      "allOrdersMatched": 36912,
+      "selectedBeforeMinuteTrim": 12494,
+      "intervalStartUtc": "2024-11-05T07:03:00Z",
+      "intervalEndExclusiveUtc": "2024-11-05T09:10:00Z",
+      "firstMinuteEnd": 1730790240,
+      "lastMinuteEnd": 1730797800,
+      "observedMinutes": 127,
+      "missingMinutes": 0,
+      "minVWAPBps": 6032,
+      "maxVWAPBps": 6162,
+      "fills": 12377,
+      "takerCounts": {
+        "SELL": 5851,
+        "BUY": 6526
+      },
+      "sharesRaw": 5659504598422,
+      "collateralRaw": 3454623836538,
+      "anchors": [
+        {
+          "block": 63904864,
+          "blockHash": "0x9dfcd1d42c555a84e0229aed22d49480a0722531f27a179a4e28d85dd6c3a41c",
+          "timestamp": 1730790183,
+          "txHash": "0x956c7c1616686d6fc6fad0bad6941c48e3d8b003f382540d6f89c26e36f90651",
+          "txIndex": 19,
+          "logIndex": 132
+        },
+        {
+          "block": 63906621,
+          "blockHash": "0xaad7b38681548f7b1d07ad456ebe5359dced7fd57c538594b4720fe2fb25452c",
+          "timestamp": 1730793915,
+          "txHash": "0x322342a443000ef523222bc28c9139a75c11e8eddb55112c59ba95c243a3239d",
+          "txIndex": 21,
+          "logIndex": 129
+        },
+        {
+          "block": 63908432,
+          "blockHash": "0x0b522847cd8430ccefd488ed7186f404d8e856fc0c456a5c3e8f3c98a8e05107",
+          "timestamp": 1730797799,
+          "txHash": "0x3aae38153f16f522c7f92c514dda4efde0641cc39cc4d5c4e808636046dc4172",
+          "txIndex": 34,
+          "logIndex": 265
+        }
+      ]
+    },
+    {
+      "fromBlock": 63932900,
+      "toBlock": 63936499,
+      "allOrdersMatched": 36528,
+      "selectedBeforeMinuteTrim": 4819,
+      "intervalStartUtc": "2024-11-05T23:42:00Z",
+      "intervalEndExclusiveUtc": "2024-11-06T01:49:00Z",
+      "firstMinuteEnd": 1730850180,
+      "lastMinuteEnd": 1730857740,
+      "observedMinutes": 127,
+      "missingMinutes": 0,
+      "minVWAPBps": 5693,
+      "maxVWAPBps": 7514,
+      "fills": 4790,
+      "takerCounts": {
+        "BUY": 2922,
+        "SELL": 1868
+      },
+      "sharesRaw": 15577768041607,
+      "collateralRaw": 10231826191139,
+      "anchors": [
+        {
+          "block": 63932916,
+          "blockHash": "0xbfd2f7a1d5d056b2c370a34b9e843b17695ef411ac436863d52d80e13bf8fe80",
+          "timestamp": 1730850120,
+          "txHash": "0x9ba3bd5c2e34d75a82c005d20d8af92a936b508dbc2e3daea28f4617cd5d2822",
+          "txIndex": 22,
+          "logIndex": 224
+        },
+        {
+          "block": 63935065,
+          "blockHash": "0xf24a975a56c56cd2fc48fe6a55353674cf0ab1a769268e8efc76dc31d6a6aa3b",
+          "timestamp": 1730854715,
+          "txHash": "0xeb397da71c9cd1a24ae7bab90030ac7c2389f7a0553b9e268f8e86c1b8f48bab",
+          "txIndex": 28,
+          "logIndex": 157
+        },
+        {
+          "block": 63936488,
+          "blockHash": "0xcb013e46076eb1cf1029774b1763ed7a886b5b407fcf2c19388caad78c52f035",
+          "timestamp": 1730857739,
+          "txHash": "0xfe8ce47edb1a5f51f932beda53d672c899fb01137929e3de1cf9dee9f348f005",
+          "txIndex": 9,
+          "logIndex": 89
+        }
+      ]
+    }
+  ],
+  "sampleVerification": {
+    "scope": "For each dense period, the first, middle (floor(n/2)) and last retained event: independent block header hash, timestamp, tx index and hash; successful dRPC receipt, matching event, same-order OrderFilled with matching asset IDs and amounts. This is a six-transaction cross-check, not independent verification of every receipt or a Merkle proof. All retained amounts and minute rows checked.",
+    "headers": "Locally recomputed Keccak-256 of RLP of the 16 London header fields through baseFeePerGas for all sampled Polygon headers. Header hashes matched.",
+    "tradeReceiptEvent": "OrderFilled(bytes32,address,address,uint256,uint256,uint256,uint256,uint256)",
+    "tradeReceiptTopic": "0xd0a08e8c493f9c94f29311604c9de1b4e8c8d4c06bd0c789af57f2d65bfec0f6",
+    "conditionTopic": "0xab3760c3bd2bb38b5bcf54dc79802ed67338b4cf29f3054ded67ed24661e4177",
+    "questionTopic": "0xaac410f87d423a922a7b226ac68f0c2eaf5bf6d15e644ac0758c7f96e2c253f7"
+  },
+  "observations": {
+    "name": "polymarket.json",
+    "bytes": 11070,
+    "sha256": "abd8eeaac31135b809c71883fd1e50d07c1838501ffcb81550b61ceeb05a03b4"
+  }
+}
