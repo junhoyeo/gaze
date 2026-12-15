@@ -7,7 +7,9 @@ separates what was measured from what is modeled:
   measured  Kalshi quotes of the settled market PRES-2024-DJT: one-minute
             candles of the best YES bid and ask in two 12-hour windows and
             hourly candles for the window selection, captured from Kalshi's
-            public market-data API (tools/vault_economics/kalshi_pres2024_djt.json).
+            public market-data API by `fetch` into
+            tools/vault_economics/kalshi_pres2024_djt.json. Kalshi's Developer
+            Agreement does not allow sharing that file, so it is not committed.
   modeled   a Gaze pool that arbitrage moves to the measured mid-quote at
             every candle, at once or after a fixed lag, its depth, the vault
             inventory and refills, the arrival times, sides and sizes of buy
@@ -30,7 +32,7 @@ Commands, from the repository root:
     python3 tools/vault_economics.py run              # baseline config, prints tables
     python3 tools/vault_economics.py run --check      # compare with the committed results
     python3 tools/vault_economics.py run --write      # rewrite the committed results
-    python3 tools/vault_economics.py fetch            # recapture the fixture (network)
+    python3 tools/vault_economics.py fetch            # capture the fixture first (network)
     python3 tools/vault_economics_test.py             # validation suite (no network)
 """
 import argparse
@@ -550,6 +552,9 @@ def summarize(per_seed):
 
 
 def load_fixture(path=FIXTURE):
+    if not Path(path).exists():
+        sys.exit(f"{path} is missing. Capture it with: python3 tools/vault_economics.py fetch "
+                 "(the Kalshi quotes are not committed; see docs/VAULT-ECONOMICS.md, section 2)")
     with open(path) as f:
         return json.load(f)
 
