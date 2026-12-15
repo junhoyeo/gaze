@@ -7,7 +7,9 @@ It checks the router and pool arithmetic that the replay mirrors, the vault
 window ring against an exact scan of every pool state, the time order,
 quotes and provenance of the fixture, the window selection, the invoice and
 the depth rule of every replayed vault fill, and that the baseline config
-replays to the committed results.
+replays to the committed results. The fixture and replay checks need the
+Kalshi quotes that `python3 tools/vault_economics.py fetch` captures; they are
+not committed, and without them those checks are skipped.
 """
 import json
 import random
@@ -22,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vault_economics as ve  # noqa: E402
 
 BPS = ve.BPS
+FIXTURE_MISSING = "run python3 tools/vault_economics.py fetch first; the Kalshi quotes are not committed"
 
 
 class RouterArithmetic(unittest.TestCase):
@@ -146,6 +149,7 @@ class WindowRing(unittest.TestCase):
                                  rng.randint(0, 5 * seconds)])
 
 
+@unittest.skipUnless(ve.FIXTURE.exists(), FIXTURE_MISSING)
 class Fixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -203,6 +207,7 @@ class Fixture(unittest.TestCase):
         self.assertEqual(self.fixture["market"]["result"], "yes")
 
 
+@unittest.skipUnless(ve.FIXTURE.exists(), FIXTURE_MISSING)
 class Replay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
