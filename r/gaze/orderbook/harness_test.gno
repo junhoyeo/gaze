@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gaze/pamm"
-	"gno.land/r/gaze/shares"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 // resetRealm clears the book of the package. The test VM keeps realm storage
@@ -32,11 +32,11 @@ func resetRealm() {
 }
 
 func bookAddr() address {
-	return chain.PackageAddress("gno.land/r/gaze/orderbook")
+	return chain.PackageAddress("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/orderbook")
 }
 
 func collateralAddr() address {
-	return chain.PackageAddress("gno.land/r/gaze/pamm")
+	return chain.PackageAddress("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm")
 }
 
 func alice() address {

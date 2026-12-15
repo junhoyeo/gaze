@@ -5,9 +5,9 @@ import (
 	"chain/banker"
 	"testing"
 
-	"gno.land/p/gaze/math"
-	"gno.land/r/gaze/pamm"
-	"gno.land/r/gaze/shares"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 // coinBalanceOf returns the collateral balance of an account.

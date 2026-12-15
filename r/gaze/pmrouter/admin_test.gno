@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"gno.land/r/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 )
 
 // gno test runs the init of a package without a signer, so unsafe.OriginCaller()

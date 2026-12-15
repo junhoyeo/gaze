@@ -12,13 +12,13 @@
 package shares
 
 import (
-	"gno.land/p/gaze/errors"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"strings"
 
 	"chain/runtime/unsafe"
 
-	"gno.land/p/gaze/ledger"
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/ledger"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
 )
@@ -28,14 +28,14 @@ import (
 // of these realms that mints an id becomes its issuer: afterwards only the
 // issuer mints or burns the id, and only the issuer or a custodian moves it.
 const (
-	PammPath      = "gno.land/r/gaze/pamm"
-	AmmPath       = "gno.land/r/gaze/amm"
-	PmPath        = "gno.land/r/gaze/pm"
-	RouterPath    = "gno.land/r/gaze/router"
-	GaspPath      = "gno.land/r/gaze/gaspm"
-	OrderbookPath = "gno.land/r/gaze/orderbook"
-	PmRouterPath  = "gno.land/r/gaze/pmrouter"
-	ResolverPath  = "gno.land/r/gaze/resolver"
+	PammPath      = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	AmmPath       = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
+	PmPath        = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm"
+	RouterPath    = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
+	GaspPath      = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/gaspm"
+	OrderbookPath = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/orderbook"
+	PmRouterPath  = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pmrouter"
+	ResolverPath  = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver"
 )
 
 var (

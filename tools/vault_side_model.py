@@ -651,7 +651,7 @@ def emit_gno(S, path):
            '// value against the independent integer model of docs/VAULT-SPEC.md sections 2',
            '// to 4 and D6, then replays each sequence without its claims.',
            '', 'package router', '', 'import (', '\t"strconv"', '\t"strings"', '\t"testing"', '',
-           '\t"gno.land/p/gaze/math"', '\t"gno.land/p/onbloc/uint256/v0"', ')', '',
+           '\t"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"', '\t"gno.land/p/onbloc/uint256/v0"', ')', '',
            '// A line holds an operation and its two arguments, then D, P, the scale, S at',
            '// the scale, the sale collateral held, the shares or collateral paid, the',
            '// deposit count, U, the shares for sale, L and the budget held beyond the',

@@ -245,7 +245,7 @@ def emit_qeval(sets, slot_index=0):
     for node in item["proof"]:
         parts.append('"%s"' % node)
     storage = "[]string{" + ",".join(parts) + "}"
-    return ('gno.land/r/gaze/stateoracle.VerifyHex("%s","%s","%s",%s,%s)' % (
+    return ('gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle.VerifyHex("%s","%s","%s",%s,%s)' % (
         entry["stateRoot"], entry["account"], item["slot"], account, storage))
 
 

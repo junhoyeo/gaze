@@ -21,12 +21,12 @@ import (
 	"strings"
 	"testing"
 
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gaze/amm"
-	"gno.land/r/gaze/pamm"
-	"gno.land/r/gaze/shares"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 // storageProviders is the number of providers that deposit in each market.
@@ -175,7 +175,7 @@ func logMoney(t *testing.T, label string, ids, poolIds []string) {
 	}
 	accounts = append(accounts, account{"buyer", alice()}, account{"treasury", treasuryAddr()},
 		account{"router", routerAddr()}, account{"pamm", pammRealmAddr()},
-		account{"amm", chain.PackageAddress("gno.land/r/gaze/amm")})
+		account{"amm", chain.PackageAddress("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm")})
 	for _, a := range accounts {
 		yes, no, lp := zero(), zero(), zero()
 		for i, market := range ids {

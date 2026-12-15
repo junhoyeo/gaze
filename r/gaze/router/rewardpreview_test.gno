@@ -3,8 +3,8 @@ package router
 import (
 	"testing"
 
-	"gno.land/p/gaze/math"
-	"gno.land/r/gaze/pamm"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 )
 
 // previewMarket runs a market to its early close. Bob supplies YES and NO and

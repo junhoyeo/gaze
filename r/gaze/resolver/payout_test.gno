@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"gno.land/p/gaze/math"
-	"gno.land/p/gaze/mpt/proofs"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/mpt/proofs"
 	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gaze/pamm"
-	"gno.land/r/gaze/stateoracle"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
 )
 
 // The conditions below are real Polymarket conditions on Polygon, and

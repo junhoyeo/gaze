@@ -4,12 +4,12 @@ import (
 	"chain"
 	"testing"
 
-	"gno.land/p/gaze/feehook"
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/feehook"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gaze/amm"
-	"gno.land/r/gaze/pamm"
-	"gno.land/r/gaze/shares"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 // poolYesBps returns the YES probability of a market's pool at its reserves,

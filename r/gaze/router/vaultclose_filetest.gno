@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"gno.land/p/nt/testutils/v0"
-	"gno.land/r/gaze/pamm"
-	"gno.land/r/gaze/router"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 )
 
 func main(cur realm) {
@@ -36,7 +36,7 @@ func main(cur realm) {
 	}{{1_000, false}, {2_000, true}} {
 		testing.SetRealm(testing.NewUserRealm(bob))
 		coins := chain.NewCoins(chain.NewCoin("ugnot", deposit.amount))
-		testing.IssueCoins(chain.PackageAddress("gno.land/r/gaze/router"), coins)
+		testing.IssueCoins(chain.PackageAddress("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"), coins)
 		testing.SetOriginSend(coins)
 		router.MintAndVault(cross(cur), market, deposit.amount, deposit.keepYes, bob)
 		testing.SetOriginSend(chain.NewCoins())
@@ -66,7 +66,7 @@ func main(cur realm) {
 }
 
 // Output:
-// market: 2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2 true true
+// market: 3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a true true
 // creator: g1wfjhxmmvwejhyh6lta047h6lta047h6ly7qcew true
 // scores at the close: 50000000000000000000000000000000000000000 100000000000000000000000000000000000000000
 // unrealized at the close: true
@@ -81,11 +81,11 @@ func main(cur realm) {
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "noId",
-//         "value": "4fafed1ef0aa45d7665ff5dcbc6077340a6b582266cbb87fe5fc340779279942"
+//         "value": "687e30d705111d8ff47cd743b410a00761752fdf5b279a8fec1033b828fba50e"
 //       },
 //       {
 //         "key": "creator",
@@ -104,18 +104,18 @@ func main(cur realm) {
 //         "value": "1234654290"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/pamm"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 //   },
 //   {
 //     "type": "Split",
 //     "attrs": [
 //       {
 //         "key": "to",
-//         "value": "g1drquunl5pyf2cw4xnadswsne9rc8y6al300tyu"
+//         "value": "g1vhe26dp7ad8eu6gx9dwk7gdmaawkj3ell8tx5h"
 //       },
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "shares",
@@ -126,14 +126,14 @@ func main(cur realm) {
 //         "value": "1000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/pamm"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 //   },
 //   {
 //     "type": "VaultDeposit",
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "user",
@@ -148,14 +148,14 @@ func main(cur realm) {
 //         "value": "1000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/router"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 //   },
 //   {
 //     "type": "MintAndVault",
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "user",
@@ -174,18 +174,18 @@ func main(cur realm) {
 //         "value": "1000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/router"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 //   },
 //   {
 //     "type": "Split",
 //     "attrs": [
 //       {
 //         "key": "to",
-//         "value": "g1drquunl5pyf2cw4xnadswsne9rc8y6al300tyu"
+//         "value": "g1vhe26dp7ad8eu6gx9dwk7gdmaawkj3ell8tx5h"
 //       },
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "shares",
@@ -196,14 +196,14 @@ func main(cur realm) {
 //         "value": "2000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/pamm"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 //   },
 //   {
 //     "type": "VaultDeposit",
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "user",
@@ -218,14 +218,14 @@ func main(cur realm) {
 //         "value": "2000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/router"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 //   },
 //   {
 //     "type": "MintAndVault",
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "user",
@@ -244,14 +244,14 @@ func main(cur realm) {
 //         "value": "2000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/router"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 //   },
 //   {
 //     "type": "Closed",
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "closedAt",
@@ -262,14 +262,14 @@ func main(cur realm) {
 //         "value": "g1wfjhxmmvwejhyh6lta047h6lta047h6ly7qcew"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/pamm"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 //   },
 //   {
 //     "type": "BudgetFrozen",
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "priceBps",
@@ -288,14 +288,14 @@ func main(cur realm) {
 //         "value": "0"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/router"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 //   },
 //   {
 //     "type": "VaultWithdraw",
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "user",
@@ -314,14 +314,14 @@ func main(cur realm) {
 //         "value": "1000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/router"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 //   },
 //   {
 //     "type": "VaultWithdraw",
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "user",
@@ -340,14 +340,14 @@ func main(cur realm) {
 //         "value": "2000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/router"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 //   },
 //   {
 //     "type": "VaultPositionClosed",
 //     "attrs": [
 //       {
 //         "key": "marketId",
-//         "value": "2052b294b34a730bf5c80367f1e76d4d6e23fd96a5aa62a630b021f18dee42d2"
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
 //       },
 //       {
 //         "key": "user",
@@ -362,6 +362,6 @@ func main(cur realm) {
 //         "value": "100000000000000000000000000000000000000000"
 //       }
 //     ],
-//     "pkg_path": "gno.land/r/gaze/router"
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 //   }
 // ]

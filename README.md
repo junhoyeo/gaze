@@ -359,7 +359,7 @@ malformed decimal aborts with a `VALIDATION` error. The enum arguments (`Op` and
 is one MsgCall whose send equals the amount:
 
 ```
-gnokey maketx call -pkgpath gno.land/r/gaze/router -func Buy \
+gnokey maketx call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func Buy \
   -args <marketId> -args true -args 250000 -args 440000 -args <address> \
   -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
   -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
@@ -372,10 +372,10 @@ broadcasting, join their `msg` arrays into one document, then sign and broadcast
 it:
 
 ```
-gnokey maketx call -broadcast=false -pkgpath gno.land/r/gaze/router -func MintAndVault \
+gnokey maketx call -broadcast=false -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func MintAndVault \
   -args <marketId> -args 100000 -args true -args <address> -send 100000ugnot \
   -gas-fee 1000000ugnot -gas-wanted 100000000 <key> > a.json
-gnokey maketx call -broadcast=false -pkgpath gno.land/r/gaze/router -func Buy \
+gnokey maketx call -broadcast=false -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func Buy \
   -args <marketId> -args true -args 250000 -args 440000 -args <address> -send 250000ugnot \
   -gas-fee 1000000ugnot -gas-wanted 100000000 <key> > b.json
 # tx.json: a.json with b.json's msg entries appended to its msg array
@@ -864,8 +864,8 @@ gno test ./...
 ```
 
 Every package has its own `gnomod.toml`, and `gnowork.toml` at the root marks the
-workspace, so the command resolves `gno.land/p/gaze/...` and
-`gno.land/r/gaze/...` from this repository and resolves
+workspace, so the command resolves `gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/...` and
+`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/...` from this repository and resolves
 `gno.land/p/nt/avl/v0` and `gno.land/p/onbloc/uint256/v0` from the local
 `GNOROOT` checkout. A full run reports seventeen packages as `ok` and reports
 `p/gaze/mpt/proofs` as having no test files. An excerpt of one run follows.

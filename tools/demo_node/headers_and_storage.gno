@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"gno.land/p/gaze/math"
-	"gno.land/r/gaze/resolver"
-	"gno.land/r/gaze/stateoracle"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
 )
 
 func main(cur realm) {

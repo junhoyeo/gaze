@@ -3,7 +3,7 @@ package pamm
 import (
 	"testing"
 
-	"gno.land/r/gaze/pm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm"
 )
 
 // The review's reproduction of a share id collision between the two market

@@ -260,8 +260,8 @@ def addr_of(pkg_path):
     return hrp + "1" + "".join(charset[d] for d in data + [mod >> 5 * (5 - i) & 31 for i in range(6)])
 
 
-ROUTER = addr_of("gno.land/r/gaze/router")
-PAMM = addr_of("gno.land/r/gaze/pamm")
+ROUTER = addr_of("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router")
+PAMM = addr_of("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm")
 # The code this process runs, read once: the file may change while a run waits.
 RUNNER_SHA256 = sha256_file(__file__)
 
@@ -350,7 +350,7 @@ class Soak:
         return [parse_value(line) for line in self.abci("vm/qeval", expr).splitlines() if line.startswith("(")]
 
     def view(self, label, pkg, call, kinds):
-        """Evaluate CALL in gno.land/r/gaze/PKG together with the package's
+        """Evaluate CALL in gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/PKG together with the package's
         nowUnix(), and record it. kinds has one letter per result: u for a
         *uint256.Uint, i for int64, b for bool, s for string, a for address.
         Returns the chain time the query read and the results joined by
@@ -358,7 +358,7 @@ class Soak:
         names = ["v%d" % i for i in range(len(kinds))]
         types = {"u": "string", "i": "int64", "b": "bool", "s": "string", "a": "address"}
         results = [n + ".String()" if k == "u" else n for n, k in zip(names, kinds)]
-        values = self.qeval("gno.land/r/gaze/%s.func() (int64, %s) { %s := %s; return nowUnix(), %s }()" % (
+        values = self.qeval("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/%s.func() (int64, %s) { %s := %s; return nowUnix(), %s }()" % (
             pkg, ", ".join(types[k] for k in kinds), ", ".join(names), call, ", ".join(results)))
         t, text = int(values[0]), " ".join(values[1:])
         self.record("view", label=label, call="%s.%s" % (pkg, call), chain_time=t, values=text)
@@ -369,7 +369,7 @@ class Soak:
         return int(m.group(1)) if m else 0
 
     def shares(self, addr, share_id):
-        value = self.qeval('gno.land/r/gaze/shares.BalanceOf(address("%s"), "%s").String()' % (addr, share_id))[0]
+        value = self.qeval('gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares.BalanceOf(address("%s"), "%s").String()' % (addr, share_id))[0]
         self.record("view", label="shares", call="shares.BalanceOf(%s, %s)" % (addr, share_id), values=value)
         return int(value)
 
@@ -474,7 +474,7 @@ class Soak:
         return self.tx(label, want, call_args(pkg, fn, fargs), send=send)
 
     @staticmethod
-    def events(receipt, kind, pkg="gno.land/r/gaze/router"):
+    def events(receipt, kind, pkg="gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"):
         return [e for e in receipt["events"] if e.get("type") == kind and e.get("pkg_path") == pkg]
 
     # -- node ------------------------------------------------------------
@@ -741,7 +741,7 @@ def phase_setup(s):
 
 
 def call_args(pkg, fn, values):
-    args = ["call", "-pkgpath", "gno.land/r/gaze/" + pkg, "-func", fn]
+    args = ["call", "-pkgpath", "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/" + pkg, "-func", fn]
     for value in values:
         args += ["-args", str(value)]
     return args

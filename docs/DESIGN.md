@@ -122,7 +122,7 @@ where a single call can observe them.
     `uint256.Uint`. A user pays with one MsgCall whose send equals the amount:
 
     ```
-    gnokey maketx call -pkgpath gno.land/r/gaze/router -func Buy \
+    gnokey maketx call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func Buy \
       -args <marketId> -args true -args 250000 -args 440000 -args <address> \
       -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
       -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
