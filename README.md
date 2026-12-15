@@ -35,7 +35,11 @@ GNU Affero General Public License, version 3 or later.
 
 ## Deployment
 
-The Onyx testnet runs the contracts from `81a2943` under the address namespace
+[Watch the Gnome Tavern demo](https://youtu.be/gTeIz9f9XQU) or [open the testnet market](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm).
+The video starts with the browser simulator. At 1:23 it switches to the
+Onyx testnet, where the deployer created a market and bought YES with `gnokey`.
+
+The Onyx testnet runs the contracts from [`d42c616`](https://github.com/junhoyeo/gaze/tree/d42c616781b53ed820e91345cacef09526325bc4) under the address namespace
 of `g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl`. These paths are permanent. The demo below
 uses `BootstrapMarket` and `Buy` through `gnokey`. It does not exercise Adena.
 
@@ -1283,6 +1287,14 @@ process.
 The cross chain state oracle, the Merkle Patricia Trie verifier, and the average
 layer are Gaze native and have no upstream counterpart, because the source
 contracts read foreign state through `staticcall`.
+
+## Release history
+
+This public copy preserves the development history without redistributing a
+previous third-party market dataset or the results generated from it. Some
+revision IDs in historical records refer to the original source repository.
+The linked Onyx revision has the same package trees as the deployed source.
+The current [vault replay](docs/VAULT-ECONOMICS.md) uses public Polygon events.
 
 ## 9. License
 

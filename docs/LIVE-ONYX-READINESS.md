@@ -2,7 +2,7 @@
 
 ## December 16, 2026 (KST): published testnet version
 
-[The Onyx router](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) at `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router` went live at height 1,884,519. At height 1,884,672 all seven production libraries and ten realms from `81a2943` were `live` on `onyx-1` and their exact paths were `passed` on [GPAS](https://gpas.onyx.testnets.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router). The README records a native `BootstrapMarket` and `Buy` using that deployment.
+[The Onyx router](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) at `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router` went live at height 1,884,519. At height 1,884,672 all seven production libraries and ten realms from [`d42c616`](https://github.com/junhoyeo/gaze/tree/d42c616781b53ed820e91345cacef09526325bc4) were `live` on `onyx-1` and their exact paths were `passed` on [GPAS](https://gpas.onyx.testnets.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router). The README records a native `BootstrapMarket` and `Buy` using that deployment.
 
 This does **not** deploy the Live wallet contract. A fresh `vm/qfuncs` read of the published router lists `Buy`, but neither `BuyWithPolicy` nor `MintAndVaultWithDeadline`. `vm/qeval_json` of `FrontendVersionJSON()` returns `name FrontendVersionJSON not declared`. The same path was absent on `gnoland-1` at check time. Do not reuse a local manifest on a public chain.
 
