@@ -5,13 +5,13 @@ import (
 	"chain/banker"
 	"testing"
 
-	"gno.land/p/gaze/feehook"
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/feehook"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/testutils/v0"
-	"gno.land/r/gaze/amm"
-	"gno.land/r/gaze/pamm"
-	"gno.land/r/gaze/shares"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 func resetRealm() {
@@ -23,11 +23,11 @@ func resetRealm() {
 }
 
 func routerAddr() address {
-	return testing.NewCodeRealm("gno.land/r/gaze/router").Address()
+	return testing.NewCodeRealm("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router").Address()
 }
 
 func pammRealmAddr() address {
-	return chain.PackageAddress("gno.land/r/gaze/pamm")
+	return chain.PackageAddress("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm")
 }
 
 func alice() address {

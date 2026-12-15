@@ -21,13 +21,13 @@
 package router
 
 import (
-	"gno.land/p/gaze/errors"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 
-	poolmath "gno.land/p/gaze/amm"
-	"gno.land/p/gaze/math"
+	poolmath "gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gaze/amm"
-	"gno.land/r/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 )
 
 // checkpoint is one observation of a market's pool: the block time and the YES

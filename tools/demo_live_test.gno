@@ -20,11 +20,11 @@ import (
 
 	"chain"
 
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/nt/testutils/v0"
-	"gno.land/r/gaze/pamm"
-	"gno.land/r/gaze/resolver"
-	"gno.land/r/gaze/stateoracle"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
 )
 
 func demoCaller() address {
@@ -32,7 +32,7 @@ func demoCaller() address {
 }
 
 func resolverAddress() address {
-	return chain.PackageAddress("gno.land/r/gaze/resolver")
+	return chain.PackageAddress("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver")
 }
 
 func nowPlus(seconds int64) int64 {

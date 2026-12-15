@@ -22,8 +22,8 @@
 package stateoracle
 
 import (
-	"gno.land/p/gaze/errors"
-	"gno.land/p/gaze/mpt"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/mpt"
 	"chain"
 	"chain/runtime/unsafe"
 	"crypto/ed25519"

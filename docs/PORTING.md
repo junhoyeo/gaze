@@ -81,11 +81,11 @@ and the old resolver into the collateral.
 each written as its length in bytes in decimal, a colon, and its bytes, so a list
 of fields has one encoding. Each realm passes its package path as the domain:
 
-- `pamm.GetMarketId`: `gno.land/r/gaze/pamm`, `YES`, creator, description, resolver,
-  collateral; `pamm.GetNoId`: `gno.land/r/gaze/pamm`, `NO`, YES id
-- `pm.GetMarketId`: `gno.land/r/gaze/pm`, `YES`, creator, description, resolver;
-  `pm.GetNoId`: `gno.land/r/gaze/pm`, `NO`, YES id
-- `amm.PoolIdOf`: `gno.land/r/gaze/amm`, `POOL`, token0 id, token1 id, fee tier,
+- `pamm.GetMarketId`: `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm`, `YES`, creator, description, resolver,
+  collateral; `pamm.GetNoId`: `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm`, `NO`, YES id
+- `pm.GetMarketId`: `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm`, `YES`, creator, description, resolver;
+  `pm.GetNoId`: `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm`, `NO`, YES id
+- `amm.PoolIdOf`: `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm`, `POOL`, token0 id, token1 id, fee tier,
   which replaces the ids and fee tier joined by `|`; the LP token id is still the
   pool id with the prefix `lp:`
 
@@ -291,7 +291,7 @@ deployment realm, it converts the amount back to `int64` with an overflow check.
 A user pays a buy of 250000ugnot with at least 440000 YES shares out like this:
 
 ```
-gnokey maketx call -pkgpath gno.land/r/gaze/router -func Buy \
+gnokey maketx call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func Buy \
   -args <marketId> -args true -args 250000 -args 440000 -args <address> \
   -send 250000ugnot -gas-fee 1000000ugnot -gas-wanted 100000000 \
   -broadcast -chainid dev -remote 127.0.0.1:26657 <key>
@@ -870,7 +870,7 @@ cd /path/to/gaze && gnodev local --no-web .
 ```
 
 followed by an `abci_query` call to `vm/qeval` with data
-`gno.land/r/gaze/pamm.Render("")`. `tools/demo_state_oracle.sh` runs the whole
+`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm.Render("")`. `tools/demo_state_oracle.sh` runs the whole
 path, including the node queries, and `docs/DEMO.md` records its output.
 
 ## Test notes

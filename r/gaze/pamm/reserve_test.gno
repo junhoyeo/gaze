@@ -3,7 +3,7 @@ package pamm
 import (
 	"testing"
 
-	"gno.land/r/gaze/shares"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 // unclaimedWinnings has Alice split 500,000 in a market that resolves YES, so

@@ -50,7 +50,7 @@ storage = ",".join(answer["storageProof"][0]["proof"])
 and the market settles with one MsgCall:
 
 ```
-gnokey maketx call -pkgpath gno.land/r/gaze/resolver -func ResolveFromStateOracle \
+gnokey maketx call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver -func ResolveFromStateOracle \
   -args <marketId> -args "$ACCOUNT_PROOF" -args "$STORAGE_PROOF" \
   -gas-fee 1000000ugnot -gas-wanted 300000000 \
   -broadcast -chainid dev -remote 127.0.0.1:26657 <key>

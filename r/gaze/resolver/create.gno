@@ -10,15 +10,15 @@
 package resolver
 
 import (
-	"gno.land/p/gaze/errors"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
 	"chain/runtime/unsafe"
 
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 )
 
 // OpName returns the readable form of a comparison operator.
@@ -89,7 +89,7 @@ func fundPamm(cur realm, amount *uint256.Uint) {
 const Denom = pamm.CollateralUgnot
 
 func pammAddr() address {
-	return chain.PackageAddress("gno.land/r/gaze/pamm")
+	return chain.PackageAddress("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm")
 }
 
 func seedPool(cur realm, marketId string, seed *uint256.Uint, feeId string) *uint256.Uint {

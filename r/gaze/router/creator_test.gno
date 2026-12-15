@@ -4,7 +4,7 @@ import (
 	"chain"
 	"testing"
 
-	"gno.land/r/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 )
 
 // BootstrapMarket opens the market for its immediate caller, which the market

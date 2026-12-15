@@ -3,7 +3,7 @@ package pmrouter
 import (
 	"testing"
 
-	"gno.land/r/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 )
 
 // TestGetMarketOrPanicReturnsACopy checks that a caller cannot change the market

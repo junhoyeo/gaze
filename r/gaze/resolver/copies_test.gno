@@ -3,8 +3,8 @@ package resolver
 import (
 	"testing"
 
-	"gno.land/p/gaze/math"
-	"gno.land/p/gaze/mpt/proofs"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/mpt/proofs"
 )
 
 // The tests below check that a caller in another realm cannot change a market

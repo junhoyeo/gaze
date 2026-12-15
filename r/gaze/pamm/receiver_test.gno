@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"gno.land/p/gaze/math"
-	"gno.land/r/gaze/amm"
-	"gno.land/r/gaze/shares"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 // invalidReceivers returns an empty destination, a typo, and the upper case and

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gaze/shares"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 // askLevels places n shares on sale at each price, funded by alice, and returns

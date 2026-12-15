@@ -201,7 +201,7 @@ for line in sys.stdin:
 }
 
 render() {
-	qeval 'gno.land/r/gaze/router.Render("")'
+	qeval 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router.Render("")'
 }
 
 # tx LABEL WANT ARGS... checks a committed success (ok), an uncommitted
@@ -318,29 +318,29 @@ print(hrp + "1" + "".join(CHARSET[d] for d in data + [mod >> 5 * (5 - i) & 31 fo
 PY
 }
 
-ROUTER="$(pkgaddr gno.land/r/gaze/router)"
-PAMM="$(pkgaddr gno.land/r/gaze/pamm)"
-ORDERBOOK="$(pkgaddr gno.land/r/gaze/orderbook)"
-PMROUTER="$(pkgaddr gno.land/r/gaze/pmrouter)"
-PM="$(pkgaddr gno.land/r/gaze/pm)"
-RESOLVER="$(pkgaddr gno.land/r/gaze/resolver)"
-GASPM="$(pkgaddr gno.land/r/gaze/gaspm)"
-SHARES="$(pkgaddr gno.land/r/gaze/shares)"
+ROUTER="$(pkgaddr gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router)"
+PAMM="$(pkgaddr gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm)"
+ORDERBOOK="$(pkgaddr gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/orderbook)"
+PMROUTER="$(pkgaddr gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pmrouter)"
+PM="$(pkgaddr gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm)"
+RESOLVER="$(pkgaddr gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver)"
+GASPM="$(pkgaddr gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/gaspm)"
+SHARES="$(pkgaddr gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares)"
 echo "   router address: $ROUTER"
 echo "   caller address: $DEPLOYER"
 
 echo
 echo "== administrators recorded at deployment"
 for getter in resolver.Owner stateoracle.Owner gaspm.Owner pamm.FeeAdmin router.Treasury pmrouter.Admin; do
-	compare "$getter" "$DEPLOYER" "$(qeval "gno.land/r/gaze/$getter()" | sed -n 's/^("\([^"]*\)" .*/\1/p')"
+	compare "$getter" "$DEPLOYER" "$(qeval "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/$getter()" | sed -n 's/^("\([^"]*\)" .*/\1/p')"
 done
 
-# paidcall LABEL AMOUNT PKG FUNC ARGS... sends a MsgCall of gno.land/r/gaze/PKG
+# paidcall LABEL AMOUNT PKG FUNC ARGS... sends a MsgCall of gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/PKG
 # with -send AMOUNT that must succeed.
 paidcall() {
 	local label="$1" amount="$2" pkg="$3" fn="$4"
 	shift 4
-	local -a args=(call -pkgpath "gno.land/r/gaze/$pkg" -func "$fn")
+	local -a args=(call -pkgpath "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/$pkg" -func "$fn")
 	for arg in "$@"; do
 		args+=(-args "$arg")
 	done
@@ -379,14 +379,14 @@ uqeval() {
 }
 
 shares_of() {
-	uqeval "gno.land/r/gaze/shares.BalanceOf(address(\"$DEPLOYER\"), \"$1\").String()"
+	uqeval "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares.BalanceOf(address(\"$DEPLOYER\"), \"$1\").String()"
 }
 
-# values PKG EXPR evaluates EXPR in gno.land/r/gaze/PKG and prints its results
+# values PKG EXPR evaluates EXPR in gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/PKG and prints its results
 # separated by spaces: booleans, integers, strings, and *uint256.Uint values as
 # decimals. A failed query prints nothing to stdout and its error to stderr.
 values() {
-	python3 - "$(gnokey query vm/qeval -remote "$NODE_ADDR" -data "gno.land/r/gaze/$1.$2" 2>&1 || true)" <<'PY'
+	python3 - "$(gnokey query vm/qeval -remote "$NODE_ADDR" -data "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/$1.$2" 2>&1 || true)" <<'PY'
 import re, sys
 
 lines = sys.argv[1].splitlines()
@@ -461,16 +461,16 @@ import json, sys
 
 line = next(l for l in open(sys.argv[2]) if l.startswith("EVENTS:"))
 print(sum(1 for e in json.loads(line[len("EVENTS:"):])
-          if e.get("type") == sys.argv[1] and e.get("pkg_path") == "gno.land/r/gaze/router"))
+          if e.get("type") == sys.argv[1] and e.get("pkg_path") == "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"))
 PY
 }
 
-# unpaidcall LABEL PKG FUNC ARGS... sends a MsgCall of gno.land/r/gaze/PKG
+# unpaidcall LABEL PKG FUNC ARGS... sends a MsgCall of gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/PKG
 # without coins that must succeed.
 unpaidcall() {
 	local label="$1" pkg="$2" fn="$3"
 	shift 3
-	local -a args=(call -pkgpath "gno.land/r/gaze/$pkg" -func "$fn")
+	local -a args=(call -pkgpath "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/$pkg" -func "$fn")
 	for arg in "$@"; do
 		args+=(-args "$arg")
 	done
@@ -530,7 +530,7 @@ compare "caller ugnot" "$((caller_before - SEED - paid_cost))" "$CALLER_BAL"
 echo
 echo "== 2. MsgCall that sends ${SEND}ugnot to the router and aborts"
 tx "UpdateTwap on an unknown market" "market is not bootstrapped" \
-	call -pkgpath gno.land/r/gaze/router -func UpdateTwap -args no-such-market \
+	call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func UpdateTwap -args no-such-market \
 	-send "${SEND}ugnot" -simulate skip "${TX_FLAGS[@]}" deployer
 unchanged "aborted MsgCall"
 
@@ -542,7 +542,7 @@ import (
 	"chain"
 	"chain/banker"
 
-	"gno.land/r/gaze/router"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 )
 
 func main(cur realm) {
@@ -562,7 +562,7 @@ unchanged "panicking MsgRun"
 cat >"$WORK/buy/buy.gno" <<EOF
 package main
 
-import "gno.land/r/gaze/router"
+import "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 
 func main(cur realm) {
 	out, source := router.Buy(cross(cur), "$MARKET", true, $SEND, 0, address(""))
@@ -579,7 +579,7 @@ unchanged "script payer"
 echo
 echo "== 5. MsgCalls of router.MintAndVault that deposit ${DEPOSIT} shares on each vault side"
 vault_side() {
-	qeval "gno.land/r/gaze/router.Render(\"$MARKET\")" | sed -n "s/.*- vault $1: \([0-9]*\).*/\1/p"
+	qeval "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router.Render(\"$MARKET\")" | sed -n "s/.*- vault $1: \([0-9]*\).*/\1/p"
 }
 yes_before="$(vault_side yes)"
 no_before="$(vault_side no)"
@@ -593,7 +593,7 @@ compare "pamm ugnot" "$((pamm_before + 2 * DEPOSIT))" "$(balance "$PAMM")"
 echo
 echo "== 6. paid MsgCall of router.Buy with ${SEND}ugnot and an unreachable minSharesOut"
 # A simulation of the same Buy reports what it delivers without committing it.
-tx "simulated Buy" simulate call -pkgpath gno.land/r/gaze/router -func Buy -args "$MARKET" \
+tx "simulated Buy" simulate call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func Buy -args "$MARKET" \
 	-args true -args "$SEND" -args 0 -args "$DEPLOYER" -send "${SEND}ugnot" \
 	-simulate only "${TX_FLAGS[@]}" deployer
 QUOTE="$(result 0)"
@@ -604,7 +604,7 @@ compare "QuoteBuy shares and vault shares" "$QUOTE 0" \
 	"$(values router "QuoteBuy(\"$MARKET\", true, zero().SetUint64($SEND))")"
 snapshot
 tx "Buy with minSharesOut $((QUOTE + 1))" "insufficient output" \
-	call -pkgpath gno.land/r/gaze/router -func Buy -args "$MARKET" -args true \
+	call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func Buy -args "$MARKET" -args true \
 	-args "$SEND" -args "$((QUOTE + 1))" -args "$DEPLOYER" \
 	-send "${SEND}ugnot" -simulate skip "${TX_FLAGS[@]}" deployer
 unchanged "unreachable Buy"
@@ -628,32 +628,32 @@ before="$(balance "$ORDERBOOK")"
 paidcall "orderbook.CreateBidPool" "$BID" orderbook CreateBidPool "$MARKET" "$BID" true 3000 "$DEPLOYER"
 compare "orderbook ugnot" "$((before + BID))" "$(balance "$ORDERBOOK")"
 compare "bid depth at 3000 bps" "$BID" \
-	"$(uqeval "gno.land/r/gaze/orderbook.BidDepth(\"$MARKET\", true, 3000).String()")"
+	"$(uqeval "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/orderbook.BidDepth(\"$MARKET\", true, 3000).String()")"
 
 ORDER=40000
-tx "pmrouter.Register" ok call -pkgpath gno.land/r/gaze/pmrouter -func Register \
+tx "pmrouter.Register" ok call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pmrouter -func Register \
 	-args "$MARKET" -args 30 "${TX_FLAGS[@]}" deployer
 before="$(balance "$PMROUTER")"
-orders_before="$(uqeval "gno.land/r/gaze/pmrouter.GetUserOrderCount(address(\"$DEPLOYER\"))")"
+orders_before="$(uqeval "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pmrouter.GetUserOrderCount(address(\"$DEPLOYER\"))")"
 paidcall "pmrouter.MakeOrder" "$ORDER" pmrouter MakeOrder "$MARKET" true true 100000 "$ORDER" \
 	$((CLOSE - 1)) true "$DEPLOYER"
 compare "pmrouter ugnot" "$((before + ORDER))" "$(balance "$PMROUTER")"
 compare "caller orders" "$((orders_before + 1))" \
-	"$(uqeval "gno.land/r/gaze/pmrouter.GetUserOrderCount(address(\"$DEPLOYER\"))")"
+	"$(uqeval "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pmrouter.GetUserOrderCount(address(\"$DEPLOYER\"))")"
 
 SPLIT=70000
 before="$(balance "$PAMM")"
-reserve_before="$(uqeval 'gno.land/r/gaze/pamm.ReserveOf("ugnot")')"
+reserve_before="$(uqeval 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm.ReserveOf("ugnot")')"
 yes_before="$(shares_of "$MARKET")"
 no_before="$(shares_of "$NO_ID")"
 paidcall "pamm.Split" "$SPLIT" pamm Split "$MARKET" "$SPLIT" "$DEPLOYER"
 compare "pamm ugnot" "$((before + SPLIT))" "$(balance "$PAMM")"
-compare "pamm reserve" "$((reserve_before + SPLIT))" "$(uqeval 'gno.land/r/gaze/pamm.ReserveOf("ugnot")')"
+compare "pamm reserve" "$((reserve_before + SPLIT))" "$(uqeval 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm.ReserveOf("ugnot")')"
 compare "caller YES shares" "$((yes_before + SPLIT))" "$(shares_of "$MARKET")"
 compare "caller NO shares" "$((no_before + SPLIT))" "$(shares_of "$NO_ID")"
 
 PAR=30000
-tx "pm.CreateMarket" ok call -pkgpath gno.land/r/gaze/pm -func CreateMarket \
+tx "pm.CreateMarket" ok call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm -func CreateMarket \
 	-args "Node check par market" -args "$DEPLOYER" -args "$CLOSE" -args true "${TX_FLAGS[@]}" deployer
 PM_MARKET="$(result 0)"
 before="$(balance "$PM")"
@@ -664,13 +664,13 @@ compare "caller pm YES shares" "$PAR" "$(shares_of "$PM_MARKET")"
 RSEED=60000
 before="$(balance "$PAMM")"
 resolver_before="$(balance "$RESOLVER")"
-count_before="$(uqeval 'gno.land/r/gaze/resolver.MarketCount()')"
+count_before="$(uqeval 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver.MarketCount()')"
 # Op 3 is GTE.
 paidcall "resolver.CreateNumericMarketAndSeed" "$RSEED" resolver CreateNumericMarketAndSeed \
 	"Node check numeric" 3 100 "$CLOSE" 0 false "$RSEED" 30
 compare "pamm ugnot" "$((before + RSEED))" "$(balance "$PAMM")"
 compare "resolver ugnot" "$resolver_before" "$(balance "$RESOLVER")"
-compare "resolver markets" "$((count_before + 1))" "$(uqeval 'gno.land/r/gaze/resolver.MarketCount()')"
+compare "resolver markets" "$((count_before + 1))" "$(uqeval 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver.MarketCount()')"
 
 GSEED=80000
 GBUY=20000
@@ -683,7 +683,7 @@ GAS_MARKET="$(result 0)"
 compare "pamm ugnot" "$((before + GSEED + GBUY))" "$(balance "$PAMM")"
 compare "gaspm ugnot" "$gaspm_before" "$(balance "$GASPM")"
 compare "caller gaspm YES shares" "$(result 1)" "$(shares_of "$GAS_MARKET")"
-compare "pamm free reserve" 0 "$(uqeval 'gno.land/r/gaze/pamm.FreeReserve("ugnot")')"
+compare "pamm free reserve" 0 "$(uqeval 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm.FreeReserve("ugnot")')"
 
 echo
 echo "== 8b. orders fill at their exact prices on both books"
@@ -691,12 +691,12 @@ echo "== 8b. orders fill at their exact prices on both books"
 # coins and shares, and the maker's side stays in the order or the level until
 # the maker claims or cancels.
 
-# fields PKG EXPR evaluates EXPR in gno.land/r/gaze/PKG and prints the fields
+# fields PKG EXPR evaluates EXPR in gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/PKG and prints the fields
 # of the structs it returns, in order and separated by spaces: strings,
 # addresses, integers, booleans, and *uint256.Uint values as decimals. A failed
 # query prints nothing to stdout and its error to stderr.
 fields() {
-	python3 - "$(gnokey query vm/qeval -remote "$NODE_ADDR" -data "gno.land/r/gaze/$1.$2" 2>&1 || true)" <<'PY'
+	python3 - "$(gnokey query vm/qeval -remote "$NODE_ADDR" -data "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/$1.$2" 2>&1 || true)" <<'PY'
 import re, sys
 
 lines = sys.argv[1].splitlines()
@@ -717,7 +717,7 @@ PY
 }
 
 # emitted PKG TYPE KEY... prints the KEY attributes of each TYPE event that
-# gno.land/r/gaze/PKG emitted in the last transaction, events separated by
+# gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/PKG emitted in the last transaction, events separated by
 # commas.
 emitted() {
 	python3 - "$WORK/last.out" "$@" <<'PY'
@@ -727,7 +727,7 @@ path, pkg, kind, keys = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 line = next(l for l in open(path) if l.startswith("EVENTS:"))
 found = []
 for e in json.loads(line[len("EVENTS:"):]):
-    if e.get("type") == kind and e.get("pkg_path") == "gno.land/r/gaze/" + pkg:
+    if e.get("type") == kind and e.get("pkg_path") == "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/" + pkg:
         attrs = {a["key"]: a["value"] for a in e["attrs"]}
         found.append(" ".join(attrs[k] for k in keys))
 print(", ".join(found))
@@ -836,11 +836,11 @@ compare "orderbook ugnot after the claim" "$ob_before" "$(balance "$ORDERBOOK")"
 echo
 echo "== 9. MsgCall of pm.CreateMarket whose resolver argument is not an address"
 # The share id collision between pm and pamm used the resolver "ugnot".
-pm_markets="$(uqeval 'gno.land/r/gaze/pm.MarketCount()')"
+pm_markets="$(uqeval 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm.MarketCount()')"
 tx "pm.CreateMarket with the resolver ugnot" "invalid resolver" \
-	call -pkgpath gno.land/r/gaze/pm -func CreateMarket -args "Node check bad resolver" \
+	call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm -func CreateMarket -args "Node check bad resolver" \
 	-args ugnot -args "$CLOSE" -args true -simulate skip "${TX_FLAGS[@]}" deployer
-compare "pm markets" "$pm_markets" "$(uqeval 'gno.land/r/gaze/pm.MarketCount()')"
+compare "pm markets" "$pm_markets" "$(uqeval 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm.MarketCount()')"
 
 # Views of a market's vault and of one provider in it.
 vault() { values router "VaultState(\"$1\")"; }
@@ -1089,7 +1089,7 @@ compare "allowance after revoke" 0 "$(values shares "Allowance(address(\"$DEPLOY
 shares_before="$(balance "$SHARES")"
 before="$(balance "$DEPLOYER")"
 tx "unpaid approval with a send" "never read the send-envelope" call \
-	-pkgpath gno.land/r/gaze/shares -func Approve -args "$PMROUTER" -args "$MARKET" -args 10 \
+	-pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares -func Approve -args "$PMROUTER" -args "$MARKET" -args 10 \
 	-send 1ugnot -simulate skip "${TX_FLAGS[@]}" deployer
 compare "allowance after refused send" 0 "$(values shares "Allowance(address(\"$DEPLOYER\"), address(\"$PMROUTER\"), \"$MARKET\")")"
 compare "shares realm after refused send" "$shares_before" "$(balance "$SHARES")"
@@ -1100,7 +1100,7 @@ held_before="$(held "$MARKET")"
 unpaidcall "router.DepositToVault" router DepositToVault "$MARKET" true 100 "$DEPLOYER"
 compare "depositor YES" "$((yes_before - 100))" "$(shares_of "$MARKET")"
 compare "router YES" "$((held_before + 100))" "$(held "$MARKET")"
-tx "withdrawal still in cooldown" "WITHDRAWAL_TOO_SOON" call -pkgpath gno.land/r/gaze/router \
+tx "withdrawal still in cooldown" "WITHDRAWAL_TOO_SOON" call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router \
 	-func WithdrawFromVault -args "$MARKET" -args true -args 100 -args "$DEPLOYER" \
 	-simulate skip "${TX_FLAGS[@]}" deployer
 compare "router YES after refusal" "$((held_before + 100))" "$(held "$MARKET")"
@@ -1148,11 +1148,11 @@ NO_SELL=200
 # One share more than the position holds after a second buy.
 OVERSELL=$((2 * NO_BUY - NO_SELL + 1))
 PM_NO="$(values pm "GetNoId(\"$PM_MARKET\")")"
-unsigned -pkgpath gno.land/r/gaze/pm -func BuyNo -args "$PM_MARKET" -args "$NO_BUY" -args "$DEPLOYER" \
+unsigned -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm -func BuyNo -args "$PM_MARKET" -args "$NO_BUY" -args "$DEPLOYER" \
 	-send "${NO_BUY}ugnot" >"$WORK/buy.json"
-unsigned -pkgpath gno.land/r/gaze/pm -func SellNo -args "$PM_MARKET" -args "$NO_SELL" -args "$DEPLOYER" \
+unsigned -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm -func SellNo -args "$PM_MARKET" -args "$NO_SELL" -args "$DEPLOYER" \
 	>"$WORK/sell.json"
-unsigned -pkgpath gno.land/r/gaze/pm -func SellNo -args "$PM_MARKET" -args "$OVERSELL" -args "$DEPLOYER" \
+unsigned -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pm -func SellNo -args "$PM_MARKET" -args "$OVERSELL" -args "$DEPLOYER" \
 	>"$WORK/oversell.json"
 
 # The signer holds no NO shares of the market yet, so the sale succeeds only

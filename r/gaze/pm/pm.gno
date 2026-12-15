@@ -11,7 +11,7 @@
 package pm
 
 import (
-	"gno.land/p/gaze/errors"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
@@ -20,11 +20,11 @@ import (
 	"strings"
 	"time"
 
-	"gno.land/p/gaze/ledger"
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/ledger"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/onbloc/uint256/v0"
-	"gno.land/r/gaze/shares"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 // Denom is the single collateral denom of the parimutuel book.

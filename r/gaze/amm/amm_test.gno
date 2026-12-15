@@ -3,10 +3,10 @@ package amm
 import (
 	"testing"
 
-	"gno.land/p/gaze/feehook"
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/feehook"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/nt/avl/v0"
-	"gno.land/r/gaze/shares"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 func resetRealm() {
@@ -22,7 +22,7 @@ func bob() address {
 }
 
 func ammAddr() address {
-	return testing.NewCodeRealm("gno.land/r/gaze/amm").Address()
+	return testing.NewCodeRealm("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm").Address()
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {

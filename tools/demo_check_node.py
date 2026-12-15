@@ -39,7 +39,7 @@ def qeval(rpc, expression):
 
 
 def render(rpc, realm):
-    text = qeval(rpc, 'gno.land/r/gaze/%s.Render("")' % realm)
+    text = qeval(rpc, 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/%s.Render("")' % realm)
     return ast.literal_eval(text[1 : text.rindex(" string)")])
 
 

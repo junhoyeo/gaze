@@ -3,7 +3,7 @@ package orderbook
 import (
 	"testing"
 
-	"gno.land/p/gaze/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 )
 
 // The first invoice is shared in sevenths. Bob earns 5/7 of two coins
