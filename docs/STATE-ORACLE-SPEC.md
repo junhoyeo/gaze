@@ -382,6 +382,10 @@ question id, and does not store the answer. The answer is stored in
 ConditionalTokens at `0x4D97DCd97eC945f40cF65F87097ACe5EA0476045` on chain 137, so
 a mirror binds to that contract.
 
+The `PolygonCTF` test uses Polygon state proofs from a public node, not a
+Polymarket API response. The [separate vault study](VAULT-ECONOMICS.md) uses
+Polygon exchange events. Polymarket does not sponsor or endorse Gaze.
+
 ### 5.1 Where the payout is stored
 
 ConditionalTokens keeps two tables keyed by the condition id:

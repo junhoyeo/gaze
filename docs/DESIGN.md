@@ -332,6 +332,20 @@ A small sell with no viable route is not funded by the LP incentive pot.
   Storage for positions, prior scales and unpaid entitlements can remain after
   finalization. The fixed bounds on per-call work do not cap lifetime storage.
 
+### Pricing and turnover in the replay
+
+The [historical replay](VAULT-ECONOMICS.md) uses two one-hour samples of
+Polymarket YES trades on Polygon. The latest completed minute's volume-weighted
+price serves as a mark. With a five-minute delay, 10.1 percent of router-first
+D7 vault fills in the volatile hour fell below the mark. A trailing high cannot
+reflect an external price the pool has not seen.
+
+With five-minute refills, thin liquidity and the stress order flow, peak
+30-minute sales on one side reached 4.73 times the depth. An experimental
+rolling cap kept this ratio at or below one but lowered the vault's share
+of requested collateral from 98.5 to 49.4 percent in the volatile hour.
+The model does not establish actual Gaze demand or change the whole-offer rule.
+
 ## Fee policy
 
 The fee is the sum of a base fee and up to four components, capped by a ceiling.

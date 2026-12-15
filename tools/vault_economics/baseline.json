@@ -1,0 +1,273 @@
+{
+ "description": "Baseline of the vault replay in docs/VAULT-ECONOMICS.md. Amounts are base units of collateral (one share pays one unit at resolution); 10^6 units stand for one collateral token. Prices are basis points.",
+ "fixture": "polymarket.json",
+ "fixture_sha256": "abd8eeaac31135b809c71883fd1e50d07c1838501ffcb81550b61ceeb05a03b4",
+ "yes_token_id": "21742633143463906290569050155826241533067272736897614950488156847949938836455",
+ "replay": {
+  "warmup_s": 2160,
+  "duration_s": 3600,
+  "markout_s": 1800
+ },
+ "seeds": 20,
+ "flows": {
+  "baseline": {
+   "mean_interarrival_s": 600,
+   "size_min": 10000000,
+   "size_max": 200000000,
+   "yes_share_bps": 5000
+  },
+  "stress": {
+   "mean_interarrival_s": 30,
+   "size_min": 10000000,
+   "size_max": 200000000,
+   "yes_share_bps": 5000
+  }
+ },
+ "pools": {
+  "liquid": {
+   "liquidity": 20000000000,
+   "inventory": 4000000000
+  },
+  "thin": {
+   "liquidity": 2500000000,
+   "inventory": 1500000000
+  },
+  "thin_large": {
+   "liquidity": 2500000000,
+   "inventory": 2500000000
+  }
+ },
+ "designs": {
+  "d7": {
+   "price": "high",
+   "window_s": 1800,
+   "depth": "window",
+   "depth_bps": 10000
+  },
+  "twap30": {
+   "price": "twap",
+   "window_s": 1800,
+   "depth": "window",
+   "depth_bps": 10000
+  },
+  "spot": {
+   "price": "spot",
+   "window_s": 1800,
+   "depth": "window",
+   "depth_bps": 10000
+  },
+  "high5": {
+   "price": "high",
+   "window_s": 300,
+   "depth": "window",
+   "depth_bps": 10000
+  },
+  "high15": {
+   "price": "high",
+   "window_s": 900,
+   "depth": "window",
+   "depth_bps": 10000
+  },
+  "depth_none": {
+   "price": "high",
+   "window_s": 1800,
+   "depth": "none",
+   "depth_bps": 0
+  },
+  "depth_spot": {
+   "price": "high",
+   "window_s": 1800,
+   "depth": "spot",
+   "depth_bps": 10000
+  },
+  "depth_half": {
+   "price": "high",
+   "window_s": 1800,
+   "depth": "window",
+   "depth_bps": 5000
+  },
+  "depth_double": {
+   "price": "high",
+   "window_s": 1800,
+   "depth": "window",
+   "depth_bps": 20000
+  },
+  "d7_turnover": {
+   "price": "high",
+   "window_s": 1800,
+   "depth": "window",
+   "depth_bps": 10000,
+   "turnover_allowance": true
+  },
+  "d7_partial": {
+   "price": "high",
+   "window_s": 1800,
+   "depth": "window",
+   "depth_bps": 10000,
+   "partial": true
+  },
+  "d7_partial_turnover": {
+   "price": "high",
+   "window_s": 1800,
+   "depth": "window",
+   "depth_bps": 10000,
+   "partial": true,
+   "turnover_allowance": true
+  }
+ },
+ "groups": [
+  {
+   "title": "Price rule, window length and depth rule",
+   "windows": [
+    "quiet",
+    "volatile"
+   ],
+   "pools": [
+    "liquid",
+    "thin"
+   ],
+   "flows": [
+    "baseline"
+   ],
+   "behaviors": [
+    "router",
+    "compare"
+   ],
+   "refill_s": [
+    0
+   ],
+   "lag_s": [
+    0
+   ],
+   "designs": [
+    "d7",
+    "twap30",
+    "spot",
+    "high5",
+    "high15",
+    "depth_none",
+    "depth_spot",
+    "depth_half",
+    "depth_double"
+   ]
+  },
+  {
+   "title": "Vault above the pool depth at the window start",
+   "windows": [
+    "quiet",
+    "volatile"
+   ],
+   "pools": [
+    "thin_large"
+   ],
+   "flows": [
+    "baseline"
+   ],
+   "behaviors": [
+    "router",
+    "compare"
+   ],
+   "refill_s": [
+    0
+   ],
+   "lag_s": [
+    0
+   ],
+   "designs": [
+    "d7",
+    "depth_none",
+    "depth_half",
+    "depth_spot"
+   ]
+  },
+  {
+   "title": "Refills",
+   "windows": [
+    "quiet",
+    "volatile"
+   ],
+   "pools": [
+    "liquid",
+    "thin"
+   ],
+   "flows": [
+    "baseline"
+   ],
+   "behaviors": [
+    "router",
+    "compare"
+   ],
+   "refill_s": [
+    1800,
+    900
+   ],
+   "lag_s": [
+    0
+   ],
+   "designs": [
+    "d7",
+    "twap30"
+   ]
+  },
+  {
+   "title": "Pool lag",
+   "windows": [
+    "quiet",
+    "volatile"
+   ],
+   "pools": [
+    "liquid",
+    "thin"
+   ],
+   "flows": [
+    "baseline"
+   ],
+   "behaviors": [
+    "router",
+    "compare"
+   ],
+   "refill_s": [
+    0
+   ],
+   "lag_s": [
+    60,
+    300
+   ],
+   "designs": [
+    "d7",
+    "twap30"
+   ]
+  },
+  {
+   "title": "Partial depth and the turnover allowance",
+   "windows": [
+    "quiet",
+    "volatile"
+   ],
+   "pools": [
+    "thin",
+    "thin_large"
+   ],
+   "flows": [
+    "baseline",
+    "stress"
+   ],
+   "behaviors": [
+    "router"
+   ],
+   "refill_s": [
+    1800,
+    300
+   ],
+   "lag_s": [
+    0
+   ],
+   "designs": [
+    "d7",
+    "d7_turnover",
+    "d7_partial",
+    "d7_partial_turnover"
+   ]
+  }
+ ]
+}

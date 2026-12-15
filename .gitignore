@@ -4,6 +4,9 @@ build/
 live/
 __pycache__/
 
-# Kalshi quotes captured by tools/vault_economics.py fetch; Kalshi's Developer
-# Agreement does not allow sharing them (docs/VAULT-ECONOMICS.md, section 2).
-tools/vault_economics/kalshi_pres2024_djt.json
+# Only the reviewed offline simulation inputs and results belong here.
+tools/vault_economics/*.json
+!tools/vault_economics/baseline.json
+!tools/vault_economics/baseline_results.json
+!tools/vault_economics/polymarket.json
+!tools/vault_economics/polygon-source.json

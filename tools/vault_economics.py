@@ -4,21 +4,18 @@
 The analysis and its results are in docs/VAULT-ECONOMICS.md. The replay
 separates what was measured from what is modeled:
 
-  measured  Kalshi quotes of the settled market PRES-2024-DJT: one-minute
-            candles of the best YES bid and ask in two 12-hour windows and
-            hourly candles for the window selection, captured from Kalshi's
-            public market-data API by `fetch` into
-            tools/vault_economics/kalshi_pres2024_djt.json. Kalshi's Developer
-            Agreement does not allow sharing that file, so it is not committed.
-  modeled   a Gaze pool that arbitrage moves to the measured mid-quote at
-            every candle, at once or after a fixed lag, its depth, the vault
-            inventory and refills, the arrival times, sides and sizes of buy
-            orders, and how buyers choose between the router and the AMM.
+  observed  Polymarket YES trades on Polygon, aggregated by UTC minute.
+            Each mark is the last completed minute's volume-weighted price,
+            not a bid, ask, midpoint or price available for a new trade.
+  modeled   NO at the complement of that mark; a Gaze pool that arbitrage
+            moves to the YES mark immediately or after a fixed lag; Gaze
+            spreads, depth, vault inventory and refills, the arrival times,
+            sides and sizes of buy orders and the buyers' routing choices.
 
-Every price is compared with the measured mid only. Besides the D7 rule, the
-replay runs TWAP and spot prices, other window lengths, other depth checks, a
-partial offer, a rolling per-side turnover allowance and refills, and it
-compares each vault side with holding its inventory to the end of the window.
+Besides the D7 rule, the replay runs TWAP and spot prices, other window
+lengths, other depth checks, a partial offer, a rolling per-side turnover
+allowance and refills. It compares each vault side with holding its inventory
+to the end of the window.
 
 The router and pool rules are mirrored from r/gaze/router/router.gno
 (spreadFor, buyPrice, sharesForCollateral, invoiceFor, quoteVaultBuy and the
@@ -32,7 +29,6 @@ Commands, from the repository root:
     python3 tools/vault_economics.py run              # baseline config, prints tables
     python3 tools/vault_economics.py run --check      # compare with the committed results
     python3 tools/vault_economics.py run --write      # rewrite the committed results
-    python3 tools/vault_economics.py fetch            # capture the fixture first (network)
     python3 tools/vault_economics_test.py             # validation suite (no network)
 """
 import argparse
@@ -43,13 +39,9 @@ import itertools
 import json
 import math
 import sys
-import urllib.parse
-import urllib.request
-from datetime import datetime, timezone
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parent / "vault_economics"
-FIXTURE = DATA / "kalshi_pres2024_djt.json"
 CONFIG = DATA / "baseline.json"
 RESULTS = DATA / "baseline_results.json"
 
@@ -81,8 +73,7 @@ def invoice_for(shares, price):
     return -(-shares * price // BPS)
 
 
-# The measured reference that vault receipts are also compared with: the
-# time-weighted mid-quote over the last 30 minutes.
+# Reference TWAP of the completed-minute trade marks, not a single 30-minute VWAP.
 REFERENCE_TWAP_S = 1800
 
 # The rolling period of the per-side turnover allowance and of the peak sales
@@ -128,10 +119,10 @@ def default_fee(y, n):
     return min(10 + skew_fee + 20 * skew // 5000, 300)
 
 
-def reserves_at(k, mid):
-    """Reserves (y, n) whose YES probability is exactly mid and whose product is about k."""
-    g = math.gcd(mid, BPS - mid)
-    a, b = mid // g, (BPS - mid) // g
+def reserves_at(k, mark):
+    """Reserves (y, n) whose YES probability is exactly mark and whose product is about k."""
+    g = math.gcd(mark, BPS - mark)
+    a, b = mark // g, (BPS - mark) // g
     s = max(1, math.isqrt(k // (a * b)))
     return b * s, a * s
 
@@ -184,9 +175,9 @@ class Window:
 class Pool:
     """A YES/NO constant product pool with the vault window and the YES accumulator."""
 
-    def __init__(self, k, mid, now, window_seconds):
+    def __init__(self, k, mark, now, window_seconds):
         self.k = k
-        self.y, self.n = reserves_at(k, mid)
+        self.y, self.n = reserves_at(k, mark)
         self.window = Window(window_seconds)
         self.window.restart(window_state(self.y, self.n), now)
         self.t = now
@@ -215,9 +206,9 @@ class Pool:
             self.mark_times.append(now)
             self.marks.append((self.cumulative, self.prob))
 
-    def arbitrage(self, mid, now):
-        """Arbitrage moves the pool to the measured mid along a fixed product."""
-        self.update(*reserves_at(self.k, mid), now)
+    def arbitrage(self, mark, now):
+        """Arbitrage moves the pool to the measured mark along a fixed product."""
+        self.update(*reserves_at(self.k, mark), now)
 
     def cumulative_at(self, t):
         i = bisect.bisect_right(self.mark_times, t) - 1
@@ -248,27 +239,29 @@ class Pool:
 
 
 class Series:
-    """The measured mid-quote as a step function of time."""
+    """A minute VWAP is known at its end, never during the minute it measures."""
 
     def __init__(self, rows):
         self.t = [r[0] for r in rows]
-        self.mid = [(r[1] + r[2]) // 2 for r in rows]
+        if any(b - a != 60 for a, b in zip(self.t, self.t[1:])):
+            raise ValueError("trade marks must be one minute apart")
+        self.prices = [r[1] for r in rows]
         self.cumulative = [0]
         for i in range(1, len(rows)):
-            self.cumulative.append(self.cumulative[-1] + self.mid[i - 1] * (self.t[i] - self.t[i - 1]))
+            self.cumulative.append(self.cumulative[-1] + self.prices[i - 1] * (self.t[i] - self.t[i - 1]))
 
     def index(self, t):
         i = bisect.bisect_right(self.t, t) - 1
-        if i < 0:
-            raise ValueError("before the first candle")
+        if i < 0 or t > self.t[-1]:
+            raise ValueError("outside the trade observations")
         return i
 
     def at(self, t):
-        return self.mid[self.index(t)]
+        return self.prices[self.index(t)]
 
     def integral(self, t):
         i = self.index(t)
-        return self.cumulative[i] + self.mid[i] * (t - self.t[i])
+        return self.cumulative[i] + self.prices[i] * (t - self.t[i])
 
     def twap(self, t, seconds):
         return (self.integral(t) - self.integral(t - seconds)) // seconds
@@ -365,7 +358,7 @@ SIDE_METRICS = ("sold", "receipts", "refilled", "premium_at_sale_bps", "sale_to_
 METRICS = (
     "orders", "collateral", "vault_collateral", "vault_shares", "vault_orders", "amm_collateral",
     "unrouted_collateral", "offered_orders", "capped_orders", "no_offer_empty", "no_offer_depth",
-    "no_offer_turnover", "declined_orders", "below_mid_fills", "mark_value_bps", "twap_value_bps",
+    "no_offer_turnover", "declined_orders", "below_mark_fills", "mark_value_bps", "twap_value_bps",
     "markout_value_bps", "touched_shares", "touched_amm_only_shares", "inventory_area", "sold", "deposited",
     "initial_inventory", "seconds",
 ) + tuple(f"{s}_{k}" for s in ("yes", "no") for k in SIDE_METRICS)
@@ -375,20 +368,24 @@ def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, mar
     """One deterministic run. Returns the sums of METRICS, the lowest premium of
     a single fill over its mark, and the highest ratio of a side's sales in the
     last TURNOVER_WINDOW_S seconds to the depth at a fill. The pool applies each
-    candle lag_s seconds after it; marks stay the measured mid at the fill time.
+    minute price with lag_s delay; the mark uses the latest completed minute.
     Each side is compared with holding its starting inventory to t1, with
     refills bought at the mark of their time. With a list as log, appends one
     record per order for the validation suite."""
     if behavior not in ("router", "compare"):
         raise ValueError(f"unknown buyer behavior {behavior}")
-    pool = Pool(pool_cfg["liquidity"] ** 2, series.mid[0], series.t[0], design["window_s"])
+    if lag_s < 0 or markout_s < 0 or t1 <= t0:
+        raise ValueError("invalid replay times")
+    if t0 - series.t[0] < max(REFERENCE_TWAP_S, design["window_s"] + lag_s) or t1 + markout_s > series.t[-1]:
+        raise ValueError("trade observations must cover the warm-up, pool lag and markout")
+    pool = Pool(pool_cfg["liquidity"] ** 2, series.prices[0], series.t[0] + lag_s, design["window_s"])
     sides = {True: Side(pool_cfg["inventory"], t0), False: Side(pool_cfg["inventory"], t0)}
     m = dict.fromkeys(METRICS, 0)
     m["lowest_premium_bps"] = None
     m["peak_recent_sales_over_depth"] = 0
     m["initial_inventory"] = 2 * pool_cfg["inventory"]
     m["seconds"] = t1 - t0
-    events = [(t + lag_s, 0, mid) for t, mid in zip(series.t[1:], series.mid[1:]) if t + lag_s < t1]
+    events = [(t + lag_s, 0, mark) for t, mark in zip(series.t[1:], series.prices[1:]) if t + lag_s < t1]
     if refill_s:
         events += [(t, 1, None) for t in range(t0 + refill_s, t1, refill_s)]
     events += [(t, 2, (yes, size)) for t, yes, size in order_flow(seed, t0, t1, flow)]
@@ -400,17 +397,17 @@ def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, mar
         if kind == 0:
             pool.arbitrage(payload, t)
             continue
-        mid = series.at(t)
+        yes_mark = series.at(t)
         if kind == 1:
             for yes, side in sides.items():
                 top_up = max(side.initial - side.inventory, 0)
                 side.inventory += top_up
                 side.refilled += top_up
-                side.refill_cost_bps += top_up * (mid if yes else BPS - mid)
+                side.refill_cost_bps += top_up * (yes_mark if yes else BPS - yes_mark)
             continue
         yes, collateral = payload
         side = sides[yes]
-        mark = mid if yes else BPS - mid
+        mark = yes_mark if yes else BPS - yes_mark
         price, available, reason, depth = vault_offer(design, pool, side, yes, t)
         fill = min(shares_for(collateral, price), available) if available else 0
         cost = invoice_for(fill, price) if fill else 0
@@ -443,7 +440,7 @@ def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, mar
             premium = (cost * BPS - fill * mark) / fill
             if m["lowest_premium_bps"] is None or premium < m["lowest_premium_bps"]:
                 m["lowest_premium_bps"] = premium
-            m["below_mid_fills"] += premium < 0
+            m["below_mark_fills"] += premium < 0
             later = series.at(t + markout_s)
             twap = series.twap(t, REFERENCE_TWAP_S)
             m["vault_collateral"] += cost
@@ -464,11 +461,11 @@ def replay(series, t0, t1, pool_cfg, design, behavior, refill_s, flow, seed, mar
                 m["amm_collateral"] += amm_in
             else:
                 m["unrouted_collateral"] += amm_in
-    start_mid, end_mid = series.at(t0), series.at(t1)
+    start_mark, end_mark = series.at(t0), series.at(t1)
     for yes, side in sides.items():
         side.advance(t1)
         s = "yes" if yes else "no"
-        start, end = (start_mid, end_mid) if yes else (BPS - start_mid, BPS - end_mid)
+        start, end = (start_mark, end_mark) if yes else (BPS - start_mark, BPS - end_mark)
         m["inventory_area"] += side.area
         m["sold"] += side.sold
         m["deposited"] += side.refilled
@@ -503,14 +500,14 @@ def summarize(per_seed):
     def units(value_bps):
         return round(value_bps / BPS / UNIT / runs, 1)
 
-    fill = [pct(p["vault_collateral"], p["collateral"]) for p in per_seed]
+    fill = [pct(p["vault_collateral"], p["collateral"]) for p in per_seed if p["collateral"]]
     prem = [premium(p["vault_collateral"], p["vault_shares"], p["mark_value_bps"])
             for p in per_seed if p["vault_shares"]]
     lowest = [p["lowest_premium_bps"] for p in per_seed if p["lowest_premium_bps"] is not None]
     result = {
         "orders": s["orders"],
         "vault_fill_pct": pct(s["vault_collateral"], s["collateral"]),
-        "vault_fill_pct_range": [min(fill), max(fill)],
+        "vault_fill_pct_range": [min(fill), max(fill)] if fill else None,
         "vault_orders_pct": pct(s["vault_orders"], s["orders"]),
         "amm_fallback_pct": pct(s["amm_collateral"], s["collateral"]),
         "unrouted_pct": pct(s["unrouted_collateral"], s["collateral"], 2),
@@ -520,15 +517,15 @@ def summarize(per_seed):
         "no_offer_turnover_pct": pct(s["no_offer_turnover"], s["orders"]),
         "no_offer_empty_pct": pct(s["no_offer_empty"], s["orders"]),
         "declined_pct": pct(s["declined_orders"], s["orders"]),
-        "premium_vs_mid_bps": premium(s["vault_collateral"], s["vault_shares"], s["mark_value_bps"]),
-        "premium_vs_mid_bps_range": [min(prem), max(prem)] if prem else None,
+        "premium_vs_mark_bps": premium(s["vault_collateral"], s["vault_shares"], s["mark_value_bps"]),
+        "premium_vs_mark_bps_range": [min(prem), max(prem)] if prem else None,
         "lowest_premium_bps": round(min(lowest), 1) if lowest else None,
-        "fills_below_mid_pct": pct(s["below_mid_fills"], s["vault_orders"]),
+        "fills_below_mark_pct": pct(s["below_mark_fills"], s["vault_orders"]),
         "premium_yes_bps": round(s["yes_premium_at_sale_bps"] / s["yes_sold"], 1) if s["yes_sold"] else None,
         "premium_no_bps": round(s["no_premium_at_sale_bps"] / s["no_sold"], 1) if s["no_sold"] else None,
-        "receipts_vs_mid_pct": above(s["mark_value_bps"]),
+        "receipts_vs_mark_pct": above(s["mark_value_bps"]),
         "receipts_vs_twap30_pct": above(s["twap_value_bps"]),
-        "markout_1h_bps": premium(s["vault_collateral"], s["vault_shares"], s["markout_value_bps"]),
+        "markout_bps": premium(s["vault_collateral"], s["vault_shares"], s["markout_value_bps"]),
         "buyer_shares_vs_amm_pct": round((s["touched_shares"] / s["touched_amm_only_shares"] - 1) * 100, 2)
         if s["touched_amm_only_shares"] else None,
         "sold_vs_initial": round(s["sold"] / s["initial_inventory"], 3),
@@ -551,12 +548,55 @@ def summarize(per_seed):
     return result
 
 
-def load_fixture(path=FIXTURE):
-    if not Path(path).exists():
-        sys.exit(f"{path} is missing. Capture it with: python3 tools/vault_economics.py fetch "
-                 "(the Kalshi quotes are not committed; see docs/VAULT-ECONOMICS.md, section 2)")
-    with open(path) as f:
-        return json.load(f)
+def select_windows(rows, rule):
+    """Take a fixed window from the start of each of two continuous runs.
+
+    The periods were sampled separately. Label the one with the smaller sum
+    of squared minute price changes during replay "quiet" (earlier on a tie).
+    The labels describe this pair only and do not influence any trade.
+    """
+    warmup, duration, markout = rule["warmup_s"], rule["duration_s"], rule["markout_s"]
+    if duration <= 0 or min(warmup, markout) < 0 or any(s % 60 for s in (warmup, duration, markout)):
+        raise ValueError("replay bounds must be whole minutes with positive duration")
+    runs = []
+    previous = None
+    for row in rows:
+        # Both amounts have six decimals. Round the aggregate price half up.
+        if len(row) != 4 or not all(type(value) is int for value in row):
+            raise ValueError("expected integer minute end, price, shares and collateral")
+        t, price, shares, collateral = row
+        if t % 60 or (previous is not None and t <= previous):
+            raise ValueError("expected increasing UTC minute ends")
+        if not 0 < collateral < shares or not 0 < price < BPS:
+            raise ValueError("trade amounts and prices must be positive and below par")
+        if price != (2 * BPS * collateral + shares) // (2 * shares):
+            raise ValueError(f"incorrect VWAP at {t}")
+        if previous is None or t - previous != 60:
+            runs.append([])
+        runs[-1].append(row)
+        previous = t
+
+    count = (warmup + duration + markout) // 60 + 1
+    if len(runs) != 2 or any(len(run) < count for run in runs):
+        raise ValueError(f"need two continuous runs of at least {count} minute observations each")
+    windows = []
+    for run in runs:
+        start = run[0][0] + warmup
+        prices = [r[1] for r in run[warmup // 60:(warmup + duration) // 60 + 1]]
+        rv = math.sqrt(sum((b - a) ** 2 for a, b in zip(prices, prices[1:])))
+        windows.append({"start": start, "end": start + duration, "realized_vol_bps": rv, "rows": run[:count]})
+    quiet, volatile = sorted(windows, key=lambda w: w["realized_vol_bps"])
+    return {"quiet": quiet, "volatile": volatile}
+
+
+def load_windows(config):
+    raw = (DATA / config["fixture"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != config["fixture_sha256"]:
+        raise ValueError("trade observations do not match the configured SHA-256")
+    fixture = json.loads(raw)
+    if fixture["tokenId"] != config["yes_token_id"]:
+        raise ValueError("expected the configured Polymarket YES token")
+    return select_windows(fixture["rows"], config["replay"])
 
 
 def run_key(window, pool, flow, behavior, refill_s, lag_s, design):
@@ -566,10 +606,10 @@ def run_key(window, pool, flow, behavior, refill_s, lag_s, design):
 GROUP_AXES = ("windows", "pools", "flows", "behaviors", "refill_s", "lag_s", "designs")
 
 
-def run_config(config, fixture):
+def run_config(config, windows):
     """Every run of the config, keyed by run_key. Each group replays the product
     of its axes, every case over the same seeds."""
-    series = {name: Series(w["rows"]) for name, w in fixture["windows"].items()}
+    series = {name: Series(w["rows"]) for name, w in windows.items()}
     markout_s = config["replay"]["markout_s"]
     results = {}
     for group in config["groups"]:
@@ -578,7 +618,7 @@ def run_config(config, fixture):
             if key in results:
                 continue
             window, pool, flow, behavior, refill_s, lag_s, design = case
-            w = fixture["windows"][window]
+            w = windows[window]
             results[key] = summarize([
                 replay(series[window], w["start"], w["end"], config["pools"][pool], config["designs"][design],
                        behavior, refill_s, config["flows"][flow], seed, markout_s, lag_s)
@@ -597,15 +637,15 @@ COLUMNS = {
     "turnover_refusal": ("no offer, allowance %", "no_offer_turnover_pct"),
     "empty": ("no offer, sold out %", "no_offer_empty_pct"),
     "declined": ("declined %", "declined_pct"),
-    "premium": ("premium vs mid bps", "premium_vs_mid_bps"),
-    "premium_range": ("premium bps by seed", "premium_vs_mid_bps_range"),
+    "premium": ("premium vs mark bps", "premium_vs_mark_bps"),
+    "premium_range": ("premium bps by seed", "premium_vs_mark_bps_range"),
     "lowest": ("lowest single-fill premium bps", "lowest_premium_bps"),
-    "below": ("fills below mid %", "fills_below_mid_pct"),
+    "below": ("fills below mark %", "fills_below_mark_pct"),
     "premium_yes": ("YES premium bps", "premium_yes_bps"),
     "premium_no": ("NO premium bps", "premium_no_bps"),
-    "receipts_mid": ("gross receipts vs mid %", "receipts_vs_mid_pct"),
+    "receipts_mark": ("gross receipts vs mark %", "receipts_vs_mark_pct"),
     "receipts_twap": ("gross receipts vs TWAP30 %", "receipts_vs_twap30_pct"),
-    "markout": ("1h markout bps", "markout_1h_bps"),
+    "markout": ("{markout_s} s markout bps", "markout_bps"),
     "buyer": ("buyer shares vs AMM %", "buyer_shares_vs_amm_pct"),
     "sold": ("sold / starting inventory", "sold_vs_initial"),
     "refill": ("refilled / starting inventory", "refill_vs_initial"),
@@ -619,31 +659,31 @@ COLUMNS = {
 VIEWS = (
     {"title": "D7 rule of #14", "designs": ["d7"], "refills": [0], "lags": [0], "flows": ["baseline"],
      "columns": ["fill", "fill_range", "orders", "amm", "offered", "declined", "premium", "premium_range",
-                 "lowest", "receipts_mid", "receipts_twap", "markout", "buyer", "sold"]},
+                 "lowest", "receipts_mark", "receipts_twap", "markout", "buyer", "sold"]},
     {"title": "Price rule", "designs": ["d7", "twap30", "spot"], "refills": [0], "lags": [0], "flows": ["baseline"],
      "pools": ["liquid", "thin"], "columns": ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "lowest", "below",
-                 "receipts_mid", "receipts_twap", "markout", "buyer"]},
+                 "receipts_mark", "receipts_twap", "markout", "buyer"]},
     {"title": "Window length of the recent high and the depth window",
      "designs": ["high5", "high15", "d7", "high60", "high120"], "refills": [0], "lags": [0], "flows": ["baseline"],
      "columns": ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "buyer"]},
     {"title": "Depth rule", "designs": ["depth_none", "depth_half", "d7", "depth_double", "depth_spot"],
      "refills": [0], "lags": [0], "flows": ["baseline"],
      "columns": ["fill", "amm", "offered", "depth", "empty", "declined", "premium", "sold"]},
-    {"title": "Refills", "designs": ["d7", "twap30"], "refills": [0, 21600, 3600], "lags": [0],
+    {"title": "Refills", "designs": ["d7", "twap30"], "refills": [0, 1800, 900], "lags": [0],
      "flows": ["baseline"],
      "columns": ["fill", "amm", "depth", "empty", "declined", "premium", "sold", "refill", "turnover", "peak"]},
     {"title": "Pool lag", "designs": ["d7", "twap30"], "refills": [0], "lags": [0, 60, 300], "flows": ["baseline"],
      "pools": ["liquid", "thin"], "columns": ["fill", "amm", "declined", "premium", "premium_yes", "premium_no", "below", "lowest",
-                 "receipts_mid", "markout", "buyer"]},
+                 "receipts_mark", "markout", "buyer"]},
     {"title": "Partial depth and the turnover allowance",
-     "designs": ["d7", "d7_turnover", "d7_partial", "d7_partial_turnover"], "refills": [3600, 300], "lags": [0],
+     "designs": ["d7", "d7_turnover", "d7_partial", "d7_partial_turnover"], "refills": [1800, 300], "lags": [0],
      "flows": ["baseline", "stress"], "pools": ["thin", "thin_large"], "behaviors": ["router"],
      "columns": ["fill", "amm", "offered", "capped", "depth", "turnover_refusal", "empty", "premium", "sold",
                  "peak"]},
 )
 
 # Per-side comparison with holding the starting inventory to the window end.
-SIDE_VIEW = {"title": "Each side against holding to the window end", "designs": ["d7"], "refills": [0, 3600],
+SIDE_VIEW = {"title": "Each side against holding to the window end", "designs": ["d7"], "refills": [0, 1800],
              "lags": [0, 300], "flows": ["baseline"], "behaviors": ["router"], "pools": ["liquid", "thin"]}
 SIDE_COLUMNS = (("sold / starting inventory", "sold_vs_initial"), ("refilled / starting inventory", "refilled_vs_initial"),
                 ("gross receipts", "gross_receipts"), ("premium at sale", "premium_at_sale"),
@@ -683,7 +723,7 @@ def report(config, results):
     parts = []
     for view in VIEWS:
         cols = [COLUMNS[c] for c in view["columns"]]
-        lines = ["| scenario | rule | " + " | ".join(c[0] for c in cols) + " |",
+        lines = ["| scenario | rule | " + " | ".join(c[0].format(**config["replay"]) for c in cols) + " |",
                  "| --- | --- | " + " | ".join("---:" for _ in cols) + " |"]
         for window, pool, flow, behavior in scenarios(config):
             if (flow not in view["flows"] or pool not in view.get("pools", [pool])
@@ -723,8 +763,7 @@ def canonical(results):
 
 def cmd_run(args):
     config = json.loads(Path(args.config).read_text())
-    fixture = load_fixture(DATA / config["fixture"])
-    results = run_config(config, fixture)
+    results = run_config(config, load_windows(config))
     text = canonical(results)
     if args.check:
         if Path(args.results).read_text() != text:
@@ -741,162 +780,6 @@ def cmd_run(args):
     return 0
 
 
-# Capture from the Kalshi Trade API (public market-data endpoints, no authentication).
-API = "https://api.elections.kalshi.com/trade-api/v2"
-MARKET = "PRES-2024-DJT"
-SELECTION = {
-    "hourly_start": "2024-10-04T12:00:00Z",
-    "hourly_end": "2024-11-07T00:00:00Z",
-    "hours": 12,
-    "mid_min_bps": 1000,
-    "mid_max_bps": 9000,
-    "warmup_s": 7200,
-    "markout_s": 3600,
-}
-MARKET_FIELDS = ("ticker", "event_ticker", "title", "yes_sub_title", "rules_primary", "market_type",
-                 "price_level_structure", "open_time", "close_time", "settlement_ts", "result",
-                 "settlement_value_dollars", "volume_fp")
-
-
-def utc(t):
-    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def unix(text):
-    return int(datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
-
-
-def price_bps(text):
-    value = round(float(text) * BPS)
-    if abs(float(text) * BPS - value) > 1e-6:
-        raise ValueError(f"price {text} is not a whole basis point")
-    return value
-
-
-def candle_rows(candles):
-    """[end_period_ts, yes_bid_bps, yes_ask_bps, volume] of every candle with both quotes."""
-    rows = []
-    for c in candles:
-        bid, ask = c["yes_bid"]["close"], c["yes_ask"]["close"]
-        if bid is None or ask is None:
-            continue
-        whole, _, cents = c["volume"].partition(".")
-        if cents.strip("0"):
-            raise ValueError(f"fractional volume {c['volume']}")
-        rows.append([c["end_period_ts"], price_bps(bid), price_bps(ask), int(whole)])
-    return rows
-
-
-def select_windows(hourly, rule):
-    """The quiet and the volatile window. Candidates are runs of `hours`
-    consecutive hourly candles, each one hour after the previous (continuous
-    trading), whose mid closes stay in [mid_min_bps, mid_max_bps]. Realized
-    volatility is the root of the summed squared hourly changes of the mid,
-    including the change into the first candle. The volatile window has the
-    highest value; the quiet window the lowest among candidates whose volume
-    is at least the median candidate volume. Ties go to the earlier window."""
-    n = rule["hours"]
-    cands = []
-    for i in range(1, len(hourly) - n + 1):
-        run = hourly[i - 1:i + n]
-        if any(run[j][0] - run[j - 1][0] != 3600 for j in range(1, len(run))):
-            continue
-        mids = [(r[1] + r[2]) / 2 for r in run]
-        if min(mids[1:]) < rule["mid_min_bps"] or max(mids[1:]) > rule["mid_max_bps"]:
-            continue
-        rv = math.sqrt(sum((mids[j] - mids[j - 1]) ** 2 for j in range(1, len(mids))))
-        cands.append({"start": run[0][0], "end": run[-1][0], "realized_vol_bps": round(rv, 1),
-                      "volume": sum(r[3] for r in run[1:])})
-    volumes = sorted(c["volume"] for c in cands)
-    median = volumes[len(volumes) // 2]
-    volatile = max(cands, key=lambda c: (c["realized_vol_bps"], -c["start"]))
-    quiet = min((c for c in cands if c["volume"] >= median), key=lambda c: (c["realized_vol_bps"], c["start"]))
-    vols = sorted(c["realized_vol_bps"] for c in cands)
-    stats = {"candidates": len(cands), "median_volume": median,
-             "realized_vol_bps_quantiles": [vols[int(q * (len(vols) - 1))] for q in (0, 0.25, 0.5, 0.75, 1)]}
-    return quiet, volatile, stats
-
-
-def fetch_json(path, params, requests):
-    url = f"{API}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
-    req = urllib.request.Request(url, headers={"Accept": "application/json",
-                                               "User-Agent": "gaze-vault-economics"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        body = resp.read()
-        requests.append({"url": url, "params": params, "status": resp.status,
-                         "retrieved_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                         "sha256": hashlib.sha256(body).hexdigest()})
-    return json.loads(body)
-
-
-def dump_fixture(obj):
-    """JSON with one candle row per line."""
-    rows = {}
-
-    def strip(o):
-        if isinstance(o, dict):
-            return {k: strip(v) for k, v in o.items()}
-        if isinstance(o, list) and o and all(isinstance(r, list) for r in o):
-            key = f"@rows{len(rows)}@"
-            rows[key] = o
-            return key
-        return o
-
-    text = json.dumps(strip(obj), indent=1)
-    for key, rs in rows.items():
-        body = ",\n".join("  " + json.dumps(r, separators=(",", ":")) for r in rs)
-        text = text.replace(json.dumps(key), "[\n" + body + "\n ]")
-    return text + "\n"
-
-
-def cmd_fetch(args):
-    requests = []
-    market = fetch_json(f"/historical/markets/{MARKET}", None, requests)["market"]
-    rule = SELECTION
-    hourly = candle_rows(fetch_json(f"/historical/markets/{MARKET}/candlesticks",
-                                    {"start_ts": unix(rule["hourly_start"]), "end_ts": unix(rule["hourly_end"]),
-                                     "period_interval": 60}, requests)["candlesticks"])
-    requests[-1]["rows"] = len(hourly)
-    quiet, volatile, stats = select_windows(hourly, rule)
-    windows = {}
-    for name, w in (("quiet", quiet), ("volatile", volatile)):
-        params = {"start_ts": w["start"] - rule["warmup_s"], "end_ts": w["end"] + rule["markout_s"],
-                  "period_interval": 1}
-        rows = candle_rows(fetch_json(f"/historical/markets/{MARKET}/candlesticks", params,
-                                      requests)["candlesticks"])
-        requests[-1]["rows"] = len(rows)
-        windows[name] = dict(w, start_utc=utc(w["start"]), end_utc=utc(w["end"]),
-                             columns=["end_period_ts", "yes_bid_bps", "yes_ask_bps", "volume"], rows=rows)
-    fixture = {
-        "description": "Measured Kalshi quotes of PRES-2024-DJT for the vault replay of docs/VAULT-ECONOMICS.md. "
-                       "Rows are candles: the end of the period (Unix seconds, UTC), the best YES bid and ask "
-                       "at that time in basis points of one dollar, and contracts traded in the period. Some "
-                       "periods have no candle; the replay holds the previous quote through them.",
-        "source": {
-            "provider": "Kalshi, public market-data endpoints of the Trade API v2, no authentication",
-            "api": API,
-            "documentation": [
-                "https://docs.kalshi.com/getting_started/quick_start_market_data",
-                "https://docs.kalshi.com/getting_started/historical_data",
-                "https://docs.kalshi.com/api-reference/historical/get-historical-market-candlesticks",
-            ],
-            "terms": "docs.kalshi.com states that API use is governed by the Kalshi Developer Agreement "
-                     "(https://kalshi.com/developer-agreement). The documentation states no data license.",
-            "captured_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "tool": "python3 tools/vault_economics.py fetch",
-        },
-        "market": {k: market.get(k) for k in MARKET_FIELDS},
-        "requests": requests,
-        "selection": dict(rule, **stats),
-        "hourly": {"columns": ["end_period_ts", "yes_bid_bps", "yes_ask_bps", "volume"], "rows": hourly},
-        "windows": windows,
-    }
-    Path(args.out).write_text(dump_fixture(fixture))
-    print(f"wrote {args.out}: {len(hourly)} hourly rows, "
-          + ", ".join(f"{k} {utc(v['start'])} to {utc(v['end'])} ({len(v['rows'])} rows)" for k, v in windows.items()))
-    return 0
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -906,12 +789,7 @@ def main(argv=None):
     run.add_argument("--check", action="store_true", help="fail unless the results equal --results")
     run.add_argument("--write", action="store_true", help="write the results to --results")
     run.add_argument("--json", action="store_true", help="print the results as JSON instead of tables")
-    run.set_defaults(func=cmd_run)
-    fetch = sub.add_parser("fetch", help="recapture the fixture from the Kalshi API")
-    fetch.add_argument("--out", default=str(FIXTURE))
-    fetch.set_defaults(func=cmd_fetch)
-    args = parser.parse_args(argv)
-    return args.func(args)
+    return cmd_run(parser.parse_args(argv))
 
 
 if __name__ == "__main__":

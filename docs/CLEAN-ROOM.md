@@ -167,7 +167,8 @@ work used the author to implement or resolve a conflict in vault code.
 
 Two separate verification efforts exercised the rules without changing the
 vault. The replay session used the repository, the Gno toolchain and public
-market data (requests and model assumptions in `VAULT-ECONOMICS.md`). Its
+market data. `VAULT-ECONOMICS.md` now documents a separate replay on Polygon
+trade data, not the original study. Its
 pool and buyers are modeled. The wall-clock session used the repository and
 Gno tooling to implement the local transactions (`c68d0c9` through `62bc53c`).
 Another session added offline tests for the runner and tightened phase and
