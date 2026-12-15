@@ -1,7 +1,7 @@
 # Live frontend integration contract, version 1
 
 This change supplies the protocol side of Gaze's separate Live mode and the
-corrected routing model for [issue #19](https://github.com/junhoyeo/gauge/issues/19).
+corrected routing model for the directional trading specification.
 It adds an explicit execution policy, coherent primitive quotes, actual route
 receipts, bounded browser reads and repeatable local-node tooling.
 
@@ -9,6 +9,11 @@ The first acceptance flow is Adena buy YES → sell part → reload → independ
 query the exact remaining balances. The native CLI flow and the full suite now
 pass with all three binaries built from the same pinned source. Browser-wallet
 acceptance, hosted CI and Onyx remain release gates.
+
+The browser ABI identifier remains `gauge-live-v1`; it is a version identifier,
+not a module path. The local tools read the module names from `gnomod.toml`.
+Do not point this client at the existing [Onyx demo](LIVE-ONYX-READINESS.md):
+its immutable router predates this API.
 
 ## Product and execution policy
 
@@ -89,7 +94,7 @@ They do not mutate state or count mint shares when the policy forbids mint.
 They are observations of the current state, not reservations.
 
 Successful policy buys, explicit deadline mint-and-vault, and existing
-`SellWithSweep` emit `TradeReceipt` from `gno.land/r/gauge/router`. Its `receipt`
+`SellWithSweep` emit `TradeReceipt` from `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router`. Its `receipt`
 attribute is the versioned JSON string. Receipts contain allocations captured
 while execution runs. No unbounded on-chain receipt history is introduced.
 Recover the receipt from the exact successful transaction's events; a prior
@@ -148,10 +153,10 @@ that every requested share was extinguished.
 | --- | --- |
 | `FrontendVersionJSON()` | Schema/ABI, chain ID, `ugnot`, share decimals 6 |
 | `FrontendMarketsJSON(offset,count)` | Nonnegative offset, count 1–20, actual count and total |
-| `FrontendMarketJSON(id)` | Market identity/state, router availability, reserves, prices, fees, vault inventory, five book levels per side |
+| `FrontendMarketJSON(id)` | Market identity/state, router availability, reserves, fees, vault inventory and five book levels per side. `spotYesBps` is null until both reserves are positive. |
 | `FrontendPositionJSON(id,account)` | Both wallet balances, both vault sides, combined claims, cooldown, ownership flags, redemption estimate and maker positions |
 | `FrontendVaultAccountingJSON(id,account)` | Exact combined/per-side sale proceeds and funded rewards, plus explicit legacy attribution status |
-| `FrontendVaultAccountingAtJSON(id,account,blockTime)` | Read-only reward/proceeds accounting at an explicitly supplied historical block time |
+| `FrontendVaultAccountingAtJSON(id,account,blockTime)` | Current stored accounting evaluated at a supplied observer time; not a historical state lookup |
 | `FrontendBookPositionsJSON(account,after,count)` | Full maker ownership discovery through opaque cursor pages, count 1–100 |
 
 The portfolio includes ordinary token holders even when they never deposited
@@ -160,8 +165,10 @@ balances. The vault-only position index is not a complete ownership index.
 
 The position's book list uses up to the first 100 global maker positions and
 sets `bookTruncated=true` when more exist. A client must expose that limitation
-and use `FrontendBookPositionsJSON` to obtain the complete list at one requested
-state height. The new frontend provides that separate pagination. For asks, `remainingRaw`
+and use `FrontendBookPositionsJSON` to request further pages. Recheck positions
+if the observed block changes between pages. A requested height does not pin
+the VM object store or reconstruct past positions. Use committed events for
+[historical accounting](LIVE-ACCOUNTING.md). For asks, `remainingRaw`
 is shares and `claimableRaw` is collateral. For bids those assets reverse.
 `unitsRaw` is the current pooled position's liquidity units, not an individual
 simulated order ID. No unsupported cycle ID is invented.
@@ -191,7 +198,7 @@ used as a PAMM order's average acquisition price.
 
 ## Reproduce the environment
 
-Install Go 1.25.9, Python 3 and Git. Then:
+Install Go 1.25.9, Python 3.11 or newer and Git. Then:
 
 ```sh
 bash tools/live-devnet/build.sh

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"gno.land/p/gauge/math"
-	"gno.land/r/gauge/resolver"
-	"gno.land/r/gauge/stateoracle"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
 )
 
 func main(cur realm) {

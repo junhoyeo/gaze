@@ -14,7 +14,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
-from common import ROOT, BUILD, environment, toolchain
+from common import ROOT, BUILD, environment, toolchain, realm_path, source_digest
 from rpc import RPC, hash_hex, response_data, text_view
 
 ACCOUNT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5'
@@ -94,7 +94,7 @@ def main():
                        input=FIXTURE_SEED+'\n\n\n', text=True, stdout=subprocess.DEVNULL, env=env, check=True)
 
     def native(name, function, arguments, send=0):
-        command = [key_binary,'maketx','call','-pkgpath','gno.land/r/gauge/router','-func',function]
+        command = [key_binary,'maketx','call','-pkgpath',realm_path('router'),'-func',function]
         for argument in arguments:
             command += ['-args', str(argument).lower() if isinstance(argument, bool) else str(argument)]
         if send:
@@ -143,7 +143,7 @@ def main():
         reloaded = position('position-reloaded')
         market_info = rpc.view('FrontendMarketJSON', market_arg, 'market')
         for side, token in [('yes',market),('no',market_info['noId'])]:
-            expression = 'gno.land/r/gauge/shares.BalanceOf('+account_arg+','+json.dumps(token)+').String()'
+            expression = realm_path('shares')+'.BalanceOf('+account_arg+','+json.dumps(token)+').String()'
             cli = subprocess.run([key_binary,'query','vm/qeval_json','-remote',args.rpc,'-data',expression], capture_output=True, text=True, env=env, check=True)
             (args.output/('cli-'+side+'-balance.log')).write_text(cli.stdout+cli.stderr)
             exact = text_view(rpc.query(expression,'independent-'+side+'-balance'))
@@ -154,24 +154,20 @@ def main():
         (args.output/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
 
     # Bind the manifest to actual served source, including lazy-loaded realms.
-    digest = hashlib.sha256()
-    for file in sorted(list((ROOT/'p/gauge').rglob('*.gno'))+list((ROOT/'r/gauge').rglob('*.gno'))):
-        if file.name.endswith(('_test.gno','_filetest.gno')):
-            continue
-        relative = file.relative_to(ROOT).as_posix()
-        query = rpc.call('abci_query', {'path':'vm/qfile','data':base64.b64encode(('gno.land/'+relative).encode()).decode(),'height':'0','prove':False}, 'source-'+relative.replace('/','_'))
-        served = response_data(query)
-        if served != file.read_bytes():
+    def check_source(path, relative, expected):
+        query = rpc.call('abci_query', {'path':'vm/qfile','data':base64.b64encode(path.encode()).decode(),'height':'0','prove':False}, 'source-'+relative.replace('/','_'))
+        if response_data(query) != expected:
             raise ValueError('node source differs from checkout: '+relative)
-        digest.update(relative.encode()+b'\0'+hashlib.sha256(served).digest())
+
+    digest = source_digest(ROOT, check_source)
     status = rpc.call('status', {}, 'manifest-status')
     height = status['sync_info']['latest_block_height']
     block = rpc.call('block', {'height':height}, 'manifest-anchor')
     anchor = {'height':height,'blockHash':hash_hex(block['block_meta']['block_id']['hash'])}
-    fingerprint = hashlib.sha256(('gaze-local|'+anchor['blockHash']+'|'+digest.hexdigest()).encode()).hexdigest()
+    fingerprint = hashlib.sha256(('gaze-local|'+anchor['blockHash']+'|'+digest).encode()).hexdigest()
     manifest = {'schemaVersion':1,'deploymentId':'gaze-local-'+fingerprint[:24],'chainId':'gaze-local','rpcUrl':args.rpc,
-                'protocolRevision':revision,'gnoRevision':data['gnoRevision'],'sourceDigest':digest.hexdigest(),
-                'realms':{name:'gno.land/r/gauge/'+name for name in ('router','pamm','shares','orderbook')},
+                'protocolRevision':revision,'gnoRevision':data['gnoRevision'],'sourceDigest':digest,
+                'realms':{name:realm_path(name) for name in ('router','pamm','shares','orderbook')},
                 'coinDenom':'ugnot','shareDecimals':6,'gas':{'feeRaw':FEE_RAW,'wanted':GAS_WANTED,'maxDepositRaw':MAX_DEPOSIT,'actions':live_action_budgets()},
                 'capabilities':{'qevalJson':True,'simulation':True},'anchor':anchor,'fixtureMarkets':[market]}
     if args.history_url:

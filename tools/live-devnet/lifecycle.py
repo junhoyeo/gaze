@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from common import BUILD, ROOT, environment, toolchain
+from common import BUILD, ROOT, environment, toolchain, realm_path
 from rpc import RPC, hash_hex, response_data, text_view
 from seed import ACCOUNT, FIXTURE_SEED, FEE_RAW, GAS_WANTED, MAX_DEPOSIT
 
@@ -96,7 +96,7 @@ def main():
         return log, result
 
     def call(name, actor, realm, function, arguments, send=0, expected_error=None):
-        native = ['call', '-pkgpath', 'gno.land/r/gauge/' + realm, '-func', function,
+        native = ['call', '-pkgpath', realm_path(realm), '-func', function,
                   '-max-deposit', MAX_DEPOSIT + 'ugnot']
         for arg in arguments:
             native += ['-args', str(arg).lower() if isinstance(arg, bool) else str(arg)]
@@ -153,7 +153,7 @@ def main():
     def receipt(result):
         found = []
         for event in result['tx_result']['ResponseBase']['Events'] or []:
-            if event.get('type') == 'TradeReceipt' and event.get('pkg_path') == 'gno.land/r/gauge/router':
+            if event.get('type') == 'TradeReceipt' and event.get('pkg_path') == realm_path('router'):
                 found += [json.loads(attr['value']) for attr in event['attrs'] if attr['key'] == 'receipt']
         expect(len(found) == 1, 'one trusted TradeReceipt exists for transaction ' + result['hash'])
         return found[0]
@@ -243,7 +243,7 @@ def main():
     for actor in [buyer, maker]:
         p = position(actor, actor['name'] + '-reloaded')
         for side, token in [('yes', market), ('no', market_info['noId'])]:
-            expression = 'gno.land/r/gauge/shares.BalanceOf(address(' + json.dumps(actor['address']) + '),' + json.dumps(token) + ').String()'
+            expression = realm_path('shares')+'.BalanceOf(address(' + json.dumps(actor['address']) + '),' + json.dumps(token) + ').String()'
             cli = subprocess.run([key, 'query', 'vm/qeval_json', '-remote', args.rpc, '-data', expression],
                                  env=env, text=True, capture_output=True, check=True)
             (args.output / (actor['name'] + '-' + side + '-cli.log')).write_text(cli.stdout + cli.stderr)

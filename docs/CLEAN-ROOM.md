@@ -1,6 +1,6 @@
 # Clean-room record: vault accounting
 
-This file records how the product-sum vault accounting in `r/gauge/router` was written, and who saw
+This file records how the product-sum vault accounting in `r/gaze/router` was written, and who saw
 which sources. It is a process record, not a legal opinion. Get a legal review before any production
 deployment.
 
@@ -89,7 +89,7 @@ work under BUSL-1.1, so it cannot enter this repository, and the code here is wr
   - The first wrote two models from the spec alone, an integer model and an exact-fraction model
     (`tools/vault_side_model.py`). It compared the core with the integer model after every
     operation, reviewed the router changes, and checked that the tests catch deliberate faults.
-    The comparison test is `r/gauge/router/vaultside_model_test.gno` (54e1c2a).
+    The comparison test is `r/gaze/router/vaultside_model_test.gno` (54e1c2a).
   - The second updated both models for fine units and claims, added a claim timing replay that
     requires exactly equal payouts, and added tests for faults the suite had missed: 27a0b92,
     d6e392f, 586147a, c79cb3c, b00b814.
@@ -139,7 +139,7 @@ they are not counted as verification.
 
 ## Order execution and the vault boundary
 
-The pooled book in `r/gauge/orderbook` accounts for providers at a price.
+The pooled book in `r/gaze/orderbook` accounts for providers at a price.
 Its balances, cycles, invoices and price index are separate from the vault.
 No vault deposit, award, settlement or product-sum implementation was
 changed by the order work. The following sessions worked in separate copies

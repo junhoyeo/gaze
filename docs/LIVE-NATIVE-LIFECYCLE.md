@@ -1,7 +1,9 @@
 # Native Live lifecycle acceptance
 
-**Recorded:** December 14, 2026  
-**Protocol source:** `88619ac0a2e5b87b8b2f36b5a8d4c3e027a7f9bc`  
+**Recorded:** December 14, 2026
+
+**Protocol source:** `88619ac0a2e5b87b8b2f36b5a8d4c3e027a7f9bc`
+
 **All three Gno binaries:** built from `9956370d367859acac54491ab8b6a57022ed8662` with Go 1.25.9.
 
 The local lifecycle runner executed **31 native transactions and passed 32 assertions**. Thirty transactions succeeded; one withdrawal deliberately failed on chain because its vault cooldown had not elapsed. The same runner checks that the rejected withdrawal preserves both wallet and vault inventories.

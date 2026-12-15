@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Independent model of one vault side (docs/VAULT-SPEC.md sections 2 to 4 and
-D6) and the generator of r/gauge/router/vaultside_model_test.gno.
+D6) and the generator of r/gaze/router/vaultside_model_test.gno.
 
 The clean-room reviewers wrote this model from the specification text only. It
 has two forms:
@@ -23,7 +23,7 @@ separately.
 
 Regenerate the repository test from the repository root:
     python3 tools/vault_side_model.py
-This writes r/gauge/router/vaultside_model_test.gno (the small scenario set).
+This writes r/gaze/router/vaultside_model_test.gno (the small scenario set).
 For the full scenario set, the long random histories and the error statistics,
 write elsewhere:
     python3 tools/vault_side_model.py --full /path/to/vaultside_full_test.gno
@@ -528,7 +528,7 @@ func modelApply(v *vaultSide, st []*sideStake, f []string, claims bool) (out *ui
 		if claims {
 			v.claim(st[idx])
 			out = st[idx].pending
-			st[idx].pending = zero()
+			st[idx].takePending()
 		}
 	case "sale":
 		v.sale(modelU(f[1]), modelU(f[2]))
@@ -651,7 +651,7 @@ def emit_gno(S, path):
            '// value against the independent integer model of docs/VAULT-SPEC.md sections 2',
            '// to 4 and D6, then replays each sequence without its claims.',
            '', 'package router', '', 'import (', '\t"strconv"', '\t"strings"', '\t"testing"', '',
-           '\t"gno.land/p/gauge/math"', '\t"gno.land/p/onbloc/uint256/v0"', ')', '',
+           '\t"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"', '\t"gno.land/p/onbloc/uint256/v0"', ')', '',
            '// A line holds an operation and its two arguments, then D, P, the scale, S at',
            '// the scale, the sale collateral held, the shares or collateral paid, the',
            '// deposit count, U, the shares for sale, L and the budget held beyond the',
@@ -796,4 +796,4 @@ if __name__ == '__main__':
         skew = {}; run(skewed_seq(2563, 6005), 3, skew, False)
         show('ownerless majority after 2000 sales and refills, %d operations' % skew['ops'], skew)
     else:
-        emit_gno(scenarios(small=True), 'r/gauge/router/vaultside_model_test.gno')
+        emit_gno(scenarios(small=True), 'r/gaze/router/vaultside_model_test.gno')

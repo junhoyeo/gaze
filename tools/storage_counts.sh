@@ -37,10 +37,28 @@ if [ "$rev" != "." ]; then
 else
 	cp -R p r gnowork.toml "$scratch/"
 fi
-cp tools/storage_counts_test.gno "$scratch/r/gauge/router/"
+# Older revisions archive other module paths: gno.land/{p,r}/gauge before the
+# gaze rename, and gno.land/{p,r}/gaze before the move to the deployer's
+# namespace. Normalize the archive to the current module paths so the current
+# measurement file compiles against it and both revisions of a comparison
+# derive identical market and share ids.
+namespace="$(sed -n 's|^module = "gno.land/r/\(.*\)/gaze/router"$|\1|p' r/gaze/router/gnomod.toml)"
+: "${namespace:?cannot read the namespace from r/gaze/router/gnomod.toml}"
+if [ -d "$scratch/r/gauge" ]; then
+	mv "$scratch/r/gauge" "$scratch/r/gaze"
+	mv "$scratch/p/gauge" "$scratch/p/gaze"
+	grep -rl gauge "$scratch" | xargs sed -i.bak 's/gauge/gaze/g'
+fi
+archived="$(grep -rlE 'gno\.land/[pr]/gaze/' "$scratch" || true)"
+if [ -n "$archived" ]; then
+	printf '%s\n' "$archived" | xargs sed -i.bak -E "s#gno\.land/([pr])/gaze/#gno.land/\1/$namespace/gaze/#g"
+fi
+find "$scratch" -name '*.bak' -delete
+
+cp tools/storage_counts_test.gno "$scratch/r/gaze/router/"
 
 status=0
-(cd "$scratch" && gno test ./r/gauge/router -run '^TestStorageCounts' -v) >"$scratch/run.log" 2>&1 || status=$?
+(cd "$scratch" && gno test ./r/gaze/router -run '^TestStorageCounts' -v) >"$scratch/run.log" 2>&1 || status=$?
 grep -E '^(STORAGE|MONEY)' "$scratch/run.log" || true
 if [ "$status" -ne 0 ]; then
 	grep -v '^--- GAS' "$scratch/run.log" | tail -n 40

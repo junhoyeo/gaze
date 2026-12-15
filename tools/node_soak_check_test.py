@@ -86,7 +86,7 @@ OUT_OF_GAS = "\n".join([
     "STORAGE DELTA:  1500 bytes",
     "STORAGE FEE:    150000ugnot",
     "TOTAL TX COST:  1150000ugnot",
-    'EVENTS:     [{"type":"VaultWithdraw","attrs":[],"pkg_path":"gno.land/r/gauge/router"}]',
+    'EVENTS:     [{"type":"VaultWithdraw","attrs":[],"pkg_path":"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"}]',
     "INFO:       suggested gas-wanted (gas used + 5%): 108784686",
     "TX HASH:    ",
     "Enter password.",
@@ -293,7 +293,7 @@ class ResumeTest(SoakTest):
         self.assertLess(kinds.index("gate"), kinds.index("tx"))
         claim, withdrawal = self.receipts("tx")
         self.assertIn("-func ClaimProceeds", claim["command"])
-        self.assertIn("maketx call -pkgpath gno.land/r/gauge/router -func WithdrawFromVault "
+        self.assertIn("maketx call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func WithdrawFromVault "
                       f"-args {m['id']} -args true -args {left} -args {soak.DEPLOYER}", withdrawal["command"])
         self.assertNotIn("-send", withdrawal["command"].split())
 
@@ -363,7 +363,7 @@ class ReadErrorTest(SoakTest):
 
 class EventsTest(SoakTest):
     FINALIZED = ('[{"type":"MarketFinalized","attrs":[{"key":"marketId","value":"m1"}],'
-                 '"pkg_path":"gno.land/r/gauge/router"},{"bytes_delta":12,"pkg_path":"gno.land/r/gauge/router"}]')
+                 '"pkg_path":"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"},{"bytes_delta":12,"pkg_path":"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"}]')
 
     def send(self, printed, want="ok"):
         """One FinalizeMarket that gnokey reports with printed(height)."""
@@ -478,7 +478,7 @@ class PayoutTest(SoakTest):
 
         def event(kind, **attrs):
             return {"type": kind, "attrs": [{"key": k, "value": str(v)} for k, v in attrs.items()],
-                    "pkg_path": "gno.land/r/gauge/router"}
+                    "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"}
 
         def paid(height, storage, results, events):
             """A successful call that also moves storage ugnot of the signer into the
@@ -522,7 +522,7 @@ class PayoutTest(SoakTest):
         self.assertEqual([(r["want"], r["succeeded"]) for r in txs], [
             ("ok", True), ("ok", True), ("nothing to claim", False), ("no vault position", False), ("ok", True)])
         withdrawal, claim = txs[:2]
-        self.assertIn("gnokey maketx call -pkgpath gno.land/r/gauge/router -func WithdrawFromVault -args m1 "
+        self.assertIn("gnokey maketx call -pkgpath gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router -func WithdrawFromVault -args m1 "
                       f"-args true -args 50000 -args {soak.DEPLOYER} -home ", withdrawal["command"])
         self.assertEqual(withdrawal["results"], ["50000", "120500"])
         self.assertEqual([(r["storage_fee"], r["storage_refund"], r["cost"]) for r in [withdrawal, claim]],

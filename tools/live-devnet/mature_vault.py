@@ -13,7 +13,6 @@ elapse. All keys used here are the public, disposable gnodev fixtures.
 """
 import argparse
 import fcntl
-import hashlib
 import json
 import re
 import subprocess
@@ -22,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from common import BUILD, ROOT, environment, toolchain
+from common import BUILD, ROOT, environment, toolchain, realm_path, source_digest
 from rpc import RPC, hash_hex, response_data
 from seed import ACCOUNT, FIXTURE_SEED, FEE_RAW, GAS_WANTED, MAX_DEPOSIT
 from verify import included_fee, storage_accounting
@@ -34,6 +33,8 @@ POOL_RAW = 1_000_000_000
 VAULT_RAW = 10_000_000
 TRADE_RAW = 1_000_000
 INCENTIVE_RAW = 1_000_003
+# The isolated 50/50 pool offers both sides at 5,000 bps + half the 100 bps spread.
+SHARES_PER_TRADE = TRADE_RAW * 10_000 // 5_050
 
 
 def utc_now():
@@ -43,15 +44,6 @@ def utc_now():
 def block_time(block):
     raw = block['block']['header']['time']
     return int(datetime.fromisoformat(raw.replace('Z', '+00:00')).timestamp())
-
-
-def source_digest(root):
-    digest = hashlib.sha256()
-    for path in sorted(list((root / 'p/gauge').rglob('*.gno')) + list((root / 'r/gauge').rglob('*.gno'))):
-        if path.name.endswith(('_test.gno', '_filetest.gno')):
-            continue
-        digest.update(path.relative_to(root).as_posix().encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
 
 
 def exact_raw(value):
@@ -88,7 +80,7 @@ def trusted_events(transaction, realm, kind):
 
 
 def verify_claim_event(transaction, market, owner, recipient, accounting):
-    events = trusted_events(transaction, 'gno.land/r/gauge/router', 'ProceedsClaimed')
+    events = trusted_events(transaction, realm_path('router'), 'ProceedsClaimed')
     if len(events) != 1:
         raise AssertionError('expected one claim event from the deployed router')
     event = events[0]
@@ -198,7 +190,7 @@ class Acceptance:
         self.save()
 
     def native(self, name, actor, realm, function, arguments, send=0, expected_error=None):
-        native = ['call', '-pkgpath', 'gno.land/r/gauge/' + realm, '-func', function,
+        native = ['call', '-pkgpath', realm_path(realm), '-func', function,
                   '-max-deposit', MAX_DEPOSIT + 'ugnot']
         for arg in arguments:
             native += ['-args', str(arg).lower() if isinstance(arg, bool) else str(arg)]
@@ -296,7 +288,7 @@ class Acceptance:
         tx = self.native('bootstrap', self.buyer, 'router', 'BootstrapMarket',
                          ['Gaze timed vault ' + self.state['scenarioId'], ACCOUNT, head['time'] + duration,
                           True, '30', POOL_RAW, ACCOUNT], POOL_RAW)
-        created = trusted_events(tx, 'gno.land/r/gauge/pamm', 'Created')
+        created = trusted_events(tx, realm_path('pamm'), 'Created')
         self.expect(len(created) == 1, 'bootstrap records one market from the trusted PAMM realm')
         self.state['marketId'] = created[0]['marketId']
         bootstrap_block = self.rpc.call('block', {'height': str(tx['height'])}, 'bootstrap-block')
@@ -359,18 +351,20 @@ class Acceptance:
             tx = self.native(name, self.buyer, 'router', 'BuyWithPolicy',
                              [market, is_yes, TRADE_RAW, exact_raw(quote['desiredSharesRaw']) * 99 // 100,
                               9999, ACCOUNT, False, deadline], TRADE_RAW)
-            receipts = trusted_events(tx, 'gno.land/r/gauge/router', 'TradeReceipt')
+            receipts = trusted_events(tx, realm_path('router'), 'TradeReceipt')
             self.expect(len(receipts) == 1, name + ' has one trusted executed route receipt')
             receipt = json.loads(receipts[0]['receipt'])
             vault = [route for route in receipt['routes'] if route['venue'] == 'vault']
-            self.expect(len(vault) == 1 and exact_raw(vault[0]['sharesRaw']) > 0, name + ' actually executed against the qualified vault')
+            self.expect(len(vault) == 1 and exact_raw(vault[0]['sharesRaw']) == SHARES_PER_TRADE and
+                        exact_raw(vault[0]['collateralRaw']) == TRADE_RAW,
+                        name + ' spends the entire input at the balanced vault ask')
             after = self.position(self.maker, name + '-after')
             field = 'vaultYesRaw' if is_yes else 'vaultNoRaw'
             self.expect(exact_raw(before[field]) - exact_raw(after[field]) == exact_raw(vault[0]['sharesRaw']),
                         name + ' receipt reconciles the exact maker inventory decrease')
         earned = self.remember('openAccounting', lambda: self.accounting(self.maker, 'open-accounting'))
-        self.expect(exact_raw(earned['yes']['saleProceedsRaw']) > 0 and exact_raw(earned['no']['saleProceedsRaw']) > 0,
-                    'both sides expose actual current sale proceeds')
+        self.expect(exact_raw(earned['yes']['saleProceedsRaw']) == exact_raw(earned['no']['saleProceedsRaw']) == TRADE_RAW,
+                    'the sole maker receives the executed collateral on each side')
         self.expect(earned['rewardsRaw'] == '0', 'an open market does not label unfrozen incentives as earned rewards')
         self.native('close-market', self.buyer, 'pamm', 'CloseMarket', [market])
         self.native('freeze-budget', self.buyer, 'router', 'SettleRebalanceBudget', [market])
@@ -378,6 +372,9 @@ class Acceptance:
         self.expect(exact_raw(closed['yes']['rewardsRaw']) > 0 and exact_raw(closed['no']['rewardsRaw']) > 0,
                     'the closed market attributes funded incentives to both sides')
         self.expect(closed['saleProceedsRaw'] == earned['saleProceedsRaw'], 'freezing rewards does not reclassify sale proceeds')
+        self.expect(exact_raw(closed['rewardsRaw']) == INCENTIVE_RAW and
+                    exact_raw(closed['claimableRaw']) == 2 * TRADE_RAW + INCENTIVE_RAW,
+                    'the sole maker earns the funded budget plus both sale invoices')
         self.state['phase'] = 'cooldown'
         self.save()
 
@@ -401,9 +398,12 @@ class Acceptance:
         final = self.position(self.maker, 'final-position')
         self.expect(all(final[key] == '0' for key in ('vaultYesRaw', 'vaultNoRaw', 'claimableRaw', 'saleProceedsRaw', 'rewardsRaw')),
                     'both vault inventories and all paid receivables are cleared')
+        expected = 2 * VAULT_RAW - SHARES_PER_TRADE
+        self.expect(exact_raw(final['walletYesRaw']) == exact_raw(final['walletNoRaw']) == expected,
+                    'each final wallet balance equals the split less the sold shares')
         info = self.rpc.view('FrontendMarketJSON', json.dumps(market), 'final-market')
         for side, token in [('Yes', market), ('No', info['noId'])]:
-            expression = 'gno.land/r/gauge/shares.BalanceOf(address(' + json.dumps(self.maker['address']) + '),' + json.dumps(token) + ').String()'
+            expression = realm_path('shares')+'.BalanceOf(address(' + json.dumps(self.maker['address']) + '),' + json.dumps(token) + ').String()'
             run = subprocess.run([self.key, 'query', 'vm/qeval_json', '-remote', self.args.rpc, '-data', expression],
                                  text=True, capture_output=True, env=self.env, check=True, timeout=60)
             (self.output / ('cli-final-' + side.lower() + '.log')).write_text(run.stdout + run.stderr)

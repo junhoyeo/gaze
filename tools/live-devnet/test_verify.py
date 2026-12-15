@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from common import source_digest
 from rpc import hash_hex
 from verify import coins, included_fee, storage_accounting, verify
 
@@ -19,6 +20,31 @@ def codec_vector(data):
     """Parser-only vector: not a signed or executed chain transaction."""
     value = {'tx': base64.b64encode(data).decode(), 'hash': hashlib.sha256(data).hexdigest().upper()}
     return value, value['hash']
+
+
+class SourceBindingTests(unittest.TestCase):
+    def test_namespaced_module_and_local_paths_bind_the_same_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(ValueError):
+                source_digest(root)
+            files = {}
+            for kind in ('p', 'r'):
+                directory = root / kind / 'gaze' / 'demo'
+                directory.mkdir(parents=True)
+                module = f'gno.land/{kind}/owner/gaze/demo'
+                (directory / 'gnomod.toml').write_text(f'module = "{module}"\n')
+                (directory / 'demo.gno').write_text('package demo\n')
+                (directory / 'demo_test.gno').write_text('test only')
+                files[module + '/demo.gno'] = (f'{kind}/gaze/demo/demo.gno', b'package demo\n')
+            checked = {}
+            def check(path, relative, data):
+                checked[path] = (relative, data)
+            digest = source_digest(root, check)
+            self.assertEqual(checked, files)
+            self.assertEqual(digest, source_digest(root))
+            (root / 'r/gaze/demo/demo.gno').write_text('package demo\nvar n int\n')
+            self.assertNotEqual(digest, source_digest(root))
 
 
 class VerifierTests(unittest.TestCase):
@@ -92,7 +118,7 @@ class VerifierTests(unittest.TestCase):
                 transaction.update(height=evidence['height'], tx_result={
                     'GasWanted':evidence['gasWantedRaw'], 'GasUsed':evidence['gasUsedRaw'],
                     'ResponseBase':{'Error':None, 'Events':[
-                        {'type':'TradeReceipt','pkg_path':'gno.land/r/gauge/router',
+                        {'type':'TradeReceipt','pkg_path':'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router',
                          'attrs':[{'key':'receipt','value':json.dumps(evidence['receipt'])}]},
                         *evidence['storageCharges'],
                     ]},

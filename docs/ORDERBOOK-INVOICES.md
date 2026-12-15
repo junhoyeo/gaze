@@ -3,8 +3,8 @@
 The price of a share is an integer `p` from 1 through 9,999 in units of
 `1/10,000` ugnot. A transfer of collateral must be a whole number of ugnot.
 The unit in every example below is the smallest unit the bank can transfer.
-This policy is for `r/gauge/orderbook`, not the individual orders in
-`r/gauge/pmrouter` or the bootstrap vault.
+This policy is for `r/gaze/orderbook`, not the individual orders in
+`r/gaze/pmrouter` or the bootstrap vault.
 
 ## One rounding per cycle
 
@@ -71,7 +71,7 @@ unpaid fraction of 6,000. The next share pays 1. Three more pay the last 1,
 so a sweep offering ten more transfers only three. Total: eight shares for
 three ugnot. The remainder of 2,000 does not enter the next cycle.
 
-Run `gno test ./r/gauge/orderbook` from the repository root. `invoice_test.gno`
+Run `gno test ./r/gaze/orderbook` from the repository root. `invoice_test.gno`
 checks the cumulative identities, the inverse quantities, zero transfers,
 passage between direct fills and sweeps, cancellation, visibility and refill.
 The provider accounting tests separately check how those whole-unit payments

@@ -17,7 +17,7 @@ def accounting():
     }
 
 
-def claim_tx(recipient='recipient', realm='gno.land/r/gauge/router'):
+def claim_tx(recipient='recipient', realm='gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router'):
     fields = {'schemaVersion': '1', 'marketId': 'market', 'user': 'owner', 'recipient': recipient,
               'accountingComplete': 'true', 'amount': '22', 'saleProceedsRaw': '17', 'rewardsRaw': '5',
               'yesSaleProceedsRaw': '7', 'noSaleProceedsRaw': '10', 'yesRewardsRaw': '2', 'noRewardsRaw': '3'}

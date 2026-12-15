@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from common import realm_path
 from rpc import RPC, hash_hex, response_data, text_view
 
 if not __debug__:
@@ -139,7 +140,7 @@ def receipt(transaction, expected_hash):
     if result['Error'] is not None:
         raise ValueError('transaction was included but execution failed')
     matches = [event for event in result['Events'] if event.get('type') == 'TradeReceipt'
-               and event.get('pkg_path') == 'gno.land/r/gauge/router']
+               and event.get('pkg_path') == realm_path('router')]
     if len(matches) != 1:
         raise ValueError('expected exactly one receipt emitted by the trusted router')
     attributes = [attribute['value'] for attribute in matches[0]['attrs'] if attribute['key'] == 'receipt']

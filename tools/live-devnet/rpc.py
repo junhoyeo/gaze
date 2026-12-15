@@ -5,6 +5,7 @@ import json
 import re
 import urllib.request
 from pathlib import Path
+from common import realm_path
 
 def hash_hex(value):
     if re.fullmatch(r'[0-9a-fA-F]{64}', value):
@@ -55,7 +56,7 @@ class RPC:
                                      'height':'0', 'prove':False}, name)
 
     def view(self, function, arguments, name):
-        return json_view(self.query('gno.land/r/gauge/router.'+function+'('+arguments+')', name))
+        return json_view(self.query(realm_path('router')+'.'+function+'('+arguments+')', name))
 
     def transaction(self, tx_hash, name):
         encoded = base64.b64encode(bytes.fromhex(tx_hash)).decode()

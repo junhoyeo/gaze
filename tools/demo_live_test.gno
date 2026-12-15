@@ -7,7 +7,7 @@
 //   1. a relayer attests three headers with the key that signed the captures
 //   2. a storage slot of a Polygon contract is verified against the Polygon header
 //   3. a cumulative price average of an Ethereum pair is verified across two headers
-//   4. a Gauge market settles from the verified value, and the market realm reports
+//   4. a Gaze market settles from the verified value, and the market realm reports
 //      the outcome
 //
 // Run it with `gno test ./live -v` from the repository root.
@@ -20,11 +20,11 @@ import (
 
 	"chain"
 
-	"gno.land/p/gauge/math"
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/nt/testutils/v0"
-	"gno.land/r/gauge/pamm"
-	"gno.land/r/gauge/resolver"
-	"gno.land/r/gauge/stateoracle"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
 )
 
 func demoCaller() address {
@@ -32,7 +32,7 @@ func demoCaller() address {
 }
 
 func resolverAddress() address {
-	return chain.PackageAddress("gno.land/r/gauge/resolver")
+	return chain.PackageAddress("gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver")
 }
 
 func nowPlus(seconds int64) int64 {

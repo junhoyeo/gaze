@@ -5,10 +5,10 @@ tools/demo_state_oracle.sh runs this after its three node transactions. The
 script prints the market, resolver, and state oracle views, then exits non zero
 unless the node holds exactly the state that the transactions produce:
 
-1. three markets in r/gauge/pamm, all resolved, with the same ids and outcomes in
-   r/gauge/resolver
+1. three markets in r/gaze/pamm, all resolved, with the same ids and outcomes in
+   r/gaze/resolver
 2. one storage market, and two average markets on one range with opposite outcomes
-3. one recorded average in r/gauge/stateoracle, and each average market with its
+3. one recorded average in r/gaze/stateoracle, and each average market with its
    own blocks, average and seconds equal to that record, and a price that decodes
    from that average with the market's decimals
 4. a VerifyHex call that returns true for the live slot of the run
@@ -39,7 +39,7 @@ def qeval(rpc, expression):
 
 
 def render(rpc, realm):
-    text = qeval(rpc, 'gno.land/r/gauge/%s.Render("")' % realm)
+    text = qeval(rpc, 'gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/%s.Render("")' % realm)
     return ast.literal_eval(text[1 : text.rindex(" string)")])
 
 
@@ -62,16 +62,16 @@ def main():
         print()
 
     pamm = views["pamm"]
-    check(re.search(r"^markets: 3$", pamm, re.M), "r/gauge/pamm does not hold three markets")
+    check(re.search(r"^markets: 3$", pamm, re.M), "r/gaze/pamm does not hold three markets")
     # The collateral realm and the resolver must agree on every market: the same
     # ids, every market resolved, and the same outcome on both sides.
     collateral = dict(re.findall(r"^  id: ([0-9a-f]{64})\n  status: resolved (true|false)$", pamm, re.M))
-    check(len(collateral) == 3, "not every market in r/gauge/pamm is resolved")
+    check(len(collateral) == 3, "not every market in r/gaze/pamm is resolved")
 
     resolver = views["resolver"]
     outcomes = dict(re.findall(r"^## ([0-9a-f]{64})\n(?:- .*\n)*?- outcome: (true|false)$", resolver, re.M))
     check(outcomes == collateral,
-          "r/gauge/pamm and r/gauge/resolver disagree: %s against %s" % (collateral, outcomes))
+          "r/gaze/pamm and r/gaze/resolver disagree: %s against %s" % (collateral, outcomes))
 
     storage = resolver.split("## Storage markets")[1].split("## Average markets")[0]
     averages = resolver.split("## Average markets")[1].split("## Payout markets")[0]

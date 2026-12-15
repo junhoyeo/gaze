@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,3 +25,30 @@ def environment():
     env['GNOROOT'] = data['source']
     env['GNOHOME'] = str(BUILD/'node-home')
     return env
+
+
+def package_path(directory):
+    with (directory / 'gnomod.toml').open('rb') as mod:
+        return tomllib.load(mod)['module']
+
+
+def realm_path(name):
+    return package_path(ROOT / 'r' / 'gaze' / name)
+
+
+def source_digest(root, check_source=None):
+    """Hash local relative paths while checking the node's actual module paths."""
+    digest = hashlib.sha256()
+    for kind in ('p', 'r'):
+        base = root / kind / 'gaze'
+        sources = sorted(f for f in base.rglob('*.gno')
+                         if not f.name.endswith(('_test.gno', '_filetest.gno')))
+        if not sources:
+            raise ValueError(f'no production sources under {base}')
+        for file in sources:
+            relative = file.relative_to(root).as_posix()
+            data = file.read_bytes()
+            if check_source is not None:
+                check_source(package_path(file.parent) + '/' + file.name, relative, data)
+            digest.update(relative.encode() + b'\0' + hashlib.sha256(data).digest())
+    return digest.hexdigest()

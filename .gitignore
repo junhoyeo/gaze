@@ -3,3 +3,7 @@ build/
 *.cbor
 live/
 __pycache__/
+
+# Kalshi quotes captured by tools/vault_economics.py fetch; Kalshi's Developer
+# Agreement does not allow sharing them (docs/VAULT-ECONOMICS.md, section 2).
+tools/vault_economics/kalshi_pres2024_djt.json

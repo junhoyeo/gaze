@@ -56,9 +56,9 @@ after six attempts; a longer `GAP_SECONDS` makes an update more likely.
    3. `average_from_record.gno` opens the opposite market, "average below 1400
       USDC", on the same range and settles it from the recorded average with no
       proof.
-7. Runs `tools/demo_check_node.py`, which reads `Render("")` of `r/gauge/pamm`,
-   `r/gauge/resolver`, and `r/gauge/stateoracle` from the node and asks the node
-   to verify one live slot through `r/gauge/stateoracle.VerifyHex`.
+7. Runs `tools/demo_check_node.py`, which reads `Render("")` of `r/gaze/pamm`,
+   `r/gaze/resolver`, and `r/gaze/stateoracle` from the node and asks the node
+   to verify one live slot through `r/gaze/stateoracle.VerifyHex`.
 
 No market assumes a side. The test and the run scripts compute the expected
 outcome from the verified liquidity and the verified price, so a run in which WETH
@@ -66,7 +66,7 @@ averages below 1400 USDC settles the market NO and still passes.
 
 The script exits non zero when a transaction fails, and
 `tools/demo_check_node.py` exits non zero unless the node holds three resolved
-markets with the same ids and outcomes in `r/gauge/pamm` and `r/gauge/resolver`,
+markets with the same ids and outcomes in `r/gaze/pamm` and `r/gaze/resolver`,
 the two average markets settled on opposite sides on the blocks, the value and the
 seconds of the one recorded average, each with the price that the average decodes
 to at the market's decimals, and a `VerifyHex` call that returns true. A query that
@@ -85,7 +85,7 @@ fetch attempts found no pair update between the sampled blocks, so the tool
 retried as designed. The state oracle view that the test prints is the same
 registry that the node prints, so it is shortened here. The market ids are those
 of the share id scheme in README section 2.5: the resolver creates each market in
-`r/gauge/pamm`, which hashes its package path and length prefixed fields.
+`r/gaze/pamm`, which hashes its package path and length prefixed fields.
 
 ```
 == fetching live proofs
@@ -136,7 +136,7 @@ ok      ./live 	1.20s
       GAS USED:   48956970
 
 == reading the settled state from the node
-   # Gauge collateralized markets
+   # Gaze collateralized markets
 
    markets: 3
 
@@ -159,7 +159,7 @@ ok      ./live 	1.20s
      yes supply: 0
      no supply: 0
 
-   # Gauge resolver
+   # Gaze resolver
 
    markets: 3
    relayers: 0
@@ -221,7 +221,7 @@ ok      ./live 	1.20s
 
    ## Payout markets
 
-   # Gauge state oracle
+   # Gaze state oracle
 
    headers: 3
    verified slots: 5
@@ -301,7 +301,7 @@ whether the liquidity is at least one unit, which it is. The first average marke
 asks whether the price is at or above 1400 USDC, which it is, and the second asks
 whether it is below 1400 USDC, which it is not.
 
-The node lists three markets in `r/gauge/pamm`, all resolved, and
+The node lists three markets in `r/gaze/pamm`, all resolved, and
 `tools/demo_check_node.py` checks that state before the script exits 0. The
 transaction that settled the first average market from six proofs used 521
 million gas. The transaction that opened the second average market and settled it
@@ -310,7 +310,7 @@ from the record used 49 million gas.
 ## Refreshing the checked in fixtures
 
 The test suite ships captures that were taken the same way, so that `gno test
-./...` needs no network. They live in `p/gauge/mpt/proofs` and are produced with:
+./...` needs no network. They live in `p/gaze/mpt/proofs` and are produced with:
 
 ```
 python3 tools/fetch_eth_proof.py \
@@ -336,8 +336,8 @@ Only the `var` block of a generated file goes into `proofs.gno`, because the
 package already declares `Snapshot`.
 
 A refresh changes the block numbers and the values, so the expected values in
-`p/gauge/mpt/mpt_test.gno`, `r/gauge/stateoracle/stateoracle_test.gno`, and
-`r/gauge/resolver/payout_test.gno` must be updated in the same commit. The
+`p/gaze/mpt/mpt_test.gno`, `r/gaze/stateoracle/stateoracle_test.gno`, and
+`r/gaze/resolver/payout_test.gno` must be updated in the same commit. The
 assertions state exact numbers on purpose: a verifier that returns a plausible
 value has not been tested.
 

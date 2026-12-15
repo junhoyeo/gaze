@@ -69,7 +69,7 @@ python3 tools/fetch_eth_proof.py \
 echo
 echo "== assembling the live package under live/ and the node transactions"
 mkdir -p live
-printf 'module = "gno.land/r/gauge/live"\ngno = "0.9"\n' >live/gnomod.toml
+printf 'module = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/live"\ngno = "0.9"\n' >live/gnomod.toml
 printf '// Package live holds the fixtures of one demo run.\npackage live\n' >live/doc.gno
 python3 tools/demo_assemble.py "$WORK"
 cp tools/demo_live_test.gno live/live_test.gno
