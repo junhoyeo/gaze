@@ -10,9 +10,10 @@
 // the realm answers the getOrderbook queries of the source contract and sweeps
 // the levels in price order.
 //
-// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
-// https://github.com/z-fi/pm). The economic design is theirs; the Gno
-// adaptation is described in docs/PORTING.md. See README.md for the credit.
+// Derived from z-fi/pm (https://github.com/z-fi/pm), Copyright (c) 2026 zOrg,
+// used under the MIT License; the notice is in NOTICE.md in this package.
+// The economic design is theirs; the Gno adaptation is described in
+// docs/PORTING.md. See README.md for the credit.
 package orderbook
 
 import (

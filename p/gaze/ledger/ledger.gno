@@ -11,9 +11,10 @@
 // the fields that identify it. Every realm that mints into the ledger derives
 // its ids under its own path, so two realms never derive the same id.
 //
-// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
-// https://github.com/z-fi/pm). The economic design is theirs; the Gno
-// adaptation is described in docs/PORTING.md. See README.md for the credit.
+// Derived from z-fi/pm (https://github.com/z-fi/pm), Copyright (c) 2026 zOrg,
+// used under the MIT License; the notice is in NOTICE.md in this package.
+// The economic design is theirs; the Gno adaptation is described in
+// docs/PORTING.md. See README.md for the credit.
 package ledger
 
 import (

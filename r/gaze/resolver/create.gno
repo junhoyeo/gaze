@@ -5,8 +5,9 @@
 // takes its condition in the call that opens it; no entry attaches a condition
 // to a market afterwards.
 //
-// Derived from z-fi/pm (MIT License, by z0r0z / Ross Campbell,
-// https://github.com/z-fi/pm). See docs/PORTING.md for the adaptation.
+// Derived from z-fi/pm (https://github.com/z-fi/pm), Copyright (c) 2026 zOrg,
+// used under the MIT License; the notice is in NOTICE.md in this package.
+// See docs/PORTING.md for the adaptation.
 package resolver
 
 import (
