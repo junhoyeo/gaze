@@ -94,6 +94,14 @@ gnokey maketx call -pkgpath "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl
   -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 <key name>
 ```
 
+A demo market is live on Onyx: "Will Gaze be live on Gno.land mainnet by 2026-12-18 10:00 KST?"
+(market id `1a0eb0a1dd2abf0b4c4dd97f561935981ac9e079b22907bb10c5596a89b486a0`). `BootstrapMarket` created it with a 20 GNOT seed
+(transaction `q+15t25u5j5dzqcxRPq9V0LvTwgI7u1kWCLc7tq8eTc=`, height 1,884,536, 68,112,876 gas), and a
+`Buy` of YES for 2 GNOT received 3.805776 YES shares through the AMM
+(transaction `2v4siojoOW5B/U9vJZOp09pTXJZIIIjcsNFtHx8aGZU=`, height 1,884,541, 63,477,374 gas). The
+[market realm](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm) and the [AMM](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm)
+show the result. The deployer resolves it after it closes.
+
 The website at [gazeprotocol.org](https://gazeprotocol.org) has the research
 notes and a practice trading app at `/app/`. The practice app uses a simulated
 balance in the browser; it does not connect a wallet or send transactions.
