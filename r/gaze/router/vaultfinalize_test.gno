@@ -129,13 +129,16 @@ var clearedMarket = func(cur realm, t *testing.T, desc string, outcome bool) str
 // the same whole shares, leaving the owned inventory as it was; losing shares
 // stay. RedeemVaultWinningShares leaves the budget, which only FinalizeMarket
 // sends to the treasury (VAULT-SPEC D4, 3.7).
+// sideBooks is package-level because gno v1.8.1 cannot preprocess a type
+// declaration inside a nested loop body.
+type sideBooks struct{ d, u, owned *uint256.Uint }
+
 func TestRedemptionTakesOnlyOwnerlessWinningShares(cur realm, t *testing.T) {
 	defer keepTreasury()()
 	for _, outcome := range []bool{true, false} {
 		for _, redeem := range []bool{false, true} {
 			market := clearedMarket(cur, t, "Cleared side "+boolString(outcome)+" "+boolString(redeem), outcome)
 			v := getVault(market)
-			type sideBooks struct{ d, u, owned *uint256.Uint }
 			before := map[bool]sideBooks{}
 			for _, isYes := range []bool{true, false} {
 				s := v.side(isYes)
