@@ -1,5 +1,8 @@
 """Offline regressions for the Onyx relayer; no credentials or network required."""
+import contextlib
 import importlib.util
+import io
+import json
 import os
 import tempfile
 import unittest
@@ -40,6 +43,39 @@ class FinalityTests(unittest.TestCase):
             result = relayer.finalized_pair("https://a.example", "https://b.example", 137)
         self.assertEqual(result["blockNumber"], 90)
         self.assertEqual(result["stateRoot"], ROOT)
+
+    def test_pins_older_explicit_finalized_height(self):
+        with patch.object(relayer, "rpc", side_effect=source_rpc(120, 110)) as mocked:
+            result = relayer.finalized_pair("https://a.example", "https://b.example", 137,
+                                            block_number=90)
+        self.assertEqual(result["blockNumber"], 90)
+        for url in ("https://a.example", "https://b.example"):
+            mocked.assert_any_call(url, "eth_getBlockByNumber", ["0x5a", False])
+
+    def test_rejects_height_above_slower_providers_finality(self):
+        with patch.object(relayer, "rpc", side_effect=source_rpc()) as mocked:
+            with self.assertRaisesRegex(ValueError, "not finalized by both"):
+                relayer.finalized_pair("https://a.example", "https://b.example", 137,
+                                       block_number=91)
+        self.assertEqual(mocked.call_count, 4)  # no historical reads for an unsafe height
+
+    def test_rejects_nonpositive_explicit_height(self):
+        for height in (0, -1):
+            with self.subTest(height=height):
+                with patch.object(relayer, "rpc", side_effect=source_rpc()):
+                    with self.assertRaisesRegex(ValueError, "must be positive"):
+                        relayer.finalized_pair("https://a.example", "https://b.example", 137,
+                                               block_number=height)
+
+    def test_rejects_finalized_tag_and_exact_height_disagreement(self):
+        query = source_rpc()
+        def inconsistent(url, method, params):
+            if url == "https://b.example" and method == "eth_getBlockByNumber" and params[0] == "finalized":
+                return block(90, root="0x" + "33" * 32)
+            return query(url, method, params)
+        with patch.object(relayer, "rpc", side_effect=inconsistent):
+            with self.assertRaisesRegex(ValueError, "finalized tag disagrees"):
+                relayer.finalized_pair("https://a.example", "https://b.example", 137)
 
     def test_rejects_single_provider(self):
         with self.assertRaisesRegex(ValueError, "independent"):
@@ -94,6 +130,96 @@ class SignerTests(unittest.TestCase):
             os.chmod(path, 0o644)
             with self.assertRaisesRegex(ValueError, "chmod 600"):
                 relayer.signer(path)
+
+
+class PinnedWorkflowTests(unittest.TestCase):
+    SOURCE_ARGS = ["--primary-rpc", "https://a.example", "--secondary-rpc", "https://b.example"]
+
+    def test_header_and_payout_keep_same_height_when_finality_advances(self):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            seed = temp / "seed"
+            relayer.new_key(seed)
+            header_out = temp / "header.json"
+            payout_out = temp / "payout.json"
+            header_args = ["header", *self.SOURCE_ARGS, "--seed-file", str(seed),
+                           "--relayer-address", "g1test", "--out", str(header_out)]
+            with patch.object(relayer, "rpc", side_effect=source_rpc()), \
+                 patch.object(relayer.subprocess, "run") as broadcast, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(relayer.main(header_args), 0)
+                broadcast.assert_not_called()
+            header = json.loads(header_out.read_text())["header"]
+            self.assertEqual(header["blockNumber"], 90)
+
+            # Re-preparation of a reviewed header also retains the selected height.
+            repin_out = temp / "repinned-header.json"
+            with patch.object(relayer, "rpc", side_effect=source_rpc(110, 105)), \
+                 patch.object(relayer.subprocess, "run") as broadcast, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(relayer.main(["header", *self.SOURCE_ARGS,
+                    "--seed-file", str(seed), "--relayer-address", "g1test",
+                    "--block-number", "90", "--out", str(repin_out)]), 0)
+                broadcast.assert_not_called()
+            self.assertEqual(json.loads(repin_out.read_text())["header"], header)
+
+            numerator, denominator = "0x" + "ab" * 32, "0x" + "cd" * 32
+            advanced = source_rpc(120, 110)
+            def proof_rpc(url, method, params):
+                if method == "eth_getProof":
+                    self.assertEqual(params, [CONTRACT, [numerator, denominator], "0x5a"])
+                    return {"address": CONTRACT, "accountProof": ["0xa1"], "storageProof": [
+                        {"key": numerator, "value": "0x1", "proof": ["0xb1"]},
+                        {"key": denominator, "value": "0x1", "proof": ["0xb2"]}]}
+                if method == "eth_getStorageAt":
+                    self.assertEqual(params[0], CONTRACT)
+                    self.assertEqual(params[-1], "0x5a")
+                    return "0x1"
+                return advanced(url, method, params)
+
+            with patch.object(relayer, "rpc", side_effect=proof_rpc) as rpc, \
+                 patch.object(relayer, "proof_slots", return_value=(numerator, denominator)), \
+                 patch.object(relayer.subprocess, "run") as broadcast, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(relayer.main(["payout", *self.SOURCE_ARGS,
+                    "--block-number", "90", "--min-block", "89", "--condition-id", "0x" + "44"*32,
+                    "--market-id", "55"*32, "--resolver-realm", "example/resolver",
+                    "--out", str(payout_out)]), 0)
+                for url in ("https://a.example", "https://b.example"):
+                    rpc.assert_any_call(url, "eth_getProof", [CONTRACT, [numerator, denominator], "0x5a"])
+                    for slot in (numerator, denominator):
+                        rpc.assert_any_call(url, "eth_getStorageAt", [CONTRACT, slot, "0x5a"])
+                broadcast.assert_not_called()
+            evidence = json.loads(payout_out.read_text())
+            self.assertEqual(evidence["header"], header)
+            self.assertEqual(evidence["payout"]["blockNumber"], header["blockNumber"])
+            self.assertEqual(evidence["payout"]["denominator"], 1)
+            call_args = evidence["broadcastCommand"]
+            args = [call_args[i+1] for i, value in enumerate(call_args) if value == "-args"]
+            self.assertEqual(args[1], "90")
+
+    def test_payout_without_pin_fails_before_rpc_or_artifact(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "payout.json"
+            with patch.object(relayer, "rpc") as rpc, contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as raised:
+                    relayer.main(["payout", *self.SOURCE_ARGS, "--out", str(out)])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--block-number matching the submitted", err.getvalue())
+            rpc.assert_not_called()
+            self.assertFalse(out.exists())
+
+    def test_payout_rejects_broadcast_before_rpc_or_artifact(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "payout.json"
+            with patch.object(relayer, "rpc") as rpc, contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as raised:
+                    relayer.main(["payout", *self.SOURCE_ARGS, "--out", str(out),
+                                  "--block-number", "90", "--broadcast"])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("payout broadcasts must be reviewed", err.getvalue())
+            rpc.assert_not_called()
+            self.assertFalse(out.exists())
 
 
 class PayoutTests(unittest.TestCase):

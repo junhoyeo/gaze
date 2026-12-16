@@ -19,9 +19,12 @@ plan. A new mirror of the same question must be explicitly distinguished.
   bypass signature verification, change the threshold to circumvent approval,
   register a demo key or set `SetRequireSignature(false)` on a public chain.
 - The helper insists on **two distinct source JSON-RPC URLs** with chain ID 137,
-  reads the `finalized` tag from both, pins the **lower finalized height**,
-  re-reads the exact height at both nodes and compares height, hash, timestamp
-  and state root. A disagreeing, incomplete or non-finalized RPC fails closed.
+  reads the `finalized` tag from both, and pins the **lower finalized height**
+  by default for header preparation, or an explicit `--block-number` no higher
+  than either finalized height. It re-reads the exact height at both nodes and
+  compares height, hash, timestamp and state root. When a finalized tag is
+  already at that height, it must also match the exact-height re-read. A
+  disagreeing, incomplete or non-finalized RPC fails closed.
   Two matching providers still do not replace independent consensus verification.
 - `HeaderPayload` bytes are exactly
   `<chainId>|<blockNumber>|<timestamp>|<lowercase-0x-stateRoot>`.
@@ -82,11 +85,21 @@ The artifact contains `publicKey`, `signedPayload`, `signature`,
 existing state oracle realm. It contains **no secret seed**. Verify the
 registered key, network, funding, CLI account/address match, finalized
 height and exact deployment path before broadcasting. An operator may
-explicitly submit **only the header** using the same command with:
+explicitly submit **only the header**. Read `header.blockNumber` from the
+reviewed artifact, set `SUBMITTED_POLYGON_BLOCK` to that exact decimal height,
+and repeat the header command with the following arguments (replace the
+original `--out` rather than overwriting it):
 
 ```sh
+  --block-number "$SUBMITTED_POLYGON_BLOCK" \
+  --out /secure/header-0001-submit.json \
   --owner-approved --broadcast
 ```
+
+Both providers must still agree on that exact finalized header. Check the
+prepared header against the reviewed artifact and confirm the accepted Onyx
+`HeaderOf(137, block)` before payout preparation. If the source finality has
+advanced, the pinned height remains unchanged.
 
 `--broadcast` is opt-in; no registration or oracle administration is
 automated. Configure `--key-home`, `--onyx-rpc`, fee and gas arguments
@@ -100,11 +113,15 @@ or monitored relayer service.
 ## Prepare a reported payout
 
 After **both** independent source providers show the reported legacy payout,
-and after an owner-approved relayer submitted the relevant finalized header:
+and after an owner-approved relayer submitted the relevant finalized header,
+set `SUBMITTED_POLYGON_BLOCK` to the **exact** source block already registered
+on Onyx (not the current finalized tip). Payout preparation requires that
+height and independently checks it again against both providers:
 
 ```sh
 python3 tools/onyx_payout_relayer.py payout \
   --primary-rpc "$POLYGON_RPC_A" --secondary-rpc "$POLYGON_RPC_B" \
+  --block-number "$SUBMITTED_POLYGON_BLOCK" \
   --condition-id "$LEGACY_CTF_CONDITION_ID" \
   --market-id "$EXACT_ONYX_MARKET_ID" \
   --min-block "$ONCHAIN_BLOCK_NUMBER_MIN" \
@@ -115,8 +132,11 @@ python3 tools/onyx_payout_relayer.py payout \
 The artifact contains both MPT storage proofs and an explicit
 `ResolvePayoutFromStateOracle` call vector. **Payout broadcasting is not
 automated**: compare `PayoutConditionOf(marketId)`, `HeaderOf(137, block)`,
-the condition ID, the two computed slots, oracle reporting, and source
-finality with the deployed chain before any manual signed transaction.
+the exact registered header's timestamp and state root, the condition ID,
+the two computed slots, oracle reporting, and source finality with the deployed
+chain before any manual signed transaction. If payout was not yet reported
+at that pinned height, first prepare and register a newer independently
+finalized header and then use that new height for payout.
 Run one disposable testnet condition to prove **both YES and NO payout
 cases**, plus an unreported (zero-denominator) case, then verify on-chain
 receipts, outcome shares, and independently queried balances.

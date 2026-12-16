@@ -48,7 +48,7 @@ def check_header(block):
     return {"blockNumber": height, "timestamp": timestamp, "stateRoot": root, "blockHash": block_hash}
 
 
-def finalized_pair(primary, secondary, chain_id):
+def finalized_pair(primary, secondary, chain_id, block_number=None):
     if primary == secondary:
         raise ValueError("independent source RPC URLs are required")
     for url in (primary, secondary):
@@ -56,11 +56,21 @@ def finalized_pair(primary, secondary, chain_id):
             raise ValueError("source chain id mismatch")
     finalized = [check_header(rpc(url, "eth_getBlockByNumber", ["finalized", False]))
                  for url in (primary, secondary)]
-    height = min(entry["blockNumber"] for entry in finalized)
+    common_finalized = min(entry["blockNumber"] for entry in finalized)
+    height = common_finalized if block_number is None else block_number
+    if height < 1:
+        raise ValueError("source block number must be positive")
+    if height > common_finalized:
+        raise ValueError("requested source block is not finalized by both RPC nodes")
     a, b = [check_header(rpc(url, "eth_getBlockByNumber", [hex(height), False]))
             for url in (primary, secondary)]
     if a != b or a["blockNumber"] != height:
         raise ValueError("independent RPC nodes disagree on canonical finalized header")
+    # If a provider's finality response is already at the selected height,
+    # its exact-height re-read must match that response too.
+    for tip, exact in zip(finalized, (a, b)):
+        if tip["blockNumber"] == height and tip != exact:
+            raise ValueError("RPC finalized tag disagrees with exact-height header")
     return a
 
 
@@ -188,6 +198,8 @@ def main(argv=None):
     parser.add_argument("--seed-file")
     parser.add_argument("--out", required=True)
     parser.add_argument("--source-chain", type=int, default=137)
+    parser.add_argument("--block-number", type=int,
+                        help="exact finalized Polygon height (required for payout)")
     parser.add_argument("--relayer-address", help="owner-registered Gno relayer address")
     parser.add_argument("--condition-id")
     parser.add_argument("--market-id")
@@ -213,9 +225,17 @@ def main(argv=None):
         parser.error("two independent source RPCs are required")
     if args.source_chain != 137:
         parser.error("this relayer currently supports only Polygon legacy CTF (137)")
+    if args.block_number is not None and args.block_number < 1:
+        parser.error("--block-number must be positive")
+    if args.command == "payout":
+        if args.broadcast:
+            parser.error("payout broadcasts must be reviewed and submitted manually after the header is on-chain")
+        if args.block_number is None:
+            parser.error("payout needs --block-number matching the submitted Onyx header")
     if args.broadcast and (not args.owner_approved or not args.key_name):
         parser.error("broadcast requires --owner-approved and --key-name")
-    header = finalized_pair(args.primary_rpc, args.secondary_rpc, args.source_chain)
+    header = finalized_pair(args.primary_rpc, args.secondary_rpc, args.source_chain,
+                            block_number=args.block_number)
     record = {"sourceChain": args.source_chain, "finality": "finalized", "header": header}
     if args.command == "header":
         if not args.seed_file:
@@ -248,8 +268,6 @@ def main(argv=None):
     print("Evidence written:", args.out)
     print("Broadcast disabled by default. Verify owner registration, header inclusion and the exact market binding.")
     if args.broadcast:
-        if args.command == "payout":
-            raise ValueError("payout broadcasts must be reviewed and submitted manually after the header is on-chain")
         if not args.onyx_chain == "onyx-1" or not args.onyx_rpc.startswith("https://"):
             raise ValueError("public broadcast requires the pinned Onyx network and HTTPS")
         if not args.relayer_address.startswith("g1"):
