@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Owner-gated preparation of finalized Polygon headers and Gaze payout proofs.
+
+No network writes happen unless --broadcast is explicitly supplied. A signer is
+never registered automatically and its private key is never included in evidence.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+ORACLE = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
+CTF = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
+HEX32 = re.compile(r"0x[0-9a-fA-F]{64}\Z")
+HEX20 = re.compile(r"0x[0-9a-fA-F]{40}\Z")
+MARKET = re.compile(r"[0-9a-fA-F]{64}\Z")
+
+
+def rpc(url, method, params):
+    if not url.startswith("https://") and not (url.startswith("http://127.0.0.1:") or url.startswith("http://localhost:")):
+        raise ValueError("source RPC must be HTTPS (loopback HTTP is allowed)")
+    request = urllib.request.Request(
+        url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=25) as response:
+        body = json.load(response)
+    if body.get("error") or "result" not in body or body["result"] is None:
+        raise ValueError("RPC %s failed: %s" % (method, body.get("error", "missing result")))
+    return body["result"]
+
+
+def check_header(block):
+    if not isinstance(block, dict):
+        raise ValueError("invalid block")
+    try:
+        height = int(block["number"], 16)
+        timestamp = int(block["timestamp"], 16)
+        root = block["stateRoot"].lower()
+        block_hash = block["hash"].lower()
+    except (KeyError, ValueError, TypeError) as error:
+        raise ValueError("invalid source header fields") from error
+    if height < 1 or timestamp < 1 or not HEX32.fullmatch(root) or not HEX32.fullmatch(block_hash):
+        raise ValueError("invalid finalized header")
+    return {"blockNumber": height, "timestamp": timestamp, "stateRoot": root, "blockHash": block_hash}
+
+
+def finalized_pair(primary, secondary, chain_id):
+    if primary == secondary:
+        raise ValueError("independent source RPC URLs are required")
+    for url in (primary, secondary):
+        if int(rpc(url, "eth_chainId", []), 16) != chain_id:
+            raise ValueError("source chain id mismatch")
+    finalized = [check_header(rpc(url, "eth_getBlockByNumber", ["finalized", False]))
+                 for url in (primary, secondary)]
+    height = min(entry["blockNumber"] for entry in finalized)
+    a, b = [check_header(rpc(url, "eth_getBlockByNumber", [hex(height), False]))
+            for url in (primary, secondary)]
+    if a != b or a["blockNumber"] != height:
+        raise ValueError("independent RPC nodes disagree on canonical finalized header")
+    return a
+
+
+def payload(chain_id, header):
+    return "%d|%d|%d|%s" % (
+        chain_id, header["blockNumber"], header["timestamp"], header["stateRoot"])
+
+
+def signer(seed_file):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    path = Path(seed_file)
+    if os.name != "nt" and path.stat().st_mode & 0o077:
+        raise ValueError("signer seed file must be private (chmod 600)")
+    seed = bytes.fromhex(path.read_text(encoding="ascii").strip())
+    if len(seed) != 32:
+        raise ValueError("seed must be 32 bytes encoded as hex")
+    key = Ed25519PrivateKey.from_private_bytes(seed)
+    pub = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw).hex()
+    return key, pub
+
+
+def new_key(path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    key = Ed25519PrivateKey.generate()
+    seed = key.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption())
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as handle:
+        handle.write(seed.hex() + "\n")
+    return key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw).hex()
+
+
+def call_command(realm, function, args, settings):
+    cmd = ["gnokey", "maketx", "call", "-pkgpath", realm, "-func", function]
+    for argument in args:
+        cmd.extend(["-args", str(argument)])
+    cmd.extend(["-home", settings.key_home, "-remote", settings.onyx_rpc,
+                "-chainid", settings.onyx_chain, "-gas-fee", settings.gas_fee,
+                "-gas-wanted", settings.gas_wanted, "-max-deposit", settings.max_deposit,
+                "-broadcast", settings.key_name])
+    return cmd
+
+
+def proof_slots(condition_id):
+    try:
+        from Crypto.Hash import keccak
+    except ImportError as error:
+        raise RuntimeError("payout proofs require pycryptodome") from error
+    if not HEX32.fullmatch(condition_id):
+        raise ValueError("condition id must be a 32-byte 0x-prefixed hex value")
+    def digest(raw):
+        obj = keccak.new(digest_bits=256)
+        obj.update(raw)
+        return obj.digest()
+    condition = bytes.fromhex(condition_id[2:])
+    numerator = digest(digest(condition + bytes(31) + b"\x03"))
+    denominator = digest(condition + bytes(31) + b"\x04")
+    return "0x" + numerator.hex(), "0x" + denominator.hex()
+
+
+def proof_evidence(primary, secondary, header, condition_id, contract):
+    if contract.lower() != CTF.lower():
+        raise ValueError("only immutable legacy Polygon ConditionalTokens is supported")
+    numerator, denominator = proof_slots(condition_id)
+    block_tag = hex(header["blockNumber"])
+    slots = [numerator, denominator]
+    responses = [rpc(url, "eth_getProof", [contract, slots, block_tag])
+                 for url in (primary, secondary)]
+    values = []
+    for url, proof in zip((primary, secondary), responses):
+        entries = proof.get("storageProof", [])
+        by_key = {entry["key"].lower(): entry for entry in entries}
+        if len(entries) != 2 or set(by_key) != set(slots):
+            raise ValueError("missing or duplicated payout slot in proof")
+        observed = []
+        for slot in slots:
+            value = int(by_key[slot]["value"], 16)
+            at = int(rpc(url, "eth_getStorageAt", [contract, slot, block_tag]), 16)
+            if value != at:
+                raise ValueError("eth_getProof and eth_getStorageAt disagree")
+            observed.append(value)
+        values.append(observed)
+    if values[0] != values[1]:
+        raise ValueError("independent payout RPC nodes disagree")
+    yes, total = values[0]
+    if total == 0:
+        raise ValueError("source payout not reported (zero denominator); never infer NO")
+    if yes > total:
+        raise ValueError("YES numerator exceeds reported denominator")
+    proof = responses[0]
+    if proof.get("address", "").lower() != contract.lower() or not proof.get("accountProof"):
+        raise ValueError("invalid or missing ConditionalTokens account proof")
+    by_key = {entry["key"].lower(): entry for entry in proof["storageProof"]}
+    for slot in slots:
+        if not by_key[slot].get("proof"):
+            raise ValueError("missing storage proof nodes")
+    return {
+        "contract": contract, "conditionId": condition_id, "blockNumber": header["blockNumber"],
+        "numeratorSlot": numerator, "denominatorSlot": denominator,
+        "yesNumerator": yes, "denominator": total,
+        "accountProof": ",".join(proof["accountProof"]),
+        "numeratorProof": ",".join(by_key[numerator]["proof"]),
+        "denominatorProof": ",".join(by_key[denominator]["proof"]),
+    }
+
+
+def write_evidence(path, record):
+    path = Path(path)
+    with path.open("x", encoding="utf-8") as handle:
+        json.dump(record, handle, indent=2)
+        handle.write("\n")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["keygen", "header", "payout"])
+    parser.add_argument("--primary-rpc")
+    parser.add_argument("--secondary-rpc")
+    parser.add_argument("--seed-file")
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--source-chain", type=int, default=137)
+    parser.add_argument("--relayer-address", help="owner-registered Gno relayer address")
+    parser.add_argument("--condition-id")
+    parser.add_argument("--market-id")
+    parser.add_argument("--min-block", type=int)
+    parser.add_argument("--resolver-realm", help="exact deployed resolver realm path")
+    parser.add_argument("--onyx-rpc", default="https://rpc.onyx.testnets.gno.land")
+    parser.add_argument("--onyx-chain", default="onyx-1")
+    parser.add_argument("--key-home", default="~/.config/gno")
+    parser.add_argument("--key-name", help="gnokey account approved to broadcast")
+    parser.add_argument("--gas-fee", default="1000000ugnot")
+    parser.add_argument("--gas-wanted", default="1000000000")
+    parser.add_argument("--max-deposit", default="0ugnot")
+    parser.add_argument("--broadcast", action="store_true")
+    parser.add_argument("--owner-approved", action="store_true", help="confirm the relayer was approved by the oracle owner")
+    args = parser.parse_args(argv)
+    if args.command == "keygen":
+        if args.broadcast:
+            parser.error("keygen cannot broadcast")
+        pub = new_key(args.out)
+        print("public key (owner must register manually):", pub)
+        return 0
+    if not args.primary_rpc or not args.secondary_rpc:
+        parser.error("two independent source RPCs are required")
+    if args.source_chain != 137:
+        parser.error("this relayer currently supports only Polygon legacy CTF (137)")
+    if args.broadcast and (not args.owner_approved or not args.key_name):
+        parser.error("broadcast requires --owner-approved and --key-name")
+    header = finalized_pair(args.primary_rpc, args.secondary_rpc, args.source_chain)
+    record = {"sourceChain": args.source_chain, "finality": "finalized", "header": header}
+    if args.command == "header":
+        if not args.seed_file:
+            parser.error("header needs --seed-file")
+        if not args.relayer_address:
+            parser.error("header needs --relayer-address")
+        key, pub = signer(args.seed_file)
+        message = payload(args.source_chain, header)
+        signature = key.sign(message.encode()).hex()
+        key.public_key().verify(bytes.fromhex(signature), message.encode())
+        record.update({"relayerAddress": args.relayer_address, "publicKey": pub,
+                       "signedPayload": message, "signature": signature})
+        command = call_command(ORACLE, "SubmitHeader", [
+            args.source_chain, header["blockNumber"], header["timestamp"],
+            header["stateRoot"], signature], args)
+    else:
+        if not args.market_id or not MARKET.fullmatch(args.market_id):
+            parser.error("payout needs --market-id (64 hexadecimal characters)")
+        if not args.condition_id or not args.resolver_realm or args.min_block is None:
+            parser.error("payout needs --condition-id, --resolver-realm and --min-block")
+        if header["blockNumber"] < args.min_block:
+            raise ValueError("finalized proof is below the market's minimum source block")
+        proof = proof_evidence(args.primary_rpc, args.secondary_rpc, header, args.condition_id, CTF)
+        record["payout"] = proof
+        command = call_command(args.resolver_realm, "ResolvePayoutFromStateOracle", [
+            args.market_id, header["blockNumber"], proof["accountProof"],
+            proof["numeratorProof"], proof["denominatorProof"]], args)
+    record["broadcastCommand"] = command
+    write_evidence(args.out, record)
+    print("Evidence written:", args.out)
+    print("Broadcast disabled by default. Verify owner registration, header inclusion and the exact market binding.")
+    if args.broadcast:
+        if args.command == "payout":
+            raise ValueError("payout broadcasts must be reviewed and submitted manually after the header is on-chain")
+        if not args.onyx_chain == "onyx-1" or not args.onyx_rpc.startswith("https://"):
+            raise ValueError("public broadcast requires the pinned Onyx network and HTTPS")
+        if not args.relayer_address.startswith("g1"):
+            raise ValueError("relayer address must be canonical")
+        command = command[:-1] + ["-insecure-password-stdin", command[-1]] if False else command
+        print("Broadcasting the finalized signed header with the approved gnokey account.")
+        subprocess.run(command, check=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, RuntimeError, OSError) as error:
+        print("relayer: " + str(error), file=sys.stderr)
+        sys.exit(1)
