@@ -35,8 +35,13 @@ GNU Affero General Public License, version 3 or later.
 
 ## Deployment
 
-[Watch the Onyx demo](https://youtu.be/qVffmv1roqo), [open Live markets](https://gazeprotocol.org/app/live/markets/)
-or [inspect the frontend source](https://github.com/junhoyeo/gazeprotocol-frontend).
+The [Gaze frontend repository](https://github.com/junhoyeo/gazeprotocol-frontend)
+contains the source for the [Gaze website](https://gazeprotocol.org/), the
+[research archive](https://gazeprotocol.org/blog/), and the Live and Practice
+market apps.
+
+[Watch the Onyx demo](https://youtu.be/qVffmv1roqo) or
+[open Live markets](https://gazeprotocol.org/app/live/markets/).
 The [deployment manifest](https://github.com/junhoyeo/gazeprotocol-frontend/blob/main/public/deployments/onyx.json)
 identifies the RPC endpoint, package paths and block anchor used by the browser.
 The [Practice app](https://gazeprotocol.org/app/) uses a simulated balance.
