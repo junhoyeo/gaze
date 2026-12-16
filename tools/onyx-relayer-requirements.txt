@@ -1,0 +1,3 @@
+# Onyx relayer operator dependencies (not required by the Gno runtime)
+cryptography>=43,<48
+pycryptodome>=3.20,<4
