@@ -1,0 +1,139 @@
+# Onyx payout relayer and routing boundary (issue #2)
+
+This is a **testnet runbook**, not a claim that the deployed mirror markets can
+route or settle. The existing Onyx v2 Dune and Manchester United payout listings
+were created directly with `CreatePayoutMarket`. They accept native orders.
+They were **not** registered with the router; `BootstrapMarket` creates a
+*different* market and cannot adopt their positions, condition bindings or IDs.
+
+The existing listings must not be silently re-created or manually settled.
+A future **new-ID** router-integrated payout constructor/registration flow
+requires a separate contract review, deployment, proof resolver and a migration
+plan. A new mirror of the same question must be explicitly distinguished.
+
+## Trust and settlement boundaries
+
+- Onyx `gaze/stateoracle` defaults to `RequireSignature() == true`.
+  The owner must explicitly approve the operational Ed25519 public key and
+  register its canonical Gno address through `RegisterRelayer`. **Never**
+  bypass signature verification, change the threshold to circumvent approval,
+  register a demo key or set `SetRequireSignature(false)` on a public chain.
+- The helper insists on **two distinct source JSON-RPC URLs** with chain ID 137,
+  reads the `finalized` tag from both, pins the **lower finalized height**,
+  re-reads the exact height at both nodes and compares height, hash, timestamp
+  and state root. A disagreeing, incomplete or non-finalized RPC fails closed.
+  Two matching providers still do not replace independent consensus verification.
+- `HeaderPayload` bytes are exactly
+  `<chainId>|<blockNumber>|<timestamp>|<lowercase-0x-stateRoot>`.
+  Ed25519 signs those bytes, matching the deployed `SubmitHeader` verifier.
+- A header alone does **not** settle a market. For a legacy Polygon
+  ConditionalTokens condition, source `payoutDenominator` must be nonzero.
+  The helper fetches numerator and denominator proofs at the **same finalized
+  block**, checks both providers' storage values and prepares the crossing
+  message. Gno must cryptographically validate the MPT proof on execution.
+  A zero numerator with a **positive denominator** can mean NO; a zero
+  denominator means **not reported** and never means NO.
+- Only legacy ConditionalTokens is supported: Polygon chain 137 at
+  `0x4D97DCd97eC945f40cF65F87097ACe5EA0476045`. Polymarket V2
+  market conditions do not settle through these slots. Confirm Gamma
+  `version == v1`, the condition ID, the deployed market binding, close
+  state and `BlockNumberMin` before preparing a payout.
+
+## Install and prepare
+
+Requires Python 3.10+, `cryptography`, `pycryptodome` (for payout slot
+derivation), an independently funded operational `gnokey` account, and two
+**independently operated** Polygon JSON-RPC providers that implement
+`eth_getBlockByNumber("finalized")` and `eth_getProof`.
+
+```sh
+python3 -m pip install -r tools/onyx-relayer-requirements.txt
+umask 077
+python3 tools/onyx_payout_relayer.py keygen --out /secure/gaze-relayer.seed
+# The CLI prints only the public key. Protect/backup the seed outside the repository.
+```
+
+Record the public key and wallet address for the oracle owner. The owner
+verifies the identity out-of-band and calls:
+
+```text
+stateoracle.RegisterRelayer(<canonical-relayer-g1-address>, <ed25519-public-key>)
+```
+
+The owner must confirm `Owner()`, `RequireSignature()`, `Threshold()`,
+`IsRelayer(address)` and the exact registered key. For quorum greater than
+one, a single `SubmitHeader` does not suffice: obtain independent
+attestations and use `SubmitHeaderBundle`. This CLI does not aggregate
+quorum signatures.
+
+Generate a **non-broadcast** header artifact (use private provider URLs; do
+not put API keys in checked-in shell history, logs or issue comments):
+
+```sh
+python3 tools/onyx_payout_relayer.py header \
+  --primary-rpc "$POLYGON_RPC_A" --secondary-rpc "$POLYGON_RPC_B" \
+  --seed-file /secure/gaze-relayer.seed \
+  --relayer-address "$REGISTERED_GNO_ADDRESS" \
+  --key-name gaze-relayer --out /secure/header-0001.json
+```
+
+The artifact contains `publicKey`, `signedPayload`, `signature`,
+`header`, and a complete `gnokey maketx call` argument vector for the
+existing state oracle realm. It contains **no secret seed**. Verify the
+registered key, network, funding, CLI account/address match, finalized
+height and exact deployment path before broadcasting. An operator may
+explicitly submit **only the header** using the same command with:
+
+```sh
+  --owner-approved --broadcast
+```
+
+`--broadcast` is opt-in; no registration or oracle administration is
+automated. Configure `--key-home`, `--onyx-rpc`, fee and gas arguments
+appropriately for the funded operator. The script exits on a failing
+`gnokey` call. A periodic production feed must additionally persist a
+checkpoint, reconcile `HeaderOf` after inclusion, avoid duplicate heights,
+alert on inconsistent roots and keep hardware-backed keys where possible.
+This single-shot CLI is a safer bootstrap tool, **not** a continuously running
+or monitored relayer service.
+
+## Prepare a reported payout
+
+After **both** independent source providers show the reported legacy payout,
+and after an owner-approved relayer submitted the relevant finalized header:
+
+```sh
+python3 tools/onyx_payout_relayer.py payout \
+  --primary-rpc "$POLYGON_RPC_A" --secondary-rpc "$POLYGON_RPC_B" \
+  --condition-id "$LEGACY_CTF_CONDITION_ID" \
+  --market-id "$EXACT_ONYX_MARKET_ID" \
+  --min-block "$ONCHAIN_BLOCK_NUMBER_MIN" \
+  --resolver-realm "$DEPLOYED_ONYX_V2_RESOLVER_REALM" \
+  --out /secure/payout-evidence-0001.json
+```
+
+The artifact contains both MPT storage proofs and an explicit
+`ResolvePayoutFromStateOracle` call vector. **Payout broadcasting is not
+automated**: compare `PayoutConditionOf(marketId)`, `HeaderOf(137, block)`,
+the condition ID, the two computed slots, oracle reporting, and source
+finality with the deployed chain before any manual signed transaction.
+Run one disposable testnet condition to prove **both YES and NO payout
+cases**, plus an unreported (zero-denominator) case, then verify on-chain
+receipts, outcome shares, and independently queried balances.
+
+## Outstanding operational blockers
+
+1. Owner approval and on-chain registration of the relayer identity.
+2. Funded operator wallet, redundant finalized Polygon providers, a
+   durable checkpoint and monitoring for production feed operations.
+3. Onyx tx receipts proving an accepted signed header and, **after the
+   source reports**, an accepted storage proof/payout settlement.
+4. Separately reviewed router-compatible **new** payout market deployment
+   if full routing is desired. It cannot retrofit the existing native-only
+   mirrors.
+
+Neither this PR nor its tests changes any existing Onyx market or owner
+configuration, nor asserts a successful Onyx broadcast.
+
+See [state oracle protocol](STATE-ORACLE-SPEC.md) and
+[live Onyx readiness](LIVE-ONYX-READINESS.md) for the contract's trust boundary.
