@@ -103,10 +103,10 @@ def call_command(realm, function, args, settings):
     cmd = ["gnokey", "maketx", "call", "-pkgpath", realm, "-func", function]
     for argument in args:
         cmd.extend(["-args", str(argument)])
-    cmd.extend(["-home", settings.key_home, "-remote", settings.onyx_rpc,
+    cmd.extend(["-home", os.path.expanduser(settings.key_home), "-remote", settings.onyx_rpc,
                 "-chainid", settings.onyx_chain, "-gas-fee", settings.gas_fee,
                 "-gas-wanted", settings.gas_wanted, "-max-deposit", settings.max_deposit,
-                "-broadcast", settings.key_name])
+                "-broadcast", settings.key_name or "YOUR_GNOKEY_ACCOUNT"])
     return cmd
 
 
@@ -254,7 +254,6 @@ def main(argv=None):
             raise ValueError("public broadcast requires the pinned Onyx network and HTTPS")
         if not args.relayer_address.startswith("g1"):
             raise ValueError("relayer address must be canonical")
-        command = command[:-1] + ["-insecure-password-stdin", command[-1]] if False else command
         print("Broadcasting the finalized signed header with the approved gnokey account.")
         subprocess.run(command, check=True)
     return 0
