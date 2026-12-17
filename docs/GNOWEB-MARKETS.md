@@ -132,10 +132,10 @@ with actual balances, including refunds and returned shares, after inclusion.
 | Unified-only form | Prefilled | Signer inputs and custody |
 | --- | --- | --- |
 | `router.BuyUnified` / `SellUnified` | As with the v2 buy and sell forms below | Same units and send rules. Use a fresh unified quote, a finite deadline and a positive aggregate minimum. `allowVaultMint=false` by default on buys. |
-| `pmrouter.MakeOrder` | `marketId`, `isYes`, `isBuy` | Positive `sharesIn` and `collateralIn`, future Unix-seconds `deadline` by close, `partialFill`, own address as `to`. Bid sends exactly `collateralIn` ugnot; ask supplies wallet shares without sending coins. |
+| `pmrouter.MakeOrder` | `marketId`, `isYes`, `isBuy` | Positive `sharesIn` and `collateralIn`, future Unix-seconds `deadline` by close, `partialFill`, and `to` (an Adena review binds it to empty, so the signer owns the order; in a native form, your own address). Bid sends exactly `collateralIn` ugnot; ask supplies wallet shares without sending coins. |
 | `pmrouter.ReplaceOrder` | `orderHash`, `expectedEscrow` (remaining ugnot on bids or raw shares on asks) | Owner only, active orders only. Enter new totals **excluding** old fills, new deadline and `partialFill`. Same market, side and direction. A bid sends exactly the positive increase over current escrow, otherwise nothing. A decrease is refunded. An ask transfers the share difference with no send. Refresh after fills. Replacement has a new hash and queue position. |
-| `pmrouter.CancelOrder` | `orderHash` | Owner supplies recipient `to`, no send. Returns remaining escrow only. |
-| `pmrouter.ClaimProceeds` | `orderHash` | Owner supplies recipient `to`, no send. Pays unclaimed ugnot on asks or outcome shares on bids without cancelling. |
+| `pmrouter.CancelOrder` | `orderHash` | Owner only. Adena binds `to` to empty (the signer); a native form takes your own address. No send. Returns remaining escrow only. |
+| `pmrouter.ClaimProceeds` | `orderHash` | Owner only. Adena binds `to` to empty (the signer); a native form takes your own address. No send. Pays unclaimed ugnot on asks or outcome shares on bids without cancelling. |
 
 ## Gnoweb action handoff
 
@@ -162,7 +162,7 @@ storage differs. Edits in the extension need not update related values. If
 anything changes, return to the form and prepare a fresh request.
 
 Entry points whose empty recipient means the signer (`router` trades, vault
-and proceeds calls, and every `orderbook` call) get `to=` or `receiver=`
+and proceeds calls, `pmrouter` order calls, and every `orderbook` call) get `to=` or `receiver=`
 bound to empty. The page accepts no recipient from the URL, so a crafted
 link cannot send shares or coins to another account. Only `pamm.Claim` and
 `pamm.ClaimAmount` refuse an empty address; their review keeps the entered
