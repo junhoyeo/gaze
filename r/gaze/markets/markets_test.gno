@@ -57,6 +57,8 @@ func TestMarketLifecycleAndPrefills(cur realm, t *testing.T) {
 		webRoot + "router$help&func=SellUnified&marketId=" + id + ")",
 		marketsPath("quote/"+id) + ")",
 		marketsPath("fifo/"+id) + ")",
+		webRoot + "router$help&func=MintAndVaultWithDeadline&marketId=" + id + "&keepYes=true)",
+		webRoot + "router$help&func=MintAndVaultWithDeadline&marketId=" + id + "&keepYes=false)",
 		marketsPath("vault/"+id) + ")",
 		marketsPath("limit/"+id) + ")",
 		"No machine-verifiable settlement rule",
@@ -74,11 +76,14 @@ func TestMarketLifecycleAndPrefills(cur realm, t *testing.T) {
 	testing.SetOriginSend(chain.NewCoins())
 	pamm.CloseMarket(cross(cur), id)
 	closed := Render(id)
+	rejectText(t, closed, "MintAndVaultWithDeadline", "func=ClaimAmount")
 	if !strings.Contains(closed, "Closed, awaiting settlement") || !strings.Contains(closed, "Manage vault deposits and proceeds") || strings.Contains(closed, "Buy YES") || strings.Contains(closed, "Sell shares") || strings.Contains(closed, "Claim winnings") || strings.Contains(closed, "AMM spot odds:") {
 		t.Fatal(closed)
 	}
 	pamm.Resolve(cross(cur), id, false)
 	resolved := Render(id)
+	requireText(t, resolved, webRoot+"pamm$help&func=ClaimAmount&marketId="+id+")")
+	rejectText(t, resolved, "MintAndVaultWithDeadline", "&amount=", "&to=", "&.send=")
 	if !strings.Contains(resolved, "Resolved: NO") || !strings.Contains(resolved, webRoot+"pamm$help&func=Claim&marketId="+id+")") || !strings.Contains(resolved, "Manage vault deposits and proceeds") || strings.Contains(resolved, "Buy YES") || strings.Contains(resolved, "Sell shares") {
 		t.Fatal(resolved)
 	}
@@ -98,6 +103,9 @@ func TestNativeMarketAndUntrustedText(cur realm, t *testing.T) {
 	if open := Render(id); !strings.Contains(open, "not registered with the Gaze router") || strings.Contains(open, "$help") || strings.Contains(open, "50.00%") {
 		t.Fatal(open)
 	}
+	pamm.CloseMarket(cross(cur), id)
+	pamm.Resolve(cross(cur), id, true)
+	requireText(t, Render(id), "pamm$help&func=ClaimAmount&marketId="+id+")")
 	if text := plainText("한국어 question", 3); text != "한…" {
 		t.Fatal(text)
 	}

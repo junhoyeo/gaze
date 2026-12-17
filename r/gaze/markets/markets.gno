@@ -127,10 +127,20 @@ func detail(m pamm.MarketView) string {
 		b.WriteString("\n## Trade\n\n" + tradeLinks(m.Id))
 		b.WriteString("These links open gnoweb forms, not orders. Check a fresh quote and simulation first. Set a positive minimum output, a short deadline (Unix seconds), and your own recipient address. The book price limits are in basis points and apply only to order book fills.\n\n")
 		b.WriteString("Buy collateral and sell minimum output are in ugnot (1 GNOT = 1,000,000 ugnot). Buy minimum output and sell input are in raw shares (1 display share = 1,000,000 raw shares). Set `-send <collateralIn>ugnot` on the generated buy command. A sale sends no collateral. Review the generated command and its gas fee, gas limit, and maximum storage deposit separately before signing.\n")
+
+		b.WriteString("\n## Buy + Vault\n\n")
+		b.WriteString("Split the full collateral into YES and NO shares. The recipient keeps one side in their wallet and deposits the other in the vault. This starts or resets the withdrawal cooldown.\n\n")
+		for _, keepYes := range []bool{true, false} {
+			label := "Keep " + sideName(keepYes) + " in wallet, vault " + sideName(!keepYes)
+			b.WriteString("- " + actionForm(label, "router", "MintAndVaultWithDeadline", m.Id, "&keepYes="+strconv.FormatBool(keepYes)) + "\n")
+		}
+		b.WriteString("\nEnter a positive `collateralIn` in ugnot, your own address as `to`, and a short Unix-seconds deadline. Attach exactly `-send <collateralIn>ugnot`.\n")
 	}
 	if m.Resolved {
 		b.WriteString("\n## Winnings\n\n")
-		b.WriteString(link("Claim winnings", webRoot+"pamm$help&func=Claim&marketId="+m.Id) + " redeems all winning shares held by the signing wallet. Enter your recipient address. No collateral send. Vault proceeds are separate.\n")
+		b.WriteString("- " + actionForm("Claim winnings", "pamm", "Claim", m.Id, "") + " redeems all winning shares in the signing wallet.\n")
+		b.WriteString("- " + actionForm("Claim part of winnings", "pamm", "ClaimAmount", m.Id, "") + " redeems a positive `amount` of raw winning shares, up to the wallet balance. Unredeemed shares stay in the wallet.\n\n")
+		b.WriteString("Enter the payout address as `to`. Send no collateral. Vault proceeds are separate.\n")
 	}
 	if m.Collateral == "ugnot" || bootstrapped {
 		b.WriteString("\n## Liquidity positions\n\n")

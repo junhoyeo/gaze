@@ -150,7 +150,9 @@ storage deposit before any use.
 | --- | --- | --- | --- |
 | `router.BuyWithPolicy` (v2 only in this interface) | Open and registered with the router | `marketId`, `buyYes`, `allowVaultMint=false` | Buy collateral in ugnot; positive `minSharesOut` in raw shares from a fresh quote; book-only `maxPriceBps`; recipient; short Unix-seconds deadline. Set `-send <collateralIn>ugnot` explicitly. The link attaches nothing. |
 | `router.SellWithSweep` (v2 only in this interface) | Open and registered with the router | `marketId` | Choose `sellYes`; `sharesIn` in raw shares; positive `minOut` in ugnot from a fresh quote; book-only `minPriceBps`; recipient; short Unix-seconds deadline. Omit `-send`. |
+| `router.MintAndVaultWithDeadline` | Open and registered with the router | `marketId`, `keepYes` | Buy + Vault splits the entire input, not just a fallback remainder. Keep YES (`true`) or NO (`false`) in the wallet and deposit the opposite side. This can reset the cooldown. Set `collateralIn` in ugnot, your own `to`, and a short Unix-seconds deadline. Attach exactly `-send <collateralIn>ugnot`. |
 | `pamm.Claim` | Resolved | `marketId` | Redeems the signing wallet's **entire winning balance**. Supply an explicit valid recipient and verify winning shares are held by the signing wallet. Omit `-send`. |
+| `pamm.ClaimAmount` | Resolved, including markets without a router | `marketId` | Enter a positive `amount` of raw winning shares no greater than your wallet balance, not a payout amount. Supply `to`; omit `-send`. The remaining shares stay in the wallet. |
 | `orderbook.DepositShares` / `CreateBidPool` | On an open `ugnot` market's pooled limit page | `marketId`, `isYes` for ask or `buyYes` for bid | Set price from 1 to 9,999 bps and the position owner. Ask: positive `sharesIn` (raw shares), no send. Bid: positive `collateralIn` (ugnot), attach exactly `-send <collateralIn>ugnot`. |
 | `orderbook.WithdrawFromPool` / `WithdrawFromBidPool` | Position with whole remaining inventory, even after close | `marketId`, `isYes`, existing `priceBps` | Set amount (`sharesToWithdraw` in raw shares or `collateralToWithdraw` in ugnot). Zero means all whole remaining inventory. Also pays accrued fills. Enter recipient; no send. |
 | `orderbook.MigrateAskPosition` / `MigrateBidPosition` | Position with whole remaining inventory on an open `ugnot` market | `marketId`, `isYes`, `oldPriceBps` | Set distinct `newPriceBps` and `sharesToMigrate` (raw shares) or `collateralToMigrate` (ugnot). Moves inventory to the new shared level and pays accrued fills. Enter recipient; no send. |
@@ -208,8 +210,9 @@ quote as a signed test.
 4. Verify an unresolved closed page has no Buy, Sell or Claim winnings. To
    test winnings on Onyx, wait for a legitimate resolution by the authorized
    resolver and use a disposable account already holding the winning side.
-   Confirm `pamm.Claim` shows only on a resolved page and reconcile the exact
-   payout, winning-share burn, fees and balances. If there is no resolved
+   Check both redemption links. Use `pamm.ClaimAmount` for part of the balance,
+   then `pamm.Claim` for the remainder. Reconcile the payout, winning-share burn,
+   fees and remaining balance after each call. If there is no resolved
    market with owned winnings, mark this case blocked; do not assume an
    outcome or resolve an unrelated market for testing.
 5. With separate authorization, test pooled placement on an open `ugnot`
