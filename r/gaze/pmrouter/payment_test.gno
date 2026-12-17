@@ -34,6 +34,7 @@ func TestMakeOrderRequiresTheExactCollateral(cur realm, t *testing.T) {
 	hash := MakeOrder(cross(cur), marketId, true, true, 100, 40,
 		nowUnix()+3600, true, alice())
 	before := coinOf(alice())
+	testing.SetOriginSend(chain.NewCoins())
 	_, refunded := CancelOrder(cross(cur), hash, alice())
 	eqUint(t, "cancel refund", refunded, 40)
 	if coinOf(alice())-before != 40 || layerBalance() != start {
@@ -144,4 +145,46 @@ func TestPaidEntryPointsRejectNegativeAmounts(cur realm, t *testing.T) {
 	mustAbortWith(t, "negative minimum", "VALIDATION minOut is negative", func() {
 		FillOrdersThenSwap(cross(cur), marketId, true, true, 40, 0, 0, -1, alice(), 0)
 	})
+}
+
+// TestZeroPaymentEntryPointsRejectAttachedCoins checks that an ask, a cancel
+// and a claim refuse any attached ugnot instead of stranding it in this realm,
+// and that the same calls succeed without coins.
+func TestZeroPaymentEntryPointsRejectAttachedCoins(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orders zero payment", 0)
+	mintShares(cur, t, marketId, 100, alice())
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundLayer(7)
+	mustAbortWith(t, "ask order with coins", "exactly", func() {
+		MakeOrder(cross(cur), marketId, true, false, 100, 40, nowUnix()+3600, true, alice())
+	})
+	testing.SetOriginSend(chain.NewCoins())
+	hash := MakeOrder(cross(cur), marketId, true, false, 100, 40, nowUnix()+3600, true, alice())
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundLayer(40)
+	FillOrder(cross(cur), hash, 100, bob())
+	testing.SetOriginSend(chain.NewCoins())
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundLayer(7)
+	mustAbortWith(t, "claim with coins", "exactly", func() {
+		ClaimProceeds(cross(cur), hash, alice())
+	})
+	mustAbortWith(t, "cancel with coins", "exactly", func() {
+		CancelOrder(cross(cur), hash, alice())
+	})
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 7), chain.NewCoin("uother", 1)))
+	mustAbortWith(t, "claim with another coin", "other than the collateral", func() {
+		ClaimProceeds(cross(cur), hash, alice())
+	})
+	// The refused calls claimed nothing.
+	if GetOrder(hash).ClaimableColl.String() != "40" {
+		t.Fatal("a refused call changed the order")
+	}
+	testing.SetOriginSend(chain.NewCoins())
+	_, claimed := ClaimProceeds(cross(cur), hash, alice())
+	eqUint(t, "claimed collateral", claimed, 40)
+	CancelOrder(cross(cur), hash, alice())
 }

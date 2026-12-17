@@ -362,9 +362,7 @@ func placeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collate
 		}
 		order.EscrowCollateral = collateral.Clone()
 	} else {
-		if old != nil {
-			userPaid = requirePaid(zero())
-		}
+		userPaid = requirePaid(zero())
 		id := tokenId(marketId, isYes)
 		if shareAmount.Gt(priorShares) {
 			shares.Move(cross(cur), owner, thisAddr(), id, math.Sub(shareAmount, priorShares))
@@ -529,6 +527,7 @@ func CancelOrder(cur realm, orderHash string, to address) (*uint256.Uint, *uint2
 	if order.Owner != owner {
 		errors.Fail(errors.Unauthorized, "caller is not the order owner")
 	}
+	userPaid := requirePaid(zero())
 	refundedShares := order.EscrowShares.Clone()
 	refundedCollateral := order.EscrowCollateral.Clone()
 	cancel(order, to)
@@ -537,6 +536,9 @@ func CancelOrder(cur realm, orderHash string, to address) (*uint256.Uint, *uint2
 	}
 	if !refundedShares.IsZero() {
 		shares.Move(cross(cur), thisAddr(), to, tokenId(order.MarketId, order.IsYes), refundedShares)
+	}
+	if userPaid {
+		runtime.AssertOriginCall()
 	}
 	return refundedShares, refundedCollateral
 }
@@ -559,6 +561,7 @@ func ClaimProceeds(cur realm, orderHash string, to address) (*uint256.Uint, *uin
 	if order.Owner != owner {
 		errors.Fail(errors.Unauthorized, "caller is not the order owner")
 	}
+	userPaid := requirePaid(zero())
 	sharesOut := order.ClaimableShares.Clone()
 	collateralOut := order.ClaimableColl.Clone()
 	order.ClaimableShares = zero()
@@ -572,6 +575,9 @@ func ClaimProceeds(cur realm, orderHash string, to address) (*uint256.Uint, *uin
 	chain.Emit("ProceedsClaimed", "orderHash", orderHash, "to", to.String(),
 		"owner", order.Owner.String(), "marketId", order.MarketId, "isYes", boolString(order.IsYes), "isBuy", boolString(order.IsBuy),
 		"shares", sharesOut.String(), "collateral", collateralOut.String())
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return sharesOut, collateralOut
 }
 

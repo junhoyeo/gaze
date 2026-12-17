@@ -86,9 +86,11 @@ func TestInvalidDestinationsAbortBeforeAnythingMoves(cur realm, t *testing.T) {
 	}
 	eqUint(t, "alice's shares after the escrow", shares.BalanceOf(alice(), marketId), 10)
 	mustAbortWith(t, "the payer cancels", "UNAUTHORIZED", func() {
+		testing.SetOriginSend(chain.NewCoins())
 		CancelOrder(cross(cur), forCarol, alice())
 	})
 	testing.SetRealm(testing.NewUserRealm(carol()))
+	testing.SetOriginSend(chain.NewCoins())
 	refunded, _ := CancelOrder(cross(cur), forCarol, address(""))
 	eqUint(t, "escrow returned", refunded, 10)
 	eqUint(t, "carol's shares", shares.BalanceOf(carol(), marketId), 10)
