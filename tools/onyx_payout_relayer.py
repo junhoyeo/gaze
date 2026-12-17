@@ -285,7 +285,10 @@ def main(argv=None):
     parser.add_argument("--source-chain", type=int, default=137)
     parser.add_argument("--block-number", type=int,
                         help="exact finalized Polygon height (required for payout)")
-    parser.add_argument("--relayer-address", help="owner-registered Gno relayer address")
+    parser.add_argument("--relayer-address",
+                        help="owner-registered Gno relayer address; recorded in the evidence only. "
+                             "SubmitHeader authorizes the transaction sender (the --key-name account), "
+                             "so confirm that account's address equals this value before broadcasting")
     parser.add_argument("--condition-id")
     parser.add_argument("--market-id")
     parser.add_argument("--min-block", type=int)
