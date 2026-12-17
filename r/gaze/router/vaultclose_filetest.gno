@@ -201,6 +201,20 @@ func main(cur realm) {
 //     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
 //   },
 //   {
+//     "type": "MarketRegistered",
+//     "attrs": [
+//       {
+//         "key": "marketId",
+//         "value": "3e7f85bc2b0352c7d53398fee702590295589f25851e4a9c1c69b6a9c70a943a"
+//       },
+//       {
+//         "key": "feeId",
+//         "value": "30"
+//       }
+//     ],
+//     "pkg_path": "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pmrouter"
+//   },
+//   {
 //     "type": "VaultAccountingSnapshot",
 //     "attrs": [
 //       {
