@@ -391,6 +391,15 @@ class MalformedResponseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "malformed chain id"):
                     relayer.finalized_pair(self.A, self.B, 137)
 
+    def test_quantities_must_be_strict_0x_hex(self):
+        for bad in ("0x", "89", " 0x89", "0x89 ", "0x8_9", "-0x89", "+0x89", "0X", "0xzz", "0x89\n", "٣"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "malformed value"):
+                    relayer.hex_int(bad, "value")
+        self.assertEqual((relayer.hex_int("0x0", "v"), relayer.hex_int("0xAbC", "v")), (0, 0xabc))
+        with self.assertRaises(ValueError):
+            relayer.check_header({**block(), "number": "0x 5a"})
+
     def test_header_fields_of_wrong_type_are_invalid_not_a_traceback(self):
         for field, bad in (("stateRoot", 5), ("hash", None), ("number", 90), ("timestamp", [1]),
                            ("number", "ninety")):

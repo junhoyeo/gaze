@@ -17,6 +17,7 @@ from pathlib import Path
 ORACLE = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
 CTF = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
 HEX32 = re.compile(r"0x[0-9a-fA-F]{64}\Z")
+HEX_QUANTITY = re.compile(r"0x[0-9a-fA-F]+\Z")
 HEX_NODE = re.compile(r"0x(?:[0-9a-fA-F]{2})*\Z")
 MARKET = re.compile(r"[0-9a-fA-F]{64}\Z")
 
@@ -58,15 +59,9 @@ def rpc(url, method, params):
 
 
 def hex_int(value, what):
-    if not isinstance(value, str):
-        raise ValueError("malformed %s in RPC response (expected a hex string)" % what)
-    try:
-        number = int(value, 16)
-    except ValueError as error:
-        raise ValueError("malformed %s in RPC response (not hexadecimal)" % what) from error
-    if number < 0:
-        raise ValueError("malformed %s in RPC response (negative)" % what)
-    return number
+    if not isinstance(value, str) or not HEX_QUANTITY.fullmatch(value):
+        raise ValueError("malformed %s in RPC response (expected a 0x-prefixed hex string)" % what)
+    return int(value, 16)
 
 
 def hex_nodes(value, what):
@@ -80,8 +75,8 @@ def check_header(block):
     if not isinstance(block, dict):
         raise ValueError("invalid block")
     try:
-        height = int(block["number"], 16)
-        timestamp = int(block["timestamp"], 16)
+        height = hex_int(block["number"], "block number")
+        timestamp = hex_int(block["timestamp"], "block timestamp")
         root = block["stateRoot"].lower()
         block_hash = block["hash"].lower()
     except (KeyError, ValueError, TypeError, AttributeError) as error:
