@@ -21,7 +21,10 @@ sweep functions retain their pooled-only book behavior.
   individual orders at the same price use FIFO. Skip expired orders, dust and
   all-or-nothing orders that do not fit.
 * The router considers at most 16 pooled levels and 32 individual listings
-  (including expired entries), with at most 16 fills combined. If an unseen
+  (including expired entries), with at most eight fills combined. Each exact
+  receipt must fit Gno's 4,096-byte attribute limit. The local manifest caps
+  unified storage deposits at 40,000,000 ugnot, a ceiling for simulation,
+  not a fee or a public deployment budget. If an unseen
   head could change priority or the fill bound stops the sweep, it marks
   `bookTruncated` and sends the remainder to the normal policy, not to a worse
   known book head. This is not a guarantee of the best price across all

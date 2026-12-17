@@ -14,7 +14,9 @@ import (
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
-const MaxUnifiedFills = 16
+// A TradeReceipt must fit one 4,096-byte event attribute, including the
+// complete order hashes and exact integer prices for every individual fill.
+const MaxUnifiedFills = 8
 const MaxUnifiedOrderScan = 32
 
 type bookFill struct {
@@ -49,9 +51,9 @@ func planUnified(marketId string, yes, buy bool, input *uint256.Uint, limit int6
 	}
 	var page orderbook.LevelPage
 	if buy {
-		page = orderbook.AskPage(marketId, yes, 0, MaxUnifiedFills)
+		page = orderbook.AskPage(marketId, yes, 0, orderbook.MaxSweepLevels)
 	} else {
-		page = orderbook.BidPage(marketId, yes, 0, MaxUnifiedFills)
+		page = orderbook.BidPage(marketId, yes, 0, orderbook.MaxSweepLevels)
 	}
 	hashes, more := pmrouter.RoutingOrders(marketId, yes, buy, MaxUnifiedOrderScan)
 	i, j := 0, 0

@@ -110,6 +110,29 @@ func TestUnifiedExactRatioAndPolicy(cur realm, t *testing.T) {
 	}
 }
 
+func TestUnifiedReceiptSize(cur realm, t *testing.T) {
+	resetRealm()
+	id := bootstrap(cur, t, "Bounded receipt", 0)
+	// Stress the largest per-fill representation: full hashes and 19-digit
+	// amounts. Do not depend on the small values in the execution fixtures.
+	const max = 9223372036854775807
+	large := math.I64(max)
+	p := &unifiedBook{quantity: large, payment: large, orderQuantity: large, orderPayment: large}
+	for i := 0; i < MaxUnifiedFills; i++ {
+		p.fills = append(p.fills, bookFill{hash: strings.Repeat("a", 64),
+			quantity: large, payment: large, priceShares: large, priceCollateral: large})
+	}
+	r := newLiveBuyRoute(id, alice())
+	r.unified, r.bookShares, r.bookUsed = p, large, large
+	r.vaultReason, r.ammReason, r.mintReason = "insufficient-sustained-depth", "no-usable-swap", "disabled-by-policy"
+	buy := liveBuyJSON("receipt", "buy", id, true, large, large, 9999, alice(), bob(), false, max, r)
+	sell := liveSellJSON("receipt", id, true, large, large, 9999, alice(), bob(), max,
+		large, large, large, large, large, large, 9999, p)
+	if len(buy) > 4096 || len(sell) > 4096 {
+		t.Fatalf("receipt exceeds Gno event limit: buy %d, sell %d", len(buy), len(sell))
+	}
+}
+
 func TestUnifiedBoundedWalkAndExpiry(cur realm, t *testing.T) {
 	resetRealm()
 	id := bootstrap(cur, t, "Unified bounded walk", 0)
@@ -126,7 +149,7 @@ func TestUnifiedBoundedWalkAndExpiry(cur realm, t *testing.T) {
 	}
 	placeAsk(cur, t, id, alice(), 10, 6000)
 	p := planUnified(id, true, true, math.I64(100), 9999)
-	if !p.truncated || len(p.fills) != MaxUnifiedFills || p.left.String() != "84" || !p.orderPayment.Eq(p.payment) {
+	if !p.truncated || len(p.fills) != MaxUnifiedFills || !p.left.Eq(math.I64(100-MaxUnifiedFills)) || !p.orderPayment.Eq(p.payment) {
 		t.Fatal("must stop at the combined fill bound before worse liquidity")
 	}
 	testing.SkipHeights(2)
