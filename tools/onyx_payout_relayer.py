@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -48,9 +49,22 @@ def check_header(block):
     return {"blockNumber": height, "timestamp": timestamp, "stateRoot": root, "blockHash": block_hash}
 
 
+def provider_identity(url):
+    """Lowercase host that names the operator; loopback nodes are told apart by port."""
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+        host = (parts.hostname or "").rstrip(".").lower()
+        port = parts.port
+    except ValueError as error:
+        raise ValueError("source RPC URL is malformed") from error
+    if not host:
+        raise ValueError("source RPC URL has no host")
+    return (host, port) if host in ("127.0.0.1", "localhost", "::1") else (host,)
+
+
 def finalized_pair(primary, secondary, chain_id, block_number=None):
-    if primary == secondary:
-        raise ValueError("independent source RPC URLs are required")
+    if provider_identity(primary) == provider_identity(secondary):
+        raise ValueError("independent source RPC providers are required (same host)")
     for url in (primary, secondary):
         if int(rpc(url, "eth_chainId", []), 16) != chain_id:
             raise ValueError("source chain id mismatch")

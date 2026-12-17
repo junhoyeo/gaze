@@ -81,6 +81,32 @@ class FinalityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "independent"):
             relayer.finalized_pair("https://a.example", "https://a.example", 137)
 
+    def test_rejects_same_host_spelled_differently(self):
+        variants = ["https://a.example", "https://A.EXAMPLE/", "https://a.example:443",
+                    "https://a.example./", "https://a.example/v2/other-key",
+                    "https://user:pw@a.example/path?x=1"]
+        for variant in variants:
+            with self.subTest(variant=variant):
+                with patch.object(relayer, "rpc") as mocked:
+                    with self.assertRaisesRegex(ValueError, "independent.*same host") as raised:
+                        relayer.finalized_pair("https://a.example", variant, 137)
+                mocked.assert_not_called()
+                self.assertNotIn("pw", str(raised.exception))
+
+    def test_distinct_hosts_and_loopback_ports_are_independent(self):
+        self.assertNotEqual(relayer.provider_identity("https://a.example"),
+                            relayer.provider_identity("https://b.example"))
+        self.assertNotEqual(relayer.provider_identity("http://127.0.0.1:8545"),
+                            relayer.provider_identity("http://127.0.0.1:8546"))
+        self.assertEqual(relayer.provider_identity("http://localhost:8545"),
+                         relayer.provider_identity("http://LOCALHOST:8545/"))
+
+    def test_rejects_unparseable_provider_urls(self):
+        for url in ("not a url", "https://", "https://a.example:notaport"):
+            with self.subTest(url=url):
+                with self.assertRaisesRegex(ValueError, "source RPC URL"):
+                    relayer.provider_identity(url)
+
     def test_rejects_forked_roots(self):
         with patch.object(relayer, "rpc", side_effect=source_rpc(different_root=True)):
             with self.assertRaisesRegex(ValueError, "disagree"):
