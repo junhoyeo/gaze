@@ -23,10 +23,13 @@ func TestUnifiedAskPriorityRefund(cur realm, t *testing.T) {
 	Buy(cross(cur), id, true, 100, 0, alice())
 	d := nowUnix() + 100
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	better := pmrouter.MakeOrder(cross(cur), id, true, false, 10, 3, d, true, alice())
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	tie := pmrouter.MakeOrder(cross(cur), id, true, false, 10, 4, d, true, alice())
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	last := pmrouter.MakeOrder(cross(cur), id, true, false, 10, 4, d, true, alice())
 	placeAsk(cur, t, id, alice(), 10, 4000)
 	placeAsk(cur, t, id, alice(), 10, 5000)
@@ -88,8 +91,10 @@ func TestUnifiedExactRatioAndPolicy(cur realm, t *testing.T) {
 	Buy(cross(cur), id, true, 50000, 0, alice())
 	d := nowUnix() + 100
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	pmrouter.MakeOrder(cross(cur), id, true, false, 20000, 7998, d, false, alice())
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	h := pmrouter.MakeOrder(cross(cur), id, true, false, 20000, 7999, d, true, alice())
 	placeAsk(cur, t, id, alice(), 10, 4000)
 	if len(planUnified(id, true, true, math.I64(4), 3999).fills) != 0 {
@@ -113,24 +118,33 @@ func TestUnifiedExactRatioAndPolicy(cur realm, t *testing.T) {
 func TestUnifiedReceiptSize(cur realm, t *testing.T) {
 	resetRealm()
 	id := bootstrap(cur, t, "Bounded receipt", 0)
-	// Stress the largest per-fill representation: full hashes and 19-digit
-	// amounts. Do not depend on the small values in the execution fixtures.
+	// Stress the largest representation of every field: full hashes, 19-digit
+	// amounts, sums of eight such amounts and every reason string at once. Do
+	// not depend on the small values in the execution fixtures.
 	const max = 9223372036854775807
 	large := math.I64(max)
-	p := &unifiedBook{quantity: large, payment: large, orderQuantity: large, orderPayment: large}
+	sum := math.Mul(large, math.I64(MaxUnifiedFills))
+	p := &unifiedBook{quantity: sum, payment: sum, orderQuantity: sum, orderPayment: sum, left: large}
 	for i := 0; i < MaxUnifiedFills; i++ {
-		p.fills = append(p.fills, bookFill{hash: strings.Repeat("a", 64),
+		p.fills = append(p.fills, bookFill{hash: strings.Repeat("f", 64), priceBps: 9999,
 			quantity: large, payment: large, priceShares: large, priceCollateral: large})
 	}
+	p.truncated = true
 	r := newLiveBuyRoute(id, alice())
-	r.unified, r.bookShares, r.bookUsed = p, large, large
-	r.vaultReason, r.ammReason, r.mintReason = "insufficient-sustained-depth", "no-usable-swap", "disabled-by-policy"
-	buy := liveBuyJSON("receipt", "buy", id, true, large, large, 9999, alice(), bob(), false, max, r)
-	sell := liveSellJSON("receipt", id, true, large, large, 9999, alice(), bob(), max,
-		large, large, large, large, large, large, 9999, p)
-	if len(buy) > 4096 || len(sell) > 4096 {
+	r.unified, r.levels, r.previousUnlockAt, r.feeBps = p, MaxUnifiedFills, max, 10000
+	r.bookUsed, r.bookShares = sum, sum
+	r.vaultUsed, r.vaultShares, r.ammUsed, r.ammShares = large, large, large, large
+	r.mintUsed, r.mintShares, r.refund = large, large, large
+	r.bookReason, r.vaultReason = "no-fill-at-eligible-levels", "insufficient-window-depth"
+	r.ammReason, r.mintReason = "no-usable-swap", "disabled-by-policy"
+	buy := liveBuyJSON("receipt", "buy", id, true, sum, sum, 9999, alice(), bob(), true, max, r)
+	sell := liveSellJSON("receipt", id, true, sum, sum, 9999, alice(), bob(), max,
+		sum, sum, large, large, large, large, 10000, p)
+	// The event limit is 4,096 bytes per attribute; stay strictly below it.
+	if len(buy) >= 4096 || len(sell) >= 4096 {
 		t.Fatalf("receipt exceeds Gno event limit: buy %d, sell %d", len(buy), len(sell))
 	}
+	t.Logf("worst-case receipt bytes: buy %d, sell %d", len(buy), len(sell))
 }
 
 func TestUnifiedBoundedWalkAndExpiry(cur realm, t *testing.T) {
@@ -165,5 +179,84 @@ func TestUnifiedBoundedWalkAndExpiry(cur realm, t *testing.T) {
 	p = planUnified(id, true, true, math.I64(100), 9999)
 	if p.truncated || len(p.fills) != 1 || p.fills[0].priceBps != 6000 {
 		t.Fatal("expired FIFO asks must not mask pooled liquidity")
+	}
+}
+
+// A scan that ends on expired listings proves nothing about the pooled book
+// when the last listing it read cannot be filled within the taker's limit.
+func TestUnifiedExpiredBoundaryDoesNotMaskPooled(cur realm, t *testing.T) {
+	resetRealm()
+	id := bootstrap(cur, t, "Expired boundary grief", 0)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(100)
+	Buy(cross(cur), id, true, 100, 0, alice())
+	for i := 0; i < MaxUnifiedOrderScan+1; i++ {
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		testing.SetOriginSend(chain.NewCoins())
+		// 10000 bps: never within a book limit.
+		pmrouter.MakeOrder(cross(cur), id, true, false, 2, 2, nowUnix()+5, true, alice())
+	}
+	placeAsk(cur, t, id, alice(), 10, 4000)
+	testing.SkipHeights(2)
+	p := planUnified(id, true, true, math.I64(100), 9999)
+	if p.truncated || len(p.fills) != 1 || p.fills[0].hash != "" || p.fills[0].priceBps != 4000 ||
+		p.quantity.String() != "10" || p.left.String() != "96" {
+		t.Fatalf("expired boundary above the limit must not switch off the pooled book: fills=%d truncated=%v left=%s",
+			len(p.fills), p.truncated, p.left.String())
+	}
+}
+
+// An unseen individual order can be better than the pooled head only while the
+// boundary is. A boundary that is better than the head and within the limit
+// still truncates; one that only ties it, or exceeds the limit, does not.
+func TestUnifiedBoundaryComparison(cur realm, t *testing.T) {
+	resetRealm()
+	id := bootstrap(cur, t, "Boundary comparison", 0)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(100)
+	Buy(cross(cur), id, true, 100, 0, alice())
+	for i := 0; i < MaxUnifiedOrderScan+1; i++ {
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		testing.SetOriginSend(chain.NewCoins())
+		// 5000 bps, listed ahead of the pooled 6000 bps level.
+		pmrouter.MakeOrder(cross(cur), id, true, false, 2, 1, nowUnix()+5, true, alice())
+	}
+	placeAsk(cur, t, id, alice(), 10, 6000)
+	testing.SkipHeights(2)
+	p := planUnified(id, true, true, math.I64(100), 9999)
+	if !p.truncated || len(p.fills) != 0 {
+		t.Fatal("an unseen order that may beat the pooled head within the limit must stop the plan")
+	}
+	p = planUnified(id, true, true, math.I64(100), 4999)
+	if p.truncated || len(p.fills) != 0 {
+		t.Fatal("a boundary and head beyond the limit have nothing to hide")
+	}
+	placeAsk(cur, t, id, alice(), 10, 5000)
+	p = planUnified(id, true, true, math.I64(100), 9999)
+	if p.truncated != true || len(p.fills) != 1 || p.fills[0].priceBps != 5000 {
+		t.Fatal("a pooled tie wins, then the plan stops at the unseen worse head")
+	}
+}
+
+// The fill cap is only a truncation when the next head could still be taken.
+func TestUnifiedFillCapTruncatesOnlyEligibleHeads(cur realm, t *testing.T) {
+	resetRealm()
+	id := bootstrap(cur, t, "Fill cap eligibility", 0)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(100)
+	Buy(cross(cur), id, true, 100, 0, alice())
+	for i := 0; i < MaxUnifiedFills; i++ {
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		testing.SetOriginSend(chain.NewCoins())
+		pmrouter.MakeOrder(cross(cur), id, true, false, 2, 1, nowUnix()+100, true, alice())
+	}
+	placeAsk(cur, t, id, alice(), 10, 9000)
+	p := planUnified(id, true, true, math.I64(100), 6000)
+	if len(p.fills) != MaxUnifiedFills || p.truncated {
+		t.Fatalf("a head above the limit is not a truncation: fills=%d truncated=%v", len(p.fills), p.truncated)
+	}
+	p = planUnified(id, true, true, math.I64(100), 9999)
+	if len(p.fills) != MaxUnifiedFills || !p.truncated {
+		t.Fatalf("an eligible head after the cap is a truncation: fills=%d truncated=%v", len(p.fills), p.truncated)
 	}
 }

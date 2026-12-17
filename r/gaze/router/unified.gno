@@ -55,30 +55,46 @@ func planUnified(marketId string, yes, buy bool, input *uint256.Uint, limit int6
 	} else {
 		page = orderbook.BidPage(marketId, yes, 0, orderbook.MaxSweepLevels)
 	}
-	hashes, more := pmrouter.RoutingOrders(marketId, yes, buy, MaxUnifiedOrderScan)
+	hashes, more, boundShares, boundCollateral := pmrouter.RoutingOrders(marketId, yes, buy, MaxUnifiedOrderScan)
+	// A book whose scan ended is not empty: its unseen entries are priced no
+	// better than the last one read. Individual orders can tie that boundary;
+	// pooled levels are unique per price, so the next one is a full tick worse.
+	bound := bookFill{priceShares: boundShares, priceCollateral: boundCollateral}
+	nextBps := page.Next + 1
+	if !buy {
+		nextBps = page.Next - 1
+	}
+	levelFits := func(bps int64) bool { return (buy && bps <= limit) || (!buy && bps >= limit) }
+	orderFits := func(o bookFill) bool { return pooledFirst(!buy, limit, o) }
 	i, j := 0, 0
 	for !p.left.IsZero() {
-		// Never jump an unknown head to take a potentially worse quote on
-		// the other book. Like a bounded sweep, pass the remainder onward.
-		if (i == len(page.Levels) && page.More) || (j == len(hashes) && more) {
-			p.truncated = true
-			break
-		}
-		if i == len(page.Levels) && j == len(hashes) {
-			break
-		}
-		if len(p.fills) == MaxUnifiedFills {
-			p.truncated = true
-			break
-		}
+		levelHead, orderHead := i < len(page.Levels), j < len(hashes)
+		levelUnseen, orderUnseen := !levelHead && page.More, !orderHead && more
 		var f bookFill
-		if j < len(hashes) {
+		if orderHead {
 			f.hash = hashes[j]
 			f.priceShares, f.priceCollateral, f.quantity, f.payment = pmrouter.QuoteRoutingOrder(f.hash, p.left)
 		}
-		if i < len(page.Levels) && (f.hash == "" || pooledFirst(buy, page.Levels[i].PriceBps, f)) {
+		// Never jump an unseen head to take a potentially worse quote on the
+		// other book. Like a bounded sweep, pass the remainder onward. A
+		// listing beyond the taker's limit cannot hide a fill, so it neither
+		// stops the plan nor marks it truncated.
+		unseenFits := (levelUnseen && levelFits(nextBps)) || (orderUnseen && orderFits(bound))
+		if len(p.fills) == MaxUnifiedFills {
+			p.truncated = unseenFits || (levelHead && levelFits(page.Levels[i].PriceBps)) || (orderHead && orderFits(f))
+			break
+		}
+		if !levelHead && !orderHead {
+			p.truncated = unseenFits
+			break
+		}
+		if levelHead && (!orderHead || pooledFirst(buy, page.Levels[i].PriceBps, f)) {
 			price := page.Levels[i].PriceBps
-			if (buy && price > limit) || (!buy && price < limit) {
+			if orderUnseen && orderFits(bound) && !pooledFirst(buy, price, bound) {
+				p.truncated = true
+				break
+			}
+			if !levelFits(price) {
 				break
 			}
 			i++
@@ -89,7 +105,11 @@ func planUnified(marketId string, yes, buy bool, input *uint256.Uint, limit int6
 				f.quantity, f.payment = orderbook.QuoteBidLevel(marketId, yes, price, p.left)
 			}
 		} else {
-			if !pooledFirst(!buy, limit, f) {
+			if levelUnseen && levelFits(nextBps) && pooledFirst(buy, nextBps, f) {
+				p.truncated = true
+				break
+			}
+			if !orderFits(f) {
 				break
 			}
 			j++

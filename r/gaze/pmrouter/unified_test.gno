@@ -37,11 +37,11 @@ func TestRouterOrdersBoundedAndPrepaid(cur realm, t *testing.T) {
 	first := MakeOrder(cross(cur), id, true, false, 100, 40, nowUnix()+3600, false, alice())
 	third := MakeOrder(cross(cur), id, true, false, 100, 50, nowUnix()+3600, true, alice())
 	testing.SkipHeights(3)
-	page, more := RoutingOrders(id, true, true, 1)
+	page, more, _, _ := RoutingOrders(id, true, true, 1)
 	if !more || len(page) != 0 {
 		t.Fatal("expired order did not count against routing budget")
 	}
-	page, more = RoutingOrders(id, true, true, 4)
+	page, more, _, _ = RoutingOrders(id, true, true, 4)
 	if more || len(page) != 3 || page[0] != first || page[1] != second || page[2] != third {
 		t.Fatal("wrong price/time order")
 	}
@@ -104,6 +104,7 @@ func TestReplaceBidAfterRoutedFill(cur realm, t *testing.T) {
 	if coinOf(alice())-before != 12 || IsOrderActive(larger) || !IsOrderActive(smaller) {
 		t.Fatal("wrong replacement refund or active set")
 	}
+	testing.SetOriginSend(chain.NewCoins())
 	claimed, _ := ClaimProceeds(cross(cur), hash, alice())
 	eqUint(t, "original shares still claimable", claimed, 10)
 }
@@ -127,7 +128,7 @@ func TestReplaceAskPortfolioAndExpiry(cur realm, t *testing.T) {
 		ReplaceOrder(cross(cur), e, 80, 32, nowUnix()+3600, true, 100)
 	})
 	eqUint(t, "maker shares unchanged", shares.BalanceOf(alice(), id), 100)
-	page, more := RoutingOrders(id, true, true, 2)
+	page, more, _, _ := RoutingOrders(id, true, true, 2)
 	if more || len(page) != 2 || page[0] != b || page[1] != e {
 		t.Fatal("replacement retained old priority")
 	}
@@ -149,6 +150,7 @@ func TestReplaceAskPortfolioAndExpiry(cur realm, t *testing.T) {
 		!strings.Contains(data, `"expired":true,"fillable":false,"escrowShares":"50"`) {
 		t.Fatal(data)
 	}
+	testing.SetOriginSend(chain.NewCoins())
 	refund, _ := CancelOrder(cross(cur), e, alice())
 	eqUint(t, "expired escrow returned", refund, 50)
 }

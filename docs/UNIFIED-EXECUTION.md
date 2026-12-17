@@ -24,11 +24,16 @@ sweep functions retain their pooled-only book behavior.
   (including expired entries), with at most eight fills combined. Each exact
   receipt must fit Gno's 4,096-byte attribute limit. The local manifest caps
   unified storage deposits at 40,000,000 ugnot, a ceiling for simulation,
-  not a fee or a public deployment budget. If an unseen
-  head could change priority or the fill bound stops the sweep, it marks
-  `bookTruncated` and sends the remainder to the normal policy, not to a worse
-  known book head. This is not a guarantee of the best price across all
-  venues. Review the quote again after pruning or splitting a large trade.
+  not a fee or a public deployment budget. Each book is price-sorted, so
+  every unseen listing is priced no better than the last one the walk read,
+  live or expired. When a scan ends with listings left, the walk stops and
+  marks `bookTruncated` only if that last-read price could precede the other
+  book's head **and** is within your limit, or if the eight-fill bound stops
+  it while the next head is still within your limit. It then sends the
+  remainder to the normal policy, not to a worse known book head. Expired or
+  out-of-limit listings alone never hide a pooled level. This is not a
+  guarantee of the best price across all venues. Review the quote again after
+  pruning or splitting a large trade.
 * Buys use vault inventory, then a usable AMM swap, then direct mint only
   when `allowVaultMint` **and** the protocol mint gate permit it. Otherwise
   unused collateral goes to the payer, not the share recipient. A direct mint
@@ -76,7 +81,8 @@ A new router path is not the old router: v2 `shares`, `orderbook`, `pamm`
 and `pmrouter` bind privileged operations to their own paths. Neither a
 matching user, an operator approval nor a forwarded origin makes a different
 realm the previous caller. Use direct wallet calls for funded entries; never
-attach extra coins to a zero-payment action. The router pays each venue its
+attach extra coins to a zero-payment action. `pmrouter` rejects attached coins
+on an ask `MakeOrder`, `CancelOrder` and `ClaimProceeds`. The router pays each venue its
 invoice on buys and supplies held shares on sales. The venue routing methods
 check the previous realm against `shares.RouterPath`. Do not invoke them from
 wallets. The gnoweb presentation realm should never hold trade funds.
