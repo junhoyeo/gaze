@@ -24,6 +24,8 @@ func Render(path string) string {
 	}
 	section, rest, _ := strings.Cut(path, "/")
 	switch section {
+	case "wallet":
+		return walletPage(rest)
 	case "page":
 		if offset, ok := pageOffset(rest); ok {
 			return directory(offset)
@@ -120,13 +122,8 @@ func detail(m pamm.MarketView) string {
 	}
 
 	if open && bootstrapped {
-		routerHelp := webRoot + "router$help&func="
-		b.WriteString("\n## Trade\n\n")
-		buyURL := routerHelp + "BuyWithPolicy&marketId=" + m.Id + "&allowVaultMint=false&buyYes="
-		b.WriteString("- " + link("Buy YES", buyURL+"true") + "\n")
-		b.WriteString("- " + link("Buy NO", buyURL+"false") + "\n")
-		b.WriteString("- " + link("Sell shares", routerHelp+"SellWithSweep&marketId="+m.Id) + "\n\n")
-		b.WriteString("These links open gnoweb forms, not orders. Check a fresh quote and simulation first. Set a positive minimum output, a short deadline (Unix seconds), and your own recipient address. The book price limits are in basis points and apply only to order book fills.\n\n")
+		b.WriteString("\n## Trade\n\n" + tradeLinks(m.Id))
+		b.WriteString("Choose Adena to prepare a transaction, or Native form for gnoweb Actions. Check a fresh quote and simulation first. Set a positive minimum output, a short deadline (Unix seconds), and your own recipient address. Book price limits are in basis points and apply only to order book fills.\n\n")
 		b.WriteString("Buy collateral and sell minimum output are in ugnot (1 GNOT = 1,000,000 ugnot). Buy minimum output and sell input are in raw shares (1 display share = 1,000,000 raw shares). Set `-send <collateralIn>ugnot` on the generated buy command. A sale sends no collateral. Review the generated command and its gas fee, gas limit, and maximum storage deposit separately before signing.\n")
 
 		b.WriteString("\n## Buy + Vault\n\n")
@@ -199,8 +196,30 @@ func marketsPath(path string) string {
 	return webRoot + "markets:" + path
 }
 
+func configureWallet(d *walletDraft, pkg string) bool {
+	return d.configure(pkg, "BuyWithPolicy", "SellWithSweep", 10000000)
+}
+
+func tradeLinks(id string) string {
+	return "- " + actionForm("Buy YES", "router", "BuyWithPolicy", id, "&allowVaultMint=false&buyYes=true") + "\n" +
+		"- " + actionForm("Buy NO", "router", "BuyWithPolicy", id, "&allowVaultMint=false&buyYes=false") + "\n" +
+		"- " + actionForm("Sell shares", "router", "SellWithSweep", id, "") + "\n\n"
+}
+
 func actionForm(label, realmName, function, marketID, context string) string {
-	return link(label, webRoot+realmName+"$help&func="+function+"&marketId="+marketID+context)
+	// The context supplied by the realm contains only fixed side and price
+	// values. The normal buy path always disables the mint fallback.
+	route := realmName + "/" + function + "/" + marketID
+	for _, field := range strings.Split(context, "&") {
+		if key, value, ok := strings.Cut(field, "="); ok && key != "allowVaultMint" {
+			route += "/" + value
+		}
+	}
+	return walletChoice(label, route, webRoot+realmName+"$help&func="+function+"&marketId="+marketID+context)
+}
+
+func walletChoice(label, route, manual string) string {
+	return link(label+" · Adena", marketsPath("wallet/"+route)) + " · " + link("Native form", manual)
 }
 
 func sideName(isYes bool) string {

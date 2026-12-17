@@ -11,7 +11,7 @@ import (
 )
 
 const addressNotice = "This reads public chain state only. The address goes in the URL; no wallet is connected and ownership is not verified.\n"
-const formNotice = "These links open native gnoweb command forms, not transactions. Use the same signing account as the position owner where applicable. Enter your intended recipient explicitly. Review a fresh read, simulation, gas fee, gas limit, and storage deposit before signing.\n"
+const formNotice = "Choose Adena to prepare a transaction, or Native form for gnoweb Actions. Check the owner, recipient, simulation, gas and storage deposit before signing.\n"
 
 func validAccount(raw string) bool {
 	return len(raw) == 40 && strings.HasPrefix(raw, "g1") && strings.ToLower(raw) == raw && address(raw).IsValid()
