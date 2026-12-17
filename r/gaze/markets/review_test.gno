@@ -1,12 +1,15 @@
 package markets
 
 import (
+	"chain"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pmrouter"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 )
 
@@ -75,6 +78,38 @@ var reviewCases = []reviewCase{
 		"marketId={id}&isYes=false&priceBps=4250&to=", "", false},
 }
 
+// orderCases need the orders made by TestEveryWalletRouteBindsTheDocumentedEntryPoint:
+// {bid} is a NO bid with 600 ugnot of escrow, {ask} a YES ask with 500 raw
+// shares of escrow and 200 ugnot of unclaimed fills. Each is followed by its
+// market index and hash and, for a replacement, its escrow.
+var orderCases = []reviewCase{
+	{"pmrouter/MakeOrder/{id}/false/true", "sharesIn=1000&collateralIn=600&deadline={deadline}&partialFill=true",
+		"marketId isYes isBuy sharesIn collateralIn deadline partialFill to",
+		"marketId={id}&isYes=false&isBuy=true&sharesIn=1000&collateralIn=600&deadline={deadline}&partialFill=true&to=", "600", false},
+	{"pmrouter/MakeOrder/{id}/true/false", "sharesIn=1000&collateralIn=400&deadline={deadline}&partialFill=false",
+		"marketId isYes isBuy sharesIn collateralIn deadline partialFill to",
+		"marketId={id}&isYes=true&isBuy=false&sharesIn=1000&collateralIn=400&deadline={deadline}&partialFill=false&to=", "", false},
+	// A bid replacement attaches only the positive increase over its escrow.
+	{"pmrouter/ReplaceOrder/{id}/{bidIndex}/{bid}/600", "sharesIn=1000&collateralIn=700&deadline={deadline}&partialFill=true",
+		"orderHash sharesIn collateralIn deadline partialFill expectedEscrow",
+		"orderHash={bid}&sharesIn=1000&collateralIn=700&deadline={deadline}&partialFill=true&expectedEscrow=600", "100", false},
+	{"pmrouter/ReplaceOrder/{id}/{bidIndex}/{bid}/600", "sharesIn=1000&collateralIn=500&deadline={deadline}&partialFill=true",
+		"orderHash sharesIn collateralIn deadline partialFill expectedEscrow",
+		"orderHash={bid}&sharesIn=1000&collateralIn=500&deadline={deadline}&partialFill=true&expectedEscrow=600", "", false},
+	{"pmrouter/ReplaceOrder/{id}/{askIndex}/{ask}/500", "sharesIn=1000&collateralIn=400&deadline={deadline}&partialFill=true",
+		"orderHash sharesIn collateralIn deadline partialFill expectedEscrow",
+		"orderHash={ask}&sharesIn=1000&collateralIn=400&deadline={deadline}&partialFill=true&expectedEscrow=500", "", false},
+	{"pmrouter/CancelOrder/{id}/{bidIndex}/{bid}", "",
+		"orderHash to",
+		"orderHash={bid}&to=", "", false},
+	{"pmrouter/ClaimProceeds/{id}/{askIndex}/{ask}", "",
+		"orderHash to",
+		"orderHash={ask}&to=", "", false},
+	{"pmrouter/PruneExpiredOrders/{id}/true/false", "limit=5",
+		"marketId isYes isBuy cursor limit",
+		"marketId={id}&isYes=true&isBuy=false&cursor=&limit=5", "", false},
+}
+
 // resolvedCases need a resolved market. pamm refuses an empty address
 // (requireReceiver), so the recipient comes from the query.
 var resolvedCases = []reviewCase{
@@ -86,8 +121,8 @@ var resolvedCases = []reviewCase{
 		"marketId={id}&amount=12&to={account}", "", true},
 }
 
-func (c reviewCase) fill(id, account, deadline, far string) reviewCase {
-	r := strings.NewReplacer("{id}", id, "{account}", account, "{deadline}", deadline, "{far}", far)
+func (c reviewCase) fill(pairs ...string) reviewCase {
+	r := strings.NewReplacer(pairs...)
 	c.route, c.query, c.args = r.Replace(c.route), r.Replace(c.query), r.Replace(c.args)
 	return c
 }
@@ -145,45 +180,76 @@ func checkReview(t *testing.T, c reviewCase, account, attacker string) {
 		rejectText(t, href, ".send")
 		requireText(t, page, "Send: **0 ugnot** (0.000000 GNOT)", "omit `-send`")
 	} else {
-		requireText(t, page, "-send "+c.send+"ugnot")
+		sent, _ := strconv.ParseInt(c.send, 10, 64)
+		requireText(t, page, "-send "+c.send+"ugnot", "Send: **"+c.send+" ugnot** ("+gnot(sent)+" GNOT)")
 	}
 	requireText(t, page, "Storage cap: **300000 ugnot** (0.300000 GNOT")
 	if c.payee {
 		requireText(t, page, "[!WARNING] Payout recipient", "The payout of this call goes to `"+account+"`")
 		return
 	}
-	// The recipient is bound to empty: nothing in the query may set one.
-	rejectText(t, page, "Payout recipient", account, attacker)
-	requireText(t, page, "empty, resolved to the signing account")
+	rejectText(t, page, "Payout recipient", attacker)
+	hasRecipient := false
 	for _, name := range strings.Fields(c.params) {
 		if name == "to" || name == "receiver" {
+			hasRecipient = true
+			// The recipient is bound to empty: nothing in the query may set one.
 			injected := Render("wallet/" + c.route + query + "&" + name + "=" + attacker)
 			rejectText(t, injected, "$help", "Review in Adena", attacker)
 		}
+	}
+	if hasRecipient {
+		requireText(t, page, "empty, resolved to the signing account")
+		rejectText(t, page, "&to="+account, "&receiver="+account)
+	} else {
+		rejectText(t, page, "resolved to the signing account")
 	}
 }
 
 func TestEveryWalletRouteBindsTheDocumentedEntryPoint(cur realm, t *testing.T) {
 	owner := testutils.TestAddress("review owner")
+	taker := testutils.TestAddress("review taker")
 	attacker := testutils.TestAddress("review attacker").String()
 	testing.SetRealm(testing.NewUserRealm(owner))
 	close := time.Now().Unix() + 3600
 	id, _ := router.BootstrapMarket(cross(cur), "Review table", owner, close, true, "30", 0, owner)
+	setFixtureSend("pamm", 10000)
+	pamm.Split(cross(cur), id, 10000, owner)
+	testing.SetOriginSend(chain.NewCoins())
+	// Order 0 is a NO bid, order 1 a YES ask that a taker fills by half.
+	setFixtureSend("pmrouter", 600)
+	bid := pmrouter.MakeOrder(cross(cur), id, false, true, 1000, 600, close, false, owner)
+	testing.SetOriginSend(chain.NewCoins())
+	ask := pmrouter.MakeOrder(cross(cur), id, true, false, 1000, 400, close, true, owner)
+	testing.SetRealm(testing.NewUserRealm(taker))
+	setFixtureSend("pmrouter", 200)
+	pmrouter.FillOrder(cross(cur), ask, 500, taker)
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SetRealm(testing.NewUserRealm(owner))
 	deadline, far := decimal(close-45), decimal(maxInput)
-	for _, c := range reviewCases {
-		checkReview(t, c.fill(id, owner.String(), deadline, far), owner.String(), attacker)
+	pairs := []string{"{id}", id, "{account}", owner.String(), "{deadline}", deadline, "{far}", far,
+		"{bid}", bid, "{bidIndex}", "0", "{ask}", ask, "{askIndex}", "1"}
+	for _, c := range append(append([]reviewCase{}, reviewCases...), orderCases...) {
+		checkReview(t, c.fill(pairs...), owner.String(), attacker)
 	}
 	resolved, _ := router.BootstrapMarket(cross(cur), "Review table resolved", owner, close, true, "30", 0, owner)
 	pamm.CloseMarket(cross(cur), resolved)
 	pamm.Resolve(cross(cur), resolved, true)
+	pairs[1] = resolved
 	for _, c := range resolvedCases {
-		checkReview(t, c.fill(resolved, owner.String(), deadline, far), owner.String(), attacker)
+		checkReview(t, c.fill(pairs...), owner.String(), attacker)
 	}
 	// A claim to anyone else is allowed (pamm requires an explicit address)
 	// but never silent: the warning names that address.
 	other := Render("wallet/pamm/Claim/" + resolved + "?storage=300000&to=" + attacker)
 	requireText(t, other, "[!WARNING] Payout recipient", "goes to `"+attacker+"`", "to="+attacker)
 	rejectText(t, Render("wallet/pamm/Claim/"+resolved+"?storage=300000&to="), "$help")
+	// A stranger's cancel or claim link carries no address to redirect to: the
+	// contract refuses anyone but the owner, and the page names the owner.
+	testing.SetRealm(testing.NewUserRealm(taker))
+	cancel := Render("wallet/pmrouter/CancelOrder/" + id + "/0/" + bid + "?storage=300000")
+	requireText(t, cancel, "Owner: `"+owner.String()+"`", "&to=&")
+	rejectText(t, cancel, taker.String())
 }
 
 // A crafted link must not turn into a one-click payment to someone else.
