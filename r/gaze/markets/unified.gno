@@ -27,11 +27,10 @@ func executionPage(section, rest string) string {
 }
 
 func tradeLinks(id string) string {
-	buy := webRoot + "router$help&func=BuyUnified&marketId=" + id + "&allowVaultMint=false&buyYes="
 	return "Pooled levels and individual orders compete by price. Pooled levels win ties; equal individual prices fill oldest first. Buys then try vault inventory and the AMM. Unspent collateral is refunded unless you explicitly allow minting with an opposite-side vault deposit. Sales continue to the AMM.\n\n" +
 		"- " + link("Preview a unified quote", marketsPath("quote/"+id)) + "\n" +
-		"- " + link("Buy YES", buy+"true") + "\n" +
-		"- " + link("Buy NO", buy+"false") + "\n" +
+		"- " + actionForm("Buy YES", "router", "BuyUnified", id, "&allowVaultMint=false&buyYes=true") + "\n" +
+		"- " + actionForm("Buy NO", "router", "BuyUnified", id, "&allowVaultMint=false&buyYes=false") + "\n" +
 		"- " + actionForm("Sell shares", "router", "SellUnified", id, "") + "\n\n"
 }
 

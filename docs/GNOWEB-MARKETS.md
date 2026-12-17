@@ -139,12 +139,43 @@ with actual balances, including refunds and returned shares, after inclusion.
 
 ## Gnoweb action handoff
 
-A link opens gnoweb's `$help&func=…` page for the existing function. A page
-visit does not create a trade or establish wallet support. The Onyx help
-pages checked for this implementation generated CLI commands; they did not
-provide an Adena signing control. Treat the generated command as a template.
-Verify the RPC, chain, package, argument order, recipient, fees and maximum
-storage deposit before any use.
+Individual bids attach the requested total collateral. For replacements,
+the review reloads the market index entry, checks the order hash and
+remaining escrow, and attaches only a positive bid increase. An ask
+transfers shares, never coins. A changed escrow requires a fresh review;
+a fill during wallet approval also fails the signed `expectedEscrow` check.
+
+**Adena** opens a non-executing gnoweb form. Enter the amounts and limits,
+your public address when requested, and a positive storage ceiling in ugnot.
+These values appear in the URL. Never enter a private key, seed phrase or
+password. The first submit only renders a review. Check the market, side,
+contract, account, payment, limits and expiry against a fresh quote. Clicking
+**Review in Adena** passes an ordinary [GnoConnect TxLink](https://docs.gno.land/resources/gnoconnect/)
+to the extension. The realm neither connects to the wallet nor signs.
+
+The final link uses literal ABI argument names. Paid calls derive `.send`
+from the requested collateral. Unfunded calls omit it. `.max_deposit` is
+the entered storage ceiling, separate from both collateral and gas. The form
+limits that ceiling to the deployment's per-action budget. Review the actual
+Adena request and reject it if the account, arguments, network, payment or
+storage differs. Edits in the extension need not update related values. If
+anything changes, return to the form and prepare a fresh request.
+
+**Native form** keeps the original gnoweb Actions path. A compatible wallet
+can intercept these links too. Without an extension, open Actions and review
+the `gnokey` command manually. Gnoweb may require opting into `-send` and
+may omit `-max-deposit`. A native form submit is not equivalent to clicking
+the prepared link: [Adena 1.24.1's parser](https://github.com/onbloc/adena-wallet/blob/02b38c6232ca435c08ad28560d1697f6230c4dbb/packages/adena-extension/src/inject/message/methods/gno-connect.ts)
+reads these two fields from the link, not from action form inputs.
+
+On `onyx-1`, **Check Onyx transaction** accepts a wallet transaction hash
+(hex or base64) and links to the Onyx RPC's exact transaction result. Verify
+inclusion and successful execution, compare contract events and amounts,
+and reload positions. A review, wallet prompt, click, or submitted hash is
+not proof of execution. The realm cannot observe extension approval or
+confirm a transaction automatically.
+
+### Native form presets
 
 | Form | When shown | Prefilled | What the signer must check |
 | --- | --- | --- | --- |
@@ -165,7 +196,7 @@ storage deposit before any use.
 A market unregistered with the router remains readable and can show `pamm.Claim` after
 resolution and pooled limit placement while open if denominated in ugnot. A
 registered market can still have no fillable route. No amount, new price,
-trade limit, deadline, attached collateral, or destination is set by a link.
+trade limit, deadline, payment, or destination is set in the initial shortcuts.
 A known old price or order hash identifies the existing position. `cur`
 is implicit and is not a transaction argument. Read the deployed ABI with
 `gnokey query vm/qfuncs -data '<package>' -remote https://rpc.onyx.testnets.gno.land:443`.
@@ -191,7 +222,9 @@ quote as a signed test.
    management and vault links to verify the exact parameter names, both
    sides, and prefilled market and old-price context. Ensure amounts, new
    prices, deadlines, sends and recipients remain blank and no visit requests
-   a signature or sends a transaction.
+   a signature or sends a transaction. For Adena, use the review flow and
+   confirm that the proposed call matches its payment, cap and named arguments.
+   Reject the request once and check that no transaction was broadcast.
 2. Choose an open, router-registered test market with enough liquidity and
    time before close. Record both raw share balances and the collateral
    balance for the disposable account. Using that account as recipient,

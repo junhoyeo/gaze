@@ -14,10 +14,13 @@ func executionPage(section, rest string) string { return "" }
 func individualLink(raw string) string          { return "" }
 func individualMarketLink(id string) string     { return "" }
 
+func configureWallet(d *walletDraft, pkg string) bool {
+	return d.configure(pkg, "BuyWithPolicy", "SellWithSweep", 10000000)
+}
+
 func tradeLinks(id string) string {
-	buy := webRoot + "router$help&func=BuyWithPolicy&marketId=" + id + "&allowVaultMint=false&buyYes="
-	return "- " + link("Buy YES", buy+"true") + "\\n" +
-		"- " + link("Buy NO", buy+"false") + "\\n" +
+	return "- " + actionForm("Buy YES", "router", "BuyWithPolicy", id, "&allowVaultMint=false&buyYes=true") + "\\n" +
+		"- " + actionForm("Buy NO", "router", "BuyWithPolicy", id, "&allowVaultMint=false&buyYes=false") + "\\n" +
 		"- " + actionForm("Sell shares", "router", "SellWithSweep", id, "") + "\\n\\n"
 }
 '''
@@ -27,7 +30,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path, help='new directory for the publishable package')
     out = parser.parse_args().out
-    files = ('gnomod.toml', 'markets.gno', 'settlement.gno', 'portfolio.gno', 'book.gno', 'vault.gno')
+    files = ('gnomod.toml', 'markets.gno', 'settlement.gno', 'portfolio.gno', 'book.gno', 'vault.gno', 'adena.gno')
     contents = {name: (SOURCE / name).read_text() for name in files}
     if any(REALM_ROOT not in source for source in contents.values()):
         raise SystemExit('unexpected markets realm prefix; review the path mapping')

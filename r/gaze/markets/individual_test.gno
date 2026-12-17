@@ -68,6 +68,31 @@ func TestIndividualOrderLifecycle(cur realm, t *testing.T) {
 	rejectText(t, Render(base), "ReplaceOrder")
 }
 
+func TestAdenaOrderFunding(cur realm, t *testing.T) {
+	maker := testutils.TestAddress("wallet maker")
+	testing.SetRealm(testing.NewUserRealm(maker))
+	close := time.Now().Unix() + 3600
+	id, _ := router.BootstrapMarket(cross(cur), "Order funding", maker, close, true, "30", 0, maker)
+	terms := "?storage=10000&sharesIn=100&collateralIn=60&partialFill=true&deadline=" + decimal(close)
+	makePath := "wallet/pmrouter/MakeOrder/" + id + "/true/"
+	bid := Render(makePath + "true" + terms + "&to=" + maker.String())
+	requireText(t, bid, "&isYes=true&isBuy=true", "&.send=60ugnot&.max_deposit=10000ugnot")
+	ask := Render(makePath + "false" + terms + "&to=" + maker.String())
+	requireText(t, ask, "&isYes=true&isBuy=false", "&.max_deposit=10000ugnot")
+	rejectText(t, ask, "&.send=")
+	setFixtureSend("pmrouter", 40)
+	hash := pmrouter.MakeOrder(cross(cur), id, true, true, 100, 40, close, true, maker)
+	testing.SetOriginSend(chain.NewCoins())
+	path := "wallet/pmrouter/ReplaceOrder/" + id + "/0/" + hash + "/"
+	requireText(t, Render("individual/"+maker.String()), marketsPath(path+"40"))
+	requireText(t, Render(path+"40"+terms), "&expectedEscrow=40&.send=20ugnot&.max_deposit=10000ugnot")
+	refund := Render(path + "40" + strings.Replace(terms, "collateralIn=60", "collateralIn=30", 1))
+	requireText(t, refund, "Escrow refund: 10 ugnot", "&expectedEscrow=40&.max_deposit=10000ugnot")
+	rejectText(t, refund, "&.send=")
+	rejectText(t, Render(path+"32"+terms), "$help")
+	rejectText(t, Render(strings.Replace(path, hash, strings.Repeat("b", 64), 1)+"40"+terms), "$help")
+}
+
 func TestUnifiedQuotes(cur realm, t *testing.T) {
 	maker := testutils.TestAddress("quote maker")
 	testing.SetRealm(testing.NewUserRealm(maker))

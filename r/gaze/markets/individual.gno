@@ -122,8 +122,18 @@ func individualOrders(path string) string {
 	return b.String()
 }
 
-func orderAction(label, function, hash string) string {
-	return link(label, webRoot+"pmrouter$help&func="+function+"&orderHash="+hash)
+func orderAction(label, function string, o pmrouter.Order) string {
+	route := "pmrouter/" + function + "/" + o.MarketId + "/" + strconv.Itoa(o.Index) + "/" + o.Hash
+	manual := webRoot + "pmrouter$help&func=" + function + "&orderHash=" + o.Hash
+	if function == "ReplaceOrder" {
+		escrow := o.EscrowShares
+		if o.IsBuy {
+			escrow = o.EscrowCollateral
+		}
+		route += "/" + escrow.String()
+		manual += "&expectedEscrow=" + escrow.String()
+	}
+	return walletChoice(label, route, manual)
 }
 
 func renderIndividualOrder(b *strings.Builder, o pmrouter.Order) {
@@ -146,14 +156,9 @@ func renderIndividualOrder(b *strings.Builder, o pmrouter.Order) {
 	b.WriteString("- Filled: " + o.SharesFilled.String() + " raw shares for " + o.CollateralFilled.String() + " ugnot\n")
 	b.WriteString("- Unclaimed: " + o.ClaimableShares.String() + " raw shares and " + o.ClaimableColl.String() + " ugnot\n")
 	if !o.EscrowShares.IsZero() || !o.EscrowCollateral.IsZero() {
-		b.WriteString("- " + orderAction("Cancel and recover escrow", "CancelOrder", o.Hash) + ". No send. Claim fills separately.\n")
+		b.WriteString("- " + orderAction("Cancel and recover escrow", "CancelOrder", o) + ". No send. Claim fills separately.\n")
 		if active {
-			escrow := o.EscrowShares
-			if o.IsBuy {
-				escrow = o.EscrowCollateral
-			}
-			url := webRoot + "pmrouter$help&func=ReplaceOrder&orderHash=" + o.Hash + "&expectedEscrow=" + escrow.String()
-			b.WriteString("- " + link("Replace order", url) + ": enter new totals excluding prior fills, a future expiry and a partial-fill choice. If escrow changes, refresh and review again. Replacement loses queue priority. Claim old fills under this hash. ")
+			b.WriteString("- " + orderAction("Replace order", "ReplaceOrder", o) + ": enter new totals excluding prior fills, a future expiry and a partial-fill choice. If escrow changes, refresh and review again. Replacement loses queue priority. Claim old fills under this hash. ")
 			if o.IsBuy {
 				b.WriteString("Send only the positive increase over current ugnot escrow; a decrease is refunded. Recheck after any fill.\n")
 			} else {
@@ -162,7 +167,7 @@ func renderIndividualOrder(b *strings.Builder, o pmrouter.Order) {
 		}
 	}
 	if !o.ClaimableShares.IsZero() || !o.ClaimableColl.IsZero() {
-		b.WriteString("- " + orderAction("Claim fills", "ClaimProceeds", o.Hash) + ". No send. Remaining escrow stays on the order.\n")
+		b.WriteString("- " + orderAction("Claim fills", "ClaimProceeds", o) + ". No send. Remaining escrow stays on the order.\n")
 	}
 	b.WriteString("\n")
 }
