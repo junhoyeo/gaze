@@ -23,8 +23,9 @@ type walletDraft struct {
 	fields              int
 	problem             string
 	form, args, summary strings.Builder
-	account             string
+	account, payee      string
 	send, storageLimit  int64
+	signer, askAddress  bool
 }
 
 const maxInput = 9223372036854775807
@@ -64,7 +65,11 @@ func walletPage(rest string) string {
 	header := link("Back to market", marketsPath(d.market.Id)) + "\n\n# " + plainText(d.market.Description, 160) + "\n\n" +
 		"Chain: `" + runtime.ChainID() + "` · Action: `" + parts[0] + "." + d.method + "`\n\n" + d.summary.String() + "\n"
 	if !submitted {
-		return header + "Enter your own public wallet address where requested. Values appear in the page URL. Never enter a seed phrase or private key. Submitting here only prepares a review.\n\n" +
+		intro := "The recipient is left empty on purpose: the contract pays the account that signs in Adena."
+		if d.askAddress {
+			intro = "Enter your own public wallet address where requested."
+		}
+		return header + intro + " Values appear in the page URL. Never enter a seed phrase or private key. Submitting here only prepares a review.\n\n" +
 			"<gno-form path=\"wallet/" + path + "\">\n" + d.form.String() + "</gno-form>\n"
 	}
 	href := pkg + "$help&func=" + d.method + d.args.String()
@@ -74,8 +79,11 @@ func walletPage(rest string) string {
 	href += "&.max_deposit=" + decimal(storage) + "ugnot"
 	var b strings.Builder
 	b.WriteString(header + "## Review before signing\n\n")
-	b.WriteString("- Contract: `gno.land" + pkg + "`\n- Send: **" + decimal(d.send) + " ugnot**\n- Storage cap: **" + decimal(storage) + " ugnot** (not a fee estimate)\n\n")
-	b.WriteString("Check the signing account, parameters, payment, storage cap and separate gas fee in the wallet. If anything differs, cancel and prepare again.\n\n")
+	b.WriteString("- Contract: `gno.land" + pkg + "`\n- Send: **" + decimal(d.send) + " ugnot** (" + gnot(d.send) + " GNOT)\n- Storage cap: **" + decimal(storage) + " ugnot** (" + gnot(storage) + " GNOT; not a fee estimate)\n")
+	b.WriteString("\nCheck the signing account, parameters, payment, storage cap and separate gas fee in the wallet. If anything differs, cancel and prepare again.\n\n")
+	if d.payee != "" {
+		b.WriteString("> [!WARNING] Payout recipient\n> The payout of this call goes to `" + d.payee + "`, which need not be the account that signs. Stop if this is not your own wallet.\n\n")
+	}
 	b.WriteString(link("Review in Adena", href) + " · " + link("Start again", marketsPath("wallet/"+path)) + "\n\n")
 	b.WriteString("With a compatible Adena extension, the link opens wallet approval. Otherwise use the native form and verify the command manually: ")
 	if d.send > 0 {
@@ -90,6 +98,8 @@ func walletPage(rest string) string {
 	}
 	if d.account != "" {
 		b.WriteString(" " + link("Reload portfolio", marketsPath("portfolio/"+d.account)))
+	} else {
+		b.WriteString(" " + link("Open portfolio", marketsPath("portfolio")))
 	}
 	return b.String() + "\n"
 }
@@ -123,6 +133,11 @@ func onyxLookup(query string) string {
 }
 
 func decimal(n int64) string { return strconv.FormatInt(n, 10) }
+
+// gnot formats a non-negative ugnot amount as GNOT with six decimals.
+func gnot(ugnot int64) string {
+	return decimal(ugnot/1000000) + "." + decimal(ugnot%1000000 + 1000000)[1:]
+}
 
 // Only contract constants, checked identifiers, addresses and canonical
 // numeric/boolean values may enter the link or the Markdown review.
@@ -159,16 +174,30 @@ func (d *walletDraft) number(name, label string, lower, upper int64) int64 {
 	return n
 }
 
+// recipient takes an explicit address from the query. Use it only where the
+// contract refuses an empty address; the review then shows a payout warning,
+// because a crafted URL can carry another account.
 func (d *walletDraft) recipient(name string) {
+	d.askAddress = true
 	account := d.input(name, "Your public Gno address (g1…)")
 	if d.values != nil {
 		if !validAccount(account) {
 			d.problem = "Enter a valid public Gno address."
 			return
 		}
-		d.account = account
+		d.account, d.payee = account, account
 		d.bind(name, account)
 	}
+}
+
+// toSigner binds a recipient argument to empty and accepts none from the
+// query. The router and order book resolve an empty address to the signer
+// (errors.ReceiverOrCaller), so a crafted link cannot redirect shares or
+// coins to another account. A recipient in the query is an unexpected field.
+func (d *walletDraft) toSigner(name string) {
+	d.signer = true
+	d.args.WriteString("&" + name + "=")
+	d.summary.WriteString("- " + name + ": empty, resolved to the signing account\n")
 }
 
 func (d *walletDraft) choice(name, question string) {
@@ -225,7 +254,7 @@ func (d *walletDraft) configure(pkg, buyMethod, sellMethod string, tradeStorageL
 			d.number("minOut", "Minimum ugnot to receive", 1, maxInput)
 			d.number("minPriceBps", "Book floor in bps (0–9999)", 0, 9999)
 		}
-		d.recipient("to")
+		d.toSigner("to")
 		if buy {
 			d.bind("allowVaultMint", "false")
 		}
@@ -238,7 +267,7 @@ func (d *walletDraft) configure(pkg, buyMethod, sellMethod string, tradeStorageL
 		d.summary.WriteString("- Keep " + sideName(d.tags[0] == "true") + " in your wallet and vault " + sideName(d.tags[0] != "true") + ". This can reset your cooldown.\n")
 		d.send = d.number("collateralIn", "Collateral to split in ugnot", 1, maxInput)
 		d.bind("keepYes", d.tags[0])
-		d.recipient("to")
+		d.toSigner("to")
 		d.deadline(m.Close)
 	case "pamm/Claim", "pamm/ClaimAmount":
 		if !m.Resolved || len(d.tags) != 0 {
@@ -254,7 +283,7 @@ func (d *walletDraft) configure(pkg, buyMethod, sellMethod string, tradeStorageL
 		if !boot || len(d.tags) != 0 {
 			return false
 		}
-		d.recipient("to")
+		d.toSigner("to")
 	case "router/DepositToVaultWithDeadline", "router/WithdrawFromVaultWithDeadline":
 		deposit := d.method == "DepositToVaultWithDeadline"
 		if !boot || (deposit && !open) || len(d.tags) != 1 {
@@ -264,11 +293,11 @@ func (d *walletDraft) configure(pkg, buyMethod, sellMethod string, tradeStorageL
 		if deposit {
 			d.storageLimit = 5000000
 			d.number("shareAmount", "Raw shares to deposit (resets cooldown)", 1, maxInput)
-			d.recipient("receiver")
+			d.toSigner("receiver")
 			d.deadline(m.Close)
 		} else {
 			d.number("vaultShares", "Maximum raw shares to withdraw", 1, maxInput)
-			d.recipient("to")
+			d.toSigner("to")
 			d.deadline(maxInput)
 		}
 	default:
@@ -330,6 +359,6 @@ func (d *walletDraft) pool(open bool) bool {
 			return false
 		}
 	}
-	d.recipient("to")
+	d.toSigner("to")
 	return true
 }

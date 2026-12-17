@@ -145,21 +145,29 @@ remaining escrow, and attaches only a positive bid increase. An ask
 transfers shares, never coins. A changed escrow requires a fresh review;
 a fill during wallet approval also fails the signed `expectedEscrow` check.
 
-**Adena** opens a non-executing gnoweb form. Enter the amounts and limits,
-your public address when requested, and a positive storage ceiling in ugnot.
-These values appear in the URL. Never enter a private key, seed phrase or
-password. The first submit only renders a review. Check the market, side,
+**Adena** opens a non-executing gnoweb form. Enter the amounts and limits
+and a positive storage ceiling in ugnot. These values appear in the URL.
+Never enter a private key, seed phrase or password. The first submit only renders a review. Check the market, side,
 contract, account, payment, limits and expiry against a fresh quote. Clicking
 **Review in Adena** passes an ordinary [GnoConnect TxLink](https://docs.gno.land/resources/gnoconnect/)
 to the extension. The realm neither connects to the wallet nor signs.
 
 The final link uses literal ABI argument names. Paid calls derive `.send`
-from the requested collateral. Unfunded calls omit it. `.max_deposit` is
+from the requested collateral. Unfunded calls omit it. The review shows
+paid and capped amounts in ugnot and in GNOT. `.max_deposit` is
 the entered storage ceiling, separate from both collateral and gas. The form
 limits that ceiling to the deployment's per-action budget. Review the actual
 Adena request and reject it if the account, arguments, network, payment or
 storage differs. Edits in the extension need not update related values. If
 anything changes, return to the form and prepare a fresh request.
+
+Entry points whose empty recipient means the signer (`router` trades, vault
+and proceeds calls, and every `orderbook` call) get `to=` or `receiver=`
+bound to empty. The page accepts no recipient from the URL, so a crafted
+link cannot send shares or coins to another account. Only `pamm.Claim` and
+`pamm.ClaimAmount` refuse an empty address; their review keeps the entered
+address and shows a warning naming it as the payout recipient. Native
+forms still take a recipient you type.
 
 **Native form** keeps the original gnoweb Actions path. A compatible wallet
 can intercept these links too. Without an extension, open Actions and review
@@ -179,7 +187,7 @@ confirm a transaction automatically.
 
 | Form | When shown | Prefilled | What the signer must check |
 | --- | --- | --- | --- |
-| `router.BuyWithPolicy` (v2 only in this interface) | Open and registered with the router | `marketId`, `buyYes`, `allowVaultMint=false` | Buy collateral in ugnot; positive `minSharesOut` in raw shares from a fresh quote; book-only `maxPriceBps`; recipient; short Unix-seconds deadline. Set `-send <collateralIn>ugnot` explicitly. The link attaches nothing. |
+| `router.BuyWithPolicy` (v2 only in this interface) | Open and registered with the router | `marketId`, `buyYes`, `allowVaultMint=false` | Buy collateral in ugnot; positive `minSharesOut` in raw shares from a fresh quote; book-only `maxPriceBps`; recipient; short Unix-seconds deadline. Set `-send <collateralIn>ugnot` explicitly: the native form attaches nothing. The Adena review link attaches `.send=<collateralIn>ugnot` itself. |
 | `router.SellWithSweep` (v2 only in this interface) | Open and registered with the router | `marketId` | Choose `sellYes`; `sharesIn` in raw shares; positive `minOut` in ugnot from a fresh quote; book-only `minPriceBps`; recipient; short Unix-seconds deadline. Omit `-send`. |
 | `router.MintAndVaultWithDeadline` | Open and registered with the router | `marketId`, `keepYes` | Buy + Vault splits the entire input, not just a fallback remainder. Keep YES (`true`) or NO (`false`) in the wallet and deposit the opposite side. This can reset the cooldown. Set `collateralIn` in ugnot, your own `to`, and a short Unix-seconds deadline. Attach exactly `-send <collateralIn>ugnot`. |
 | `pamm.Claim` | Resolved | `marketId` | Redeems the signing wallet's **entire winning balance**. Supply an explicit valid recipient and verify winning shares are held by the signing wallet. Omit `-send`. |
