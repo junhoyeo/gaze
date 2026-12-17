@@ -1,0 +1,190 @@
+// Package markets is the read-only gnoweb directory for Gaze collateralized markets.
+package markets
+
+import (
+	"chain/runtime"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
+)
+
+const webRoot = "/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/"
+const realmRoot = "gno.land" + webRoot
+const appRoot = "https://gazeprotocol.org/app/live/"
+const pageSize = 10
+
+// Render shows the directory, a page at page/<offset>, or one market at its YES ID.
+func Render(path string) string {
+	if path == "" {
+		return directory(0)
+	}
+	if strings.HasPrefix(path, "page/") {
+		raw := strings.TrimPrefix(path, "page/")
+		offset, err := strconv.Atoi(raw)
+		if err == nil && offset > 0 && offset%pageSize == 0 && strconv.Itoa(offset) == raw && offset < pamm.MarketCount() {
+			return directory(offset)
+		}
+	} else if isMarketID(path) && pamm.MarketById(path) {
+		return detail(pamm.MarketInfo(path))
+	}
+	return "# Market or page not found\n\n" + link("Back to Gaze markets", webRoot+"markets") + "\n"
+}
+
+func directory(offset int) string {
+	var b strings.Builder
+	b.WriteString("# Gaze markets\n\nCollateralized prediction markets on `" + runtime.ChainID() + "`. Newest first.\n\n")
+	total := pamm.MarketCount()
+	if total == 0 {
+		b.WriteString("No markets yet.\n")
+	}
+	count := 0
+	for index := total - offset - 1; index >= 0 && count < pageSize; index-- {
+		if id, ok := pamm.MarketAt(index); ok {
+			m := pamm.MarketInfo(id)
+			b.WriteString("- " + link(plainText(m.Description, 160), webRoot+"markets:"+id) + " — " + status(m) + " · Close: " + closeTime(m.Close) + "\n")
+		}
+		count++
+	}
+	if offset > 0 {
+		prev := webRoot + "markets"
+		if offset > pageSize {
+			prev += ":page/" + strconv.Itoa(offset-pageSize)
+		}
+		b.WriteString("\n" + link("Newer markets", prev) + "\n")
+	}
+	if count < total-offset {
+		b.WriteString("\n" + link("Older markets", webRoot+"markets:page/"+strconv.Itoa(offset+count)) + "\n")
+	}
+	if onyxV2() {
+		b.WriteString("\n" + link("Open Gaze Live", appRoot+"markets/") + "\n")
+	}
+	return b.String()
+}
+
+func detail(m pamm.MarketView) string {
+	var b strings.Builder
+	b.WriteString(link("Back to Gaze markets", webRoot+"markets") + "\n\n# " + plainText(m.Description, 1000) + "\n\n")
+	b.WriteString("- Status: **" + status(m) + "**\n")
+	b.WriteString("- Close time: " + closeTime(m.Close) + "\n")
+	if m.CanClose && pamm.TradingOpen(m.Id) {
+		b.WriteString("- The resolver can close trading early.\n")
+	}
+	b.WriteString("- Market ID: `" + m.Id + "`\n")
+	b.WriteString("- Collateral: " + m.CollateralLocked.String() + " raw " + plainText(m.Collateral, 128) + " locked\n")
+	b.WriteString("- Resolver: `" + m.Resolver.String() + "`\n")
+	b.WriteString("- Settlement: " + settlement(m) + "\n")
+
+	bootstrapped := router.IsBootstrapped(m.Id)
+	open := pamm.TradingOpen(m.Id)
+	b.WriteString("\n## Odds and liquidity\n\n")
+	if bootstrapped {
+		s := router.GetMarketSummary(m.Id)
+		switch {
+		case !open:
+			b.WriteString("Trading has ended. Reserves and inventory below are balances, not available trade size.\n\n")
+		case s.ReserveYes.IsZero() || s.ReserveNo.IsZero():
+			b.WriteString("AMM spot odds are unavailable without reserves on both sides.\n\n")
+		default:
+			b.WriteString("AMM spot odds: **YES " + percent(s.PriceBps) + " / NO " + percent(10000-s.PriceBps) + "**. This is not an execution quote.\n\n")
+		}
+		b.WriteString("- AMM reserves (raw shares): YES " + s.ReserveYes.String() + " / NO " + s.ReserveNo.String() + "\n")
+		b.WriteString("- Vault inventory (raw shares): YES " + s.VaultYes.String() + " / NO " + s.VaultNo.String() + "\n\n")
+		b.WriteString("Balances do not include order book depth or guarantee a fill.\n")
+	} else {
+		b.WriteString("This market is not registered with the Gaze router. Router odds, liquidity, and trading forms are unavailable.\n")
+	}
+
+	if open && bootstrapped {
+		routerHelp := webRoot + "router$help&func="
+		b.WriteString("\n## Trade\n\n")
+		buyURL := routerHelp + "BuyWithPolicy&marketId=" + m.Id + "&allowVaultMint=false&buyYes="
+		b.WriteString("- " + link("Buy YES", buyURL+"true") + "\n")
+		b.WriteString("- " + link("Buy NO", buyURL+"false") + "\n")
+		b.WriteString("- " + link("Sell shares", routerHelp+"SellWithSweep&marketId="+m.Id) + "\n\n")
+		b.WriteString("These links open gnoweb forms, not orders. Check a fresh quote and simulation first. Set a positive minimum output, a short deadline (Unix seconds), and your own recipient address. The book price limits are in basis points and apply only to order book fills.\n\n")
+		b.WriteString("Buy collateral and sell minimum output are in ugnot (1 GNOT = 1,000,000 ugnot). Buy minimum output and sell input are in raw shares (1 display share = 1,000,000 raw shares). Set `-send <collateralIn>ugnot` on the generated buy command. A sale sends no collateral. Review the generated command and its gas fee, gas limit, and maximum storage deposit separately before signing.\n")
+	}
+	if m.Resolved {
+		b.WriteString("\n## Winnings\n\n")
+		b.WriteString(link("Claim winnings", webRoot+"pamm$help&func=Claim&marketId="+m.Id) + " redeems all winning shares held by the signing wallet. Enter your recipient address. No collateral send. Vault proceeds are separate.\n")
+	}
+	if bootstrapped {
+		b.WriteString("\n## Vault proceeds\n\n")
+		b.WriteString(link("Claim vault proceeds", webRoot+"router$help&func=ClaimProceeds&marketId="+m.Id) + " is for eligible vault deposits after their cooldown. It collects accrued proceeds and any available incentives. It does not redeem wallet shares or withdraw a vault deposit. No collateral send.\n")
+	}
+	if onyxV2() {
+		b.WriteString("\n" + link("Open this market in Gaze Live", appRoot+"market/?id="+m.Id) + "\n")
+	}
+	return b.String()
+}
+
+func status(m pamm.MarketView) string {
+	if m.Resolved {
+		if m.Outcome {
+			return "Resolved: YES"
+		}
+		return "Resolved: NO"
+	}
+	if !pamm.TradingOpen(m.Id) {
+		return "Closed, awaiting settlement"
+	}
+	return "Open"
+}
+
+func onyxV2() bool {
+	return runtime.ChainID() == "onyx-1" && strings.HasSuffix(realmRoot, "/gaze/v2/")
+}
+
+func closeTime(unix int64) string {
+	return time.Unix(unix, 0).UTC().Format("2006-01-02 15:04:05 UTC")
+}
+
+func percent(bps int64) string {
+	return strconv.FormatInt(bps/100, 10) + "." + strconv.FormatInt(bps%100+100, 10)[1:] + "%"
+}
+
+func isMarketID(id string) bool {
+	if len(id) != 64 {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func link(label, url string) string {
+	return "[" + label + "](" + url + ")"
+}
+
+// Entity-encode ASCII punctuation so market text cannot open Markdown links,
+// HTML, or gnoweb forms. Bound the rendered text and flatten line breaks.
+func plainText(text string, limit int) string {
+	var b strings.Builder
+	for i, r := range text {
+		if i >= limit {
+			b.WriteString("…")
+			break
+		}
+		switch {
+		case unicode.IsSpace(r):
+			b.WriteByte(' ')
+		case unicode.IsControl(r):
+			continue
+		case r >= '!' && r <= '/' || r >= ':' && r <= '@' || r >= '[' && r <= '\x60' || r >= '{' && r <= '~':
+			b.WriteString("&#" + strconv.Itoa(int(r)) + ";")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	if text := strings.TrimSpace(b.String()); text != "" {
+		return text
+	}
+	return "(not provided)"
+}
