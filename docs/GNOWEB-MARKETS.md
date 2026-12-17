@@ -19,20 +19,24 @@ balances, not order book depth or a guarantee that a route can fill.
 | Purpose | Repository / local workspace | Onyx deployment |
 | --- | --- | --- |
 | Read-only presentation | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/markets` | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/markets` (proposed, not published) |
-| Trade and vault proceeds | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router` | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/router` (existing) |
+| Trade and vault management | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router` | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/router` (existing) |
 | Market state and wallet winnings | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm` | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/pamm` (existing) |
+| Pooled limit positions | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/orderbook` | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/orderbook` (existing) |
 | Proof condition views | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver` | `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v2/resolver` (existing) |
 
 Run the normal pinned local checks before staging:
 
 ```sh
+# Use Go 1.25.9 as required by the build script.
 bash tools/live-devnet/build.sh
 python3 tools/live-devnet/check.py
+python3 -m unittest discover -s tools/live-devnet -p 'test_*.py'
+GNOROOT="$PWD/build/live/gno" build/live/bin/gno fmt -diff -imports=false r/gaze/markets
 python3 tools/stage-onyx-markets.py build/onyx/markets
 ```
 
 The staging command requires a new output directory and rewrites only the
-three presentation package files. It stages no tests and does not invoke
+presentation package files. It stages no tests and does not invoke
 `gnokey`, touch the published `home` realm, or redeploy trading contracts.
 The Onyx copy uses the existing v2 package imports and same-origin gnoweb
 links. In that namespace on `onyx-1`, the [Gaze Live app](https://gazeprotocol.org/app/live/markets/)
@@ -44,6 +48,35 @@ staged package to the proposed path, if that path is still free. This is a
 separate release action. Check the intended chain (`onyx-1`) and exact full
 paths again before an addpkg. Confirm afterward that the served package files
 match the staged ones, then check the directory, detail, and paging links.
+
+## Public account and liquidity pages
+
+- `markets:portfolio/<g1-address>` reads the public bank balance in ugnot and
+  wallet shares and vault positions across the PAMM catalogue. The page scans
+  ten markets oldest first; append `/10`, `/20`, etc. to continue. An empty
+  page does not mean the address is empty. Bank collateral excludes escrow;
+  pooled maker inventory is in a separate view. No wallet connection or
+  authentication is inferred from the address. An address in the URL can
+  appear in browser or server history.
+- `markets:orders/<g1-address>` lists up to ten indexed pooled bid/ask entries
+  (including depleted or closed-market entries) and links to the next opaque
+  cursor when present. These are deposits at shared price levels with
+  proportional fills, not discrete resting orders with queue priority. The
+  independent `pmrouter` resting-order venue is not part of this interface.
+  Use `markets:limit/<YES market ID>` to find placement forms on open `ugnot`
+  markets, including PAMM markets without a router vault.
+- `markets:vault/<YES market ID>` shows public vault inventory. Append a
+  canonical `g1` address to inspect that account's current position and see
+  eligible action forms. A cooldown postpones withdrawals and claims; it
+  does not reduce the displayed receivable. Certain legacy balances show
+  only a common amount, not a proceeds/rewards breakdown. A closed market
+  can still have withdrawals or a claim. Unsettled reward accounting can
+  be eligible even when the claim pays zero.
+
+Each page is a current public read, not a historical snapshot or proof of
+signing eligibility. The view does not infer cost basis, P&L, guaranteed
+returns, positions in other venues, or unobserved history. Raw share and
+coin units are marked separately.
 
 ## Gnoweb action handoff
 
@@ -59,11 +92,20 @@ storage deposit before any use.
 | `router.BuyWithPolicy` | Open and registered with the router | `marketId`, `buyYes`, `allowVaultMint=false` | Buy collateral in ugnot; positive `minSharesOut` in raw shares from a fresh quote; book-only `maxPriceBps`; recipient; short Unix-seconds deadline. Set `-send <collateralIn>ugnot` explicitly. The link attaches nothing. |
 | `router.SellWithSweep` | Open and registered with the router | `marketId` | Choose `sellYes`; `sharesIn` in raw shares; positive `minOut` in ugnot from a fresh quote; book-only `minPriceBps`; recipient; short Unix-seconds deadline. Omit `-send`. |
 | `pamm.Claim` | Resolved | `marketId` | Redeems the signing wallet's **entire winning balance**. Supply an explicit valid recipient and verify winning shares are held by the signing wallet. Omit `-send`. |
-| `router.ClaimProceeds` | Registered with the router, independent of trading status | `marketId` | Only for an eligible vault position past cooldown, with accrued proceeds or an eligible unsettled incentive. It does not redeem wallet winnings or withdraw a deposit. Verify eligibility and supply the recipient. Omit `-send`. |
+| `orderbook.DepositShares` / `CreateBidPool` | On an open `ugnot` market's pooled limit page | `marketId`, `isYes` for ask or `buyYes` for bid | Set price from 1 to 9,999 bps and the position owner. Ask: positive `sharesIn` (raw shares), no send. Bid: positive `collateralIn` (ugnot), attach exactly `-send <collateralIn>ugnot`. |
+| `orderbook.WithdrawFromPool` / `WithdrawFromBidPool` | Position with whole remaining inventory, even after close | `marketId`, `isYes`, existing `priceBps` | Set amount (`sharesToWithdraw` in raw shares or `collateralToWithdraw` in ugnot). Zero means all whole remaining inventory. Also pays accrued fills. Enter recipient; no send. |
+| `orderbook.MigrateAskPosition` / `MigrateBidPosition` | Position with whole remaining inventory on an open `ugnot` market | `marketId`, `isYes`, `oldPriceBps` | Set distinct `newPriceBps` and `sharesToMigrate` (raw shares) or `collateralToMigrate` (ugnot). Moves inventory to the new shared level and pays accrued fills. Enter recipient; no send. |
+| `orderbook.ClaimProceeds` / `ClaimBidShares` | Position with a whole payout | `marketId`, `isYes`, existing `priceBps` | Ask pays ugnot, bid pays raw outcome shares. No withdrawal of remaining inventory. Enter recipient; no send. |
+| `orderbook.ExitDepletedAskPool` / `ExitDepletedBidPool` | Position with zero whole inventory and reported units or payout | `marketId`, `isYes`, existing `priceBps` | Close out depleted pool accounting and take any remaining payout. Enter recipient; no send. |
+| `router.DepositToVaultWithDeadline` | Open registered vault, entered address holds shares on that side | `marketId`, `isYes` | Positive `shareAmount` in raw shares, own address as `receiver`, short Unix-seconds `deadline`; no send. A deposit starts or resets the cooldown. |
+| `router.WithdrawFromVaultWithDeadline` | Entered address has a deposit on this side and no cooldown | `marketId`, `isYes` | Positive raw `vaultShares` cap (withdrawal can return fewer shares), explicit `to`, short Unix-seconds `deadline`; no send. This is separate from claiming vault collateral. |
+| `router.ClaimProceeds` | Entered address has accrued proceeds or unsettled incentive accounting, with no cooldown | `marketId` | Collects eligible proceeds and incentives from both sides. Does not redeem wallet winnings or withdraw shares. Enter `to`; no send. |
 
 An unregistered market remains readable and can show `pamm.Claim` after
-resolution. A registered market can still have no fillable route. No amount,
-limit, deadline, attached collateral, or destination is set by a link. `cur`
+resolution and pooled limit placement while open if denominated in ugnot. A
+registered market can still have no fillable route. No amount, new price,
+trade limit, deadline, attached collateral, or destination is set by a link.
+A known old price is prefilled solely to identify an existing pool level. `cur`
 is implicit and is not a transaction argument. Read the deployed ABI with
 `gnokey query vm/qfuncs -data '<package>' -remote https://rpc.onyx.testnets.gno.land:443`.
 
@@ -83,9 +125,12 @@ quote as a signed test.
 1. Confirm `onyx-1`, the deployment manifest's block anchor, and that the v2
    router, PAMM and resolver paths serve the expected ABI. Open the staged
    package's public gnoweb page after publication. Follow both Buy links, the
-   Sell link, and the appropriate claim links. Inspect the selected function
-   and prefilled values. Ensure editable fields remain blank and that no
-   visit requests a signature or sends a transaction.
+   Sell link, and the appropriate claim links. Enter a public address and
+   inspect the portfolio, pooled positions and vault pages. Follow placement,
+   management and vault links to verify the exact parameter names, both
+   sides, and prefilled market and old-price context. Ensure amounts, new
+   prices, deadlines, sends and recipients remain blank and no visit requests
+   a signature or sends a transaction.
 2. Choose an open, router-registered test market with enough liquidity and
    time before close. Record both raw share balances and the collateral
    balance for the disposable account. Using that account as recipient,
@@ -108,17 +153,29 @@ quote as a signed test.
    payout, winning-share burn, fees and balances. If there is no resolved
    market with owned winnings, mark this case blocked; do not assume an
    outcome or resolve an unrelated market for testing.
-5. Test vault proceeds separately only with a mature real testnet vault
-   position that has eligible proceeds or incentive accounting. Confirm the
-   router link and record the claim and position before and after; do not
-   count it as a winnings claim. If cooldown or eligibility is unmet, mark
-   it blocked. Record which CLI or wallet path was actually used; a CLI
-   acceptance does not establish an Adena acceptance.
+5. With separate authorization, test pooled placement on an open `ugnot`
+   market. Record the bank and share balances and both sides of the maker
+   position before and after each call. Simulate and verify the exact bid
+   send and confirm the ask sends nothing. Reprice available inventory in
+   an open market, then withdraw it; verify any filled proceeds or shares
+   are reconciled, including payouts collected along with an action. If
+   there is no fill, mark direct claim and depleted-position tests blocked.
+   Do not treat this as a test of individually queued orders.
+6. For a separately authorized vault test, deposit wallet shares on one
+   side, verify the resulting shares and cooldown, and confirm no withdrawal
+   or claim is offered during cooldown. After maturity, simulate and verify
+   a withdrawal and reconcile the position and returned shares. Test the
+   separate proceeds claim only with eligible proceeds or incentive
+   accounting. If cooldown or eligibility is unmet, mark that case blocked.
+   No vault operation is a wallet winnings claim. Record which CLI or wallet
+   path was used; a CLI acceptance does not establish an Adena acceptance.
 
 ## Local and public read-only checks
 
 The pinned Gno tests exercise open, closed, resolved, unregistered and
-unseeded markets, proof bindings, paging, and inert user text. Local gnoweb
+unseeded markets, proof bindings, paging, inert user text, transferred
+wallet shares, maker inventory and placement, and vault cooldown checks.
+Local gnoweb
 also rendered an unsigned genesis fixture, first against the repository
 paths and then with the staged package and sources read from the existing
 Onyx v2 dependencies. These are localhost replays, not public publication.
@@ -131,3 +188,12 @@ help pages returned the correct function and market ID; the Buy pages selected
 the corresponding side and `allowVaultMint=false`. No signatures, broadcasts,
 or publication were performed. Those reads do not verify the proposed realm
 on the public chain or any executed transaction from gnoweb.
+
+The account and liquidity update was replayed against both sets of package
+paths using an unsigned local fixture with a bank balance, wallet shares,
+a vault deposit in cooldown, and pooled positions. It verified HTML link
+navigation and action input names, values and blanks. Read-only Onyx GETs
+also verified the deployed native ABIs and forms for placement, withdrawal,
+repricing, claims, and depleted pools. At height 1,915,687 the separate
+`pmrouter` reported zero registered markets. This update does not test any
+public transaction or publish the proposed realm.

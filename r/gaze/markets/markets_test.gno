@@ -55,7 +55,8 @@ func TestMarketLifecycleAndPrefills(cur realm, t *testing.T) {
 		webRoot + "router$help&func=BuyWithPolicy&marketId=" + id + "&allowVaultMint=false&buyYes=true)",
 		webRoot + "router$help&func=BuyWithPolicy&marketId=" + id + "&allowVaultMint=false&buyYes=false)",
 		webRoot + "router$help&func=SellWithSweep&marketId=" + id + ")",
-		webRoot + "router$help&func=ClaimProceeds&marketId=" + id + ")",
+		marketsPath("vault/"+id) + ")",
+		marketsPath("limit/"+id) + ")",
 		"No machine-verifiable settlement rule",
 	} {
 		if !strings.Contains(open, want) {
@@ -71,12 +72,12 @@ func TestMarketLifecycleAndPrefills(cur realm, t *testing.T) {
 	testing.SetOriginSend(chain.NewCoins())
 	pamm.CloseMarket(cross(cur), id)
 	closed := Render(id)
-	if !strings.Contains(closed, "Closed, awaiting settlement") || !strings.Contains(closed, "Claim vault proceeds") || strings.Contains(closed, "Buy YES") || strings.Contains(closed, "Sell shares") || strings.Contains(closed, "Claim winnings") || strings.Contains(closed, "AMM spot odds:") {
+	if !strings.Contains(closed, "Closed, awaiting settlement") || !strings.Contains(closed, "Manage vault deposits and proceeds") || strings.Contains(closed, "Buy YES") || strings.Contains(closed, "Sell shares") || strings.Contains(closed, "Claim winnings") || strings.Contains(closed, "AMM spot odds:") {
 		t.Fatal(closed)
 	}
 	pamm.Resolve(cross(cur), id, false)
 	resolved := Render(id)
-	if !strings.Contains(resolved, "Resolved: NO") || !strings.Contains(resolved, webRoot+"pamm$help&func=Claim&marketId="+id+")") || !strings.Contains(resolved, "Claim vault proceeds") || strings.Contains(resolved, "Buy YES") || strings.Contains(resolved, "Sell shares") {
+	if !strings.Contains(resolved, "Resolved: NO") || !strings.Contains(resolved, webRoot+"pamm$help&func=Claim&marketId="+id+")") || !strings.Contains(resolved, "Manage vault deposits and proceeds") || strings.Contains(resolved, "Buy YES") || strings.Contains(resolved, "Sell shares") {
 		t.Fatal(resolved)
 	}
 }

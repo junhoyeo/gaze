@@ -17,26 +17,47 @@ const realmRoot = "gno.land" + webRoot
 const appRoot = "https://gazeprotocol.org/app/live/"
 const pageSize = 10
 
-// Render shows the directory, a page at page/<offset>, or one market at its YES ID.
+// Render serves the market directory and the public account and liquidity views.
 func Render(path string) string {
 	if path == "" {
 		return directory(0)
 	}
-	if strings.HasPrefix(path, "page/") {
-		raw := strings.TrimPrefix(path, "page/")
-		offset, err := strconv.Atoi(raw)
-		if err == nil && offset > 0 && offset%pageSize == 0 && strconv.Itoa(offset) == raw && offset < pamm.MarketCount() {
+	section, rest, _ := strings.Cut(path, "/")
+	switch section {
+	case "page":
+		if offset, ok := pageOffset(rest); ok {
 			return directory(offset)
 		}
-	} else if isMarketID(path) && pamm.MarketById(path) {
-		return detail(pamm.MarketInfo(path))
+	case "portfolio":
+		return portfolio(rest)
+	case "orders":
+		return makerPositions(rest)
+	case "limit":
+		if isMarketID(rest) && pamm.MarketById(rest) {
+			return limitMarket(pamm.MarketInfo(rest))
+		}
+	case "vault":
+		id, account, _ := strings.Cut(rest, "/")
+		if isMarketID(id) && pamm.MarketById(id) {
+			return vaultMarket(pamm.MarketInfo(id), account)
+		}
+	default:
+		if isMarketID(path) && pamm.MarketById(path) {
+			return detail(pamm.MarketInfo(path))
+		}
 	}
 	return "# Market or page not found\n\n" + link("Back to Gaze markets", webRoot+"markets") + "\n"
+}
+
+func pageOffset(raw string) (int, bool) {
+	offset, err := strconv.Atoi(raw)
+	return offset, err == nil && offset > 0 && offset%pageSize == 0 && strconv.Itoa(offset) == raw && offset < pamm.MarketCount()
 }
 
 func directory(offset int) string {
 	var b strings.Builder
 	b.WriteString("# Gaze markets\n\nCollateralized prediction markets on `" + runtime.ChainID() + "`. Newest first.\n\n")
+	b.WriteString(link("Portfolio", marketsPath("portfolio")) + " · " + link("Pooled limit positions", marketsPath("orders")) + "\n\n")
 	total := pamm.MarketCount()
 	if total == 0 {
 		b.WriteString("No markets yet.\n")
@@ -95,7 +116,7 @@ func detail(m pamm.MarketView) string {
 		b.WriteString("- Vault inventory (raw shares): YES " + s.VaultYes.String() + " / NO " + s.VaultNo.String() + "\n\n")
 		b.WriteString("Balances do not include order book depth or guarantee a fill.\n")
 	} else {
-		b.WriteString("This market is not registered with the Gaze router. Router odds, liquidity, and trading forms are unavailable.\n")
+		b.WriteString("This market is not registered with the Gaze router. Router odds, router liquidity, and routed Buy and Sell forms are unavailable.\n")
 	}
 
 	if open && bootstrapped {
@@ -112,9 +133,14 @@ func detail(m pamm.MarketView) string {
 		b.WriteString("\n## Winnings\n\n")
 		b.WriteString(link("Claim winnings", webRoot+"pamm$help&func=Claim&marketId="+m.Id) + " redeems all winning shares held by the signing wallet. Enter your recipient address. No collateral send. Vault proceeds are separate.\n")
 	}
-	if bootstrapped {
-		b.WriteString("\n## Vault proceeds\n\n")
-		b.WriteString(link("Claim vault proceeds", webRoot+"router$help&func=ClaimProceeds&marketId="+m.Id) + " is for eligible vault deposits after their cooldown. It collects accrued proceeds and any available incentives. It does not redeem wallet shares or withdraw a vault deposit. No collateral send.\n")
+	if m.Collateral == "ugnot" || bootstrapped {
+		b.WriteString("\n## Liquidity positions\n\n")
+		if m.Collateral == "ugnot" {
+			b.WriteString("- " + link("Pooled limit trading", marketsPath("limit/"+m.Id)) + "\n")
+		}
+		if bootstrapped {
+			b.WriteString("- " + link("Manage vault deposits and proceeds", marketsPath("vault/"+m.Id)) + "\n")
+		}
 	}
 	if onyxV2() {
 		b.WriteString("\n" + link("Open this market in Gaze Live", appRoot+"market/?id="+m.Id) + "\n")
@@ -157,6 +183,25 @@ func isMarketID(id string) bool {
 		}
 	}
 	return true
+}
+
+func marketsPath(path string) string {
+	return webRoot + "markets:" + path
+}
+
+func actionForm(label, realmName, function, marketID, context string) string {
+	return link(label, webRoot+realmName+"$help&func="+function+"&marketId="+marketID+context)
+}
+
+func sideName(isYes bool) string {
+	if isYes {
+		return "YES"
+	}
+	return "NO"
+}
+
+func sideParam(isYes bool) string {
+	return "&isYes=" + strconv.FormatBool(isYes)
 }
 
 func link(label, url string) string {

@@ -61,7 +61,9 @@ The [v2 router](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9flj
 `BuyWithPolicy`. The nine trading and resolution realms use the `gaze/v2/`
 prefix below the original deployer address. They reuse the seven libraries and
 the unversioned [state oracle](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle). The `home` realm provides the
-separate gnoweb directory. These paths are on `onyx-1`, not `gnoland-1`.
+separate gnoweb directory. The proposed [gnoweb markets realm](docs/GNOWEB-MARKETS.md)
+adds public portfolio and pooled position views and links to native action
+forms. It has not been published. These paths are on `onyx-1`, not `gnoland-1`.
 
 Read the current router without a key:
 
