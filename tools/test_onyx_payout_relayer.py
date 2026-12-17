@@ -222,6 +222,43 @@ class PinnedWorkflowTests(unittest.TestCase):
             self.assertFalse(out.exists())
 
 
+class HeaderBroadcastTests(unittest.TestCase):
+    BASE = ["header", "--primary-rpc", "https://a.example", "--secondary-rpc", "https://b.example",
+            "--relayer-address", "g1test", "--key-name", "gaze-relayer", "--owner-approved",
+            "--broadcast"]
+
+    def test_broadcast_without_block_number_fails_before_rpc_or_artifact(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "header.json"
+            with patch.object(relayer, "rpc") as rpc, \
+                 patch.object(relayer.subprocess, "run") as broadcast, \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as raised:
+                    relayer.main([*self.BASE, "--seed-file", str(Path(temp) / "seed"),
+                                  "--out", str(out)])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--broadcast requires --block-number", err.getvalue())
+            rpc.assert_not_called()
+            broadcast.assert_not_called()
+            self.assertFalse(out.exists())
+
+    def test_broadcast_with_reviewed_block_number_submits_that_height(self):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            seed = temp / "seed"
+            relayer.new_key(seed)
+            out = temp / "header.json"
+            with patch.object(relayer, "rpc", side_effect=source_rpc(120, 110)), \
+                 patch.object(relayer.subprocess, "run") as broadcast, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(relayer.main([*self.BASE, "--seed-file", str(seed),
+                                               "--block-number", "90", "--out", str(out)]), 0)
+            broadcast.assert_called_once()
+            command = broadcast.call_args.args[0]
+            args = [command[i + 1] for i, value in enumerate(command) if value == "-args"]
+            self.assertEqual(args[:2], ["137", "90"])
+
+
 class PayoutTests(unittest.TestCase):
     def test_zero_denominator_never_means_no(self):
         numerator = "0x" + "ab" * 32

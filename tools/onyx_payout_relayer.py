@@ -234,6 +234,8 @@ def main(argv=None):
             parser.error("payout needs --block-number matching the submitted Onyx header")
     if args.broadcast and (not args.owner_approved or not args.key_name):
         parser.error("broadcast requires --owner-approved and --key-name")
+    if args.broadcast and args.block_number is None:
+        parser.error("--broadcast requires --block-number set to the height of the reviewed artifact")
     header = finalized_pair(args.primary_rpc, args.secondary_rpc, args.source_chain,
                             block_number=args.block_number)
     record = {"sourceChain": args.source_chain, "finality": "finalized", "header": header}
