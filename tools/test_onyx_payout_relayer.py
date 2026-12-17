@@ -133,7 +133,13 @@ class SignerTests(unittest.TestCase):
 
 
 class PinnedWorkflowTests(unittest.TestCase):
-    SOURCE_ARGS = ["--primary-rpc", "https://a.example", "--secondary-rpc", "https://b.example"]
+    SOURCE_ARGS = ["--primary-rpc-env", "TEST_RPC_A", "--secondary-rpc-env", "TEST_RPC_B"]
+
+    def setUp(self):
+        env = patch.dict(os.environ, {"TEST_RPC_A": "https://a.example",
+                                      "TEST_RPC_B": "https://b.example"})
+        env.start()
+        self.addCleanup(env.stop)
 
     def test_header_and_payout_keep_same_height_when_finality_advances(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -222,10 +228,55 @@ class PinnedWorkflowTests(unittest.TestCase):
             self.assertFalse(out.exists())
 
 
+class RpcEnvironmentTests(unittest.TestCase):
+    SECRET = "https://polygon.example/v2/SECRET-API-KEY"
+
+    def run_main(self, argv, env):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "out.json"
+            with patch.dict(os.environ, env), patch.object(relayer, "rpc") as rpc, \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as raised:
+                    relayer.main(["header", *argv, "--out", str(out)])
+            rpc.assert_not_called()
+            self.assertFalse(out.exists())
+            return raised.exception.code, err.getvalue()
+
+    def test_unset_or_empty_variable_is_rejected_without_leaking_values(self):
+        for name, value in (("TEST_RPC_B", "  "), ("TEST_RPC_MISSING", None)):
+            with self.subTest(name=name):
+                code, err = self.run_main(
+                    ["--primary-rpc-env", "TEST_RPC_A", "--secondary-rpc-env", name],
+                    {"TEST_RPC_A": self.SECRET, **({name: value} if value else {})})
+                self.assertEqual(code, 2)
+                self.assertIn("environment variable %s is not set or empty" % name, err)
+                self.assertNotIn("SECRET-API-KEY", err)
+
+    def test_url_flags_are_no_longer_accepted_on_the_command_line(self):
+        for flag in ("--primary-rpc", "--secondary-rpc"):
+            with self.subTest(flag=flag):
+                code, _ = self.run_main(
+                    [flag, "https://a.example", "--primary-rpc-env", "TEST_RPC_A",
+                     "--secondary-rpc-env", "TEST_RPC_B"],
+                    {"TEST_RPC_A": "https://a.example", "TEST_RPC_B": "https://b.example"})
+                self.assertEqual(code, 2)
+
+    def test_missing_env_flags_are_rejected(self):
+        code, err = self.run_main([], {})
+        self.assertEqual(code, 2)
+        self.assertIn("--primary-rpc-env", err)
+
+
 class HeaderBroadcastTests(unittest.TestCase):
-    BASE = ["header", "--primary-rpc", "https://a.example", "--secondary-rpc", "https://b.example",
+    BASE = ["header", "--primary-rpc-env", "TEST_RPC_A", "--secondary-rpc-env", "TEST_RPC_B",
             "--relayer-address", "g1test", "--key-name", "gaze-relayer", "--owner-approved",
             "--broadcast"]
+
+    def setUp(self):
+        env = patch.dict(os.environ, {"TEST_RPC_A": "https://a.example",
+                                      "TEST_RPC_B": "https://b.example"})
+        env.start()
+        self.addCleanup(env.stop)
 
     def test_broadcast_without_block_number_fails_before_rpc_or_artifact(self):
         with tempfile.TemporaryDirectory() as temp:

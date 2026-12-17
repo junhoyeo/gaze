@@ -190,11 +190,22 @@ def write_evidence(path, record):
         handle.write("\n")
 
 
+def rpc_url_from_env(parser, name):
+    value = os.environ.get(name, "").strip()
+    if not value:
+        parser.error("environment variable %s is not set or empty" % name)
+    return value
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("command", choices=["keygen", "header", "payout"])
-    parser.add_argument("--primary-rpc")
-    parser.add_argument("--secondary-rpc")
+    parser.add_argument("--primary-rpc-env", metavar="NAME",
+                        help="name of the environment variable holding the first Polygon RPC URL "
+                             "(URLs carry API keys, so they are never accepted on the command line)")
+    parser.add_argument("--secondary-rpc-env", metavar="NAME",
+                        help="name of the environment variable holding the second, independently "
+                             "operated Polygon RPC URL")
     parser.add_argument("--seed-file")
     parser.add_argument("--out", required=True)
     parser.add_argument("--source-chain", type=int, default=137)
@@ -221,8 +232,10 @@ def main(argv=None):
         pub = new_key(args.out)
         print("public key (owner must register manually):", pub)
         return 0
-    if not args.primary_rpc or not args.secondary_rpc:
-        parser.error("two independent source RPCs are required")
+    if not args.primary_rpc_env or not args.secondary_rpc_env:
+        parser.error("two independent source RPCs are required (--primary-rpc-env, --secondary-rpc-env)")
+    primary_rpc, secondary_rpc = [rpc_url_from_env(parser, name) for name in
+                                  (args.primary_rpc_env, args.secondary_rpc_env)]
     if args.source_chain != 137:
         parser.error("this relayer currently supports only Polygon legacy CTF (137)")
     if args.block_number is not None and args.block_number < 1:
@@ -236,7 +249,7 @@ def main(argv=None):
         parser.error("broadcast requires --owner-approved and --key-name")
     if args.broadcast and args.block_number is None:
         parser.error("--broadcast requires --block-number set to the height of the reviewed artifact")
-    header = finalized_pair(args.primary_rpc, args.secondary_rpc, args.source_chain,
+    header = finalized_pair(primary_rpc, secondary_rpc, args.source_chain,
                             block_number=args.block_number)
     record = {"sourceChain": args.source_chain, "finality": "finalized", "header": header}
     if args.command == "header":
@@ -260,7 +273,7 @@ def main(argv=None):
             parser.error("payout needs --condition-id, --resolver-realm and --min-block")
         if header["blockNumber"] < args.min_block:
             raise ValueError("finalized proof is below the market's minimum source block")
-        proof = proof_evidence(args.primary_rpc, args.secondary_rpc, header, args.condition_id, CTF)
+        proof = proof_evidence(primary_rpc, secondary_rpc, header, args.condition_id, CTF)
         record["payout"] = proof
         command = call_command(args.resolver_realm, "ResolvePayoutFromStateOracle", [
             args.market_id, header["blockNumber"], proof["accountProof"],
