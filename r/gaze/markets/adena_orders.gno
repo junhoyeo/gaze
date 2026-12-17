@@ -30,7 +30,7 @@ func configureWallet(d *walletDraft, pkg string) bool {
 			return true
 		}
 		d.orderTerms(d.tags[1] == "true", 0)
-		d.recipient("to")
+		d.toSigner("to")
 		return true
 	case "CancelOrder", "ClaimProceeds", "ReplaceOrder":
 		if len(d.tags) < 2 || !isMarketID(d.tags[1]) {
@@ -75,10 +75,10 @@ func configureWallet(d *walletDraft, pkg string) bool {
 		if d.method == "ClaimProceeds" && o.ClaimableShares.IsZero() && o.ClaimableColl.IsZero() {
 			return false
 		}
-		d.recipient("to")
-		if d.values != nil && d.account != o.Owner.String() {
-			d.problem = "Use the order owner's address."
-		}
+		// Only the owner can cancel or claim, and an empty recipient is the
+		// signer, so another account's link fails on chain instead of paying.
+		d.toSigner("to")
+		d.account = o.Owner.String()
 		return true
 	}
 	return false
@@ -106,7 +106,7 @@ func (d *walletDraft) orderTerms(bid bool, escrow int64) {
 		if collateral > escrow {
 			d.send = collateral - escrow
 		} else if collateral < escrow {
-			d.summary.WriteString("- Escrow refund: " + decimal(escrow-collateral) + " ugnot\n")
+			d.summary.WriteString("- Escrow refund: " + decimal(escrow-collateral) + " ugnot (" + gnot(escrow-collateral) + " GNOT)\n")
 		}
 	} else if shares > escrow {
 		d.summary.WriteString("- Wallet debit: " + decimal(shares-escrow) + " raw shares\n")

@@ -31,7 +31,7 @@ func individualMarket(m pamm.MarketView) string {
 	if !pamm.TradingOpen(m.Id) {
 		return b.String() + "Trading has ended. Check your orders to recover escrow and claim fills.\n"
 	}
-	b.WriteString(formNotice + "\nEnter both positive totals: `collateralIn` (ugnot) divided by `sharesIn` (raw shares) sets the limit price. For unified fills, bid at least 0.0001 GNOT per share or ask at most 0.9999. A bid escrows exactly `-send <collateralIn>ugnot`. An ask escrows wallet shares and sends no coins. Enter your own address as `to` to own the order. Choose whether to accept partial fills and set a future Unix-seconds deadline no later than market close (" + strconv.FormatInt(m.Close, 10) + "). Expiry stops fills; cancel separately to return escrow.\n\n")
+	b.WriteString(formNotice + "\nEnter both positive totals: `collateralIn` (ugnot) divided by `sharesIn` (raw shares) sets the limit price. For unified fills, bid at least 0.0001 GNOT per share or ask at most 0.9999. A bid escrows exactly `-send <collateralIn>ugnot`. An ask escrows wallet shares and sends no coins. An Adena review leaves `to` empty, so the signing account owns the order; in a native form, enter your own address as `to`. Choose whether to accept partial fills and set a future Unix-seconds deadline no later than market close (" + strconv.FormatInt(m.Close, 10) + "). Expiry stops fills; cancel separately to return escrow.\n\n")
 	for _, yes := range []bool{true, false} {
 		for _, bid := range []bool{true, false} {
 			label := orderLabel(yes, bid)
