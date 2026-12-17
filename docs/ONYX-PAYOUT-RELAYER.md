@@ -19,7 +19,9 @@ plan. A new mirror of the same question must be explicitly distinguished.
   bypass signature verification, change the threshold to circumvent approval,
   register a demo key or set `SetRequireSignature(false)` on a public chain.
 - The helper insists on **two source JSON-RPC providers on different hosts**
-  (compared case-insensitively, ignoring port, path and credentials, so
+  (hosts are canonicalised before comparing: case, trailing dot, IDNA, IP
+  spelling such as `::ffff:192.0.2.7` or `3221225991`, and `localhost` versus
+  `127.0.0.1` all collapse, and port and path are ignored, so
   `https://A.example:443/x` and `https://a.example/y` are the same provider
   and are refused; two loopback nodes are told apart by port) with chain ID 137,
   reads the `finalized` tag from both, and pins the **lower finalized height**
@@ -188,9 +190,15 @@ receipts, outcome shares, and independently queried balances.
    if full routing is desired. It cannot retrofit the existing native-only
    mirrors.
 
-Source RPC calls require HTTPS (loopback HTTP is allowed for local nodes) and
-refuse redirects that would leave HTTPS. A malformed provider response is
-reported as a `relayer:` error and no artifact is written.
+Source RPC URLs must be `https://`, or `http://` to `127.0.0.1`/`localhost`
+with an explicit port for a local node. A URL containing `user:password@`
+credentials or percent-escapes in the host is **refused**, not stripped:
+put the provider key in the path or query (`https://host/v2/KEY`) and pass the
+URL through the environment variable. Redirects that would leave HTTPS, or that
+point at a URL the same rules would refuse, are not followed. A malformed or
+truncated provider response, a transport error or an invalid URL is reported as
+a short `relayer:` error that never contains the URL, and no artifact is
+written.
 
 Neither this PR nor its tests changes any existing Onyx market or owner
 configuration, nor asserts a successful Onyx broadcast.
