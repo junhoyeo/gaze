@@ -18,7 +18,10 @@ plan. A new mirror of the same question must be explicitly distinguished.
   register its canonical Gno address through `RegisterRelayer`. **Never**
   bypass signature verification, change the threshold to circumvent approval,
   register a demo key or set `SetRequireSignature(false)` on a public chain.
-- The helper insists on **two distinct source JSON-RPC URLs** with chain ID 137,
+- The helper insists on **two source JSON-RPC providers on different hosts**
+  (compared case-insensitively, ignoring port, path and credentials, so
+  `https://A.example:443/x` and `https://a.example/y` are the same provider
+  and are refused; two loopback nodes are told apart by port) with chain ID 137,
   reads the `finalized` tag from both, and pins the **lower finalized height**
   by default for header preparation, or an explicit `--block-number` no higher
   than either finalized height. It re-reads the exact height at both nodes and
@@ -26,6 +29,9 @@ plan. A new mirror of the same question must be explicitly distinguished.
   already at that height, it must also match the exact-height re-read. A
   disagreeing, incomplete or non-finalized RPC fails closed.
   Two matching providers still do not replace independent consensus verification.
+  Distinct hostnames can still be operated by the same company or sit behind
+  the same upstream node; the check only catches the obvious mistake, so pick
+  providers that are independent in fact.
 - `HeaderPayload` bytes are exactly
   `<chainId>|<blockNumber>|<timestamp>|<lowercase-0x-stateRoot>`.
   Ed25519 signs those bytes, matching the deployed `SubmitHeader` verifier.
@@ -34,6 +40,12 @@ plan. A new mirror of the same question must be explicitly distinguished.
   The helper fetches numerator and denominator proofs at the **same finalized
   block**, checks both providers' storage values and prepares the crossing
   message. Gno must cryptographically validate the MPT proof on execution.
+  **Known limitation:** this CLI does not verify the account or storage
+  Merkle-Patricia proof nodes locally against the header's state root. It
+  checks that both providers return the same storage values (via both
+  `eth_getProof` and `eth_getStorageAt`) and that proof nodes are well-formed
+  hex, but a proof that does not hash to the state root is only rejected when
+  the Gno resolver executes it. Treat the artifact as unverified until then.
   A zero numerator with a **positive denominator** can mean NO; a zero
   denominator means **not reported** and never means NO.
 - Only legacy ConditionalTokens is supported: Polygon chain 137 at
@@ -49,10 +61,15 @@ derivation), an independently funded operational `gnokey` account, and two
 **independently operated** Polygon JSON-RPC providers that implement
 `eth_getBlockByNumber("finalized")` and `eth_getProof`.
 
+`tools/onyx-relayer-requirements.txt` pins exact versions of the two direct
+dependencies and their transitive dependencies, each with `sha256` hashes, so
+install it with `--require-hashes` (preferably in a virtualenv):
+
 ```sh
-python3 -m pip install -r tools/onyx-relayer-requirements.txt
+python3 -m venv .venv-relayer
+.venv-relayer/bin/python -m pip install --require-hashes -r tools/onyx-relayer-requirements.txt
 umask 077
-python3 tools/onyx_payout_relayer.py keygen --out /secure/gaze-relayer.seed
+.venv-relayer/bin/python tools/onyx_payout_relayer.py keygen --out /secure/gaze-relayer.seed
 # The CLI prints only the public key. Protect/backup the seed outside the repository.
 ```
 
@@ -69,12 +86,21 @@ one, a single `SubmitHeader` does not suffice: obtain independent
 attestations and use `SubmitHeaderBundle`. This CLI does not aggregate
 quorum signatures.
 
-Generate a **non-broadcast** header artifact (use private provider URLs; do
-not put API keys in checked-in shell history, logs or issue comments):
+Provider URLs normally embed API keys, so the CLI never accepts them as
+arguments (they would show up in `ps` and shell history). Export each URL in
+an environment variable and pass only the **variable name**; the URL is never
+printed or written to the artifact. Set them without echoing, e.g. from a
+secret manager or with `read -rs POLYGON_RPC_A`, and `export` both:
 
 ```sh
-python3 tools/onyx_payout_relayer.py header \
-  --primary-rpc "$POLYGON_RPC_A" --secondary-rpc "$POLYGON_RPC_B" \
+export POLYGON_RPC_A POLYGON_RPC_B
+```
+
+Generate a **non-broadcast** header artifact:
+
+```sh
+.venv-relayer/bin/python tools/onyx_payout_relayer.py header \
+  --primary-rpc-env POLYGON_RPC_A --secondary-rpc-env POLYGON_RPC_B \
   --seed-file /secure/gaze-relayer.seed \
   --relayer-address "$REGISTERED_GNO_ADDRESS" \
   --key-name gaze-relayer --out /secure/header-0001.json
@@ -84,8 +110,16 @@ The artifact contains `publicKey`, `signedPayload`, `signature`,
 `header`, and a complete `gnokey maketx call` argument vector for the
 existing state oracle realm. It contains **no secret seed**. Verify the
 registered key, network, funding, CLI account/address match, finalized
-height and exact deployment path before broadcasting. An operator may
-explicitly submit **only the header**. Read `header.blockNumber` from the
+height and exact deployment path before broadcasting.
+
+`--relayer-address` is **informational**: it is recorded in the artifact
+only. `SubmitHeader` authorizes the transaction sender, i.e. the `gnokey`
+account named by `--key-name`, so check with `gnokey list` that this account's
+address equals the owner-registered relayer address; the CLI does not.
+
+An operator may explicitly submit **only the header**. `--broadcast` is
+rejected unless `--block-number` is also given, so a height nobody reviewed
+can never be signed and submitted. Read `header.blockNumber` from the
 reviewed artifact, set `SUBMITTED_POLYGON_BLOCK` to that exact decimal height,
 and repeat the header command with the following arguments (replace the
 original `--out` rather than overwriting it):
@@ -96,7 +130,9 @@ original `--out` rather than overwriting it):
   --owner-approved --broadcast
 ```
 
-Both providers must still agree on that exact finalized header. Check the
+Both providers must still agree on that exact finalized header, and the
+submitted height must not be above either provider's current `finalized`
+block. Check the
 prepared header against the reviewed artifact and confirm the accepted Onyx
 `HeaderOf(137, block)` before payout preparation. If the source finality has
 advanced, the pinned height remains unchanged.
@@ -119,8 +155,8 @@ on Onyx (not the current finalized tip). Payout preparation requires that
 height and independently checks it again against both providers:
 
 ```sh
-python3 tools/onyx_payout_relayer.py payout \
-  --primary-rpc "$POLYGON_RPC_A" --secondary-rpc "$POLYGON_RPC_B" \
+.venv-relayer/bin/python tools/onyx_payout_relayer.py payout \
+  --primary-rpc-env POLYGON_RPC_A --secondary-rpc-env POLYGON_RPC_B \
   --block-number "$SUBMITTED_POLYGON_BLOCK" \
   --condition-id "$LEGACY_CTF_CONDITION_ID" \
   --market-id "$EXACT_ONYX_MARKET_ID" \
@@ -151,6 +187,10 @@ receipts, outcome shares, and independently queried balances.
 4. Separately reviewed router-compatible **new** payout market deployment
    if full routing is desired. It cannot retrofit the existing native-only
    mirrors.
+
+Source RPC calls require HTTPS (loopback HTTP is allowed for local nodes) and
+refuse redirects that would leave HTTPS. A malformed provider response is
+reported as a `relayer:` error and no artifact is written.
 
 Neither this PR nor its tests changes any existing Onyx market or owner
 configuration, nor asserts a successful Onyx broadcast.
