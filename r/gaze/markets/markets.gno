@@ -123,7 +123,7 @@ func detail(m pamm.MarketView) string {
 
 	if open && bootstrapped {
 		b.WriteString("\n## Trade\n\n" + tradeLinks(m.Id))
-		b.WriteString("Choose Adena to prepare a transaction, or Native form for gnoweb Actions. Check a fresh quote and simulation first. Set a positive minimum output, a short deadline (Unix seconds), and your own recipient address. Book price limits are in basis points and apply only to order book fills.\n\n")
+		b.WriteString("Choose Adena to prepare a transaction, or Native form for gnoweb Actions. Check a fresh quote and simulation first. Set a positive minimum output and a short deadline (Unix seconds). An Adena review leaves the recipient empty, so the contract pays the signing account; in a native form, set your own address as the recipient. Book price limits are in basis points and apply only to order book fills.\n\n")
 		b.WriteString("Buy collateral and sell minimum output are in ugnot (1 GNOT = 1,000,000 ugnot). Buy minimum output and sell input are in raw shares (1 display share = 1,000,000 raw shares). Set `-send <collateralIn>ugnot` on the generated buy command. A sale sends no collateral. Review the generated command and its gas fee, gas limit, and maximum storage deposit separately before signing.\n")
 
 		b.WriteString("\n## Buy + Vault\n\n")
@@ -132,7 +132,7 @@ func detail(m pamm.MarketView) string {
 			label := "Keep " + sideName(keepYes) + " in wallet, vault " + sideName(!keepYes)
 			b.WriteString("- " + actionForm(label, "router", "MintAndVaultWithDeadline", m.Id, "&keepYes="+strconv.FormatBool(keepYes)) + "\n")
 		}
-		b.WriteString("\nEnter a positive `collateralIn` in ugnot, your own address as `to`, and a short Unix-seconds deadline. Attach exactly `-send <collateralIn>ugnot`.\n")
+		b.WriteString("\nEnter a positive `collateralIn` in ugnot and a short Unix-seconds deadline. An Adena review leaves `to` empty, which means the signing account; in a native form, enter your own address as `to`. Attach exactly `-send <collateralIn>ugnot`.\n")
 	}
 	if m.Resolved {
 		b.WriteString("\n## Winnings\n\n")
