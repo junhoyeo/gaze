@@ -265,7 +265,9 @@ def main():
     verify_route(tx, sell_quote, [('book', '', 1000000, 600000), ('orders', bid, 2000000, 1000000)], 'sell')
     verify_payout('unified-taker', buyer, before, tx, 1600000)
     call('unified-bid-exit', maker, 'orderbook', 'ExitDepletedBidPool', [market, True, 6000, maker_address])
-    log, _ = call('unified-reprice', maker, 'pmrouter', 'ReplaceOrder', [bid, 1000000, 550000, deadline, True], 50000)
+    call('unified-stale-reprice', maker, 'pmrouter', 'ReplaceOrder', [bid, 1000000, 550000, deadline, True, 1500000],
+         expected_error='escrow changed')
+    log, _ = call('unified-reprice', maker, 'pmrouter', 'ReplaceOrder', [bid, 1000000, 550000, deadline, True, 500000], 50000)
     replaced = order_hash(log)
     expect(replaced != bid, 'replacing a partial bid loses the previous order priority')
     before = coins(maker, 'unified-before-cancel')

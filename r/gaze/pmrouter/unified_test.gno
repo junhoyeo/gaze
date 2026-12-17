@@ -71,7 +71,7 @@ func TestReplaceBidAfterRoutedFill(cur realm, t *testing.T) {
 	id := newMarket(cur, t, "Replace routed bid", 0)
 	mintShares(cur, t, id, 10, chain.PackageAddress(shares.RouterPath))
 	testing.SetRealm(testing.NewUserRealm(alice()))
-	deadline := nowUnix()+3600
+	deadline := nowUnix() + 3600
 	fundLayer(40)
 	hash := MakeOrder(cross(cur), id, true, true, 100, 40, deadline, true, alice())
 	testing.SetRealm(testing.NewCodeRealm(shares.RouterPath))
@@ -83,21 +83,24 @@ func TestReplaceBidAfterRoutedFill(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(bob()))
 	mustAbortWith(t, "non-owner replace", "not the order owner", func() {
-		ReplaceOrder(cross(cur), hash, 100, 42, deadline, true)
+		ReplaceOrder(cross(cur), hash, 100, 42, deadline, true, 36)
 	})
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	mustAbortWith(t, "intervening fill", "escrow changed", func() {
+		ReplaceOrder(cross(cur), hash, 100, 42, deadline, true, 40)
+	})
 	fundLayer(5)
 	mustAbort(t, "underfunded replace", func() {
-		ReplaceOrder(cross(cur), hash, 100, 42, deadline, true)
+		ReplaceOrder(cross(cur), hash, 100, 42, deadline, true, 36)
 	})
 	eqUint(t, "escrow intact", GetOrder(hash).EscrowCollateral, 36)
 	fundLayer(6)
-	larger := ReplaceOrder(cross(cur), hash, 100, 42, deadline, true)
+	larger := ReplaceOrder(cross(cur), hash, 100, 42, deadline, true, 36)
 	eqUint(t, "new escrow", GetOrder(larger).EscrowCollateral, 42)
 	eqUint(t, "old escrow", GetOrder(hash).EscrowCollateral, 0)
 	testing.SetOriginSend(chain.NewCoins())
 	before = coinOf(alice())
-	smaller := ReplaceOrder(cross(cur), larger, 75, 30, deadline, false)
+	smaller := ReplaceOrder(cross(cur), larger, 75, 30, deadline, false, 42)
 	if coinOf(alice())-before != 12 || IsOrderActive(larger) || !IsOrderActive(smaller) {
 		t.Fatal("wrong replacement refund or active set")
 	}
@@ -116,10 +119,14 @@ func TestReplaceAskPortfolioAndExpiry(cur realm, t *testing.T) {
 	fundLayer(10)
 	c := MakeOrder(cross(cur), other, false, true, 50, 10, nowUnix()+3600, true, alice())
 	testing.SetOriginSend(chain.NewCoins())
-	d := ReplaceOrder(cross(cur), a, 150, 60, nowUnix()+3600, true)
+	d := ReplaceOrder(cross(cur), a, 150, 60, nowUnix()+3600, true, 100)
 	eqUint(t, "ask increased", shares.BalanceOf(alice(), id), 0)
-	e := ReplaceOrder(cross(cur), d, 50, 20, nowUnix()+10, true)
+	e := ReplaceOrder(cross(cur), d, 50, 20, nowUnix()+10, true, 150)
 	eqUint(t, "ask decreased", shares.BalanceOf(alice(), id), 100)
+	mustAbortWith(t, "stale ask cannot debit additional wallet shares", "escrow changed", func() {
+		ReplaceOrder(cross(cur), e, 80, 32, nowUnix()+3600, true, 100)
+	})
+	eqUint(t, "maker shares unchanged", shares.BalanceOf(alice(), id), 100)
 	page, more := RoutingOrders(id, true, true, 2)
 	if more || len(page) != 2 || page[0] != b || page[1] != e {
 		t.Fatal("replacement retained old priority")
@@ -134,7 +141,7 @@ func TestReplaceAskPortfolioAndExpiry(cur realm, t *testing.T) {
 	}
 	testing.SkipHeights(3)
 	mustAbortWith(t, "expired replacement", "not active", func() {
-		ReplaceOrder(cross(cur), e, 50, 20, nowUnix()+3600, true)
+		ReplaceOrder(cross(cur), e, 50, 20, nowUnix()+3600, true, 50)
 	})
 	PruneExpiredOrders(cross(cur), id, true, false, "", 2)
 	data := FrontendOrdersJSON(alice(), id, 0, 1)

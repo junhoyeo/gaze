@@ -7,6 +7,7 @@ import (
 
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pmrouter"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 )
 
 func individualLink(raw string) string {
@@ -30,7 +31,7 @@ func individualMarket(m pamm.MarketView) string {
 	if !pamm.TradingOpen(m.Id) {
 		return b.String() + "Trading has ended. Check your orders to recover escrow and claim fills.\n"
 	}
-	b.WriteString(formNotice + "\nEnter both positive totals: `collateralIn` (ugnot) divided by `sharesIn` (raw shares) sets the limit price. A bid escrows exactly `-send <collateralIn>ugnot`. An ask escrows wallet shares and sends no coins. Enter your own address as `to` to own the order. Choose whether to accept partial fills and set a future Unix-seconds deadline no later than market close (" + strconv.FormatInt(m.Close, 10) + "). Expiry stops fills; cancel separately to return escrow.\n\n")
+	b.WriteString(formNotice + "\nEnter both positive totals: `collateralIn` (ugnot) divided by `sharesIn` (raw shares) sets the limit price. For unified fills, bid at least 0.0001 GNOT per share or ask at most 0.9999. A bid escrows exactly `-send <collateralIn>ugnot`. An ask escrows wallet shares and sends no coins. Enter your own address as `to` to own the order. Choose whether to accept partial fills and set a future Unix-seconds deadline no later than market close (" + strconv.FormatInt(m.Close, 10) + "). Expiry stops fills; cancel separately to return escrow.\n\n")
 	for _, yes := range []bool{true, false} {
 		for _, bid := range []bool{true, false} {
 			label := orderLabel(yes, bid)
@@ -50,6 +51,10 @@ func individualMarket(m pamm.MarketView) string {
 			}
 			if next != "" {
 				b.WriteString("\nAdditional entries not scanned.\n")
+			}
+			if pmrouter.GetListedOrderCount(m.Id, yes, bid) > router.MaxUnifiedOrderScan {
+				b.WriteString("\n" + actionForm("Prune expired listings", "pmrouter", "PruneExpiredOrders", m.Id,
+					sideParam(yes)+"&isBuy="+strconv.FormatBool(bid)) + ". No send. This clears expired listings, not escrow. Leave the cursor blank to start at the best price.\n")
 			}
 		}
 	}
@@ -143,7 +148,12 @@ func renderIndividualOrder(b *strings.Builder, o pmrouter.Order) {
 	if !o.EscrowShares.IsZero() || !o.EscrowCollateral.IsZero() {
 		b.WriteString("- " + orderAction("Cancel and recover escrow", "CancelOrder", o.Hash) + ". No send. Claim fills separately.\n")
 		if active {
-			b.WriteString("- " + orderAction("Replace order", "ReplaceOrder", o.Hash) + ": enter new totals excluding prior fills, a future expiry and a partial-fill choice. Replacement loses queue priority. Claim old fills under this hash. ")
+			escrow := o.EscrowShares
+			if o.IsBuy {
+				escrow = o.EscrowCollateral
+			}
+			url := webRoot + "pmrouter$help&func=ReplaceOrder&orderHash=" + o.Hash + "&expectedEscrow=" + escrow.String()
+			b.WriteString("- " + link("Replace order", url) + ": enter new totals excluding prior fills, a future expiry and a partial-fill choice. If escrow changes, refresh and review again. Replacement loses queue priority. Claim old fills under this hash. ")
 			if o.IsBuy {
 				b.WriteString("Send only the positive increase over current ugnot escrow; a decrease is refunded. Recheck after any fill.\n")
 			} else {

@@ -119,7 +119,7 @@ func TestUnifiedBoundedWalkAndExpiry(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	fundRouter(100)
 	Buy(cross(cur), id, true, 100, 0, alice())
-	for i := 0; i < MaxUnifiedFills+1; i++ {
+	for i := 0; i < MaxUnifiedOrderScan+1; i++ {
 		testing.SetRealm(testing.NewUserRealm(alice()))
 		testing.SetOriginSend(chain.NewCoins())
 		pmrouter.MakeOrder(cross(cur), id, true, false, 2, 1, nowUnix()+5, true, alice())
@@ -130,6 +130,15 @@ func TestUnifiedBoundedWalkAndExpiry(cur realm, t *testing.T) {
 		t.Fatal("must stop at the combined fill bound before worse liquidity")
 	}
 	testing.SkipHeights(2)
+	p = planUnified(id, true, true, math.I64(100), 9999)
+	if !p.truncated || len(p.fills) != 0 {
+		t.Fatal("do not jump an unseen price beyond the scan limit")
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	removed, _ := pmrouter.PruneExpiredOrders(cross(cur), id, true, false, "", MaxUnifiedOrderScan)
+	if removed != MaxUnifiedOrderScan {
+		t.Fatal("bounded pruning must clear the expired prefix")
+	}
 	p = planUnified(id, true, true, math.I64(100), 9999)
 	if p.truncated || len(p.fills) != 1 || p.fills[0].priceBps != 6000 {
 		t.Fatal("expired FIFO asks must not mask pooled liquidity")

@@ -20,7 +20,6 @@
 package pmrouter
 
 import (
-	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
@@ -31,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	rmath "gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 	"gno.land/p/nt/avl/v0"
@@ -66,10 +66,10 @@ type Order struct {
 
 // Level is one price level of the order book view.
 type Level struct {
-	PriceBps int64
-	Shares   *uint256.Uint
+	PriceBps   int64
+	Shares     *uint256.Uint
 	Collateral *uint256.Uint
-	Count    int
+	Count      int
 }
 
 var (
@@ -270,14 +270,22 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 // ReplaceOrder cancels the unfilled portion and posts a new order at the
 // back of its price queue. The amounts describe the new order only; proceeds
 // already earned remain claimable under the original hash. Only the escrow
-// difference moves between the realm and the maker.
-func ReplaceOrder(cur realm, orderHash string, sharesIn, collateralIn, deadline int64, partialFill bool) string {
+// difference moves between the realm and the maker. Bind the reviewed escrow
+// so that intervening fills cannot turn a refund into a wallet debit.
+func ReplaceOrder(cur realm, orderHash string, sharesIn, collateralIn, deadline int64, partialFill bool, expectedEscrow int64) string {
 	old := getOrder(orderHash)
 	if old.Owner != callerAddr() {
 		errors.Fail(errors.Unauthorized, "caller is not the order owner")
 	}
 	if !IsOrderActive(orderHash) {
 		errors.Fail(errors.State, "order is not active")
+	}
+	escrow := old.EscrowShares
+	if old.IsBuy {
+		escrow = old.EscrowCollateral
+	}
+	if !escrow.Eq(math.Amount("expectedEscrow", expectedEscrow)) {
+		errors.Fail(errors.State, "escrow changed; review the order again")
 	}
 	hash, userPaid := placeOrder(cur, old.MarketId, old.IsYes, old.IsBuy, sharesIn, collateralIn,
 		deadline, partialFill, old.Owner, old)

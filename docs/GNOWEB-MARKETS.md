@@ -133,7 +133,7 @@ with actual balances, including refunds and returned shares, after inclusion.
 | --- | --- | --- |
 | `router.BuyUnified` / `SellUnified` | As with the v2 buy and sell forms below | Same units and send rules. Use a fresh unified quote, a finite deadline and a positive aggregate minimum. `allowVaultMint=false` by default on buys. |
 | `pmrouter.MakeOrder` | `marketId`, `isYes`, `isBuy` | Positive `sharesIn` and `collateralIn`, future Unix-seconds `deadline` by close, `partialFill`, own address as `to`. Bid sends exactly `collateralIn` ugnot; ask supplies wallet shares without sending coins. |
-| `pmrouter.ReplaceOrder` | `orderHash` | Owner only, active orders only. Enter new totals **excluding** old fills, new deadline and `partialFill`. Same market, side and direction. A bid sends exactly the positive increase over current escrow, otherwise nothing. A decrease is refunded. An ask transfers the share difference with no send. Refresh after fills. Replacement has a new hash and queue position. |
+| `pmrouter.ReplaceOrder` | `orderHash`, `expectedEscrow` (remaining ugnot on bids or raw shares on asks) | Owner only, active orders only. Enter new totals **excluding** old fills, new deadline and `partialFill`. Same market, side and direction. A bid sends exactly the positive increase over current escrow, otherwise nothing. A decrease is refunded. An ask transfers the share difference with no send. Refresh after fills. Replacement has a new hash and queue position. |
 | `pmrouter.CancelOrder` | `orderHash` | Owner supplies recipient `to`, no send. Returns remaining escrow only. |
 | `pmrouter.ClaimProceeds` | `orderHash` | Owner supplies recipient `to`, no send. Pays unclaimed ugnot on asks or outcome shares on bids without cancelling. |
 

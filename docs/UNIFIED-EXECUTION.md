@@ -50,7 +50,10 @@ and claims. A future order deadline is capped at market close. It stops being
 fillable after that deadline or when trading closes. Check `IsOrderActive`;
 raw `Active` alone is not enough.
 
-`ReplaceOrder` requires an active order and its owner. Supply the full new
+`ReplaceOrder` requires an active order and its owner. Its final argument,
+`expectedEscrow`, binds the observed remaining ugnot on a bid or raw shares
+on an ask. If a fill changes escrow, refresh and review a new order rather
+than spending a different amount. Supply the full new
 size and collateral, not an increment. It preserves market, outcome and side,
 loses FIFO priority and gets a new hash. For a bid send only the positive
 difference over **remaining** escrow. For an ask the share difference moves
