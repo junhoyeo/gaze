@@ -239,6 +239,10 @@ func link(label, url string) string {
 
 // Entity-encode ASCII punctuation so market text cannot open Markdown links,
 // HTML, or gnoweb forms. Bound the rendered text and flatten line breaks.
+// Drop control (Cc) and format (Cf) characters: bidirectional overrides and
+// isolates (U+202A-202E, U+2066-2069), zero-width characters and tag
+// characters would make a question read differently from its logical text on
+// the detail page, the review page and link labels.
 func plainText(text string, limit int) string {
 	var b strings.Builder
 	for i, r := range text {
@@ -249,7 +253,7 @@ func plainText(text string, limit int) string {
 		switch {
 		case unicode.IsSpace(r):
 			b.WriteByte(' ')
-		case unicode.IsControl(r):
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
 			continue
 		case r >= '!' && r <= '/' || r >= ':' && r <= '@' || r >= '[' && r <= '\x60' || r >= '{' && r <= '~':
 			b.WriteString("&#" + strconv.Itoa(int(r)) + ";")
