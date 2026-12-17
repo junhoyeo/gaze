@@ -5,9 +5,12 @@ No network writes happen unless --broadcast is explicitly supplied. A signer is
 never registered automatically and its private key is never included in evidence.
 """
 import argparse
+import http.client
+import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import urllib.parse
@@ -17,14 +20,45 @@ from pathlib import Path
 ORACLE = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
 CTF = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
 HEX32 = re.compile(r"0x[0-9a-fA-F]{64}\Z")
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+URL_FORBIDDEN = re.compile(r"[\x00-\x20\x7f\\]")
 HEX_QUANTITY = re.compile(r"0x[0-9a-fA-F]+\Z")
 HEX_NODE = re.compile(r"0x(?:[0-9a-fA-F]{2})*\Z")
 MARKET = re.compile(r"[0-9a-fA-F]{64}\Z")
 
 
-def check_rpc_scheme(url):
-    if not url.startswith("https://") and not (url.startswith("http://127.0.0.1:") or url.startswith("http://localhost:")):
-        raise ValueError("source RPC must be HTTPS (loopback HTTP is allowed)")
+def check_rpc_url(url):
+    """Validate a source RPC URL and return (scheme, host, port).
+
+    Every message here is URL-free: provider URLs usually carry API keys. The host
+    checked here must be the host urllib connects to, so anything urllib would
+    rewrite (userinfo, percent-escapes) is refused instead of normalised.
+    """
+    if not isinstance(url, str) or URL_FORBIDDEN.search(url):
+        raise ValueError("source RPC URL is malformed")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        netloc = parts.netloc
+    except ValueError:
+        raise ValueError("source RPC URL is malformed") from None
+    if parts.scheme not in ("https", "http"):
+        raise ValueError("source RPC must be HTTPS (loopback HTTP with an explicit port is allowed)")
+    if "@" in netloc:
+        raise ValueError("source RPC URL must not contain user:password@ credentials "
+                         "(put the provider key in the URL path or query)")
+    if "%" in netloc:
+        raise ValueError("source RPC URL host must not contain percent-escapes")
+    try:
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        raise ValueError("source RPC URL is malformed") from None
+    if not host:
+        raise ValueError("source RPC URL has no host")
+    if parts.scheme == "https":
+        return parts.scheme, host, port or 443
+    if host in LOOPBACK_HOSTS and port is not None:
+        return parts.scheme, host, port
+    raise ValueError("source RPC must be HTTPS (loopback HTTP with an explicit port is allowed)")
 
 
 class RefuseDowngradeRedirect(urllib.request.HTTPRedirectHandler):
@@ -32,9 +66,10 @@ class RefuseDowngradeRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         target = urllib.parse.urljoin(req.full_url, newurl)
-        if req.full_url.startswith("https://") and not target.startswith("https://"):
+        if urllib.parse.urlsplit(req.full_url).scheme == "https" \
+                and urllib.parse.urlsplit(target).scheme != "https":
             raise ValueError("source RPC redirected from HTTPS to a non-HTTPS URL; refusing")
-        check_rpc_scheme(target)
+        check_rpc_url(target)
         return super().redirect_request(req, fp, code, msg, headers, target)
 
 
@@ -42,15 +77,20 @@ OPENER = urllib.request.build_opener(RefuseDowngradeRedirect)
 
 
 def rpc(url, method, params):
-    check_rpc_scheme(url)
+    check_rpc_url(url)
     request = urllib.request.Request(
         url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
         headers={"Content-Type": "application/json"})
-    with OPENER.open(request, timeout=25) as response:
-        try:
-            body = json.load(response)
-        except ValueError as error:
-            raise ValueError("RPC %s returned a response that is not valid JSON" % method) from error
+    try:
+        with OPENER.open(request, timeout=25) as response:
+            raw = response.read()
+    except http.client.HTTPException as error:
+        # Not an OSError, and its text can echo the URL (InvalidURL), so report the type only.
+        raise ValueError("RPC %s transport error: %s" % (method, type(error).__name__)) from None
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise ValueError("RPC %s returned a response that is not valid JSON" % method) from None
     if not isinstance(body, dict):
         raise ValueError("RPC %s returned a malformed JSON-RPC response" % method)
     if body.get("error") or "result" not in body or body["result"] is None:
@@ -87,16 +127,27 @@ def check_header(block):
 
 
 def provider_identity(url):
-    """Lowercase host that names the operator; loopback nodes are told apart by port."""
+    """Canonical operator identity: the host, plus the port for loopback nodes."""
+    scheme, host, port = check_rpc_url(url)
+    host = host.rstrip(".")
     try:
-        parts = urllib.parse.urlsplit(url.strip())
-        host = (parts.hostname or "").rstrip(".").lower()
-        port = parts.port
-    except ValueError as error:
-        raise ValueError("source RPC URL is malformed") from error
-    if not host:
-        raise ValueError("source RPC URL has no host")
-    return (host, port) if host in ("127.0.0.1", "localhost", "::1") else (host,)
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        try:  # legacy inet_aton spellings such as 2130706433 or 0x7f.1
+            address = ipaddress.IPv4Address(socket.inet_aton(host))
+        except (OSError, ValueError):
+            address = None
+    if address is not None:
+        mapped = getattr(address, "ipv4_mapped", None)
+        host = (mapped or address).compressed
+    else:
+        try:
+            host = host.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            raise ValueError("source RPC URL is malformed") from None
+    if host == "localhost":
+        host = "127.0.0.1"
+    return (host, port) if host in ("127.0.0.1", "::1") else (host,)
 
 
 def finalized_pair(primary, secondary, chain_id, block_number=None):

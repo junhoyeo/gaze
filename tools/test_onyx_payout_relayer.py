@@ -7,6 +7,8 @@ import os
 import tempfile
 import unittest
 import unittest.mock
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -85,28 +87,66 @@ class FinalityTests(unittest.TestCase):
     def test_rejects_same_host_spelled_differently(self):
         variants = ["https://a.example", "https://A.EXAMPLE/", "https://a.example:443",
                     "https://a.example./", "https://a.example/v2/other-key",
-                    "https://user:pw@a.example/path?x=1"]
+                    "https://a.example:8443/rpc?key=other"]
         for variant in variants:
             with self.subTest(variant=variant):
                 with patch.object(relayer, "rpc") as mocked:
                     with self.assertRaisesRegex(ValueError, "independent.*same host") as raised:
                         relayer.finalized_pair("https://a.example", variant, 137)
                 mocked.assert_not_called()
-                self.assertNotIn("pw", str(raised.exception))
+                self.assertNotIn("other-key", str(raised.exception))
+
+    def test_equivalent_ip_and_idna_spellings_are_the_same_provider(self):
+        groups = [
+            ["https://192.0.2.7/a", "https://192.0.2.7:443/", "https://[::ffff:192.0.2.7]/"],
+            ["https://[2001:db8::1]/", "https://[2001:0db8:0:0:0:0:0:1]:8443/",
+             "https://[2001:DB8::1]/x"],
+            ["https://b\u00fccher.example/", "https://xn--bcher-kva.example/",
+             "https://B\u00dcCHER.example./k"],
+            ["http://localhost:8545", "http://127.0.0.1:8545/", "http://LOCALHOST:8545"],
+        ]
+        for group in groups:
+            identities = {relayer.provider_identity(url) for url in group}
+            self.assertEqual(len(identities), 1, group)
+
+    def test_legacy_ipv4_spellings_are_the_same_provider(self):
+        for spelling in ("https://3221225991/", "https://0xc0.0x00.0x02.0x07/", "https://192.0.2.7./"):
+            with self.subTest(spelling=spelling):
+                self.assertEqual(relayer.provider_identity(spelling),
+                                 relayer.provider_identity("https://192.0.2.7/"))
 
     def test_distinct_hosts_and_loopback_ports_are_independent(self):
         self.assertNotEqual(relayer.provider_identity("https://a.example"),
                             relayer.provider_identity("https://b.example"))
         self.assertNotEqual(relayer.provider_identity("http://127.0.0.1:8545"),
                             relayer.provider_identity("http://127.0.0.1:8546"))
-        self.assertEqual(relayer.provider_identity("http://localhost:8545"),
-                         relayer.provider_identity("http://LOCALHOST:8545/"))
+        self.assertNotEqual(relayer.provider_identity("https://192.0.2.7"),
+                            relayer.provider_identity("https://192.0.2.8"))
 
     def test_rejects_unparseable_provider_urls(self):
-        for url in ("not a url", "https://", "https://a.example:notaport"):
+        for url in ("not a url", "https://", "https://a.example:notaport", "https://a.example:99999",
+                    "https://a.exa mple/", "https://a.example/\n", "https:\\\\a.example",
+                    "https://[::1", "https://a..b\u0000.example/"):
             with self.subTest(url=url):
                 with self.assertRaisesRegex(ValueError, "source RPC URL"):
                     relayer.provider_identity(url)
+
+    def test_credentials_in_the_url_are_refused_without_echoing_them(self):
+        for url in ("https://user:SECRETPW@a.example/x", "https://SECRETPW@a.example/",
+                    "https://a.example:SECRETPW@b.example/", "http://127.0.0.1:1@evil.example/"):
+            with self.subTest(url=url):
+                for call in (relayer.provider_identity, lambda u: relayer.rpc(u, "eth_chainId", [])):
+                    with patch.object(relayer.OPENER, "open") as opened:
+                        with self.assertRaisesRegex(ValueError, "credentials") as raised:
+                            call(url)
+                    opened.assert_not_called()
+                    self.assertNotIn("SECRETPW", str(raised.exception))
+                    self.assertNotIn("evil.example", str(raised.exception))
+
+    def test_nonnumeric_port_is_malformed_without_echoing_it(self):
+        with self.assertRaisesRegex(ValueError, "malformed") as raised:
+            relayer.rpc("https://a.example:SECRETPW/x", "eth_chainId", [])
+        self.assertNotIn("SECRETPW", str(raised.exception))
 
     def test_rejects_forked_roots(self):
         with patch.object(relayer, "rpc", side_effect=source_rpc(different_root=True)):
@@ -127,8 +167,16 @@ class FinalityTests(unittest.TestCase):
                          "137|90|1797400000|" + ROOT)
 
     def test_rejects_unencrypted_http(self):
-        with self.assertRaisesRegex(ValueError, "HTTPS"):
-            relayer.rpc("http://example.com", "eth_chainId", [])
+        for url in ("http://example.com", "http://example.com:80/", "http://127.0.0.1/",
+                    "http://localhost/", "http://127.0.0.1.evil.example:8545/",
+                    "http://localhost.evil.example:8545/", "http://[::1]:8545/", "ftp://a.example/",
+                    "file:///etc/passwd", "//a.example/", ""):
+            with self.subTest(url=url):
+                with self.assertRaisesRegex(ValueError, "HTTPS"):
+                    relayer.rpc(url, "eth_chainId", [])
+        self.assertEqual(relayer.check_rpc_url("http://127.0.0.1:8545"), ("http", "127.0.0.1", 8545))
+        self.assertEqual(relayer.check_rpc_url("http://localhost:1/"), ("http", "localhost", 1))
+        self.assertEqual(relayer.check_rpc_url("https://a.example"), ("https", "a.example", 443))
 
 
 class RedirectTests(unittest.TestCase):
@@ -150,6 +198,35 @@ class RedirectTests(unittest.TestCase):
     def test_https_to_https_redirect_is_followed(self):
         followed = self.redirect("https://a.example/rpc", "https://a.example/v2")
         self.assertEqual(followed.full_url, "https://a.example/v2")
+
+    def test_userinfo_prefix_cannot_smuggle_a_remote_host_past_the_loopback_check(self):
+        sneaky = "http://127.0.0.1:1@evil.example/"
+        self.assertTrue(sneaky.startswith("http://127.0.0.1:"))  # what the old prefix check accepted
+        for source in ("http://127.0.0.1:8545/", "http://localhost:8545/", "https://a.example/rpc"):
+            for target in (sneaky, "http://localhost:1@evil.example/", "http://127.0.0.1:1\\@evil.example/",
+                           "http://127.0.0.1:1%40evil.example/", "https://a.example%40evil.example/"):
+                with self.subTest(source=source, target=target):
+                    with self.assertRaises(ValueError):
+                        self.redirect(source, target)
+
+    def test_validated_host_is_the_host_urllib_connects_to(self):
+        accepted = ["https://a.example/x", "https://a.example#@evil.example/",
+                    "https://a.example?@evil.example/", "https://a.example/@evil.example/",
+                    "http://127.0.0.1:8545/@evil.example", "http://localhost:9?q=@evil.example",
+                    "https://[2001:db8::1]:8443/rpc", "https://A.Example:444/"]
+        for url in accepted:
+            with self.subTest(url=url):
+                scheme, host, port = relayer.check_rpc_url(url)
+                # With userinfo and escapes refused, urllib connects to exactly the netloc.
+                self.assertEqual(urllib.request.Request(url).host,
+                                 urllib.parse.urlsplit(url).netloc)
+                self.assertNotIn("evil", host)
+
+    def test_loopback_http_redirect_requires_explicit_loopback_port(self):
+        for target in ("http://127.0.0.1/", "http://localhost/x", "http://127.0.0.1.evil.example:1/"):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ValueError, "HTTPS"):
+                    self.redirect("http://127.0.0.1:8545/", target)
 
     def test_loopback_http_may_not_redirect_to_arbitrary_http(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
@@ -492,6 +569,105 @@ class MalformedResponseTests(unittest.TestCase):
         self.assertIn("relayer: RPC eth_chainId returned a response that is not valid JSON", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         self.assertNotIn("127.0.0.1", result.stderr)
+
+
+class TransportErrorTests(unittest.TestCase):
+    """http.client errors are not OSError; they must not escape as tracebacks or echo the URL."""
+    SECRET = "SECRETPW"
+
+    def raw_server(self, payload):
+        import socket
+        import threading
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        self.addCleanup(listener.close)
+
+        def serve():
+            while True:
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                with conn:
+                    conn.settimeout(5)
+                    try:
+                        received = b""
+                        while b"\r\n\r\n" not in received:
+                            chunk = conn.recv(65536)
+                            if not chunk:
+                                break
+                            received += chunk
+                        length = int(received.lower().split(b"content-length:")[1].split(b"\r\n")[0])
+                        body = received.split(b"\r\n\r\n", 1)[1]
+                        while len(body) < length:
+                            body += conn.recv(65536)
+                        conn.sendall(payload)
+                    except OSError:
+                        pass
+        threading.Thread(target=serve, daemon=True).start()
+        return "http://127.0.0.1:%d/v2/%s" % (listener.getsockname()[1], self.SECRET)
+
+    def run_cli(self, url_a, url_b=None):
+        import subprocess
+        import sys
+        env = {**os.environ, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
+               "TEST_RPC_A": url_a, "TEST_RPC_B": url_b or "https://b.example"}
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "out.json"
+            result = subprocess.run(
+                [sys.executable, str(Path(relayer.__file__)), "header",
+                 "--primary-rpc-env", "TEST_RPC_A", "--secondary-rpc-env", "TEST_RPC_B",
+                 "--out", str(out)], env=env, capture_output=True, text=True, timeout=60)
+            self.assertFalse(out.exists())
+        return result
+
+    def assert_clean_failure(self, result, message):
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(message, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn(self.SECRET, result.stdout + result.stderr)
+
+    def test_garbage_status_line_exits_cleanly(self):
+        url = self.raw_server(b"NOT-HTTP garbage\r\n\r\n")
+        self.assert_clean_failure(self.run_cli(url), "relayer: RPC eth_chainId transport error: BadStatusLine")
+
+    def test_truncated_body_exits_cleanly(self):
+        url = self.raw_server(b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{\"result\"")
+        self.assert_clean_failure(self.run_cli(url), "transport error: IncompleteRead")
+
+    def test_oversized_status_line_exits_cleanly(self):
+        url = self.raw_server(b"HTTP/1.1 200 " + b"A" * 70000 + b"\r\n\r\n")
+        self.assert_clean_failure(self.run_cli(url), "transport error: LineTooLong")
+
+    def test_http_client_exceptions_become_value_errors_without_the_url(self):
+        import http.client
+        for error in (http.client.InvalidURL("nonnumeric port: '%s@a.example'" % self.SECRET),
+                      http.client.BadStatusLine("garbage"), http.client.IncompleteRead(b"x", 5),
+                      http.client.LineTooLong("status line"), http.client.NotConnected(),
+                      http.client.ResponseNotReady()):
+            with self.subTest(error=type(error).__name__):
+                with patch.object(relayer.OPENER, "open", side_effect=error):
+                    with self.assertRaises(ValueError) as raised:
+                        relayer.rpc("https://a.example/v2/key", "eth_chainId", [])
+                self.assertEqual(str(raised.exception),
+                                 "RPC eth_chainId transport error: " + type(error).__name__)
+
+    def test_userinfo_url_exits_cleanly_and_never_prints_the_secret(self):
+        for url in ("https://user:%s@a.example/x" % self.SECRET, "https://a.example:%s@b.example/" % self.SECRET,
+                    "https://a.example:%s/x" % self.SECRET):
+            with self.subTest(url=url):
+                result = self.run_cli(url)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertRegex(result.stderr, "relayer: source RPC URL")
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertNotIn(self.SECRET, result.stdout + result.stderr)
+
+    def test_same_host_with_userinfo_is_rejected_without_leaking(self):
+        result = self.run_cli("https://a.example/x", "https://user:%s@a.example/y" % self.SECRET)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn(self.SECRET, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 class PayoutTests(unittest.TestCase):
