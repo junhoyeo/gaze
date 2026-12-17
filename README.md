@@ -35,6 +35,12 @@ GNU Affero General Public License, version 3 or later.
 
 ## Deployment
 
+For a fresh deployment, see [unified execution](docs/UNIFIED-EXECUTION.md)
+for price priority across pooled levels and individual orders, and
+[gnoweb markets](docs/GNOWEB-MARKETS.md) for the corresponding realm pages.
+These are source and local-node capabilities. The public v2 contracts below
+have not changed; their market IDs and balances stay on v2.
+
 The [Gaze frontend repository](https://github.com/junhoyeo/gazeprotocol-frontend)
 contains the source for the [Gaze website](https://gazeprotocol.org/), the
 [research archive](https://gazeprotocol.org/blog/), and the Live and Practice

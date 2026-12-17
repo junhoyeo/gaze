@@ -17,7 +17,15 @@ position, reload and compare the result with independent balance queries.
 
 ## Product and execution policy
 
-**Trade** calls `BuyWithPolicy` with `allowVaultMint=false`. A book or vault fill
+On a verified unified deployment, `FrontendVersionJSON()` advertises
+`unifiedExecution: true` and `pmrouterPath` matching the deployment manifest.
+Use `BuyUnified` and `SellUnified` (same argument lists as `BuyWithPolicy` and
+`SellWithSweep` below), and their `QuoteBuyUnifiedJSON` and `QuoteSellUnifiedJSON`
+views. They use a single bounded book walk across both venues. See
+[unified execution](UNIFIED-EXECUTION.md) for limits, registration and custody.
+Never substitute a different realm for an older deployment's router.
+
+On Onyx v2, **Trade** calls `BuyWithPolicy` with `allowVaultMint=false`. A book or vault fill
 delivers the selected shares, an AMM route exchanges the opposite split leg,
 and unused collateral refunds to the payer. The protocol cannot silently leave
 an opposite vault position when this flag is false.
@@ -32,7 +40,7 @@ recipient; the proceeds are not all yield.
 does not force a vault deposit. An interface using this policy must explain
 that distinction before signing.
 
-The routed buy priority is pooled orderbook → qualified vault → usable AMM →
+The v2 buy priority is pooled orderbook → qualified vault → usable AMM →
 permitted eligible mint → refund. `pmrouter` is a separate book and is not
 swept. This is a priority router, not a global allocation optimizer. If the AMM
 is usable, it consumes the entire remainder, so it cannot also leave a mint
@@ -111,7 +119,8 @@ quote, synchronous broadcast response or unrelated later event is insufficient.
 | `inputRaw` | Buy collateral, or selected shares requested for a sell |
 | `minimumOutputRaw` | Actual submitted minimum; quote buys/sells use zero before client slippage selection |
 | `desiredSharesRaw`, `oppositeVaultSharesRaw`, `refundRaw` | Actual or expected buy position and payer refund |
-| `routes` | Venue `book`, `vault`, `amm`, `mint`, with `collateralRaw` and `sharesRaw` |
+| `routes` | Venue `book`, `vault`, `amm`, `mint`, plus `orders` for unified trades, with `collateralRaw` and `sharesRaw` |
+| `bookFills`, `bookTruncated` | Unified only: ordered invoices with the posted ratio and order hash (empty for pooled), and whether the bounded walk stopped early |
 | `deadline`, `observedHeight`, `observedAt` | Decimal strings; Unix seconds for times |
 | `bookLimitBps`, `feeBps`, `resolverFeeBps` | Bounded integer basis-point values |
 | `feesRaw` | `null`; no invented aggregate collateral fee breakdown |
