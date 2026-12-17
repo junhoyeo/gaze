@@ -392,3 +392,56 @@ func TestRouterPaysAsADeploymentRealm(cur realm, t *testing.T) {
 		CreateBidPool(cross(cur), marketId, 100, true, 3000, other.Address())
 	})
 }
+
+// A routed lot shares its invoice with direct fills on the same level. The
+// router must settle the quoted payment exactly, even if the change favors it.
+func TestRoutingLevelExactInvoices(cur realm, t *testing.T) {
+	resetRealm()
+	id := bookWithAsks(cur, t, "Routed invoices", []int64{4000, 5000}, []int64{5, 10})
+	fundBook(3)
+	CreateBidPool(cross(cur), id, 3, false, 6000, alice())
+	fundBook(2)
+	CreateBidPool(cross(cur), id, 2, false, 5000, alice())
+
+	router := testing.NewCodeRealm(shares.RouterPath)
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundBook(1)
+	FillAsk(cross(cur), id, false, 4000, 1, 1, router.Address(), 0)
+	// One share already cost one coin, so four more only cost one.
+	large := math.Add(math.I64(9223372036854775807), math.I64(1))
+	q, pay := QuoteAskLevel(id, false, 4000, large)
+	eqUint(t, "quoted shares", q, 4)
+	eqUint(t, "quoted payment", pay, 1)
+	mustAbortWith(t, "direct call", "only the router", func() {
+		FillRoutingLevel(cross(cur), id, false, true, 4000, q, pay, bob())
+	})
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SetRealm(router)
+	testing.IssueCoins(bookAddr(), chain.NewCoins(chain.NewCoin(Denom, 1)))
+	mustAbortWith(t, "stale overpayment", "ask invoice changed", func() {
+		FillRoutingLevel(cross(cur), id, false, true, 4000, q, math.I64(2), router.Address())
+	})
+	got, paid := FillRoutingLevel(cross(cur), id, false, true, 4000, q, pay, router.Address())
+	eqUint(t, "bought", got, 4)
+	eqUint(t, "paid", paid, 1)
+	eqUint(t, "untouched ask", AskDepth(id, false, 5000), 10)
+
+	// Three shares earned one coin. The remaining two earn two, not one.
+	SellToBid(cross(cur), id, false, 6000, 3, 1, bob(), 0)
+	q, pay = QuoteBidLevel(id, false, 6000, large)
+	eqUint(t, "quoted sale", q, 2)
+	eqUint(t, "quoted proceeds", pay, 2)
+	mustAbortWith(t, "stale underpayment", "bid invoice changed", func() {
+		FillRoutingLevel(cross(cur), id, false, false, 6000, q, math.I64(1), bob())
+	})
+	sold, received := FillRoutingLevel(cross(cur), id, false, false, 6000, q, pay, bob())
+	eqUint(t, "sold", sold, 2)
+	eqUint(t, "received", received, 2)
+	eqUint(t, "untouched bid", BidDepth(id, false, 5000), 2)
+	eqUint(t, "router balance", shares.BalanceOf(router.Address(), sideId(id, false)), 0)
+	if coinOf(bob()) != 3 {
+		t.Fatalf("seller received %d, want 3", coinOf(bob()))
+	}
+	requireBookHoldsOwed(t, id)
+	checkInvariants(t, id)
+}
