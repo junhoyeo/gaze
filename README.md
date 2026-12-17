@@ -40,7 +40,7 @@ contains the source for the [Gaze website](https://gazeprotocol.org/), the
 [research archive](https://gazeprotocol.org/blog/), and the Live and Practice
 market apps.
 
-[Watch the Onyx demo](https://youtu.be/qVffmv1roqo) or
+[Watch the Onyx demo](https://youtu.be/DydMq5sIGRo) or
 [open Live markets](https://gazeprotocol.org/app/live/markets/).
 The [deployment manifest](https://github.com/junhoyeo/gazeprotocol-frontend/blob/main/public/deployments/onyx.json)
 identifies the RPC endpoint, package paths and block anchor used by the browser.
