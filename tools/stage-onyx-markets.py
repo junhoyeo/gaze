@@ -7,6 +7,21 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'r/gaze/markets'
 REALM_ROOT = '/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/'
 
+# Keep the v2 presentation independent of the unified router and pmrouter ABI.
+V2_ACTIONS = '''package markets
+
+func executionPage(section, rest string) string { return "" }
+func individualLink(raw string) string          { return "" }
+func individualMarketLink(id string) string     { return "" }
+
+func tradeLinks(id string) string {
+	buy := webRoot + "router$help&func=BuyWithPolicy&marketId=" + id + "&allowVaultMint=false&buyYes="
+	return "- " + link("Buy YES", buy+"true") + "\\n" +
+		"- " + link("Buy NO", buy+"false") + "\\n" +
+		"- " + actionForm("Sell shares", "router", "SellWithSweep", id, "") + "\\n\\n"
+}
+'''
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -19,6 +34,7 @@ def main():
     out.mkdir(parents=True)
     for name, source in contents.items():
         (out / name).write_text(source.replace(REALM_ROOT, REALM_ROOT + 'v2/'))
+    (out / 'actions.gno').write_text(V2_ACTIONS)
     print(out.resolve())
 
 

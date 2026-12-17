@@ -14,6 +14,22 @@ not get an inferred rule. AMM spot odds require reserves on both sides and
 are not execution prices. The AMM reserves and vault inventory are raw share
 balances, not order book depth or a guarantee that a route can fill.
 
+## Unified deployments and Onyx v2
+
+The repository realm depends on the **unified** router and individual-order
+ABI. Build it alongside its own matching contracts. Its quote readers call
+`QuoteBuyUnifiedJSON` and `TryQuoteSellUnifiedJSON`; the latter returns an
+empty result when no merge route exists. The matching transaction forms are
+`BuyUnified` and `SellUnified`. Router bootstrap registers its market with
+`pmrouter`; a PAMM-only market is not assumed to support these actions.
+
+**Do not redirect these forms to Onyx v2.** The presentation-only staging
+command below selects the v2 source list and supplies a separate legacy
+trade adapter. It omits the unified and individual pages, their imports,
+and their links. It retains `BuyWithPolicy` and `SellWithSweep` against v2.
+A new unified namespace has independent balances, market IDs and positions;
+it is not a view of v2 holdings. No deployment is performed by staging.
+
 ## Package paths
 
 | Purpose | Repository / local workspace | Onyx deployment |
@@ -62,7 +78,8 @@ match the staged ones, then check the directory, detail, and paging links.
   (including depleted or closed-market entries) and links to the next opaque
   cursor when present. These are deposits at shared price levels with
   proportional fills, not discrete resting orders with queue priority. The
-  independent `pmrouter` resting-order venue is not part of this interface.
+  individual `pmrouter` order book is separate and is not exposed in the
+  staged v2 interface.
   Use `markets:limit/<YES market ID>` to find placement forms on open `ugnot`
   markets, including PAMM markets without a router vault.
 - `markets:vault/<YES market ID>` shows public vault inventory. Append a
@@ -78,6 +95,48 @@ signing eligibility. The view does not infer cost basis, P&L, guaranteed
 returns, positions in other venues, or unobserved history. Raw share and
 coin units are marked separately.
 
+## Unified-only pages
+
+- `markets:fifo/<YES market ID>` shows up to ten individual orders for each
+  YES/NO bid/ask book. This bounded preview does not include pooled depth.
+  The price is the original ratio of ugnot to raw shares, not a rounded
+  basis-point quote. Equal-price orders are queued oldest first. A partial
+  fill changes escrow, not the original ratio. An order may require a full
+  fill. Trading must still be open and the individual venue registered to
+  offer placement.
+- `markets:individual/<g1-address>` lists up to ten orders, newest first.
+  Follow the offset links for older entries. New orders can shift these pages.
+  Expiry or early market close stops fills but does not return escrow.
+  Cancel to recover it. Proceeds remain claimable on the original order
+  after cancellation, replacement, expiry or closing. The portfolio links
+  to these separate balances. Wallet totals do not count them twice.
+- `markets:quote/<YES market ID>` describes the read-only quote URL. Append
+  `/<buy|sell>/<yes|no>/<amount>/<book-bps>/<refund|mint>/<g1-address>`.
+  Amount is a positive integer in ugnot for buys or raw shares for sales.
+  Use `refund` for sales. For buys, `mint` allows a fallback that deposits
+  opposite shares and can reset the vault cooldown. The account is also
+  the recipient. A preview uses a 60-second deadline capped at market close;
+  it does not prefill a signing deadline. Address privacy caveats apply.
+
+The book limit (1 to 9,999 bps, or 0 to skip both books) applies only to the
+books. Eligible asks are considered cheapest first, bids highest first.
+Pooled levels win exact ties. Buys then use vault inventory, AMM, and
+explicit mint or refund policy. Sales use bids then the AMM merge route.
+Read `bookFills` for actual planned ordering across `book` (pooled) and
+`orders` (individual). Venue totals in `routes` are not that ordering.
+Check `bookTruncated` before assuming the walk saw every eligible order.
+Use the desired shares or collateral output to set a positive aggregate
+minimum. A quote does not reserve a fill. Reconcile the emitted `TradeReceipt`
+with actual balances, including refunds and returned shares, after inclusion.
+
+| Unified-only form | Prefilled | Signer inputs and custody |
+| --- | --- | --- |
+| `router.BuyUnified` / `SellUnified` | As with the v2 buy and sell forms below | Same units and send rules. Use a fresh unified quote, a finite deadline and a positive aggregate minimum. `allowVaultMint=false` by default on buys. |
+| `pmrouter.MakeOrder` | `marketId`, `isYes`, `isBuy` | Positive `sharesIn` and `collateralIn`, future Unix-seconds `deadline` by close, `partialFill`, own address as `to`. Bid sends exactly `collateralIn` ugnot; ask supplies wallet shares without sending coins. |
+| `pmrouter.ReplaceOrder` | `orderHash` | Owner only, active orders only. Enter new totals **excluding** old fills, new deadline and `partialFill`. Same market, side and direction. A bid sends exactly the positive increase over current escrow, otherwise nothing. A decrease is refunded. An ask transfers the share difference with no send. Refresh after fills. Replacement has a new hash and queue position. |
+| `pmrouter.CancelOrder` | `orderHash` | Owner supplies recipient `to`, no send. Returns remaining escrow only. |
+| `pmrouter.ClaimProceeds` | `orderHash` | Owner supplies recipient `to`, no send. Pays unclaimed ugnot on asks or outcome shares on bids without cancelling. |
+
 ## Gnoweb action handoff
 
 A link opens gnoweb's `$help&func=…` page for the existing function. A page
@@ -89,8 +148,8 @@ storage deposit before any use.
 
 | Form | When shown | Prefilled | What the signer must check |
 | --- | --- | --- | --- |
-| `router.BuyWithPolicy` | Open and registered with the router | `marketId`, `buyYes`, `allowVaultMint=false` | Buy collateral in ugnot; positive `minSharesOut` in raw shares from a fresh quote; book-only `maxPriceBps`; recipient; short Unix-seconds deadline. Set `-send <collateralIn>ugnot` explicitly. The link attaches nothing. |
-| `router.SellWithSweep` | Open and registered with the router | `marketId` | Choose `sellYes`; `sharesIn` in raw shares; positive `minOut` in ugnot from a fresh quote; book-only `minPriceBps`; recipient; short Unix-seconds deadline. Omit `-send`. |
+| `router.BuyWithPolicy` (v2 only in this interface) | Open and registered with the router | `marketId`, `buyYes`, `allowVaultMint=false` | Buy collateral in ugnot; positive `minSharesOut` in raw shares from a fresh quote; book-only `maxPriceBps`; recipient; short Unix-seconds deadline. Set `-send <collateralIn>ugnot` explicitly. The link attaches nothing. |
+| `router.SellWithSweep` (v2 only in this interface) | Open and registered with the router | `marketId` | Choose `sellYes`; `sharesIn` in raw shares; positive `minOut` in ugnot from a fresh quote; book-only `minPriceBps`; recipient; short Unix-seconds deadline. Omit `-send`. |
 | `pamm.Claim` | Resolved | `marketId` | Redeems the signing wallet's **entire winning balance**. Supply an explicit valid recipient and verify winning shares are held by the signing wallet. Omit `-send`. |
 | `orderbook.DepositShares` / `CreateBidPool` | On an open `ugnot` market's pooled limit page | `marketId`, `isYes` for ask or `buyYes` for bid | Set price from 1 to 9,999 bps and the position owner. Ask: positive `sharesIn` (raw shares), no send. Bid: positive `collateralIn` (ugnot), attach exactly `-send <collateralIn>ugnot`. |
 | `orderbook.WithdrawFromPool` / `WithdrawFromBidPool` | Position with whole remaining inventory, even after close | `marketId`, `isYes`, existing `priceBps` | Set amount (`sharesToWithdraw` in raw shares or `collateralToWithdraw` in ugnot). Zero means all whole remaining inventory. Also pays accrued fills. Enter recipient; no send. |
@@ -101,11 +160,11 @@ storage deposit before any use.
 | `router.WithdrawFromVaultWithDeadline` | Entered address has a deposit on this side and no cooldown | `marketId`, `isYes` | Positive raw `vaultShares` cap (withdrawal can return fewer shares), explicit `to`, short Unix-seconds `deadline`; no send. This is separate from claiming vault collateral. |
 | `router.ClaimProceeds` | Entered address has accrued proceeds or unsettled incentive accounting, with no cooldown | `marketId` | Collects eligible proceeds and incentives from both sides. Does not redeem wallet winnings or withdraw shares. Enter `to`; no send. |
 
-An unregistered market remains readable and can show `pamm.Claim` after
+A market unregistered with the router remains readable and can show `pamm.Claim` after
 resolution and pooled limit placement while open if denominated in ugnot. A
 registered market can still have no fillable route. No amount, new price,
 trade limit, deadline, attached collateral, or destination is set by a link.
-A known old price is prefilled solely to identify an existing pool level. `cur`
+A known old price or order hash identifies the existing position. `cur`
 is implicit and is not a transaction argument. Read the deployed ABI with
 `gnokey query vm/qfuncs -data '<package>' -remote https://rpc.onyx.testnets.gno.land:443`.
 
