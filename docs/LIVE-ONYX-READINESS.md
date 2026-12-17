@@ -1,5 +1,7 @@
 # Live Onyx readiness
 
+The operational payout relayer bootstrap and the native-order routing boundary for the two legacy ConditionalTokens mirrors are tracked in [Onyx payout relayer](ONYX-PAYOUT-RELAYER.md). Header registration and finality-checked settlement remain owner-gated; existing native-only market IDs cannot be attached to the router after creation.
+
 ## Onyx v2: current frontend
 
 The [production frontend](https://github.com/junhoyeo/gazeprotocol-frontend) reads `onyx-1` using the
