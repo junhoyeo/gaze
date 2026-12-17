@@ -131,6 +131,38 @@ class FinalityTests(unittest.TestCase):
             relayer.rpc("http://example.com", "eth_chainId", [])
 
 
+class RedirectTests(unittest.TestCase):
+    def redirect(self, source, target, code=302):
+        request = relayer.urllib.request.Request(source, data=b"{}")
+        return relayer.RefuseDowngradeRedirect().redirect_request(
+            request, None, code, "Found", {}, target)
+
+    def test_https_to_http_redirect_is_refused(self):
+        for target in ("http://evil.example/rpc", "http://127.0.0.1:8545/", "ftp://x.example/"):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ValueError, "HTTPS to a non-HTTPS"):
+                    self.redirect("https://a.example/rpc", target)
+
+    def test_protocol_relative_downgrade_is_not_possible_from_https(self):
+        followed = self.redirect("https://a.example/rpc", "//b.example/rpc")
+        self.assertTrue(followed.full_url.startswith("https://b.example"))
+
+    def test_https_to_https_redirect_is_followed(self):
+        followed = self.redirect("https://a.example/rpc", "https://a.example/v2")
+        self.assertEqual(followed.full_url, "https://a.example/v2")
+
+    def test_loopback_http_may_not_redirect_to_arbitrary_http(self):
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            self.redirect("http://127.0.0.1:8545/", "http://evil.example/")
+        followed = self.redirect("http://127.0.0.1:8545/", "http://127.0.0.1:8546/")
+        self.assertEqual(followed.full_url, "http://127.0.0.1:8546/")
+
+    def test_rpc_goes_through_the_redirect_policy_opener(self):
+        handlers = [type(handler) for handler in relayer.OPENER.handlers]
+        self.assertIn(relayer.RefuseDowngradeRedirect, handlers)
+        self.assertNotIn(relayer.urllib.request.HTTPRedirectHandler, handlers)
+
+
 class SignerTests(unittest.TestCase):
     def test_keypair_roundtrip(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -345,7 +377,7 @@ class MalformedResponseTests(unittest.TestCase):
     def http_returns(self, raw):
         response = unittest.mock.MagicMock()
         response.__enter__.return_value = io.BytesIO(raw)
-        return patch.object(relayer.urllib.request, "urlopen", return_value=response)
+        return patch.object(relayer.OPENER, "open", return_value=response)
 
     def test_rpc_rejects_non_json_and_non_object_bodies(self):
         for raw in (b"<html>502 Bad Gateway</html>", b"", b"[1, 2]", b'"ok"', b"null", b"\xff\xfe"):

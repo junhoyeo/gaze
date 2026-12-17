@@ -18,17 +18,34 @@ ORACLE = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
 CTF = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
 HEX32 = re.compile(r"0x[0-9a-fA-F]{64}\Z")
 HEX_NODE = re.compile(r"0x(?:[0-9a-fA-F]{2})*\Z")
-HEX20 = re.compile(r"0x[0-9a-fA-F]{40}\Z")
 MARKET = re.compile(r"[0-9a-fA-F]{64}\Z")
 
 
-def rpc(url, method, params):
+def check_rpc_scheme(url):
     if not url.startswith("https://") and not (url.startswith("http://127.0.0.1:") or url.startswith("http://localhost:")):
         raise ValueError("source RPC must be HTTPS (loopback HTTP is allowed)")
+
+
+class RefuseDowngradeRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only to destinations the RPC URL policy would accept directly."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if req.full_url.startswith("https://") and not target.startswith("https://"):
+            raise ValueError("source RPC redirected from HTTPS to a non-HTTPS URL; refusing")
+        check_rpc_scheme(target)
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+OPENER = urllib.request.build_opener(RefuseDowngradeRedirect)
+
+
+def rpc(url, method, params):
+    check_rpc_scheme(url)
     request = urllib.request.Request(
         url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
         headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=25) as response:
+    with OPENER.open(request, timeout=25) as response:
         try:
             body = json.load(response)
         except ValueError as error:
