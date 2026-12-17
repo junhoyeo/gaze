@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -334,6 +335,122 @@ class HeaderBroadcastTests(unittest.TestCase):
             command = broadcast.call_args.args[0]
             args = [command[i + 1] for i, value in enumerate(command) if value == "-args"]
             self.assertEqual(args[:2], ["137", "90"])
+
+
+class MalformedResponseTests(unittest.TestCase):
+    """Garbage from a provider must surface as ValueError, never a KeyError/TypeError traceback."""
+    A, B = "https://a.example", "https://b.example"
+    NUMERATOR, DENOMINATOR = "0x" + "ab" * 32, "0x" + "cd" * 32
+
+    def http_returns(self, raw):
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value = io.BytesIO(raw)
+        return patch.object(relayer.urllib.request, "urlopen", return_value=response)
+
+    def test_rpc_rejects_non_json_and_non_object_bodies(self):
+        for raw in (b"<html>502 Bad Gateway</html>", b"", b"[1, 2]", b'"ok"', b"null", b"\xff\xfe"):
+            with self.subTest(raw=raw), self.http_returns(raw):
+                with self.assertRaisesRegex(ValueError, "RPC eth_chainId"):
+                    relayer.rpc(self.A, "eth_chainId", [])
+
+    def test_chain_id_must_be_a_hex_string(self):
+        for bad in (137, ["0x89"], "polygon", "-0x89", {"id": 1}):
+            with self.subTest(bad=bad), patch.object(relayer, "rpc", return_value=bad):
+                with self.assertRaisesRegex(ValueError, "malformed chain id"):
+                    relayer.finalized_pair(self.A, self.B, 137)
+
+    def test_header_fields_of_wrong_type_are_invalid_not_a_traceback(self):
+        for field, bad in (("stateRoot", 5), ("hash", None), ("number", 90), ("timestamp", [1]),
+                           ("number", "ninety")):
+            with self.subTest(field=field, bad=bad):
+                broken = {**block(), field: bad}
+                with self.assertRaisesRegex(ValueError, "invalid source header fields"):
+                    relayer.check_header(broken)
+
+    def proof_response(self, **overrides):
+        base = {"address": CONTRACT, "accountProof": ["0xa1"], "storageProof": [
+            {"key": self.NUMERATOR, "value": "0x1", "proof": ["0xb1"]},
+            {"key": self.DENOMINATOR, "value": "0x1", "proof": ["0xb2"]}]}
+        return {**base, **overrides}
+
+    def run_proof(self, proof):
+        def fake_rpc(url, method, params):
+            return proof if method == "eth_getProof" else "0x1"
+        with patch.object(relayer, "proof_slots", return_value=(self.NUMERATOR, self.DENOMINATOR)), \
+             patch.object(relayer, "rpc", side_effect=fake_rpc):
+            return relayer.proof_evidence(self.A, self.B, {"blockNumber": 90}, "0x" + "44" * 32, CONTRACT)
+
+    def test_well_formed_proof_still_succeeds(self):
+        result = self.run_proof(self.proof_response())
+        self.assertEqual((result["yesNumerator"], result["denominator"]), (1, 1))
+
+    def test_malformed_eth_getproof_shapes_are_value_errors(self):
+        good = self.proof_response()["storageProof"]
+        cases = {
+            "not an object": ["0xa1"],
+            "storageProof not a list": self.proof_response(storageProof={"key": "0x"}),
+            "storage entry not an object": self.proof_response(storageProof=["x", "y"]),
+            "storage entry without key": self.proof_response(storageProof=[{"value": "0x1"}, good[1]]),
+            "key not a string": self.proof_response(storageProof=[{**good[0], "key": 7}, good[1]]),
+            "duplicate key": self.proof_response(storageProof=[good[0], good[0]]),
+            "value missing": self.proof_response(storageProof=[{"key": good[0]["key"], "proof": ["0xb1"]}, good[1]]),
+            "value not hex": self.proof_response(storageProof=[{**good[0], "value": "one"}, good[1]]),
+            "value not a string": self.proof_response(storageProof=[{**good[0], "value": 1}, good[1]]),
+            "address missing": {k: v for k, v in self.proof_response().items() if k != "address"},
+            "address not a string": self.proof_response(address=12),
+            "account proof missing": {k: v for k, v in self.proof_response().items() if k != "accountProof"},
+            "account proof a string": self.proof_response(accountProof="0xa1"),
+            "account proof node not hex": self.proof_response(accountProof=["zz"]),
+            "account proof node not a string": self.proof_response(accountProof=[1]),
+            "storage proof not a list": self.proof_response(storageProof=[{**good[0], "proof": "0xb1"}, good[1]]),
+            "storage proof node odd length": self.proof_response(storageProof=[{**good[0], "proof": ["0xb"]}, good[1]]),
+        }
+        for name, proof in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(ValueError):
+                    self.run_proof(proof)
+
+    def test_malformed_storage_at_result_is_a_value_error(self):
+        def fake_rpc(url, method, params):
+            return self.proof_response() if method == "eth_getProof" else {"oops": 1}
+        with patch.object(relayer, "proof_slots", return_value=(self.NUMERATOR, self.DENOMINATOR)), \
+             patch.object(relayer, "rpc", side_effect=fake_rpc):
+            with self.assertRaisesRegex(ValueError, "malformed eth_getStorageAt result"):
+                relayer.proof_evidence(self.A, self.B, {"blockNumber": 90}, "0x" + "44" * 32, CONTRACT)
+
+    def test_cli_reports_malformed_response_without_traceback(self):
+        import http.server
+        import subprocess
+        import sys
+        import threading
+
+        class Garbage(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"<html>not json-rpc</html>")
+            def log_message(self, *args):
+                pass
+
+        servers = [http.server.HTTPServer(("127.0.0.1", 0), Garbage) for _ in range(2)]
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+               "TEST_RPC_A": "http://127.0.0.1:%d" % servers[0].server_port,
+               "TEST_RPC_B": "http://127.0.0.1:%d" % servers[1].server_port}
+        with tempfile.TemporaryDirectory() as temp:
+            result = subprocess.run(
+                [sys.executable, str(Path(relayer.__file__)), "header",
+                 "--primary-rpc-env", "TEST_RPC_A", "--secondary-rpc-env", "TEST_RPC_B",
+                 "--out", str(Path(temp) / "out.json")],
+                env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("relayer: RPC eth_chainId returned a response that is not valid JSON", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("127.0.0.1", result.stderr)
 
 
 class PayoutTests(unittest.TestCase):

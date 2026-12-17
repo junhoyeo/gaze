@@ -17,6 +17,7 @@ from pathlib import Path
 ORACLE = "gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle"
 CTF = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
 HEX32 = re.compile(r"0x[0-9a-fA-F]{64}\Z")
+HEX_NODE = re.compile(r"0x(?:[0-9a-fA-F]{2})*\Z")
 HEX20 = re.compile(r"0x[0-9a-fA-F]{40}\Z")
 MARKET = re.compile(r"[0-9a-fA-F]{64}\Z")
 
@@ -28,10 +29,34 @@ def rpc(url, method, params):
         url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
         headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=25) as response:
-        body = json.load(response)
+        try:
+            body = json.load(response)
+        except ValueError as error:
+            raise ValueError("RPC %s returned a response that is not valid JSON" % method) from error
+    if not isinstance(body, dict):
+        raise ValueError("RPC %s returned a malformed JSON-RPC response" % method)
     if body.get("error") or "result" not in body or body["result"] is None:
         raise ValueError("RPC %s failed: %s" % (method, body.get("error", "missing result")))
     return body["result"]
+
+
+def hex_int(value, what):
+    if not isinstance(value, str):
+        raise ValueError("malformed %s in RPC response (expected a hex string)" % what)
+    try:
+        number = int(value, 16)
+    except ValueError as error:
+        raise ValueError("malformed %s in RPC response (not hexadecimal)" % what) from error
+    if number < 0:
+        raise ValueError("malformed %s in RPC response (negative)" % what)
+    return number
+
+
+def hex_nodes(value, what):
+    if not isinstance(value, list) or not all(
+            isinstance(node, str) and HEX_NODE.fullmatch(node) for node in value):
+        raise ValueError("malformed %s in RPC response (expected a list of 0x-prefixed hex nodes)" % what)
+    return value
 
 
 def check_header(block):
@@ -42,7 +67,7 @@ def check_header(block):
         timestamp = int(block["timestamp"], 16)
         root = block["stateRoot"].lower()
         block_hash = block["hash"].lower()
-    except (KeyError, ValueError, TypeError) as error:
+    except (KeyError, ValueError, TypeError, AttributeError) as error:
         raise ValueError("invalid source header fields") from error
     if height < 1 or timestamp < 1 or not HEX32.fullmatch(root) or not HEX32.fullmatch(block_hash):
         raise ValueError("invalid finalized header")
@@ -66,7 +91,7 @@ def finalized_pair(primary, secondary, chain_id, block_number=None):
     if provider_identity(primary) == provider_identity(secondary):
         raise ValueError("independent source RPC providers are required (same host)")
     for url in (primary, secondary):
-        if int(rpc(url, "eth_chainId", []), 16) != chain_id:
+        if hex_int(rpc(url, "eth_chainId", []), "chain id") != chain_id:
             raise ValueError("source chain id mismatch")
     finalized = [check_header(rpc(url, "eth_getBlockByNumber", ["finalized", False]))
                  for url in (primary, secondary)]
@@ -151,6 +176,19 @@ def proof_slots(condition_id):
     return "0x" + numerator.hex(), "0x" + denominator.hex()
 
 
+def storage_entries(proof):
+    if not isinstance(proof, dict):
+        raise ValueError("malformed eth_getProof response (expected an object)")
+    entries = proof.get("storageProof", [])
+    if not isinstance(entries, list) or not all(
+            isinstance(entry, dict) and isinstance(entry.get("key"), str) for entry in entries):
+        raise ValueError("malformed storageProof in eth_getProof response")
+    by_key = {entry["key"].lower(): entry for entry in entries}
+    if len(by_key) != len(entries):
+        raise ValueError("missing or duplicated payout slot in proof")
+    return by_key
+
+
 def proof_evidence(primary, secondary, header, condition_id, contract):
     if contract.lower() != CTF.lower():
         raise ValueError("only immutable legacy Polygon ConditionalTokens is supported")
@@ -161,14 +199,14 @@ def proof_evidence(primary, secondary, header, condition_id, contract):
                  for url in (primary, secondary)]
     values = []
     for url, proof in zip((primary, secondary), responses):
-        entries = proof.get("storageProof", [])
-        by_key = {entry["key"].lower(): entry for entry in entries}
-        if len(entries) != 2 or set(by_key) != set(slots):
+        by_key = storage_entries(proof)
+        if len(by_key) != 2 or set(by_key) != set(slots):
             raise ValueError("missing or duplicated payout slot in proof")
         observed = []
         for slot in slots:
-            value = int(by_key[slot]["value"], 16)
-            at = int(rpc(url, "eth_getStorageAt", [contract, slot, block_tag]), 16)
+            value = hex_int(by_key[slot].get("value"), "storage proof value")
+            at = hex_int(rpc(url, "eth_getStorageAt", [contract, slot, block_tag]),
+                         "eth_getStorageAt result")
             if value != at:
                 raise ValueError("eth_getProof and eth_getStorageAt disagree")
             observed.append(value)
@@ -181,19 +219,24 @@ def proof_evidence(primary, secondary, header, condition_id, contract):
     if yes > total:
         raise ValueError("YES numerator exceeds reported denominator")
     proof = responses[0]
-    if proof.get("address", "").lower() != contract.lower() or not proof.get("accountProof"):
+    address = proof.get("address")
+    if not isinstance(address, str) or address.lower() != contract.lower():
         raise ValueError("invalid or missing ConditionalTokens account proof")
-    by_key = {entry["key"].lower(): entry for entry in proof["storageProof"]}
+    account_proof = hex_nodes(proof.get("accountProof"), "account proof")
+    if not account_proof:
+        raise ValueError("invalid or missing ConditionalTokens account proof")
+    by_key = storage_entries(proof)
+    storage_proofs = {slot: hex_nodes(by_key[slot].get("proof"), "storage proof") for slot in slots}
     for slot in slots:
-        if not by_key[slot].get("proof"):
+        if not storage_proofs[slot]:
             raise ValueError("missing storage proof nodes")
     return {
         "contract": contract, "conditionId": condition_id, "blockNumber": header["blockNumber"],
         "numeratorSlot": numerator, "denominatorSlot": denominator,
         "yesNumerator": yes, "denominator": total,
-        "accountProof": ",".join(proof["accountProof"]),
-        "numeratorProof": ",".join(by_key[numerator]["proof"]),
-        "denominatorProof": ",".join(by_key[denominator]["proof"]),
+        "accountProof": ",".join(account_proof),
+        "numeratorProof": ",".join(storage_proofs[numerator]),
+        "denominatorProof": ",".join(storage_proofs[denominator]),
     }
 
 
