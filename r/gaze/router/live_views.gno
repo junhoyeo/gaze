@@ -10,6 +10,7 @@ import (
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/orderbook"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
 const FrontendSchemaVersion = 1
@@ -21,6 +22,7 @@ const FrontendMaxBookPositions = 100
 // an ABI version alone cannot distinguish two restarts of the same local chain.
 func FrontendVersionJSON() string {
 	return liveObject(liveNumber("schemaVersion", FrontendSchemaVersion), liveText("abi", "gauge-live-v1"),
+		liveBool("unifiedExecution", true), liveText("pmrouterPath", shares.PmRouterPath),
 		liveText("chainId", runtime.ChainID()), liveText("coinDenom", Denom), liveNumber("shareDecimals", 6))
 }
 

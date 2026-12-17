@@ -41,7 +41,7 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 	requirePayment(cur, collateral)
 	caller := callerAddr()
 	to = errors.ReceiverOrCaller(to, caller)
-	route := executeSweptBuy(cur, marketId, buyYes, collateral, minShares, maxPriceBps, caller, to, true, deadline)
+	route := executeSweptBuy(cur, marketId, buyYes, collateral, minShares, maxPriceBps, caller, to, true, deadline, false)
 	runtime.AssertOriginCall()
 	// Preserve the legacy source label when the book fills and a remainder
 	// refunds; the versioned receipt distinguishes both allocations precisely.
@@ -60,6 +60,11 @@ func BuyWithSweep(cur realm, marketId string, buyYes bool, collateralIn, minShar
 // book, the number of price levels touched, and the venues that filled the order.
 func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut int64,
 	minPriceBps int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint, int, string) {
+	return executeSweptSell(cur, marketId, sellYes, sharesIn, minOut, minPriceBps, to, deadline, false)
+}
+
+func executeSweptSell(cur realm, marketId string, sellYes bool, sharesIn, minOut int64,
+	minPriceBps int64, to address, deadline int64, unified bool) (*uint256.Uint, *uint256.Uint, int, string) {
 	shareAmount := math.Amount("sharesIn", sharesIn)
 	minimum := math.Amount("minOut", minOut)
 	requireBootstrapped(marketId)
@@ -91,7 +96,13 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut in
 	remaining := shareAmount.Clone()
 	bookRouted := false
 
-	if minPriceBps > 0 && minPriceBps < math.BPS {
+	var p *unifiedBook
+	if unified {
+		p = planUnified(marketId, sellYes, false, shareAmount, minPriceBps)
+		executeUnifiedBook(cur, marketId, sellYes, false, to, p)
+		poolCollateral, remaining, levels = p.payment, p.left, len(p.fills)
+		bookRouted = true
+	} else if minPriceBps > 0 && minPriceBps < math.BPS {
 		got, used, touched := orderbook.SweepBids(cross(cur), marketId, sellYes,
 			math.ToInt64(shareAmount), minPriceBps, 0, to, deadline)
 		poolCollateral = got
@@ -113,12 +124,12 @@ func SellWithSweep(cur realm, marketId string, sellYes bool, sharesIn, minOut in
 		errors.Fail(errors.Slippage, "insufficient output")
 	}
 	emitSaleReceipt(marketId, sellYes, shareAmount, minimum, minPriceBps, caller, to, deadline,
-		poolCollateral, math.Sub(shareAmount, remaining), rest, remaining, beforeYes, beforeNo, feeBps)
+		poolCollateral, math.Sub(shareAmount, remaining), rest, remaining, beforeYes, beforeNo, feeBps, p)
 	if !poolCollateral.IsZero() {
 		if !rest.IsZero() {
 			return total, poolCollateral, levels, "mult"
 		}
-		return total, poolCollateral, levels, "orderbook"
+		return total, poolCollateral, levels, bookSource(p, "orderbook")
 	}
 	return total, poolCollateral, levels, source
 }

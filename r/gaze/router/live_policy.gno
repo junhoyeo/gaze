@@ -19,6 +19,7 @@ import (
 // A liveBuyRoute records amounts at the moment each venue executes. Receipts
 // never infer an executed route from a quote or a later reserve snapshot.
 type liveBuyRoute struct {
+	unified                                        *unifiedBook
 	bookUsed, bookShares, vaultUsed, vaultShares   *uint256.Uint
 	ammUsed, ammShares, mintUsed, mintShares       *uint256.Uint
 	refund                                         *uint256.Uint
@@ -85,7 +86,7 @@ func BuyWithPolicy(cur realm, marketId string, buyYes bool, collateralIn, minSha
 	requireLiveDeadline(deadline)
 	caller := callerAddr()
 	to = errors.ReceiverOrCaller(to, caller)
-	route := executeSweptBuy(cur, marketId, buyYes, collateral, minimum, maxPriceBps, caller, to, allowVaultMint, deadline)
+	route := executeSweptBuy(cur, marketId, buyYes, collateral, minimum, maxPriceBps, caller, to, allowVaultMint, deadline, false)
 	chain.Emit("TradeReceipt", "receipt", liveBuyJSON("receipt", "buy", marketId, buyYes,
 		collateral, minimum, maxPriceBps, caller, to, allowVaultMint, deadline, route))
 	runtime.AssertOriginCall()
@@ -95,7 +96,7 @@ func BuyWithPolicy(cur realm, marketId string, buyYes bool, collateralIn, minSha
 // executeSweptBuy is shared with the original BuyWithSweep API, so adding an
 // explicit policy does not introduce a second orderbook execution algorithm.
 func executeSweptBuy(cur realm, marketId string, buyYes bool, collateral, minimum *uint256.Uint,
-	maxPriceBps int64, payer, to address, allowVaultMint bool, deadline int64) liveBuyRoute {
+	maxPriceBps int64, payer, to address, allowVaultMint bool, deadline int64, unified bool) liveBuyRoute {
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
 	if deadline != 0 && nowUnix() > deadline {
@@ -107,7 +108,11 @@ func executeSweptBuy(cur realm, marketId string, buyYes bool, collateral, minimu
 	recordCheckpoint(marketId)
 	r := newLiveBuyRoute(marketId, to)
 	remaining := collateral.Clone()
-	if maxPriceBps > 0 && maxPriceBps < math.BPS {
+	if unified {
+		r.planBooks(marketId, buyYes, collateral, maxPriceBps)
+		executeUnifiedBook(cur, marketId, buyYes, true, to, r.unified)
+		remaining = r.unified.left
+	} else if maxPriceBps > 0 && maxPriceBps < math.BPS {
 		n := math.ToInt64(collateral)
 		if selfCoin() < n {
 			errors.Fail(errors.Transfer, "router balance below the sweep size")
@@ -168,6 +173,11 @@ func executeBuyRemainder(cur realm, marketId string, buyYes bool, collateral *ui
 // client from desiredSharesRaw; the quote never counts forbidden mint shares.
 func QuoteBuyWithPolicyJSON(marketId string, buyYes bool, collateralIn, maxPriceBps int64,
 	account, to address, allowVaultMint bool, deadline int64) string {
+	return quotePolicyBuyJSON(marketId, buyYes, collateralIn, maxPriceBps, account, to, allowVaultMint, deadline, false)
+}
+
+func quotePolicyBuyJSON(marketId string, buyYes bool, collateralIn, maxPriceBps int64,
+	account, to address, allowVaultMint bool, deadline int64, unified bool) string {
 	collateral := math.Amount("collateralIn", collateralIn)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
@@ -177,18 +187,27 @@ func QuoteBuyWithPolicyJSON(marketId string, buyYes bool, collateralIn, maxPrice
 	if collateral.IsZero() {
 		errors.Fail(errors.Validation, "zero collateral")
 	}
-	r := quoteLiveBuy(marketId, buyYes, collateral, maxPriceBps, account, to, allowVaultMint)
+	r := quoteBookBuy(marketId, buyYes, collateral, maxPriceBps, account, to, allowVaultMint, unified)
 	return liveBuyJSON("quote", "buy", marketId, buyYes, collateral, zero(), maxPriceBps,
 		account, to, allowVaultMint, deadline, r)
 }
 
 func quoteLiveBuy(marketId string, buyYes bool, collateral *uint256.Uint, maxPriceBps int64,
 	account, to address, allowVaultMint bool) liveBuyRoute {
+	return quoteBookBuy(marketId, buyYes, collateral, maxPriceBps, account, to, allowVaultMint, false)
+}
+
+func quoteBookBuy(marketId string, buyYes bool, collateral *uint256.Uint, maxPriceBps int64,
+	account, to address, allowVaultMint, unified bool) liveBuyRoute {
 	r := newLiveBuyRoute(marketId, to)
-	r.bookShares, r.refund = QuoteBuyWithSweep(marketId, buyYes, collateral, maxPriceBps)
-	r.bookUsed = math.Sub(collateral, r.refund)
-	remaining := r.refund.Clone()
-	r.refund = zero()
+	var remaining *uint256.Uint
+	if unified {
+		r.planBooks(marketId, buyYes, collateral, maxPriceBps)
+		remaining = r.unified.left
+	} else {
+		r.bookShares, remaining = QuoteBuyWithSweep(marketId, buyYes, collateral, maxPriceBps)
+		r.bookUsed = math.Sub(collateral, remaining)
+	}
 	if maxPriceBps <= 0 || maxPriceBps >= math.BPS {
 		r.bookReason = "skipped-by-book-limit"
 	} else if r.bookShares.IsZero() {
@@ -314,8 +333,8 @@ func liveBuyJSON(kind, action, marketId string, buyYes bool, input, minimum *uin
 		liveText("observedAt", strconv.FormatInt(nowUnix(), 10)), liveNumber("bookLimitBps", bookLimit),
 		liveFeeJSON(r.feeBps), liveNumber("resolverFeeBps", pamm.ResolverFeeBps(pamm.ResolverOf(marketId))),
 		"\"feesRaw\":null", "\"chainFeesExcluded\":true",
-		"\"routes\":"+liveArray([]string{liveRouteJSON("book", r.bookUsed, r.bookShares), liveRouteJSON("vault", r.vaultUsed, r.vaultShares),
-			liveRouteJSON("amm", r.ammUsed, r.ammShares), liveRouteJSON("mint", r.mintUsed, r.mintShares)}),
+		routesJSON(r.unified, r.bookUsed, r.bookShares, liveRouteJSON("vault", r.vaultUsed, r.vaultShares),
+			liveRouteJSON("amm", r.ammUsed, r.ammShares), liveRouteJSON("mint", r.mintUsed, r.mintShares)),
 		"\"unavailableReasons\":"+liveArray(reasons),
 		"\"vault\":"+liveObject(liveBool("oppositeIsYes", !buyYes), liveText("oppositeSharesRaw", r.mintShares.String()),
 			liveText("previousUnlockAt", strconv.FormatInt(r.previousUnlockAt, 10)), liveText("unlockAt", strconv.FormatInt(unlockAt, 10)),
@@ -327,6 +346,11 @@ func liveBuyJSON(kind, action, marketId string, buyYes bool, input, minimum *uin
 // both outcomes are separate, so requested sale size is not mistaken for burn.
 func QuoteSellWithPolicyJSON(marketId string, sellYes bool, sharesIn, minPriceBps int64,
 	account, to address, deadline int64) string {
+	return quotePolicySellJSON(marketId, sellYes, sharesIn, minPriceBps, account, to, deadline, false, false)
+}
+
+func quotePolicySellJSON(marketId string, sellYes bool, sharesIn, minPriceBps int64,
+	account, to address, deadline int64, unified, allowEmpty bool) string {
 	input := math.Amount("sharesIn", sharesIn)
 	requireBootstrapped(marketId)
 	requireOpen(marketId)
@@ -336,12 +360,28 @@ func QuoteSellWithPolicyJSON(marketId string, sellYes bool, sharesIn, minPriceBp
 	if input.IsZero() {
 		errors.Fail(errors.Validation, "zero shares")
 	}
-	bookOut, remaining := QuoteSellWithSweep(marketId, sellYes, input, minPriceBps)
+	var p *unifiedBook
+	var bookOut, remaining *uint256.Uint
+	if unified {
+		p = planUnified(marketId, sellYes, false, input, minPriceBps)
+		bookOut, remaining = p.payment, p.left
+	} else {
+		bookOut, remaining = QuoteSellWithSweep(marketId, sellYes, input, minPriceBps)
+	}
 	bookShares := math.Sub(input, remaining)
 	ammOut, leftYes, leftNo := zero(), zero(), zero()
 	ammShares := remaining.Clone()
 	if !remaining.IsZero() {
-		swapAmount, merged, zeroForOne := requireSellRoute(marketId, sellYes, remaining)
+		var swapAmount, merged *uint256.Uint
+		var zeroForOne bool
+		if allowEmpty {
+			swapAmount, merged, zeroForOne = sellRoute(marketId, sellYes, remaining)
+			if merged.IsZero() {
+				return ""
+			}
+		} else {
+			swapAmount, merged, zeroForOne = requireSellRoute(marketId, sellYes, remaining)
+		}
 		poolId, _ := poolFor(marketId)
 		swapped := amm.QuoteExactIn(poolId, swapAmount, zeroForOne, nowUnix())
 		unswapped := math.Sub(remaining, swapAmount)
@@ -358,11 +398,11 @@ func QuoteSellWithPolicyJSON(marketId string, sellYes bool, sharesIn, minPriceBp
 	}
 	poolId, _ := poolFor(marketId)
 	return liveSellJSON("quote", marketId, sellYes, input, zero(), minPriceBps, account, to, deadline,
-		bookOut, bookShares, ammOut, ammShares, leftYes, leftNo, amm.CurrentFeeBps(poolId, nowUnix()))
+		bookOut, bookShares, ammOut, ammShares, leftYes, leftNo, amm.CurrentFeeBps(poolId, nowUnix()), p)
 }
 
 func liveSellJSON(kind, marketId string, sellYes bool, input, minimum *uint256.Uint, bookLimit int64,
-	account, to address, deadline int64, bookOut, bookShares, ammOut, ammShares, leftYes, leftNo *uint256.Uint, feeBps int64) string {
+	account, to address, deadline int64, bookOut, bookShares, ammOut, ammShares, leftYes, leftNo *uint256.Uint, feeBps int64, p *unifiedBook) string {
 	return liveObject(liveNumber("schemaVersion", 1), liveText("kind", kind), liveText("action", "sell"),
 		liveText("marketId", marketId), liveText("account", account.String()), liveText("recipient", to.String()),
 		liveBool("buyYes", sellYes), liveBool("allowVaultMint", false), liveText("inputRaw", input.String()),
@@ -374,14 +414,14 @@ func liveSellJSON(kind, marketId string, sellYes bool, input, minimum *uint256.U
 		liveText("observedAt", strconv.FormatInt(nowUnix(), 10)), liveNumber("bookLimitBps", bookLimit),
 		liveFeeJSON(feeBps), liveNumber("resolverFeeBps", pamm.ResolverFeeBps(pamm.ResolverOf(marketId))),
 		"\"feesRaw\":null", "\"chainFeesExcluded\":true",
-		"\"routes\":"+liveArray([]string{liveRouteJSON("book", bookOut, bookShares), liveRouteJSON("amm", ammOut, ammShares)}))
+		routesJSON(p, bookOut, bookShares, liveRouteJSON("amm", ammOut, ammShares)))
 }
 
 // emitSaleReceipt is called only after successful SellWithSweep execution.
 // Initial wallet balances let it measure exact returned shares without
 // changing the merge solver or inferring a fill from the earlier quote.
 func emitSaleReceipt(marketId string, sellYes bool, input, minimum *uint256.Uint, bookLimit int64,
-	account, to address, deadline int64, bookOut, bookShares, ammOut, ammInput, beforeYes, beforeNo *uint256.Uint, feeBps int64) {
+	account, to address, deadline int64, bookOut, bookShares, ammOut, ammInput, beforeYes, beforeNo *uint256.Uint, feeBps int64, p *unifiedBook) {
 	baseYes, baseNo := beforeYes, beforeNo
 	if sellYes {
 		baseYes = math.Sub(baseYes, input)
@@ -397,5 +437,5 @@ func emitSaleReceipt(marketId string, sellYes bool, input, minimum *uint256.Uint
 		consumed = math.Sub(consumed, leftNo)
 	}
 	chain.Emit("TradeReceipt", "receipt", liveSellJSON("receipt", marketId, sellYes, input, minimum,
-		bookLimit, account, to, deadline, bookOut, bookShares, ammOut, consumed, leftYes, leftNo, feeBps))
+		bookLimit, account, to, deadline, bookOut, bookShares, ammOut, consumed, leftYes, leftNo, feeBps, p))
 }
