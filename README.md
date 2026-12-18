@@ -22,6 +22,17 @@ reason in [docs/PORTING.md](docs/PORTING.md).
 The repository was built for the Gnome Tavern Hackathon and is licensed under the
 GNU Affero General Public License, version 3 or later.
 
+## Mainnet deployment (`gnoland-1`)
+
+**Activation pending.** The [Gaze v3 markets realm](https://gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/markets)
+is not yet live. Check [GPAS](https://gpas.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/markets)
+for the submission status.
+
+Realm path: `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/markets`
+
+The [Live app](https://gazeprotocol.org/app/live/markets/) still uses
+[Onyx v2](#onyx-v2-the-live-application) on the `onyx-1` testnet.
+
 ## At a glance
 
 | Item | Value |
@@ -38,8 +49,8 @@ GNU Affero General Public License, version 3 or later.
 For a fresh deployment, see [unified execution](docs/UNIFIED-EXECUTION.md)
 for price priority across pooled levels and individual orders, and
 [gnoweb markets](docs/GNOWEB-MARKETS.md) for the corresponding realm pages.
-These are source and local-node capabilities. The public v2 contracts below
-have not changed; their market IDs and balances stay on v2.
+The public Onyx v2 contracts have not changed. Their market IDs and balances
+stay on v2.
 
 The [Gaze frontend repository](https://github.com/junhoyeo/gazeprotocol-frontend)
 contains the source for the [Gaze website](https://gazeprotocol.org/), the
@@ -68,9 +79,9 @@ The [v2 router](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9flj
 prefix below the original deployer address. They reuse the seven libraries and
 the unversioned [state oracle](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/stateoracle). The `home` realm provides the
 separate gnoweb directory; see its [source and path mapping](docs/ONYX-HOME-SOURCE.md).
-The proposed [gnoweb markets realm](docs/GNOWEB-MARKETS.md)
+The [gnoweb markets realm](docs/GNOWEB-MARKETS.md)
 adds public portfolio and pooled position views and links to native action
-forms. It has not been published. These paths are on `onyx-1`, not `gnoland-1`.
+forms. It is not part of the Onyx v2 deployment.
 
 Read the current router without a key:
 
@@ -91,7 +102,6 @@ supports `Buy` but predates `BuyWithPolicy`. See the
 | Network | Chain ID | Router realm | Package status |
 | --- | --- | --- | --- |
 | Onyx testnet | `onyx-1` | [`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router`](https://onyx.testnets.gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) | [GPAS](https://gpas.onyx.testnets.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) |
-| Mainnet | `gnoland-1` | Not yet deployed | [GPAS](https://gpas.gno.land/?path=gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router) |
 
 Seventeen packages were published on Onyx, pure packages first and then realms, each
 after the packages it imports:
