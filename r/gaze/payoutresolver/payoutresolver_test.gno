@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/mpt/proofs"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
@@ -177,6 +178,15 @@ func TestProofSettlesEarlyAndOnlyOnce(cur realm, t *testing.T) {
 		t.Fatalf("missing settlement: %s", settled)
 	}
 	mustAbort(t, "already settled", func() { settle(cur, id, 0) })
+}
+
+func TestSplitPayoutThreshold(t *testing.T) {
+	one, two := math.I64(1), math.I64(2)
+	const half = 500_000_000_000_000_000
+	if !meetsThreshold(one, two, math.I64(half)) || meetsThreshold(one, two, math.I64(half+1)) ||
+		meetsThreshold(one, two, math.Q()) {
+		t.Fatal("split payouts must respect the inclusive threshold")
+	}
 }
 
 func TestFixedCloseAndNoPayout(cur realm, t *testing.T) {

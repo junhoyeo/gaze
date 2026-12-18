@@ -12,6 +12,7 @@ import (
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	"gno.land/p/nt/avl/v0"
+	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/resolver"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
@@ -88,6 +89,12 @@ func CreatePayoutMarket(cur realm, description, conditionId string, blockNumberM
 	return id, noId
 }
 
+// ConditionalTokens can report a split. A 1:1 split is YES at a threshold
+// of one half, but NO for a market requiring a full YES payout.
+func meetsThreshold(numerator, denominator, threshold *uint256.Uint) bool {
+	return math.MulDiv(numerator, math.Q(), denominator).Gte(threshold)
+}
+
 // ResolvePayoutFromStateOracle verifies both slots against one registered
 // header. Only an actual payout may trigger early close, never a deadline or
 // a missing report. The arguments match the existing payout proof CLI.
@@ -115,7 +122,7 @@ func ResolvePayoutFromStateOracle(cur realm, marketId string, blockNumber uint64
 		errors.Fail(errors.State, "the condition has no reported payout at that block")
 	}
 	numerator := stateoracle.VerifyAndStoreSlot(cross(cur), ChainId, blockNumber, Contract, nSlot, accountProof, numeratorProof)
-	outcome := math.MulDiv(numerator, math.Q(), denominator).Gte(math.ParseDecimal(condition.Threshold))
+	outcome := meetsThreshold(numerator, denominator, math.ParseDecimal(condition.Threshold))
 	if early {
 		pamm.CloseMarket(cross(cur), marketId)
 	}
