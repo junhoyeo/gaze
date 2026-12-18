@@ -39,13 +39,17 @@ We merged [unified order execution](https://github.com/junhoyeo/gaze/pull/7). Th
 | Item | Value |
 | --- | --- |
 | Upstream | z-fi/pm (MIT, nine contracts) and ZAMM (MIT) |
-| Realms under `r/gaze` | 10 |
+| Realms under `r/gaze` | 13 |
 | Packages under `p/gaze` | 8, including `mpt`, `mpt/proofs`, `math`, and `errors` |
-| Test suite | 687 test functions across 17 packages, all passing |
+| Test suite | 733 test functions across 20 packages |
 | Settlement paths | Ed25519 attested relayer reports with a dispute window, and permissionless storage proofs with no dispute window |
 | License | AGPL-3.0-or-later |
 
 ## Deployment
+
+For new Polygon mirrors, see [routed payout markets](docs/ROUTED-PAYOUTS.md).
+The additional `payoutresolver` realm is tested locally and is not part of
+the 18 submitted v3 packages.
 
 For a fresh deployment, see [unified execution](docs/UNIFIED-EXECUTION.md)
 for price priority across pooled levels and individual orders, and
@@ -272,11 +276,11 @@ The extension has three layers.
 The repository was verified at three levels, and each level has a command in
 section 4.
 
-1. `gno test ./...` compiles every package and realm and runs 687 test functions
-   across 17 packages, including a replay of captures that real Ethereum and
+1. `gno test ./...` compiles every package and realm and runs 733 test functions
+   across 20 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
-   renders all ten realms through the RPC endpoint.
+   reads the realm views through the RPC endpoint.
 3. `tools/demo_state_oracle.sh` fetches fresh proofs from public nodes, runs the
    attestation, verification, average, and settlement path against those bytes in
    `gno test`, then settles the same markets as transactions in a gnodev node and
@@ -338,8 +342,8 @@ its own.
 
 ### 2.2 Realms under `r/gaze`
 
-The repository holds ten realms. A realm owns storage and coins, so the boundary
-of each realm follows the custody of the assets it accounts for.
+The workspace includes thirteen realms. The trading and settlement realms
+are separate from the market directories.
 
 | Realm | Role | Principal entry points |
 | --- | --- | --- |
@@ -350,9 +354,12 @@ of each realm follows the custody of the assets it accounts for.
 | `r/gaze/router` | Vault positions and incentives, order routing, quotes and portfolio views | `Buy`, `Sell`, `BuyWithSweep`, `QuoteBuy`, `GetUserFullPosition`, `TwapPriceBps`, `SettleRebalanceBudget`, `IsFinalized` |
 | `r/gaze/orderbook` | Price level orderbook of `MasterRouter`: ask pools, bid pools, reward accumulators, sweeps, position migration, and the orderbook views | `MintAndPool`, `FillAsk`, `SellToBid`, `SweepAsks`, `SweepBids`, `GetOrderbook`, `AskPage`, `BidPage` |
 | `r/gaze/pmrouter` | Escrowed peer to peer limit orders of `PMRouter`: make, fill, cancel, claim, discovery views, and the fill then swap entry | `MakeOrder`, `FillOrder`, `CancelOrder`, `ClaimProceeds`, `QuoteOrderFills`, `FillOrdersThenSwap`, `GetActiveOrdersPage`, `PruneExpiredOrders` |
+| `r/gaze/payoutresolver` | New router markets bound to legacy Polygon payouts | `CreatePayoutMarket`, `ConditionOf`, `ResolvePayoutFromStateOracle` |
 | `r/gaze/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
 | `r/gaze/gaspm` | Metric market factory of `GasPM.sol`: 32-sample rolling views and indexed history, statistics, market kinds, window variants, rewards, cooldown, and ownership | `Update`, `CreateMarket`, `CreateWindowMarket`, `AverageSince`, `InRange`, `SetObservationReward` |
 | `r/gaze/stateoracle` | Cross chain header registry, verified slot cache, and TWAP records that settlement reads | `SubmitHeader`, `SubmitHeaderBundle`, `VerifyAndStoreSlot`, `VerifyAndComputeTwap`, `ReadSlot`, `TwapOf`, `HeaderOf` |
+| `r/gaze/home` | Onyx v2 market directory | `Render` |
+| `r/gaze/markets` | Market and portfolio pages, trade previews and Adena links | `Render` |
 
 ### 2.3 Packages under `p/gaze`
 
@@ -1005,7 +1012,7 @@ Every package has its own `gnomod.toml`, and `gnowork.toml` at the root marks th
 workspace, so the command resolves `gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/...` and
 `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/...` from this repository and resolves
 `gno.land/p/nt/avl/v0` and `gno.land/p/onbloc/uint256/v0` from the local
-`GNOROOT` checkout. A full run reports seventeen packages as `ok` and reports
+`GNOROOT` checkout. A full run reports twenty packages as `ok` and reports
 `p/gaze/mpt/proofs` as having no test files. An excerpt of one run follows.
 
 ```
@@ -1085,8 +1092,7 @@ state oracle, and it was run against a local node for this README.
 curl -s "http://127.0.0.1:26657/abci_query?path=%22vm/qeval%22&data=Z25vLmxhbmQvci9nMXY4a3J4NjVnY21uMDMyOWFyNWFzMjd2ZWg5ZmxqcWhyZjIwamtsL2dhemUvc3RhdGVvcmFjbGUuUmVuZGVyKCIiKQ=="
 ```
 
-All ten realms rendered through the node, and an empty node returned the following
-state.
+Example output from the original ten realms on an empty node:
 
 | Realm | Render output on an empty node |
 | --- | --- |
@@ -1254,7 +1260,7 @@ file that covers it in [docs/PORTING.md](docs/PORTING.md#upstream-inventory).
     node and root rejection, exclusion proofs, header attestation and quorum,
     storage proof settlement, and two block price averages.
 
-The distribution of the 687 test functions is:
+The distribution of the 733 test functions is:
 
 | Package | Test functions |
 | --- | --- |
@@ -1269,13 +1275,16 @@ The distribution of the 687 test functions is:
 | `r/gaze/amm` | 30 |
 | `r/gaze/pamm` | 62 |
 | `r/gaze/pm` | 22 |
-| `r/gaze/router` | 190 |
-| `r/gaze/orderbook` | 119 |
-| `r/gaze/pmrouter` | 42 |
+| `r/gaze/router` | 201 |
+| `r/gaze/orderbook` | 120 |
+| `r/gaze/pmrouter` | 49 |
 | `r/gaze/resolver` | 51 |
 | `r/gaze/gaspm` | 36 |
 | `r/gaze/stateoracle` | 22 |
-| Total | 687 |
+| `r/gaze/payoutresolver` | 7 |
+| `r/gaze/home` | 3 |
+| `r/gaze/markets` | 17 |
+| Total | 733 |
 
 The demo package adds one test, `TestLiveStateOracle`, which runs against bytes
 that were fetched from a public node minutes earlier. `r/gaze/amm` also runs one
