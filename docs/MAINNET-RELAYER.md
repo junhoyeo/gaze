@@ -1,7 +1,8 @@
 # Mainnet Polygon payout operations
 
 `tools/gaze_mainnet_relayer.py` is an **operator-controlled** worker for the
-[deployed v3 payout resolver](MAINNET.md). It does not list or fund markets,
+[deployed v3 payout resolver](MAINNET.md). The registered relayers and live
+markets are listed in [MAINNET-MARKETS.md](MAINNET-MARKETS.md). It does not list or fund markets,
 register operators, run on startup, or change oracle policy. The watcher is
 read-only. A successful `check` does not mean a market or relayer is live.
 Onyx v2 and manually resolved markets, including Gnome Tavern, are out of scope.

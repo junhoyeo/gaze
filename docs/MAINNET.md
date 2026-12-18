@@ -2,7 +2,7 @@
 
 We submitted 11 realms and 7 libraries to `gnoland-1` on December 18, 2026 (UTC). Start with [Gaze Markets](https://gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/markets). Each block number links to the exact submission receipt. [Protocol source](https://github.com/junhoyeo/gaze/tree/d31c058be45ae12b036a2cecb40133e633db9732)
 
-After the original submission, the [routed Polygon payout resolver](https://github.com/junhoyeo/gaze/tree/dbb56ee0a86b2dfcfe8ff038c5fbdd39798a0112/r/gaze/payoutresolver) was added as a twelfth realm. All 19 packages were live at block 2,367,770. Activation alone does not provide registered signers, funded markets or settlement. See the [mainnet relayer runbook](MAINNET-RELAYER.md).
+After the original submission, the [routed Polygon payout resolver](https://github.com/junhoyeo/gaze/tree/dbb56ee0a86b2dfcfe8ff038c5fbdd39798a0112/r/gaze/payoutresolver) was added as a twelfth realm. All 19 packages were live at block 2,367,770. The [registered relayers and four live markets](MAINNET-MARKETS.md) follow the [mainnet relayer runbook](MAINNET-RELAYER.md).
 
 ## Realms
 
