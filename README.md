@@ -280,7 +280,7 @@ section 4.
    across 20 packages, including a replay of captures that real Ethereum and
    Polygon nodes served.
 2. `gnodev local --no-web .` loads the workspace into a node, and `vm/qeval`
-   renders all ten realms through the RPC endpoint.
+   reads the realm views through the RPC endpoint.
 3. `tools/demo_state_oracle.sh` fetches fresh proofs from public nodes, runs the
    attestation, verification, average, and settlement path against those bytes in
    `gno test`, then settles the same markets as transactions in a gnodev node and
@@ -342,8 +342,8 @@ its own.
 
 ### 2.2 Realms under `r/gaze`
 
-The repository holds ten realms. A realm owns storage and coins, so the boundary
-of each realm follows the custody of the assets it accounts for.
+The workspace includes thirteen realms. The trading and settlement realms
+are separate from the market directories.
 
 | Realm | Role | Principal entry points |
 | --- | --- | --- |
@@ -358,6 +358,8 @@ of each realm follows the custody of the assets it accounts for.
 | `r/gaze/resolver` | Oracle realm: the condition types of `Resolver.sol` on signed reports with a dispute window, plus storage slot markets and TWAP markets settled from state proofs | `CreateNumericMarket`, `SubmitReport`, `Finalize`, `CreateStorageMarket`, `ResolveFromStateOracle`, `CreateTwapMarket`, `ResolveTwapFromStateOracle` |
 | `r/gaze/gaspm` | Metric market factory of `GasPM.sol`: 32-sample rolling views and indexed history, statistics, market kinds, window variants, rewards, cooldown, and ownership | `Update`, `CreateMarket`, `CreateWindowMarket`, `AverageSince`, `InRange`, `SetObservationReward` |
 | `r/gaze/stateoracle` | Cross chain header registry, verified slot cache, and TWAP records that settlement reads | `SubmitHeader`, `SubmitHeaderBundle`, `VerifyAndStoreSlot`, `VerifyAndComputeTwap`, `ReadSlot`, `TwapOf`, `HeaderOf` |
+| `r/gaze/home` | Onyx v2 market directory | `Render` |
+| `r/gaze/markets` | Market and portfolio pages, trade previews and Adena links | `Render` |
 
 ### 2.3 Packages under `p/gaze`
 
@@ -1090,8 +1092,7 @@ state oracle, and it was run against a local node for this README.
 curl -s "http://127.0.0.1:26657/abci_query?path=%22vm/qeval%22&data=Z25vLmxhbmQvci9nMXY4a3J4NjVnY21uMDMyOWFyNWFzMjd2ZWg5ZmxqcWhyZjIwamtsL2dhemUvc3RhdGVvcmFjbGUuUmVuZGVyKCIiKQ=="
 ```
 
-All ten realms rendered through the node, and an empty node returned the following
-state.
+Example output from the original ten realms on an empty node:
 
 | Realm | Render output on an empty node |
 | --- | --- |
