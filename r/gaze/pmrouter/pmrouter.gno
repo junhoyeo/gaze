@@ -362,7 +362,7 @@ func placeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collate
 		}
 		order.EscrowCollateral = collateral.Clone()
 	} else {
-		userPaid = requirePaid(zero())
+		userPaid = rejectAttachedCoins()
 		id := tokenId(marketId, isYes)
 		if shareAmount.Gt(priorShares) {
 			shares.Move(cross(cur), owner, thisAddr(), id, math.Sub(shareAmount, priorShares))
@@ -527,7 +527,7 @@ func CancelOrder(cur realm, orderHash string, to address) (*uint256.Uint, *uint2
 	if order.Owner != owner {
 		errors.Fail(errors.Unauthorized, "caller is not the order owner")
 	}
-	userPaid := requirePaid(zero())
+	userPaid := rejectAttachedCoins()
 	refundedShares := order.EscrowShares.Clone()
 	refundedCollateral := order.EscrowCollateral.Clone()
 	cancel(order, to)
@@ -561,7 +561,7 @@ func ClaimProceeds(cur realm, orderHash string, to address) (*uint256.Uint, *uin
 	if order.Owner != owner {
 		errors.Fail(errors.Unauthorized, "caller is not the order owner")
 	}
-	userPaid := requirePaid(zero())
+	userPaid := rejectAttachedCoins()
 	sharesOut := order.ClaimableShares.Clone()
 	collateralOut := order.ClaimableColl.Clone()
 	order.ClaimableShares = zero()
@@ -631,6 +631,24 @@ func requirePaid(amount *uint256.Uint) bool {
 	}
 	if !originSendOf(Denom).Eq(amount) {
 		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
+	}
+	return true
+}
+
+// rejectAttachedCoins guards the entry points that take no payment. Coins that
+// a MsgCall attaches to such a call are credited to this realm and nothing
+// would ever return them, so a direct user call must carry none. It does not
+// restrict who may call: a realm that owns an order, or a MsgRun script, must
+// still cancel and claim, and the coins of a call that another realm or script
+// forwards stay with that caller. Like requirePaid, it reports whether this was
+// a direct user call, and the entry point then calls runtime.AssertOriginCall
+// in its own body.
+func rejectAttachedCoins() bool {
+	if trustedCaller() || !unsafe.PreviousRealm().IsUserCall() {
+		return false
+	}
+	if len(unsafe.OriginSend()) != 0 {
+		errors.Fail(errors.Transfer, "this call takes no coins")
 	}
 	return true
 }

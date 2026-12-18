@@ -81,9 +81,11 @@ A new router path is not the old router: v2 `shares`, `orderbook`, `pamm`
 and `pmrouter` bind privileged operations to their own paths. Neither a
 matching user, an operator approval nor a forwarded origin makes a different
 realm the previous caller. Use direct wallet calls for funded entries; never
-attach extra coins to a zero-payment action. `pmrouter` rejects attached coins
-on an ask `MakeOrder`, `CancelOrder` and `ClaimProceeds`. The router pays each venue its
-invoice on buys and supplies held shares on sales. The venue routing methods
+attach extra coins to a zero-payment action. A direct wallet call to an ask
+`MakeOrder`, `CancelOrder` or `ClaimProceeds` that carries coins aborts, so
+nothing is stranded in `pmrouter`. This restricts coins, not callers: a realm
+that owns an order can still cancel and claim it. The router pays each venue
+its invoice on buys and supplies held shares on sales. The venue routing methods
 check the previous realm against `shares.RouterPath`. Do not invoke them from
 wallets. The gnoweb presentation realm should never hold trade funds.
 
