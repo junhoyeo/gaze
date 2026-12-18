@@ -36,8 +36,8 @@ func walletPage(rest string) string {
 		return invalid
 	}
 	path, query, submitted := strings.Cut(rest, "?")
-	if path == "receipt" && runtime.ChainID() == "onyx-1" {
-		return onyxLookup(query)
+	if path == "receipt" {
+		return receiptLookup(runtime.ChainID(), query)
 	}
 	parts := strings.Split(path, "/")
 	if len(parts) < 3 || !isMarketID(parts[2]) || !pamm.MarketById(parts[2]) {
@@ -93,8 +93,8 @@ func walletPage(rest string) string {
 	}
 	b.WriteString("set `-max-deposit " + decimal(storage) + "ugnot`.\n\n")
 	b.WriteString("Opening a link is not confirmation. Check the exact transaction hash for a successful result on this chain before retrying.")
-	if runtime.ChainID() == "onyx-1" {
-		b.WriteString(" " + link("Check Onyx transaction", marketsPath("wallet/receipt")))
+	if name, _ := receiptNetwork(runtime.ChainID()); name != "" {
+		b.WriteString(" " + link("Check "+name+" transaction", marketsPath("wallet/receipt")))
 	}
 	if d.account != "" {
 		b.WriteString(" " + link("Reload portfolio", marketsPath("portfolio/"+d.account)))
@@ -104,11 +104,26 @@ func walletPage(rest string) string {
 	return b.String() + "\n"
 }
 
+func receiptNetwork(chainID string) (string, string) {
+	switch chainID {
+	case "gnoland-1":
+		return "mainnet", "https://rpc.gno.land"
+	case "onyx-1":
+		return "Onyx", "https://rpc.onyx.testnets.gno.land"
+	}
+	return "", ""
+}
+
 // A Render call cannot see a wallet result. Offer a read-only lookup on
 // the matching public network without treating an arbitrary hash as success.
-func onyxLookup(query string) string {
+func receiptLookup(chainID, query string) string {
+	name, rpc := receiptNetwork(chainID)
+	if rpc == "" {
+		return "Transaction lookup is unavailable on this network.\n"
+	}
+	heading := "# Check " + name + " transaction\n\n"
 	if query == "" {
-		return "# Check an Onyx transaction\n\nCopy the transaction hash from Adena activity. This lookup does not send a transaction.\n\n" +
+		return heading + "Copy the transaction hash from Adena activity. This lookup does not send a transaction.\n\n" +
 			`<gno-form path="wallet/receipt">
 <gno-input name="hash" type="text" placeholder="Transaction hash (hex or base64)" required="true" />
 </gno-form>` + "\n"
@@ -128,7 +143,7 @@ func onyxLookup(query string) string {
 	if err != nil || len(hash) != 32 {
 		return invalid
 	}
-	return "# Check an Onyx transaction\n\n" + link("Look up result on the Onyx RPC", "https://rpc.onyx.testnets.gno.land/tx?hash=0x"+hex.EncodeToString(hash)+"&prove=false") +
+	return heading + link("Look up result on the "+name+" RPC", rpc+"/tx?hash=0x"+hex.EncodeToString(hash)+"&prove=false") +
 		"\n\nVerify `result.hash` matches `" + base64.StdEncoding.EncodeToString(hash) + "`, `result.height` is positive and `result.tx_result.ResponseBase.Error` is `null`. Check the expected contract and amounts in the events. A missing result is not confirmation.\n"
 }
 

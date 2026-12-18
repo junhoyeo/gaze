@@ -176,8 +176,10 @@ may omit `-max-deposit`. A native form submit is not equivalent to clicking
 the prepared link: [Adena 1.24.1's parser](https://github.com/onbloc/adena-wallet/blob/02b38c6232ca435c08ad28560d1697f6230c4dbb/packages/adena-extension/src/inject/message/methods/gno-connect.ts)
 reads these two fields from the link, not from action form inputs.
 
-On `onyx-1`, **Check Onyx transaction** accepts a wallet transaction hash
-(hex or base64) and links to the Onyx RPC's exact transaction result. Verify
+**Check mainnet transaction** (`gnoland-1`) and **Check Onyx transaction**
+(`onyx-1`) accept a wallet transaction hash (hex or base64). The realm uses
+its own chain ID to select the matching RPC, never an address from a link.
+Other chains do not offer this lookup. Verify
 inclusion and successful execution, compare contract events and amounts,
 and reload positions. A review, wallet prompt, click, or submitted hash is
 not proof of execution. The realm cannot observe extension approval or

@@ -12,11 +12,15 @@ import (
 
 func TestAdenaResultLookup(t *testing.T) {
 	hexHash := strings.Repeat("ab", 32)
-	page := onyxLookup("hash=0x" + hexHash)
+	mainnet := receiptLookup("gnoland-1", "hash="+hexHash)
+	requireText(t, mainnet, "https://rpc.gno.land/tx?hash=0x"+hexHash+"&prove=false", "ResponseBase.Error")
+	rejectText(t, mainnet, "onyx.testnets")
+	rejectText(t, receiptLookup("gaze-local", "hash="+hexHash), "https://")
+	page := receiptLookup("onyx-1", "hash=0x"+hexHash)
 	requireText(t, page, "https://rpc.onyx.testnets.gno.land/tx?hash=0x"+hexHash+"&prove=false", "ResponseBase.Error")
-	requireText(t, onyxLookup("hash=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D"), "hash=0x"+strings.Repeat("00", 32))
-	rejectText(t, onyxLookup("hash="+hexHash+"&hash="+hexHash), "https://")
-	rejectText(t, onyxLookup("hash=xyz"), "https://")
+	requireText(t, receiptLookup("onyx-1", "hash=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D"), "hash=0x"+strings.Repeat("00", 32))
+	rejectText(t, receiptLookup("onyx-1", "hash="+hexHash+"&hash="+hexHash), "https://")
+	rejectText(t, receiptLookup("onyx-1", "hash=xyz"), "https://")
 }
 
 func TestAdenaWalletReview(cur realm, t *testing.T) {
