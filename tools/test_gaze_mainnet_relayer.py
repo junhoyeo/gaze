@@ -61,13 +61,17 @@ class SourceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     relay.verified_proof(("a", "b"), dict(HEADER, stateRoot=root), ALT)
 
-    def test_pre_close_and_missing_markets_need_no_polygon_access(self):
+    def test_open_markets_are_watched_and_missing_markets_are_skipped(self):
         reader = Mock()
         reader.market.side_effect = [dict(ALT.expected(), settled=False, resolved=False), None, None]
-        reader.block_time.return_value = ALT.close - 1
-        with patch.object(relay, "finalized", side_effect=AssertionError):
+        with (
+            patch.object(relay, "finalized", return_value=(["a", "b"], HEADER)) as source,
+            patch.object(relay, "reported", return_value=False),
+        ):
             rows = relay.scan(reader)["markets"]
+        source.assert_called_once_with(ALT)
         self.assertEqual([v["state"] for v in rows.values()], ["open", "not-listed", "not-listed"])
+        self.assertEqual(rows["altman"]["source"], "unreported")
 
     def test_mainnet_binding_is_reproducible(self):
         from Crypto.Hash import keccak
@@ -199,6 +203,11 @@ class LivePolicyTests(unittest.TestCase):
             relay.process(self.reader, self.args)
             with self.assertRaisesRegex(ValueError, "already accepted"):
                 relay.process(self.reader, self.args)
+
+    def test_settled_market_is_not_eligible(self):
+        self.reader.market.return_value = dict(self.binding, settled=True, resolved=True, outcome=False)
+        with self.assertRaisesRegex(relay.Halt, "not eligible"):
+            relay.process(self.reader, self.args)
 
     def test_unreported_or_uncommitted_header_never_pays(self):
         with (

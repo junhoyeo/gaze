@@ -17,10 +17,13 @@ Onyx v2 and manually resolved markets, including Gnome Tavern, are out of scope.
 The first question concerns departure, including an announced future departure,
 not the appointment of a permanent successor. Trading close need not be the
 source deadline. Neither a delay nor a zero payout denominator means NO.
+Early closure is enabled: a verified reported payout settles the market at
+once, even before the Gaze cutoff, so a known result cannot be traded against
+the pool. Until then the market stays open.
 These are legacy V1 Polygon 137 ConditionalTokens conditions with YES at index 0.
 The projected IDs are reproducible using `pamm.GetMarketId`. The worker also
 checks `ConditionOf`, the requester, creator, resolver, collateral, full
-question, minimum block, full-YES threshold, close and disabled early closure.
+question, minimum block, full-YES threshold, close and enabled early closure.
 A split payout is NO. There is no timeout refund or manual fallback.
 
 ## Before listing
@@ -75,15 +78,16 @@ python tools/gaze_mainnet_relayer.py watch
 ```
 
 Run `watch` under a supervisor, alert on any nonzero exit, changed policy,
-prolonged missing reports and any closed market with a reported payout. It
-checks every five minutes. Until a binding exists, `not-listed` means no
+prolonged missing reports and any open market with a reported payout. It
+checks every five minutes. Early closure makes a prompt response valuable: a
+reported payout leaves the pool exposed until it is submitted. Until a binding exists, `not-listed` means no
 matching routed payout binding was found, not that an ID is free to use.
 `watch` does not sign, store wallet material or retry transactions. Before
 funding a newly created market run `check` again and require the target to
 be `open` with the approved binding. Re-verify all registration records after
 any rotation. The initial empty-history audit is not a rotation procedure.
 
-## After trading closes and the source reports
+## After the source reports
 
 Pick the same `polygonBlock` on every host. Each attestor independently reads
 both providers, rechecks policy and binding and verifies proofs. Agree on the

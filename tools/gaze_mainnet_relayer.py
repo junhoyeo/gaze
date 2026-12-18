@@ -48,7 +48,7 @@ class Market:
             "blockNumberMin": self.minimum,
             "threshold": "1000000000000000000",
             "close": self.close,
-            "canClose": False,
+            "canClose": True,
             "collateral": "ugnot",
             "resolver": RESOLVER,
             "creator": RESOLVER,
@@ -93,7 +93,8 @@ def market_state(reader, market):
         raise Halt("inconsistent settlement")
     if record["settled"]:
         return "settled-yes" if record["outcome"] else "settled-no"
-    return "closed" if reader.block_time() >= market.close else "open"
+    # Early closure is enabled: a verified report settles at once, before the cutoff.
+    return "open"
 
 
 def finalized(market, height=None):
@@ -229,7 +230,7 @@ def scan(reader, probe=False):
     for name, market in MARKETS.items():
         state = market_state(reader, market)
         row = report["markets"][name] = {"id": market.id, "state": state}
-        if state != "closed" and not probe:
+        if state != "open" and not probe:
             continue
         sources, header = finalized(market)
         row["polygonBlock"] = header["blockNumber"]
@@ -245,7 +246,7 @@ def scan(reader, probe=False):
                 if reader.verify_hex(header["stateRoot"], polygon.CTF, slot, account, path) != expected:
                     raise Halt("Gno and the local state verifier disagree")
         row.update(yes=yes, total=total, source="unreported" if not total else "reported")
-        if total and state == "closed":
+        if total and state == "open":
             row["headerAccepted"] = accepted(reader, header)
     return report
 
@@ -325,7 +326,7 @@ def process(reader, args):
     reader.check_deployment()
     market = MARKETS[args.market]
     state = market_state(reader, market)
-    if state != "closed":
+    if state != "open":
         raise Halt(f"not eligible for settlement: {state}")
     entries = json.loads(args.roster.read_text())
     roster = require_quorum(reader, entries)
@@ -360,7 +361,7 @@ def process(reader, args):
         raise Halt("the fee payer must not be an attesting operator")
     # Re-read after sourcing proofs. Both endpoints can be called by other fee payers.
     require_quorum(reader, entries)
-    if market_state(reader, market) != "closed" or accepted(reader, header) != known:
+    if market_state(reader, market) != "open" or accepted(reader, header) != known:
         raise Halt("chain state changed; review again")
     tx = send_once(args.action, subject, arguments, args.payer, args.approve_max_ugnot, args.journal)
     if args.action == "header":
