@@ -80,13 +80,6 @@ func planUnified(marketId string, yes, buy bool, input *uint256.Uint, limit int6
 		// listing beyond the taker's limit cannot hide a fill, so it neither
 		// stops the plan nor marks it truncated.
 		unseenFits := (levelUnseen && levelFits(nextBps)) || (orderUnseen && orderFits(bound))
-		if len(p.fills) == MaxUnifiedFills {
-			// An order head that quotes no fill is skipped as dust, so it is
-			// no reason to report a cut.
-			fillable := orderHead && !f.quantity.IsZero() && !f.payment.IsZero() && orderFits(f)
-			p.truncated = unseenFits || (levelHead && levelFits(page.Levels[i].PriceBps)) || fillable
-			break
-		}
 		if !levelHead && !orderHead {
 			p.truncated = unseenFits
 			break
@@ -119,6 +112,12 @@ func planUnified(marketId string, yes, buy bool, input *uint256.Uint, limit int6
 		}
 		if f.quantity.IsZero() || f.payment.IsZero() {
 			continue // dust or an all-or-nothing order that does not fit
+		}
+		// At the cap, keep skipping unfillable heads within the same scan
+		// bounds. Only a real next fill or an eligible unseen boundary cuts us off.
+		if len(p.fills) == MaxUnifiedFills {
+			p.truncated = true
+			break
 		}
 		p.fills = append(p.fills, f)
 		p.quantity = math.Add(p.quantity, f.quantity)

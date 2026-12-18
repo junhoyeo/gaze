@@ -335,4 +335,28 @@ func TestUnifiedFillCapIgnoresUnfillableOrderHead(cur realm, t *testing.T) {
 		t.Fatalf("an all-or-nothing head that does not fit is no truncation: fills=%d left=%s truncated=%v",
 			len(p.fills), p.left.String(), p.truncated)
 	}
+
+	// A smaller ask at the same price sits behind the all-or-nothing ask.
+	// The cap must still report that fill without spending the remainder.
+	pmrouter.MakeOrder(cross(cur), id, true, false, 2, 1, nowUnix()+100, true, alice())
+	p = planUnified(id, true, true, math.I64(10), 9999)
+	if len(p.fills) != MaxUnifiedFills || p.left.String() != "2" || !p.truncated {
+		t.Fatalf("a later fillable ask must count as a truncation: fills=%d left=%s truncated=%v",
+			len(p.fills), p.left.String(), p.truncated)
+	}
+}
+
+func TestUnifiedFillCapSkipsPooledBidDust(cur realm, t *testing.T) {
+	resetRealm()
+	id := bootstrap(cur, t, "Fill cap pooled dust", 0)
+	for i := 0; i < MaxUnifiedFills; i++ {
+		placeOrderBid(cur, t, id, alice(), 2, 1, 100)
+	}
+	placeBid(cur, t, id, alice(), 10, 4000)
+	// The remaining share earns zero at the pooled bid, even within the floor.
+	p := planUnified(id, true, false, math.I64(17), 3000)
+	if len(p.fills) != MaxUnifiedFills || p.left.String() != "1" || p.truncated {
+		t.Fatalf("a dust bid is not a truncation: fills=%d left=%s truncated=%v",
+			len(p.fills), p.left.String(), p.truncated)
+	}
 }
