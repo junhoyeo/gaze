@@ -44,6 +44,10 @@ A split payout is NO. There is no timeout refund or manual fallback.
    against a common finalized header on both nodes and cross-checks with the
    deployed read-only `VerifyHex`. It can run before listing or registration.
    Stop if either provider disagrees, blocks proof requests or prunes the block.
+   On December 18, 2026, Tenderly (`polygon.gateway.tenderly.co`) and
+   QuickNode (`rpc-mainnet.matic.quiknode.pro`) public gateways passed a full
+   `probe`. dRPC and PublicNode rejected the default Python client, and ZAN and
+   Tatum rate-limited `eth_getProof`. Public gateways can change without notice.
 
 ```sh
 python tools/gaze_mainnet_relayer.py check
