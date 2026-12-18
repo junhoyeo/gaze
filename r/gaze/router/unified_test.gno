@@ -260,3 +260,79 @@ func TestUnifiedFillCapTruncatesOnlyEligibleHeads(cur realm, t *testing.T) {
 		t.Fatalf("an eligible head after the cap is a truncation: fills=%d truncated=%v", len(p.fills), p.truncated)
 	}
 }
+
+// placeOrderBid posts an individual bid for YES shares. The attached coins are
+// the escrow. It is a function value so that the paid entry point is called
+// from the test's own frame count, like placeAsk.
+var placeOrderBid = func(cur realm, t *testing.T, id string, who address, shareAmount, collateral, ttl int64) {
+	t.Helper()
+	testing.SetRealm(testing.NewUserRealm(who))
+	coins := chain.NewCoins(chain.NewCoin(Denom, collateral))
+	testing.IssueCoins(chain.PackageAddress(shares.PmRouterPath), coins)
+	testing.SetOriginSend(coins)
+	pmrouter.MakeOrder(cross(cur), id, true, true, shareAmount, collateral, nowUnix()+ttl, true, who)
+	testing.SetOriginSend(chain.NewCoins())
+}
+
+// The sale side mirrors the buy side: an unseen individual bid is priced no
+// higher than the last one read, so it can precede the pooled head only while
+// that boundary is at or above the head and the taker's floor.
+func TestUnifiedSellBoundary(cur realm, t *testing.T) {
+	resetRealm()
+	// 33 expired bids at 1000 bps lie below the 5000 floor and the pooled
+	// 6000 level: nothing unseen can be filled, so the pooled bid fills.
+	id := bootstrap(cur, t, "Sell boundary below floor", 0)
+	for i := 0; i < MaxUnifiedOrderScan+1; i++ {
+		placeOrderBid(cur, t, id, alice(), 10, 1, 5)
+	}
+	placeBid(cur, t, id, alice(), 10, 6000)
+	testing.SkipHeights(2)
+	p := planUnified(id, true, false, math.I64(100), 5000)
+	if p.truncated || len(p.fills) != 1 || p.fills[0].hash != "" || p.fills[0].priceBps != 6000 || p.quantity.IsZero() {
+		t.Fatalf("expired bids below the floor must not mask the pooled bid: fills=%d truncated=%v", len(p.fills), p.truncated)
+	}
+
+	// 33 expired bids at 7000 bps may hide a live bid above the pooled 6000
+	// level and above the floor: stop before taking the lower pooled price.
+	id = bootstrap(cur, t, "Sell boundary above head", 0)
+	for i := 0; i < MaxUnifiedOrderScan+1; i++ {
+		placeOrderBid(cur, t, id, alice(), 10, 7, 5)
+	}
+	placeBid(cur, t, id, alice(), 10, 6000)
+	testing.SkipHeights(2)
+	p = planUnified(id, true, false, math.I64(100), 5000)
+	if !p.truncated || len(p.fills) != 0 {
+		t.Fatalf("an unseen bid above the pooled head must stop the plan: fills=%d truncated=%v", len(p.fills), p.truncated)
+	}
+
+	// A pooled bid at the boundary price wins the tie and fills, and the plan
+	// then stops, because the unseen bids may still be at that price.
+	placeBid(cur, t, id, alice(), 10, 7000)
+	p = planUnified(id, true, false, math.I64(100), 5000)
+	if !p.truncated || len(p.fills) != 1 || p.fills[0].hash != "" || p.fills[0].priceBps != 7000 {
+		t.Fatalf("a pooled tie fills first, then stops: fills=%d truncated=%v", len(p.fills), p.truncated)
+	}
+}
+
+// A head that quotes nothing is dust or an all-or-nothing order that does not
+// fit. It is skipped, so reaching the fill cap in front of one is no cut.
+func TestUnifiedFillCapIgnoresUnfillableOrderHead(cur realm, t *testing.T) {
+	resetRealm()
+	id := bootstrap(cur, t, "Fill cap dust head", 0)
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundRouter(100)
+	Buy(cross(cur), id, true, 100, 0, alice())
+	for i := 0; i < MaxUnifiedFills; i++ {
+		testing.SetRealm(testing.NewUserRealm(alice()))
+		testing.SetOriginSend(chain.NewCoins())
+		pmrouter.MakeOrder(cross(cur), id, true, false, 2, 1, nowUnix()+100, true, alice())
+	}
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
+	pmrouter.MakeOrder(cross(cur), id, true, false, 20, 10, nowUnix()+100, false, alice())
+	p := planUnified(id, true, true, math.I64(10), 9999)
+	if len(p.fills) != MaxUnifiedFills || p.left.String() != "2" || p.truncated {
+		t.Fatalf("an all-or-nothing head that does not fit is no truncation: fills=%d left=%s truncated=%v",
+			len(p.fills), p.left.String(), p.truncated)
+	}
+}

@@ -81,7 +81,10 @@ func planUnified(marketId string, yes, buy bool, input *uint256.Uint, limit int6
 		// stops the plan nor marks it truncated.
 		unseenFits := (levelUnseen && levelFits(nextBps)) || (orderUnseen && orderFits(bound))
 		if len(p.fills) == MaxUnifiedFills {
-			p.truncated = unseenFits || (levelHead && levelFits(page.Levels[i].PriceBps)) || (orderHead && orderFits(f))
+			// An order head that quotes no fill is skipped as dust, so it is
+			// no reason to report a cut.
+			fillable := orderHead && !f.quantity.IsZero() && !f.payment.IsZero() && orderFits(f)
+			p.truncated = unseenFits || (levelHead && levelFits(page.Levels[i].PriceBps)) || fillable
 			break
 		}
 		if !levelHead && !orderHead {
