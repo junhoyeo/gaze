@@ -23,11 +23,12 @@ ACTIONS = {
 }
 
 
-def stage(out):
+def stage(out, *, payoutresolver_only=False):
     # The path is also a capability: rewrite custody checks and gnoweb links,
     # not just module declarations and imports. Never overlay a prior stage.
+    selected = {'r': ['payoutresolver']} if payoutresolver_only else PACKAGES
     packages = {}
-    for kind, names in PACKAGES.items():
+    for kind, names in selected.items():
         for name in names:
             source = ROOT / kind / 'gaze' / name
             module = f'gno.land/{kind}{PREFIX}{name}'
@@ -35,6 +36,11 @@ def stage(out):
                 raise ValueError(f'expected {module} in {source}')
             packages[module] = source
 
+    allowed = set(packages) | {'gno.land/p/nt/avl/v0', 'gno.land/p/onbloc/uint256/v0'}
+    if payoutresolver_only:
+        # Published v3 modules are dependencies, not part of this stage.
+        allowed.update(f'gno.land/{kind}{PREFIX}{name}'
+                       for kind, names in PACKAGES.items() for name in names)
     graph = TopologicalSorter()
     files = {}
     for module, source in packages.items():
@@ -47,7 +53,7 @@ def stage(out):
             if re.search(re.escape(PREFIX) + r'v[0-9]+/', text):
                 raise ValueError(f'already versioned path in {path}')
             for ref in re.findall(r'"(gno[.]land/[pr]/[^"\n]+)"', text):
-                if ref not in packages and ref not in ('gno.land/p/nt/avl/v0', 'gno.land/p/onbloc/uint256/v0'):
+                if ref not in allowed:
                     raise ValueError(f'unreviewed package {ref} in {path}')
             if path.suffix == '.gno':
                 deps.update(re.findall(r'^\s*(?:import\s+)?(?:\w+\s+)?"(gno[.]land/[pr]/[^"\n]+)"', text, re.M))
@@ -116,17 +122,22 @@ def check(rpc, staged, market):
     return digest
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path, help='new output directory')
-    parser.add_argument('--check-port', type=int, help='also verify a local v3 node on 127.0.0.1')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--payoutresolver-only', action='store_true',
+                      help='stage only the proposed payoutresolver realm against existing v3 paths, offline')
+    mode.add_argument('--check-port', type=int, help='also verify a local v3 node on 127.0.0.1')
     parser.add_argument('--market', help='also check one open market on the local node')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.market is not None and args.check_port is None:
         parser.error('--market requires --check-port')
-    order = stage(args.out)
+    order = stage(args.out, payoutresolver_only=args.payoutresolver_only)
     print('Local source stage (dependency order):', *order, sep='\n')
-    if args.check_port is not None:
+    if args.payoutresolver_only:
+        print('Offline only: existing v3 dependencies required; no node or deployment checked.')
+    elif args.check_port is not None:
         rpc = RPC(f'http://127.0.0.1:{args.check_port}', args.out / 'evidence')
         print('Local node source digest:', check(rpc, args.out, args.market))
     else:

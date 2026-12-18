@@ -1,10 +1,13 @@
 import base64
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 
-from stage_unified import ACTIONS, REALMS, check, package_path, source_digest, stage
+from stage_unified import ACTIONS, REALMS, check, main, package_path, source_digest, stage
 
 MARKET = 'ab' * 32
 
@@ -74,6 +77,33 @@ class StagingTest(unittest.TestCase):
         self.assertEqual(check(self.node, self.tree, MARKET), source_digest(self.tree))
         with self.assertRaises(FileExistsError):
             stage(self.tree)
+
+    def test_offline_payoutresolver_only(self):
+        self.assertEqual(len(self.order), 18)
+        self.assertNotIn(REALMS + 'payoutresolver', self.order)
+        with TemporaryDirectory() as temp:
+            out = Path(temp) / 'stage'
+            with redirect_stdout(StringIO()):
+                main([str(out), '--payoutresolver-only'])
+            folder = out / 'r/gaze/payoutresolver'
+            self.assertEqual(list(out.rglob('gnomod.toml')), [folder / 'gnomod.toml'])
+            self.assertEqual(package_path(folder), REALMS + 'payoutresolver')
+            self.assertFalse(list(out.rglob('*test.gno')))
+            source = '\n'.join(p.read_text() for p in folder.glob('*.gno'))
+            refs = set(re.findall(r'"(gno[.]land/[pr]/[^"\n]+)"', source))
+            required = {REALMS + name for name in ('router', 'pamm', 'resolver', 'stateoracle')}
+            self.assertLessEqual(required, refs)
+            self.assertEqual(refs - set(self.order), {'gno.land/p/nt/avl/v0'})
+            with self.assertRaises(FileExistsError):
+                stage(self.tree, payoutresolver_only=True)
+
+    def test_payoutresolver_cannot_check_a_node(self):
+        with TemporaryDirectory() as temp:
+            out = Path(temp) / 'stage'
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                main([str(out), '--payoutresolver-only', '--check-port', '26659'])
+            self.assertEqual(error.exception.code, 2)
+            self.assertFalse(out.exists())
 
     def test_refuses_wrong_chain_or_legacy_abi(self):
         self.node.chain = 'onyx-1'
