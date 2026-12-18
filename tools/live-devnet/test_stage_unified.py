@@ -93,7 +93,7 @@ class StagingTest(unittest.TestCase):
             refs = set(re.findall(r'"(gno[.]land/[pr]/[^"\n]+)"', source))
             required = {REALMS + name for name in ('router', 'pamm', 'resolver', 'stateoracle')}
             self.assertLessEqual(required, refs)
-            self.assertEqual(refs - set(self.order), {'gno.land/p/nt/avl/v0'})
+            self.assertEqual(refs - set(self.order), {'gno.land/p/nt/avl/v0', 'gno.land/p/onbloc/uint256/v0'})
             with self.assertRaises(FileExistsError):
                 stage(self.tree, payoutresolver_only=True)
 
