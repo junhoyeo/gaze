@@ -1,6 +1,7 @@
 package pmrouter
 
 import (
+	"chain"
 	"fmt"
 	"strings"
 	"testing"
@@ -331,7 +332,9 @@ func TestFillAndCancelUnlistOrders(cur realm, t *testing.T) {
 	}
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	for _, hash := range []string{partial, noAsk, noBid} {
+		testing.SetOriginSend(chain.NewCoins())
 		CancelOrder(cross(cur), hash, alice())
 	}
 	if counts() != "0,0,0,0" {
@@ -339,9 +342,11 @@ func TestFillAndCancelUnlistOrders(cur realm, t *testing.T) {
 	}
 	// A second cancel finds nothing to refund, and the fill proceeds stay
 	// claimable.
+	testing.SetOriginSend(chain.NewCoins())
 	refundedShares, refundedCollateral := CancelOrder(cross(cur), partial, alice())
 	eqUint(t, "second refund", refundedShares, 0)
 	eqUint(t, "second refund collateral", refundedCollateral, 0)
+	testing.SetOriginSend(chain.NewCoins())
 	_, claimed := ClaimProceeds(cross(cur), partial, alice())
 	eqUint(t, "proceeds after the cancel", claimed, 20)
 	eqUint(t, "alice yes after the refund", shares.BalanceOf(alice(), marketId), 160)
@@ -420,13 +425,16 @@ func TestExpiredOrdersLeaveTheIndex(cur realm, t *testing.T) {
 
 	// Expired orders keep their escrow and proceeds for the maker.
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	_, claimed := ClaimProceeds(cross(cur), e2, alice())
 	eqUint(t, "proceeds of the expired order", claimed, 21)
 	before := shares.BalanceOf(alice(), marketId)
 	for _, hash := range []string{e1, e2, e3, e4} {
+		testing.SetOriginSend(chain.NewCoins())
 		CancelOrder(cross(cur), hash, alice())
 	}
 	eqUint(t, "refunded shares", math.Sub(shares.BalanceOf(alice(), marketId), before), 350)
+	testing.SetOriginSend(chain.NewCoins())
 	_, refunded := CancelOrder(cross(cur), expiredBid, alice())
 	eqUint(t, "refunded collateral", refunded, 30)
 	eqUint(t, "live bid filled", GetOrder(liveBid).SharesFilled, 100)
@@ -447,6 +455,7 @@ func TestLargeHistoryKeepsTheBookSmall(cur realm, t *testing.T) {
 			nowUnix()+3600, true, alice()))
 	}
 	for _, hash := range hashes[:n-1] {
+		testing.SetOriginSend(chain.NewCoins())
 		CancelOrder(cross(cur), hash, alice())
 	}
 	last := hashes[n-1]

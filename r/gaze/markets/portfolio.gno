@@ -38,7 +38,7 @@ func portfolio(path string) string {
 	}
 	offset := 0
 	if paged {
-		n, ok := pageOffset(suffix)
+		n, ok := pageOffset(suffix, pamm.MarketCount())
 		if !ok {
 			return b.String() + "Invalid portfolio page. " + link("First portfolio page", marketsPath("portfolio/"+raw)) + "\n"
 		}
@@ -49,6 +49,7 @@ func portfolio(path string) string {
 	balance := banker.NewReadonlyBanker().GetCoin(account, "ugnot")
 	b.WriteString("- Bank balance: **" + strconv.FormatInt(balance, 10) + " ugnot** (1 GNOT = 1,000,000 ugnot). This excludes escrowed collateral.\n")
 	b.WriteString("- " + link("View pooled bids and asks", marketsPath("orders/"+raw)) + " (separate from wallet and vault balances).\n\n")
+	b.WriteString(individualLink(raw))
 	b.WriteString("## Wallet and vault by market\n\n")
 	b.WriteString("Scans up to ten PAMM markets per page, oldest first. Only markets with a balance, vault deposit, or vault receivable on this page are listed. This is not a cross-venue portfolio, history, cost basis, or profit and loss report. Pages are current reads, not a pinned snapshot.\n\n")
 	total := pamm.MarketCount()
@@ -82,7 +83,7 @@ func portfolio(path string) string {
 		b.WriteString("\n")
 	}
 	if shown == 0 {
-		b.WriteString("No wallet or vault balances found in this page of markets. Other pages or pooled positions can still have balances.\n\n")
+		b.WriteString("No wallet or vault balances found in this page of markets. Other pages or maker positions can still have balances.\n\n")
 	}
 	base := marketsPath("portfolio/" + raw)
 	if offset > 0 {

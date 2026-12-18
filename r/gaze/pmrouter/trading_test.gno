@@ -1,6 +1,7 @@
 package pmrouter
 
 import (
+	"chain"
 	"testing"
 
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
@@ -23,6 +24,7 @@ func TestSellOrderPartialFillsReconcileToTotal(cur realm, t *testing.T) {
 
 	// Claiming between fills must not change the pricing history.
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	_, claimed := ClaimProceeds(cross(cur), hash, alice())
 	eqUint(t, "first proceeds", claimed, 34)
 	testing.SetRealm(testing.NewUserRealm(carol()))
@@ -34,6 +36,7 @@ func TestSellOrderPartialFillsReconcileToTotal(cur realm, t *testing.T) {
 		t.Fatal("completed order is active")
 	}
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	_, claimed = ClaimProceeds(cross(cur), hash, alice())
 	eqUint(t, "remaining proceeds", claimed, 66)
 }
@@ -54,6 +57,7 @@ func TestBuyOrderCarriesRoundingBetweenSellers(cur realm, t *testing.T) {
 	_, paid := FillOrder(cross(cur), hash, 3, bob())
 	eqUint(t, "first seller", paid, 1)
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	claimed, _ := ClaimProceeds(cross(cur), hash, alice())
 	eqUint(t, "maker's first shares", claimed, 3)
 

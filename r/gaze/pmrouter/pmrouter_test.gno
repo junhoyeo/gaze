@@ -87,6 +87,9 @@ var mintShares = func(cur realm, t *testing.T, marketId string, amount int64, to
 	testing.IssueCoins(collateralAddr(), coins)
 	testing.SetOriginSend(coins)
 	pamm.Split(cross(cur), marketId, amount, to)
+	// The chain delivers coins to one call only. Leaving them in OriginSend
+	// would look like attached coins on the zero-payment call that follows.
+	testing.SetOriginSend(chain.NewCoins())
 }
 
 func mustAbort(t *testing.T, label string, fn func()) {
@@ -145,6 +148,7 @@ func TestBuyOrderIsFilledByASeller(cur realm, t *testing.T) {
 
 	// The maker claims the shares it bought.
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	claimedShares, claimedColl := ClaimProceeds(cross(cur), hash, alice())
 	eqUint(t, "claimed shares", claimedShares, 40)
 	eqUint(t, "claimed collateral", claimedColl, 0)
@@ -180,6 +184,7 @@ func TestSellOrderIsFilledByABuyer(cur realm, t *testing.T) {
 	// The maker claims the collateral.
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	before := coinOf(alice())
+	testing.SetOriginSend(chain.NewCoins())
 	_, claimed := ClaimProceeds(cross(cur), hash, alice())
 	eqUint(t, "claimed collateral", claimed, 30)
 	if coinOf(alice())-before != 30 {
@@ -253,6 +258,7 @@ func TestCancelReturnsTheEscrow(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice()))
 	before := coinOf(alice())
+	testing.SetOriginSend(chain.NewCoins())
 	refundedShares, refundedColl := CancelOrder(cross(cur), hash, alice())
 	eqUint(t, "refunded shares", refundedShares, 0)
 	eqUint(t, "refunded collateral", refundedColl, 24)
@@ -263,6 +269,7 @@ func TestCancelReturnsTheEscrow(cur realm, t *testing.T) {
 		t.Fatal("a cancelled order is still active")
 	}
 	// The shares bought before the cancel are still claimable.
+	testing.SetOriginSend(chain.NewCoins())
 	claimed, _ := ClaimProceeds(cross(cur), hash, alice())
 	eqUint(t, "claimed shares", claimed, 40)
 
@@ -271,6 +278,7 @@ func TestCancelReturnsTheEscrow(cur realm, t *testing.T) {
 		testing.SetRealm(testing.NewUserRealm(bob()))
 		FillOrder(cross(cur), hash, 10, bob())
 	})
+	testing.SetOriginSend(chain.NewCoins())
 	secondShares, secondColl := ClaimProceeds(cross(cur), hash, alice())
 	if !secondShares.IsZero() || !secondColl.IsZero() {
 		t.Fatal("a second claim paid")
@@ -379,6 +387,7 @@ func TestOrderViews(cur realm, t *testing.T) {
 
 	// A second order at the same price joins the level.
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	MakeOrder(cross(cur), marketId, true, false, 20, 8, nowUnix()+3600,
 		true, alice())
 	_, asks = GetOrderbook(marketId, true, 10)
@@ -472,6 +481,7 @@ func TestFillOrdersThenSwap(cur realm, t *testing.T) {
 	}
 	// The maker collects the collateral of the book leg.
 	testing.SetRealm(testing.NewUserRealm(alice()))
+	testing.SetOriginSend(chain.NewCoins())
 	_, claimed := ClaimProceeds(cross(cur), hash, alice())
 	eqUint(t, "maker collateral", claimed, 20)
 }

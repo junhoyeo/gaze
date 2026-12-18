@@ -23,11 +23,14 @@ func Render(path string) string {
 		return directory(0)
 	}
 	section, rest, _ := strings.Cut(path, "/")
+	if page := executionPage(section, rest); page != "" {
+		return page
+	}
 	switch section {
 	case "wallet":
 		return walletPage(rest)
 	case "page":
-		if offset, ok := pageOffset(rest); ok {
+		if offset, ok := pageOffset(rest, pamm.MarketCount()); ok {
 			return directory(offset)
 		}
 	case "portfolio":
@@ -51,15 +54,16 @@ func Render(path string) string {
 	return "# Market or page not found\n\n" + link("Back to Gaze markets", webRoot+"markets") + "\n"
 }
 
-func pageOffset(raw string) (int, bool) {
+func pageOffset(raw string, total int) (int, bool) {
 	offset, err := strconv.Atoi(raw)
-	return offset, err == nil && offset > 0 && offset%pageSize == 0 && strconv.Itoa(offset) == raw && offset < pamm.MarketCount()
+	return offset, err == nil && offset > 0 && offset%pageSize == 0 && strconv.Itoa(offset) == raw && offset < total
 }
 
 func directory(offset int) string {
 	var b strings.Builder
 	b.WriteString("# Gaze markets\n\nCollateralized prediction markets on `" + runtime.ChainID() + "`. Newest first.\n\n")
 	b.WriteString(link("Portfolio", marketsPath("portfolio")) + " · " + link("Pooled limit positions", marketsPath("orders")) + "\n\n")
+	b.WriteString(individualLink(""))
 	total := pamm.MarketCount()
 	if total == 0 {
 		b.WriteString("No markets yet.\n")
@@ -144,6 +148,7 @@ func detail(m pamm.MarketView) string {
 		b.WriteString("\n## Liquidity positions\n\n")
 		if m.Collateral == "ugnot" {
 			b.WriteString("- " + link("Pooled limit trading", marketsPath("limit/"+m.Id)) + "\n")
+			b.WriteString(individualMarketLink(m.Id))
 		}
 		if bootstrapped {
 			b.WriteString("- " + link("Manage vault deposits and proceeds", marketsPath("vault/"+m.Id)) + "\n")
@@ -194,16 +199,6 @@ func isMarketID(id string) bool {
 
 func marketsPath(path string) string {
 	return webRoot + "markets:" + path
-}
-
-func configureWallet(d *walletDraft, pkg string) bool {
-	return d.configure(pkg, "BuyWithPolicy", "SellWithSweep", 10000000)
-}
-
-func tradeLinks(id string) string {
-	return "- " + actionForm("Buy YES", "router", "BuyWithPolicy", id, "&allowVaultMint=false&buyYes=true") + "\n" +
-		"- " + actionForm("Buy NO", "router", "BuyWithPolicy", id, "&allowVaultMint=false&buyYes=false") + "\n" +
-		"- " + actionForm("Sell shares", "router", "SellWithSweep", id, "") + "\n\n"
 }
 
 func actionForm(label, realmName, function, marketID, context string) string {

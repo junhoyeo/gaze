@@ -20,7 +20,6 @@
 package pmrouter
 
 import (
-	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"chain"
 	"chain/banker"
 	"chain/runtime"
@@ -31,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/errors"
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
 	rmath "gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/router"
 	"gno.land/p/nt/avl/v0"
@@ -66,10 +66,10 @@ type Order struct {
 
 // Level is one price level of the order book view.
 type Level struct {
-	PriceBps int64
-	Shares   *uint256.Uint
+	PriceBps   int64
+	Shares     *uint256.Uint
 	Collateral *uint256.Uint
-	Count    int
+	Count      int
 }
 
 var (
@@ -171,10 +171,24 @@ func requireAdmin() {
 }
 
 // Register enables orders on a market and records the fee tier of its pool.
-// Only the admin registers a market, so nobody else can move it to another fee
-// tier.
+// Only the administrator can change the fee tier of an existing registration.
 func Register(cur realm, marketId, feeId string) {
 	requireAdmin()
+	register(marketId, feeId)
+}
+
+// RegisterFromRouter lets the canonical router register a new market during bootstrap.
+func RegisterFromRouter(cur realm, marketId, feeId string) {
+	if unsafe.PreviousRealm().PkgPath() != shares.RouterPath {
+		errors.Fail(errors.Unauthorized, "caller is not the router")
+	}
+	if IsRegistered(marketId) {
+		errors.Fail(errors.State, "market already registered")
+	}
+	register(marketId, feeId)
+}
+
+func register(marketId, feeId string) {
 	GetMarketOrPanic(marketId)
 	if feeId == "" {
 		feeId = "30"
@@ -246,6 +260,45 @@ func getOrder(orderHash string) *Order {
 // claim what its fills pay. An empty to makes the caller the owner.
 func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collateralIn int64,
 	deadline int64, partialFill bool, to address) string {
+	hash, userPaid := placeOrder(cur, marketId, isYes, isBuy, sharesIn, collateralIn, deadline, partialFill, to, nil)
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
+	return hash
+}
+
+// ReplaceOrder cancels the unfilled portion and posts a new order at the
+// back of its price queue. The amounts describe the new order only; proceeds
+// already earned remain claimable under the original hash. Only the escrow
+// difference moves between the realm and the maker. Bind the reviewed escrow
+// so that intervening fills cannot turn a refund into a wallet debit.
+func ReplaceOrder(cur realm, orderHash string, sharesIn, collateralIn, deadline int64, partialFill bool, expectedEscrow int64) string {
+	old := getOrder(orderHash)
+	if old.Owner != callerAddr() {
+		errors.Fail(errors.Unauthorized, "caller is not the order owner")
+	}
+	if !IsOrderActive(orderHash) {
+		errors.Fail(errors.State, "order is not active")
+	}
+	escrow := old.EscrowShares
+	if old.IsBuy {
+		escrow = old.EscrowCollateral
+	}
+	if !escrow.Eq(math.Amount("expectedEscrow", expectedEscrow)) {
+		errors.Fail(errors.State, "escrow changed; review the order again")
+	}
+	hash, userPaid := placeOrder(cur, old.MarketId, old.IsYes, old.IsBuy, sharesIn, collateralIn,
+		deadline, partialFill, old.Owner, old)
+	chain.Emit("OrderReplaced", "oldOrderHash", orderHash, "orderHash", hash,
+		"marketId", old.MarketId, "owner", old.Owner.String(), "isYes", boolString(old.IsYes), "isBuy", boolString(old.IsBuy))
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
+	return hash
+}
+
+func placeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collateralIn, deadline int64,
+	partialFill bool, to address, old *Order) (string, bool) {
 	shareAmount := math.Amount("sharesIn", sharesIn)
 	collateral := math.Amount("collateralIn", collateralIn)
 	owner := callerAddr()
@@ -290,30 +343,46 @@ func MakeOrder(cur realm, marketId string, isYes, isBuy bool, sharesIn, collater
 		ClaimableColl:    zero(),
 	}
 
+	priorShares, priorColl := zero(), zero()
+	if old != nil {
+		priorShares, priorColl = old.EscrowShares, old.EscrowCollateral
+	}
 	userPaid := false
 	if isBuy {
-		// The message must carry the collateral of a buy order.
+		due := zero()
+		if collateral.Gt(priorColl) {
+			due = math.Sub(collateral, priorColl)
+		}
 		if selfCoin() < math.ToInt64(collateral) {
 			errors.Fail(errors.Transfer, "collateral was not sent with the call")
 		}
-		userPaid = requirePaid(collateral)
+		userPaid = requirePaid(due)
+		if priorColl.Gt(collateral) {
+			sendCoins(cur, owner, math.Sub(priorColl, collateral))
+		}
 		order.EscrowCollateral = collateral.Clone()
 	} else {
-		shares.Move(cross(cur), owner, thisAddr(), tokenId(marketId, isYes), shareAmount)
+		userPaid = rejectAttachedCoins()
+		id := tokenId(marketId, isYes)
+		if shareAmount.Gt(priorShares) {
+			shares.Move(cross(cur), owner, thisAddr(), id, math.Sub(shareAmount, priorShares))
+		} else if priorShares.Gt(shareAmount) {
+			shares.Move(cross(cur), thisAddr(), owner, id, math.Sub(priorShares, shareAmount))
+		}
 		order.EscrowShares = shareAmount.Clone()
+	}
+	if old != nil {
+		cancel(old, owner)
 	}
 
 	orders.Set(hash, order)
 	order.Index = indexOrder(marketId, hash, to)
 	list(order)
-	chain.Emit("OrderPlaced", "orderHash", hash, "marketId", marketId, "owner", to.String(),
+	chain.Emit("OrderPlaced", "orderHash", hash, "marketId", marketId, "owner", to.String(), "caller", owner.String(),
 		"isYes", boolString(isYes), "isBuy", boolString(isBuy), "shares", shareAmount.String(),
 		"collateral", collateral.String(), "deadline", math.FormatI64(deadline),
 		"partialFill", boolString(partialFill))
-	if userPaid {
-		runtime.AssertOriginCall()
-	}
-	return hash
+	return hash, userPaid
 }
 
 // indexOrder records an order in the history of its market and its owner and
@@ -322,10 +391,15 @@ func indexOrder(marketId, hash string, owner address) int {
 	mi := treeInt(marketCount, marketId)
 	marketOrders.Set(marketId+"/"+padIndex(mi), hash)
 	marketCount.Set(marketId, mi+1)
-	ui := treeInt(userCount, owner.String())
-	userOrders.Set(owner.String()+"/"+padIndex(ui), hash)
-	userCount.Set(owner.String(), ui+1)
+	indexOwner(owner.String(), hash)
+	indexOwner(ownerMarketKey(owner, marketId), hash)
 	return mi
+}
+
+func indexOwner(key, hash string) {
+	i := treeInt(userCount, key)
+	userOrders.Set(key+"/"+padIndex(i), hash)
+	userCount.Set(key, i+1)
 }
 
 // FillOrder fills an order from the taker side. A buy order is filled by a taker
@@ -403,6 +477,7 @@ func fillOrder(cur realm, order *Order, sharesToFill *uint256.Uint,
 	}
 	tradeTotal.Set(order.MarketId, math.Add(treeUint(tradeTotal, order.MarketId), movedShares))
 	chain.Emit("OrderFilled", "orderHash", order.Hash, "taker", taker.String(),
+		"owner", order.Owner.String(), "marketId", order.MarketId, "isYes", boolString(order.IsYes), "isBuy", boolString(order.IsBuy),
 		"shares", movedShares.String(), "collateral", movedCollateral.String(),
 		"to", to.String())
 	return movedShares, movedCollateral, userPaid
@@ -452,25 +527,30 @@ func CancelOrder(cur realm, orderHash string, to address) (*uint256.Uint, *uint2
 	if order.Owner != owner {
 		errors.Fail(errors.Unauthorized, "caller is not the order owner")
 	}
-	refundedShares := zero()
-	refundedCollateral := zero()
-	if order.IsBuy {
-		refundedCollateral = order.EscrowCollateral.Clone()
-		order.EscrowCollateral = zero()
-	} else {
-		refundedShares = order.EscrowShares.Clone()
-		order.EscrowShares = zero()
-	}
-	order.Active = false
-	unlist(order)
+	userPaid := rejectAttachedCoins()
+	refundedShares := order.EscrowShares.Clone()
+	refundedCollateral := order.EscrowCollateral.Clone()
+	cancel(order, to)
 	if !refundedCollateral.IsZero() {
 		sendCoins(cur, to, refundedCollateral)
 	}
 	if !refundedShares.IsZero() {
 		shares.Move(cross(cur), thisAddr(), to, tokenId(order.MarketId, order.IsYes), refundedShares)
 	}
-	chain.Emit("OrderCancelled", "orderHash", orderHash, "owner", owner.String())
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return refundedShares, refundedCollateral
+}
+
+func cancel(order *Order, to address) {
+	chain.Emit("OrderCancelled", "orderHash", order.Hash, "owner", order.Owner.String(), "to", to.String(),
+		"marketId", order.MarketId, "isYes", boolString(order.IsYes), "isBuy", boolString(order.IsBuy),
+		"shares", order.EscrowShares.String(), "collateral", order.EscrowCollateral.String())
+	order.EscrowShares = zero()
+	order.EscrowCollateral = zero()
+	order.Active = false
+	unlist(order)
 }
 
 // ClaimProceeds pays what the order acquired or earned from its fills.
@@ -481,6 +561,7 @@ func ClaimProceeds(cur realm, orderHash string, to address) (*uint256.Uint, *uin
 	if order.Owner != owner {
 		errors.Fail(errors.Unauthorized, "caller is not the order owner")
 	}
+	userPaid := rejectAttachedCoins()
 	sharesOut := order.ClaimableShares.Clone()
 	collateralOut := order.ClaimableColl.Clone()
 	order.ClaimableShares = zero()
@@ -492,7 +573,11 @@ func ClaimProceeds(cur realm, orderHash string, to address) (*uint256.Uint, *uin
 		sendCoins(cur, to, collateralOut)
 	}
 	chain.Emit("ProceedsClaimed", "orderHash", orderHash, "to", to.String(),
+		"owner", order.Owner.String(), "marketId", order.MarketId, "isYes", boolString(order.IsYes), "isBuy", boolString(order.IsBuy),
 		"shares", sharesOut.String(), "collateral", collateralOut.String())
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
 	return sharesOut, collateralOut
 }
 
@@ -546,6 +631,24 @@ func requirePaid(amount *uint256.Uint) bool {
 	}
 	if !originSendOf(Denom).Eq(amount) {
 		errors.Fail(errors.Transfer, "the call must send exactly the collateral it spends")
+	}
+	return true
+}
+
+// rejectAttachedCoins guards the entry points that take no payment. Coins that
+// a MsgCall attaches to such a call are credited to this realm and nothing
+// would ever return them, so a direct user call must carry none. It does not
+// restrict who may call: a realm that owns an order, or a MsgRun script, must
+// still cancel and claim, and the coins of a call that another realm or script
+// forwards stay with that caller. Like requirePaid, it reports whether this was
+// a direct user call, and the entry point then calls runtime.AssertOriginCall
+// in its own body.
+func rejectAttachedCoins() bool {
+	if trustedCaller() || !unsafe.PreviousRealm().IsUserCall() {
+		return false
+	}
+	if len(unsafe.OriginSend()) != 0 {
+		errors.Fail(errors.Transfer, "this call takes no coins")
 	}
 	return true
 }
@@ -672,12 +775,17 @@ func Render(path string) string {
 	b.WriteString("# Gaze limit orders\n\n")
 	if path == "" {
 		b.WriteString("markets: " + itoa(feeIds.Size()) + "\n")
+		shown := 0
 		feeIds.Iterate("", "", func(key string, value any) bool {
 			b.WriteString("\n## " + key + "\n")
 			b.WriteString("- orders: " + itoa(GetMarketOrderCount(key)) + "\n")
 			b.WriteString("- filled shares: " + FilledShares(key).String() + "\n")
-			return false
+			shown++
+			return shown == MaxViewOrders
 		})
+		if shown < feeIds.Size() {
+			b.WriteString("\nShowing the first " + itoa(shown) + " markets. Open a market by ID to see its book.\n")
+		}
 		return b.String()
 	}
 	marketId := path

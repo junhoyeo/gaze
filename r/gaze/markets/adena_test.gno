@@ -32,8 +32,8 @@ func TestAdenaWalletReview(cur realm, t *testing.T) {
 	attacker := testutils.TestAddress("wallet attacker").String()
 	deadline := decimal(close - 45)
 	pay := values + "&collateralIn=210000&deadline=" + deadline
-	buy := "wallet/router/BuyWithPolicy/" + id + "/false"
-	sale := "wallet/router/SellWithSweep/" + id
+	buy := "wallet/router/BuyUnified/" + id + "/false"
+	sale := "wallet/router/SellUnified/" + id
 	requireText(t, Render(id), marketsPath(buy), marketsPath(sale))
 	bought := Render(buy + pay + "&minSharesOut=100&maxPriceBps=9900")
 	requireText(t, bought, "&buyYes=false", "&to=&allowVaultMint=false", "&.send=210000ugnot", "Send: **210000 ugnot** (0.210000 GNOT)", "Storage cap: **300000 ugnot** (0.300000 GNOT")

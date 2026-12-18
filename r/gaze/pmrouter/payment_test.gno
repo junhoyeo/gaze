@@ -2,9 +2,11 @@ package pmrouter
 
 import (
 	"chain"
+	"chain/runtime"
 	"testing"
 
 	"gno.land/p/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/math"
+	"gno.land/p/nt/testutils/v0"
 )
 
 func layerBalance() int64 {
@@ -34,6 +36,7 @@ func TestMakeOrderRequiresTheExactCollateral(cur realm, t *testing.T) {
 	hash := MakeOrder(cross(cur), marketId, true, true, 100, 40,
 		nowUnix()+3600, true, alice())
 	before := coinOf(alice())
+	testing.SetOriginSend(chain.NewCoins())
 	_, refunded := CancelOrder(cross(cur), hash, alice())
 	eqUint(t, "cancel refund", refunded, 40)
 	if coinOf(alice())-before != 40 || layerBalance() != start {
@@ -144,4 +147,103 @@ func TestPaidEntryPointsRejectNegativeAmounts(cur realm, t *testing.T) {
 	mustAbortWith(t, "negative minimum", "VALIDATION minOut is negative", func() {
 		FillOrdersThenSwap(cross(cur), marketId, true, true, 40, 0, 0, -1, alice(), 0)
 	})
+}
+
+// TestZeroPaymentEntryPointsRejectAttachedCoins checks that an ask, a cancel
+// and a claim refuse any coin that a direct user call attaches, instead of
+// stranding it in this realm, and that the same calls succeed without coins.
+func TestZeroPaymentEntryPointsRejectAttachedCoins(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orders zero payment", 0)
+	mintShares(cur, t, marketId, 100, alice())
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundLayer(7)
+	mustAbortWith(t, "ask order with coins", "takes no coins", func() {
+		MakeOrder(cross(cur), marketId, true, false, 100, 40, nowUnix()+3600, true, alice())
+	})
+	testing.SetOriginSend(chain.NewCoins())
+	hash := MakeOrder(cross(cur), marketId, true, false, 100, 40, nowUnix()+3600, true, alice())
+
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	fundLayer(40)
+	FillOrder(cross(cur), hash, 100, bob())
+	testing.SetOriginSend(chain.NewCoins())
+
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundLayer(7)
+	mustAbortWith(t, "claim with coins", "takes no coins", func() {
+		ClaimProceeds(cross(cur), hash, alice())
+	})
+	mustAbortWith(t, "cancel with coins", "takes no coins", func() {
+		CancelOrder(cross(cur), hash, alice())
+	})
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 7), chain.NewCoin("uother", 1)))
+	mustAbortWith(t, "claim with another coin", "takes no coins", func() {
+		ClaimProceeds(cross(cur), hash, alice())
+	})
+	// The refused calls claimed nothing.
+	if GetOrder(hash).ClaimableColl.String() != "40" {
+		t.Fatal("a refused call changed the order")
+	}
+	testing.SetOriginSend(chain.NewCoins())
+	_, claimed := ClaimProceeds(cross(cur), hash, alice())
+	eqUint(t, "claimed collateral", claimed, 40)
+	CancelOrder(cross(cur), hash, alice())
+}
+
+// TestRealmOwnedOrdersStayUsable covers a maker that is a realm, such as a
+// multisig, a DAO or a vault. MakeOrder accepts any owner, and the realm calls
+// CancelOrder and ClaimProceeds itself with no coins. Rejecting attached coins
+// must not turn into rejecting these callers, or the escrow and the proceeds
+// would be stuck for good. The realm can also post an ask from shares it holds.
+func TestRealmOwnedOrdersStayUsable(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orders realm owner", 0)
+	vaultPath := "gno.land/r/thirdparty/vault"
+	vault := chain.PackageAddress(vaultPath)
+	mintShares(cur, t, marketId, 100, bob())
+	mintShares(cur, t, marketId, 50, vault)
+
+	// A user funds a bid that the vault owns.
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundLayer(40)
+	bid := MakeOrder(cross(cur), marketId, true, true, 100, 40, nowUnix()+3600, true, vault)
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	FillOrder(cross(cur), bid, 50, bob())
+
+	testing.SetRealm(testing.NewCodeRealm(vaultPath))
+	claimedShares, _ := ClaimProceeds(cross(cur), bid, vault)
+	eqUint(t, "vault claimed shares", claimedShares, 50)
+	_, refunded := CancelOrder(cross(cur), bid, vault)
+	eqUint(t, "vault refunded collateral", refunded, 20)
+
+	// The vault posts an ask from its own shares, then cancels it.
+	ask := MakeOrder(cross(cur), marketId, true, false, 50, 25, nowUnix()+3600, true, vault)
+	eqUint(t, "ask escrow", GetOrder(ask).EscrowShares, 50)
+	refundedShares, _ := CancelOrder(cross(cur), ask, vault)
+	eqUint(t, "ask refund", refundedShares, 50)
+}
+
+// TestScriptCanCancelAndClaim keeps the MsgRun path working: a script is not a
+// direct user call, and the coins it reports stay with the account behind it.
+func TestScriptCanCancelAndClaim(cur realm, t *testing.T) {
+	resetRealm()
+	marketId := newMarket(cur, t, "Orders script cancel", 0)
+	mintShares(cur, t, marketId, 100, bob())
+	dave := testutils.TestAddress("dave")
+	testing.SetRealm(testing.NewUserRealm(alice()))
+	fundLayer(40)
+	bid := MakeOrder(cross(cur), marketId, true, true, 100, 40, nowUnix()+3600, true, dave)
+	testing.SetOriginSend(chain.NewCoins())
+	testing.SetRealm(testing.NewUserRealm(bob()))
+	FillOrder(cross(cur), bid, 50, bob())
+
+	testing.SetRealm(runtime.NewRealm(dave, "gno.land/e/"+dave.String()+"/run"))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin(Denom, 5)))
+	claimedShares, _ := ClaimProceeds(cross(cur), bid, dave)
+	eqUint(t, "script claimed shares", claimedShares, 50)
+	_, refunded := CancelOrder(cross(cur), bid, dave)
+	eqUint(t, "script refunded collateral", refunded, 20)
+	testing.SetOriginSend(chain.NewCoins())
 }

@@ -52,9 +52,11 @@ func TestMarketLifecycleAndPrefills(cur realm, t *testing.T) {
 	open := Render(id)
 	for _, want := range []string{
 		"Status: **Open**", closeTime(close), "YES 50.00% / NO 50.00%", "YES 10000000 / NO 10000000", "not an execution quote",
-		webRoot + "router$help&func=BuyWithPolicy&marketId=" + id + "&allowVaultMint=false&buyYes=true)",
-		webRoot + "router$help&func=BuyWithPolicy&marketId=" + id + "&allowVaultMint=false&buyYes=false)",
-		webRoot + "router$help&func=SellWithSweep&marketId=" + id + ")",
+		webRoot + "router$help&func=BuyUnified&marketId=" + id + "&allowVaultMint=false&buyYes=true)",
+		webRoot + "router$help&func=BuyUnified&marketId=" + id + "&allowVaultMint=false&buyYes=false)",
+		webRoot + "router$help&func=SellUnified&marketId=" + id + ")",
+		marketsPath("quote/"+id) + ")",
+		marketsPath("fifo/"+id) + ")",
 		webRoot + "router$help&func=MintAndVaultWithDeadline&marketId=" + id + "&keepYes=true)",
 		webRoot + "router$help&func=MintAndVaultWithDeadline&marketId=" + id + "&keepYes=false)",
 		marketsPath("vault/"+id) + ")",

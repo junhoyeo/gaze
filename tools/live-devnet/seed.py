@@ -36,6 +36,9 @@ def live_action_budgets():
         for name in names:
             budgets[name] = {'wanted': str(gas), 'feeRaw': str(gas // 1000), 'maxDepositRaw': str(deposit)}
     add(['router.BuyWithPolicy', 'router.SellWithSweep', 'router.MintAndVaultWithDeadline'], 500_000_000, 10_000_000)
+    add(['router.BuyUnified', 'router.SellUnified'], 1_000_000_000, 40_000_000)
+    add(['pmrouter.MakeOrder', 'pmrouter.ReplaceOrder'], 500_000_000, 10_000_000)
+    add(['pmrouter.CancelOrder', 'pmrouter.ClaimProceeds'], 250_000_000, 500_000)
     add(['router.DepositToVaultWithDeadline', 'pamm.Split'], 250_000_000, 5_000_000)
     add(['router.WithdrawFromVaultWithDeadline', 'router.ClaimProceeds', 'router.FinalizeMarket', 'pamm.Merge'], 250_000_000, 500_000)
     add(['router.SettleRebalanceBudget'], 500_000_000, 1_000_000)
@@ -167,7 +170,7 @@ def main():
     fingerprint = hashlib.sha256(('gaze-local|'+anchor['blockHash']+'|'+digest).encode()).hexdigest()
     manifest = {'schemaVersion':1,'deploymentId':'gaze-local-'+fingerprint[:24],'chainId':'gaze-local','rpcUrl':args.rpc,
                 'protocolRevision':revision,'gnoRevision':data['gnoRevision'],'sourceDigest':digest,
-                'realms':{name:realm_path(name) for name in ('router','pamm','shares','orderbook')},
+                'realms':{name:realm_path(name) for name in ('router','pamm','shares','orderbook','pmrouter')},
                 'coinDenom':'ugnot','shareDecimals':6,'gas':{'feeRaw':FEE_RAW,'wanted':GAS_WANTED,'maxDepositRaw':MAX_DEPOSIT,'actions':live_action_budgets()},
                 'capabilities':{'qevalJson':True,'simulation':True},'anchor':anchor,'fixtureMarkets':[market]}
     if args.history_url:

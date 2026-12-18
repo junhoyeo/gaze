@@ -535,6 +535,31 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	ceiling := math.Amount("maxCollateral", maxCollateral)
 	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireDeadline(deadline)
+	paid, userPaid := takeAsk(cur, marketId, isYes, priceBps, wanted, ceiling, to, false)
+	if userPaid {
+		runtime.AssertOriginCall()
+	}
+	return wanted, paid
+}
+
+// FillRoutingLevel settles a single quoted lot after the router checks the
+// deadline. The router prepays the ask invoice or supplies the shares on bids.
+// Keep the quoted size full-width: a level may aggregate many providers.
+func FillRoutingLevel(cur realm, marketId string, isYes, isBuy bool, priceBps int64,
+	q, payment *uint256.Uint, to address) (*uint256.Uint, *uint256.Uint) {
+	if unsafe.PreviousRealm().PkgPath() != shares.RouterPath {
+		errors.Fail(errors.Unauthorized, "only the router can settle a quoted lot")
+	}
+	to = errors.ReceiverOrCaller(to, callerAddr())
+	if isBuy {
+		paid, _ := takeAsk(cur, marketId, isYes, priceBps, q, payment, to, true)
+		return q, paid
+	}
+	return takeBid(cur, marketId, isYes, priceBps, q, payment, to, true)
+}
+
+func takeAsk(cur realm, marketId string, isYes bool, priceBps int64,
+	wanted, ceiling *uint256.Uint, to address, exact bool) (*uint256.Uint, bool) {
 	requireOpen(marketId)
 	if wanted.IsZero() {
 		errors.Fail(errors.Validation, "shares are zero")
@@ -549,6 +574,9 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	if collateralPaid.IsZero() {
 		errors.Fail(errors.Validation, "collateral is zero")
 	}
+	if exact && !collateralPaid.Eq(ceiling) {
+		errors.Fail(errors.Slippage, "ask invoice changed")
+	}
 	if !ceiling.IsZero() && collateralPaid.Gt(ceiling) {
 		errors.Fail(errors.Transfer, "collateral exceeds the slippage limit")
 	}
@@ -560,10 +588,7 @@ func FillAsk(cur realm, marketId string, isYes bool, priceBps int64, sharesWante
 	emitBookEvent("AskFilled", isYes, false, AskPoolId(marketId, isYes, priceBps), to, "marketId", marketId, "user", callerAddr().String(),
 		"priceBps", math.FormatI64(priceBps), "shares", wanted.String(),
 		"collateral", collateralPaid.String())
-	if userPaid {
-		runtime.AssertOriginCall()
-	}
-	return wanted, collateralPaid
+	return collateralPaid, userPaid
 }
 
 // ClaimProceeds pays the collateral an ask position earned from fills.
@@ -729,9 +754,14 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 	minCollateral int64, to address, deadline int64) (*uint256.Uint, *uint256.Uint) {
 	wanted := math.Amount("sharesWanted", sharesWanted)
 	minimum := math.Amount("minCollateral", minCollateral)
-	caller := callerAddr()
-	to = errors.ReceiverOrCaller(to, caller)
+	to = errors.ReceiverOrCaller(to, callerAddr())
 	requireDeadline(deadline)
+	return takeBid(cur, marketId, isYes, priceBps, wanted, minimum, to, false)
+}
+
+func takeBid(cur realm, marketId string, isYes bool, priceBps int64,
+	wanted, minimum *uint256.Uint, to address, exact bool) (*uint256.Uint, *uint256.Uint) {
+	caller := callerAddr()
 	requireOpen(marketId)
 	if wanted.IsZero() {
 		errors.Fail(errors.Validation, "shares are zero")
@@ -748,6 +778,9 @@ func SellToBid(cur realm, marketId string, isYes bool, priceBps int64, sharesWan
 			errors.Fail(errors.Validation, "collateral is zero")
 		}
 		errors.Fail(errors.State, "bid level has insufficient collateral")
+	}
+	if exact && !collateralReceived.Eq(minimum) {
+		errors.Fail(errors.Slippage, "bid invoice changed")
 	}
 	if !minimum.IsZero() && collateralReceived.Lt(minimum) {
 		errors.Fail(errors.Slippage, "collateral below the slippage limit")

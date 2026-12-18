@@ -211,6 +211,74 @@ def main():
     verify_payout('bid-withdraw', maker, before, tx, 1000000)
     expect(book(position(maker, 'maker-after-bid-withdraw'), True, False, 4500)['remainingRaw'] == '0', 'zero bid withdrawal releases all unspent collateral')
 
+    # Cross both books in each direction, with different best venues. The maker
+    # starts and ends with the same inventory, preserving the redemption check.
+    address_arg = 'address(' + json.dumps(ACCOUNT) + ')'
+    maker_address = maker['address']
+
+    def order_hash(log):
+        match = re.search(r'^\("([a-f0-9]{64})" string\)$', log, re.M)
+        if not match:
+            raise ValueError('missing individual order hash')
+        return match.group(1)
+
+    def verify_route(transaction, quote, expected, label):
+        actual = receipt(transaction)
+        expect(quote['bookFills'] == actual['bookFills'] and quote['routes'] == actual['routes'],
+               label + ' quote and receipt agree on every fill and allocation')
+        fills = [(leg['venue'], leg['orderHash'], int(leg['sharesRaw']), int(leg['collateralRaw']))
+                 for leg in actual['bookFills']]
+        expect(fills == expected and not actual['bookTruncated'], label + ' prices and venue order match')
+
+    call('unified-ask-pool', maker, 'orderbook', 'DepositShares', [market, True, 1000000, 4100, maker_address])
+    log, _ = call('unified-ask', maker, 'pmrouter', 'MakeOrder',
+                  [market, True, False, 2000000, 600000, deadline, True, maker_address])
+    ask = order_hash(log)
+    buy_quote = rpc.view('QuoteBuyUnifiedJSON', ','.join([market_arg, 'true', '1010000', '4100',
+                         address_arg, address_arg, 'false', str(deadline)]), 'unified-buy-quote')
+    expect(buy_quote['desiredSharesRaw'] == '3000000', 'unified quote includes both asks')
+    buy = [market, True, 1010000, 3000000, 4100, ACCOUNT, False, deadline]
+    before_buy = position(buyer, 'unified-before-buy')
+    call('unified-slippage', buyer, 'router', 'BuyUnified', buy[:3] + [3000001] + buy[4:],
+         1010000, expected_error='insufficient output')
+    expect(position(buyer, 'unified-after-revert')['walletYesRaw'] == before_buy['walletYesRaw'],
+           'failed minimum output leaves taker holdings unchanged')
+    _, tx = call('unified-buy', buyer, 'router', 'BuyUnified', buy, 1010000)
+    verify_route(tx, buy_quote, [('orders', ask, 2000000, 600000), ('book', '', 1000000, 410000)], 'buy')
+    expect(int(position(buyer, 'unified-after-buy')['walletYesRaw']) == int(before_buy['walletYesRaw']) + 3000000,
+           'unified buy delivers both fills exactly once')
+    before = coins(maker, 'unified-ask-before-claim')
+    _, tx = call('unified-ask-claim', maker, 'pmrouter', 'ClaimProceeds', [ask, maker_address])
+    verify_payout('unified-ask', maker, before, tx, 600000)
+    before = coins(maker, 'unified-pool-before-claim')
+    _, tx = call('unified-ask-exit', maker, 'orderbook', 'ExitDepletedAskPool', [market, True, 4100, maker_address])
+    verify_payout('unified-pool', maker, before, tx, 410000)
+
+    call('unified-bid-pool', maker, 'orderbook', 'CreateBidPool', [market, 600000, True, 6000, maker_address], 600000)
+    log, _ = call('unified-bid', maker, 'pmrouter', 'MakeOrder',
+                  [market, True, True, 3000000, 1500000, deadline, True, maker_address], 1500000)
+    bid = order_hash(log)
+    sell_quote = rpc.view('QuoteSellUnifiedJSON', ','.join([market_arg, 'true', '3000000', '5000',
+                          address_arg, address_arg, str(deadline)]), 'unified-sale-quote')
+    before = coins(buyer, 'unified-before-sale')
+    _, tx = call('unified-sell', buyer, 'router', 'SellUnified', [market, True, 3000000, 1600000, 5000, ACCOUNT, deadline])
+    verify_route(tx, sell_quote, [('book', '', 1000000, 600000), ('orders', bid, 2000000, 1000000)], 'sell')
+    verify_payout('unified-taker', buyer, before, tx, 1600000)
+    call('unified-bid-exit', maker, 'orderbook', 'ExitDepletedBidPool', [market, True, 6000, maker_address])
+    call('unified-stale-reprice', maker, 'pmrouter', 'ReplaceOrder', [bid, 1000000, 550000, deadline, True, 1500000],
+         expected_error='escrow changed')
+    log, _ = call('unified-reprice', maker, 'pmrouter', 'ReplaceOrder', [bid, 1000000, 550000, deadline, True, 500000], 50000)
+    replaced = order_hash(log)
+    expect(replaced != bid, 'replacing a partial bid loses the previous order priority')
+    before = coins(maker, 'unified-before-cancel')
+    _, tx = call('unified-cancel', maker, 'pmrouter', 'CancelOrder', [replaced, maker_address])
+    verify_payout('unified-cancel', maker, before, tx, 550000)
+    call('unified-bid-claim', maker, 'pmrouter', 'ClaimProceeds', [bid, maker_address])
+    expect(position(maker, 'unified-maker-after-claim')['walletYesRaw'] == '10000000',
+           'replacing a partial bid preserves its filled shares under the original hash')
+    expect(position(buyer, 'unified-after-sale')['walletYesRaw'] == before_buy['walletYesRaw'],
+           'unified buy and sale reconcile both order books against the original wallet')
+
     call('split-to-recipient', buyer, 'pamm', 'Split', [market, 1000000, maker['address']], 1000000)
     p = position(maker, 'maker-after-recipient-split')
     expect(p['walletYesRaw'] == p['walletNoRaw'] == '11000000', 'native split credits the distinct recipient')

@@ -34,6 +34,7 @@ import (
 	"gno.land/p/onbloc/uint256/v0"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/amm"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pamm"
+	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/pmrouter"
 	"gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/shares"
 )
 
@@ -293,6 +294,7 @@ func BootstrapMarket(
 	} else {
 		pamm.EnsurePool(cross(cur), marketId, feeId)
 	}
+	pmrouter.RegisterFromRouter(cross(cur), marketId, feeId)
 	markets.Set(marketId, true)
 	feeIds.Set(marketId, feeId)
 	vaults.Set(marketId, &Vault{
