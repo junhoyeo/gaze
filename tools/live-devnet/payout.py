@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise routed Polygon payout settlement on a fresh run.py gaze-local node.
 
-Only the public gnodev wallet is used. The header is a historical fixture, not
+Only disposable accounts derived from the public gnodev fixture are used. The header is a historical fixture, not
 an independent attestation of Polygon finality. No external RPCs are needed.
 """
 import argparse
@@ -57,18 +57,19 @@ def run(rpc, home, now):
     key, env = str(BUILD / 'bin/gnokey'), environment()
     subprocess.run([key, 'add', '-recover', '-nobackup', '-home', home, '-insecure-password-stdin', 'fixture'],
                    input=FIXTURE_SEED + '\n\n\n', capture_output=True, text=True, env=env, check=True)
+    subprocess.run([key, 'add', '-recover', '-account', '1', '-nobackup', '-home', home,
+                    '-insecure-password-stdin', 'maker'], input=FIXTURE_SEED + '\n\n\n',
+                   capture_output=True, text=True, env=env, check=True)
+    listing = subprocess.check_output([key, 'list', '-home', home], text=True, env=env)
     transactions = {}
+    maker, = set(re.findall(r'\bg1[02-9ac-hj-np-z]{38}\b', listing)) - {ACCOUNT}
 
-    def call(name, realm, function, arguments, send=0, error=None):
-        command = [key, 'maketx', 'call', '-pkgpath', realm_path(realm), '-func', function,
+    def sign(name, message, signer='fixture', error=None):
+        command = [key, 'maketx', *message,
                    '-home', home, '-remote', rpc.url, '-chainid', 'gaze-local', '-gas-fee', FEE_RAW + 'ugnot',
-                   '-gas-wanted', GAS_WANTED, '-max-deposit', MAX_DEPOSIT + 'ugnot',
-                   '-broadcast', '-simulate', 'skip', '-insecure-password-stdin']
-        for arg in arguments:
-            command += ['-args', str(arg).lower() if isinstance(arg, bool) else str(arg)]
-        if send:
-            command += ['-send', str(send) + 'ugnot']
-        result = subprocess.run(command + ['fixture'], input='\n', capture_output=True, text=True, env=env, timeout=180)
+                   '-gas-wanted', GAS_WANTED,
+                   '-broadcast', '-simulate', 'skip', '-insecure-password-stdin', signer]
+        result = subprocess.run(command, input='\n', capture_output=True, text=True, env=env, timeout=180)
         log = rpc.output / (name + '.log')
         log.write_text(result.stdout + result.stderr)
         match = re.search(r'^TX HASH:\s+(\S+)', result.stdout + result.stderr, re.M)
@@ -86,6 +87,14 @@ def run(rpc, home, now):
         print(name, digest, 'height', tx['height'], flush=True)
         return tx
 
+    def call(name, realm, function, arguments, send=0, error=None, signer='fixture'):
+        message = ['call', '-pkgpath', realm_path(realm), '-func', function, '-max-deposit', MAX_DEPOSIT + 'ugnot']
+        for arg in arguments:
+            message += ['-args', str(arg).lower() if isinstance(arg, bool) else str(arg)]
+        if send:
+            message += ['-send', str(send) + 'ugnot']
+        return sign(name, message, signer, error)
+
     def query(name, realm, expression):
         data = base64.b64encode((realm_path(realm) + '.' + expression).encode()).decode()
         return response_data(rpc.call('abci_query', {'path': 'vm/qeval', 'data': data, 'height': '0', 'prove': False}, name)).strip()
@@ -96,7 +105,9 @@ def run(rpc, home, now):
 
     header, slots, proofs = polygon_ctf()
     chain, block, timestamp, root = header
+    assert chain == '137'
     assert query('signatures', 'stateoracle', 'RequireSignature()') == b'(true bool)'
+    assert query('empty-slots', 'stateoracle', 'SlotCount()') == b'(0 int)', 'start a fresh node'
     assert query('header-before', 'stateoracle', f'HasHeader({chain},{block})') == b'(false bool)', 'start a fresh node'
     deadline = now + 1800
     tx = call('create', 'payoutresolver', 'CreatePayoutMarket',
@@ -112,6 +123,7 @@ def run(rpc, home, now):
     initial = rpc.view('FrontendMarketJSON', mid, 'empty-market')
     assert initial['bootstrapped'] and initial['open'] and initial['feeId'] == '30'
     assert initial['creator'] == initial['resolver'] != ACCOUNT
+    assert created['blockNumberMin'] == block and created['threshold'] == str(10**18)
     assert initial['reserveYesRaw'] == initial['reserveNoRaw'] == '0'
     assert query('order-registration', 'pmrouter', f'IsRegistered({mid})') == b'(true bool)'
     pool, vault = 1_000_000_000, 1_000_000
@@ -120,17 +132,27 @@ def run(rpc, home, now):
     seeded = rpc.view('FrontendMarketJSON', mid, 'seeded-market')
     assert seeded['reserveYesRaw'] == seeded['reserveNoRaw'] == str(pool)
     assert seeded['vaultYesRaw'] == seeded['vaultNoRaw'] == str(vault)
+    # Independent maker supplies both books. The taker must also use the AMM.
+    sign('fund-maker', ['send', '-to', maker, '-send', '2000000000ugnot'])
+    call('split', 'pamm', 'Split', [market, 3_000_000, maker], 3_000_000, signer='maker')
+    call('pool-ask', 'orderbook', 'DepositShares', [market, True, 1_000_000, 4100, maker], signer='maker')
+    ask = call('individual-ask', 'pmrouter', 'MakeOrder',
+               [market, True, False, 2_000_000, 600_000, deadline, True, maker], signer='maker')
+    order, = trusted_events(ask, realm_path('pmrouter'), 'OrderPlaced')
     before = position('before-buy')
     assert before['walletYesRaw'] == before['walletNoRaw'] == '0'
-    spend = 10_000_000
+    spend = 11_010_000
     quote = rpc.view('QuoteBuyUnifiedJSON', f'{mid},true,{spend},9999,{actor},{actor},false,{deadline}', 'buy-quote')
     minimum = raw(quote['desiredSharesRaw']) * 99 // 100
     tx = call('buy', 'router', 'BuyUnified', [market, True, spend, minimum, 9999, ACCOUNT, False, deadline], spend)
     trade = receipt(tx, transactions['buy']['hash'])
     shares = trade['desiredSharesRaw']
     assert trade['marketId'] == market and trade['account'] == trade['recipient'] == ACCOUNT and trade['buyYes']
-    assert trade['bookFills'] == [] and trade['refundRaw'] == '0' and raw(shares) >= minimum > 0
-    assert {'venue': 'amm', 'sharesRaw': shares, 'collateralRaw': str(spend)} in trade['routes']
+    assert trade['refundRaw'] == '0' and raw(shares) >= minimum > 0
+    assert trade['bookFills'] == quote['bookFills']
+    assert [(fill['venue'], fill['orderHash'], fill['sharesRaw'], fill['collateralRaw']) for fill in trade['bookFills']] == [
+        ('orders', order['orderHash'], '2000000', '600000'), ('book', '', '1000000', '410000')]
+    assert {'venue': 'amm', 'sharesRaw': str(raw(shares) - 3_000_000), 'collateralRaw': '10000000'} in trade['routes']
     assert position('after-buy')['walletYesRaw'] == shares
 
     call('register', 'stateoracle', 'RegisterRelayer', [ACCOUNT, PUBLIC_KEY])
@@ -144,6 +166,7 @@ def run(rpc, home, now):
     account, numerator, denominator = proofs
     call('bad-proof', 'payoutresolver', 'ResolvePayoutFromStateOracle',
          [market, block, account, denominator, denominator], error='storage proof does not verify against the header')
+    assert query('rolled-back-slots', 'stateoracle', 'SlotCount()') == b'(0 int)'
     pending = rpc.view('FrontendMarketJSON', mid, 'after-bad-proof')
     assert pending['open'] and not pending['resolved'] and position('still-held')['walletYesRaw'] == shares
     tx = call('resolve', 'payoutresolver', 'ResolvePayoutFromStateOracle', [market, block, account, numerator, denominator])
@@ -153,6 +176,8 @@ def run(rpc, home, now):
     assert resolved['marketId'] == market and resolved['blockNumber'] == block and resolved['outcome'] == 'true'
     settled = rpc.view('FrontendMarketJSON', mid, 'settled-market')
     assert not settled['open'] and settled['resolved'] and settled['outcome']
+    call('replay', 'payoutresolver', 'ResolvePayoutFromStateOracle',
+         [market, block, account, numerator, denominator], error='market already settled')
     assert position('before-claim')['redeemableNetRaw'] == shares
     bank = balance('coins-before')
     tx = call('claim', 'pamm', 'Claim', [market, ACCOUNT])
@@ -165,7 +190,8 @@ def run(rpc, home, now):
     final = position('after-claim')
     assert final['walletYesRaw'] == final['walletNoRaw'] == final['redeemableNetRaw'] == '0'
     summary = {'verified': True, 'marketId': market, 'conditionId': YES_CONDITION, 'blockNumber': block,
-               'payoutRaw': shares, 'transactions': transactions}
+               'payoutRaw': shares, 'netBalanceChangeRaw': str(net), 'routes': trade['routes'],
+               'realm': realm_path('payoutresolver'), 'transactions': transactions}
     (rpc.output / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print('Verified YES payout:', shares, 'ugnot; evidence:', rpc.output)
 
