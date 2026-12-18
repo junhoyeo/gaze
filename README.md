@@ -28,7 +28,7 @@ Mainnet deployment link: [https://gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf
 
 Mainnet realm or package path: `gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/markets`
 
-Submitted on gnoland-1 at [block 2,359,046](https://rpc.gno.land/tx?hash=0x1a4db0faccc7efb73cc98d1e9cf331e83a3994a59858f709e663a991ef9b921b&prove=false).
+Submitted on gnoland-1 at [block 2,359,046](https://rpc.gno.land/tx?hash=0x1a4db0faccc7efb73cc98d1e9cf331e83a3994a59858f709e663a991ef9b921b&prove=false). [All 18 mainnet packages and transaction receipts](docs/MAINNET.md)
 
 ### Final submission update · Dec 18
 
