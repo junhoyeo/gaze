@@ -21,23 +21,25 @@ func RoutingOrders(marketId string, isYes, isBuy bool, limit int) ([]string, boo
 		errors.Fail(errors.Validation, "invalid routing scan limit")
 	}
 	hashes := []string{}
-	boundaryShares, boundaryCollateral := zero(), zero()
 	b := bookOf(marketId, isYes, !isBuy)
 	if b == nil {
-		return hashes, false, boundaryShares, boundaryCollateral
+		return hashes, false, zero(), zero()
 	}
 	now := nowUnix()
 	visited := 0
+	var last *Order
 	b.Iterate("", "", func(key string, value any) bool {
 		visited++
-		o := value.(*Order)
-		boundaryShares, boundaryCollateral = o.Shares.Clone(), o.Collateral.Clone()
-		if now <= o.Deadline {
-			hashes = append(hashes, o.Hash)
+		last = value.(*Order)
+		if now <= last.Deadline {
+			hashes = append(hashes, last.Hash)
 		}
 		return visited == limit
 	})
-	return hashes, b.Size() > visited, boundaryShares, boundaryCollateral
+	if last == nil {
+		return hashes, false, zero(), zero()
+	}
+	return hashes, b.Size() > visited, last.Shares.Clone(), last.Collateral.Clone()
 }
 
 // QuoteRoutingOrder returns the original price ratio (shares, collateral)
