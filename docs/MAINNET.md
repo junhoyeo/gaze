@@ -2,11 +2,14 @@
 
 We submitted 11 realms and 7 libraries to `gnoland-1` on December 18, 2026 (UTC). Start with [Gaze Markets](https://gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/markets). Each block number links to the exact submission receipt. [Protocol source](https://github.com/junhoyeo/gaze/tree/d31c058be45ae12b036a2cecb40133e633db9732)
 
+After the original submission, the [routed Polygon payout resolver](https://github.com/junhoyeo/gaze/tree/dbb56ee0a86b2dfcfe8ff038c5fbdd39798a0112/r/gaze/payoutresolver) was added as a twelfth realm. All 19 packages were live at block 2,367,770. Activation alone does not provide registered signers, funded markets or settlement. See the [mainnet relayer runbook](MAINNET-RELAYER.md).
+
 ## Realms
 
 | Component | Package path | Submission block |
 | --- | --- | ---: |
 | Gnoweb market directory, portfolios and Adena links | [`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/markets`](https://gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/markets) | [2,359,046](https://rpc.gno.land/tx?hash=0x1a4db0faccc7efb73cc98d1e9cf331e83a3994a59858f709e663a991ef9b921b&prove=false) |
+| Routed Polygon payouts | [`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/payoutresolver`](https://gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/payoutresolver) | [2,366,841](https://rpc.gno.land/tx?hash=0x6013b88db5e9c9d82a9d69e3678bf1f5e02c1e8d74de69c62bdc0c79ffdb8c73&prove=false) |
 | Unified trading, vaults and incentives | [`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/router`](https://gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/router) | [2,359,042](https://rpc.gno.land/tx?hash=0x4a53f612d1d57e167c2ab1af17f74f1d9bd802ec08fb7ead32237efe0ac29160&prove=false) |
 | Pooled limit orders | [`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/orderbook`](https://gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/orderbook) | [2,359,029](https://rpc.gno.land/tx?hash=0xc356aa3b38c1d431261081cff0289bb1559297c263b27777cc2610edb66dbd72&prove=false) |
 | Individual limit orders and escrow | [`gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/pmrouter`](https://gno.land/r/g1v8krx65gcmn0329ar5as27veh9fljqhrf20jkl/gaze/v3/pmrouter) | [2,359,033](https://rpc.gno.land/tx?hash=0x9378d1c431f353925d22a589a3034d760d2a5fb715c843c119be2b0b1cfcbb91&prove=false) |
