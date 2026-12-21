@@ -41,6 +41,7 @@ jobs:
           python3 tools/live-devnet/seed.py --round-trip
           python3 tools/live-devnet/verify.py build/live/evidence
           python3 tools/live-devnet/lifecycle.py
+          python3 tools/live-devnet/payout.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -51,3 +52,4 @@ jobs:
             build/live/node.log
             build/live/evidence/
             build/live/lifecycle-evidence/
+            build/live/payout-evidence/
